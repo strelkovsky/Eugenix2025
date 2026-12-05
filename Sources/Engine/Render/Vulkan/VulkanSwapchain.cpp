@@ -79,9 +79,9 @@ namespace Eugenix::Render::Vulkan
 		_surfaceFormat =  chooseSwapchainSurfaceFormat(support.formats);
 		_presentMode = chooseSwapchainPresentMode(support.presentModes);
 
-		LogInfo("Chosen surface format: format = ", _surfaceFormat.format, ", colorSpace = ", _surfaceFormat.colorSpace);
-		LogInfo("Chosen present mode: ", _presentMode);
-		LogInfo("Chosen extent: ", _extent.width, "x", _extent.height);
+		LogInfo("Chosen surface format: format = {}, colorSpace = {}", static_cast<int>(_surfaceFormat.format), static_cast<int>(_surfaceFormat.colorSpace));
+		LogInfo("Chosen present mode: {}", static_cast<int>(_presentMode));
+		LogInfo("Chosen extent: {}x{}", _extent.width, _extent.height);
 
 		uint32_t imageCount{ support.capabilities.minImageCount + 1 };
 		if (support.capabilities.maxImageCount > 0 && imageCount > support.capabilities.maxImageCount)
@@ -110,6 +110,11 @@ namespace Eugenix::Render::Vulkan
 
 		createInfo.preTransform = support.capabilities.currentTransform;
 		createInfo.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+		if (!(support.capabilities.supportedCompositeAlpha & createInfo.compositeAlpha))
+		{
+			for (auto mode : {VK_COMPOSITE_ALPHA_PRE_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_POST_MULTIPLIED_BIT_KHR, VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR})
+				if (support.capabilities.supportedCompositeAlpha & mode) { createInfo.compositeAlpha = mode; break; }
+		}
 		createInfo.presentMode = _presentMode;
 		createInfo.clipped = VK_TRUE;
 		createInfo.oldSwapchain = VK_NULL_HANDLE;
@@ -126,7 +131,7 @@ namespace Eugenix::Render::Vulkan
 			_imageViews[i] = device.CreateImageView(_images[i], _surfaceFormat.format, VK_IMAGE_ASPECT_COLOR_BIT);
 		}
 
-		LogSuccess("Swapchain created successfully with ", imageCount, " images.");
+		LogSuccess("Swapchain created successfully with {} images.", imageCount);
 		return true;
 	}
 

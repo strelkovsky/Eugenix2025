@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string_view>
+#include <string>
 
 #include <stb_image.h>
 
@@ -18,7 +19,7 @@ namespace Eugenix::Assets
 
 			//stbi_set_flip_vertically_on_load(1);
 
-			uint8_t* raw = stbi_load(name.data(), &data.width, &data.height, &data.channels, 0);
+			uint8_t* raw = stbi_load(std::string(name).c_str(), &data.width, &data.height, &data.channels, 0);
 			if (!raw)
 			{
 				LogError("Failed to load image at path {}", name);

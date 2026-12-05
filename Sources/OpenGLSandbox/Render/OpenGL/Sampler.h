@@ -19,6 +19,7 @@ namespace Eugenix::Render::OpenGL
 		void Destroy() override
 		{
 			glDeleteSamplers(1, & _handle);
+			_handle = 0;
 		}
 
 		void Parameter(TextureParam param, TextureWrapping wrapping)

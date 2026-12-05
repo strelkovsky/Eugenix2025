@@ -102,9 +102,9 @@ namespace Eugenix
 
 		Render::OpenGL::VertexArray _triangleVao{};
 		Render::OpenGL::Buffer _triangleVbo{};
-		bool _drawDynamic;
-		float _xPos;
-		bool _invertPos;
+		bool _drawDynamic{};
+		float _xPos{};
+		bool _invertPos{};
 
 		Render::OpenGL::ShaderProgram _shaderProgram{};
 	};

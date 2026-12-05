@@ -22,7 +22,7 @@
 #if (defined(_DEBUG) || defined(DEBUG)) && !defined(NDEBUG)
 #	undef  EUGENIX_DEBUG
 #	define EUGENIX_DEBUG 1
-#endif // SE_DEBUG
+#endif // EUGENIX_DEBUG
 
 // Compiler
 #define EUGENIX_COMPILER_MSVC 0
@@ -43,4 +43,4 @@
 #	define EUGENIX_PRAGMA_WARNING_LEVEL(level)
 #	define EUGENIX_PRAGMA_WARNING_POP
 #	define EUGENIX_PRAGMA_WARNING_DISABLE_MSVC(id)
-#endif // SE_COMPILER_*
+#endif // EUGENIX_COMPILER_*

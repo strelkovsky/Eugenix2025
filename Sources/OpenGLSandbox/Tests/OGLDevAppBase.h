@@ -229,6 +229,14 @@ namespace Eugenix
             }
         }
 
+        void onCleanup() override
+        {
+            _mesh.Destroy();
+            _mesh2.Destroy();
+            _shaderProgram.Destroy();
+            _modelSampler.Destroy();
+        }
+
     private:
         void createGeometry()
         {

@@ -47,6 +47,7 @@ namespace Eugenix
 			_texture2.Upload(data);
 
 			data = _imageLoader.Load("models/box_terrain/textures/medieval_blocks_05_diff_4k.jpg");
+			_texture2.Destroy();
 			_texture2.Create();
 			_texture2.Upload(data);
 
@@ -79,7 +80,7 @@ namespace Eugenix
 
 			Render::OpenGL::Commands::Clear(0.5f, 0.5f, 0.5f);
 
-			_cameraData.proj = glm::perspective(45.0f, (float)width() / (float)height(), 0.1f, 100.0f);
+			_cameraData.proj = glm::perspective(glm::radians(45.0f), (float)width() / (float)height(), 0.1f, 100.0f);
 
 			return true;
 		}
@@ -94,6 +95,16 @@ namespace Eugenix
 			_model.Destroy();
 			_customModel.Destroy();
 			_plane.Destroy();
+			_testModel.Destroy();
+			_sampler.Destroy();
+			_transformUbo.Destroy();
+			_cameraUbo.Destroy();
+		}
+
+		void onResize() override
+		{
+			if (width() > 0 && height() > 0)
+					_cameraData.proj = glm::perspective(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
 		}
 
 		void onUpdate(float deltaTime) override

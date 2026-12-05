@@ -87,11 +87,12 @@ namespace Eugenix
 			return EXIT_FAILURE;
 		}
 
-		if (!onInit())
+		bool initialized = false;
+		try
 		{
-			LogError("Failed to init client app");
-			return EXIT_FAILURE;
-		}
+			initialized = true;
+			if (!onInit())
+				throw std::runtime_error("Failed to init client app");
 
 		auto lastTime = Time::Clock::now();
 		auto fpsTime = lastTime;
@@ -104,6 +105,7 @@ namespace Eugenix
 			lastTime = currentTime;
 
 			glfwPollEvents();
+			if (_width <= 0 || _height <= 0) { glfwWaitEvents(); lastTime = Time::Clock::now(); continue; }
 
 			onUpdate(deltaTime.count());
 			onRender();
@@ -135,7 +137,24 @@ namespace Eugenix
 			}
 		}
 
+		initialized = false;
 		onCleanup();
+		}
+		catch (...)
+		{
+			if (initialized)
+			{
+				try { onCleanup(); } catch (...) {}
+			}
+#if EUGENIX_DEBUG_UI_ENABLED
+			ImGui_ImplOpenGL3_Shutdown();
+			ImGui_ImplGlfw_Shutdown();
+			ImGui::DestroyContext();
+#endif
+			glfwTerminate();
+			_window = nullptr;
+			throw;
+		}
 
 #if EUGENIX_DEBUG_UI_ENABLED
 		ImGui_ImplOpenGL3_Shutdown();
@@ -144,6 +163,7 @@ namespace Eugenix
 #endif
 
 		glfwTerminate();
+		_window = nullptr;
 
 		return EXIT_SUCCESS;
 	}
@@ -160,6 +180,9 @@ namespace Eugenix
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
 		glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 6);
 		glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+#if EUGENIX_DEBUG
+		glfwWindowHint(GLFW_OPENGL_DEBUG_CONTEXT, GLFW_TRUE);
+#endif
 
 		_window = glfwCreateWindow(_width, _height, "EugenixSandbox", nullptr, nullptr);
 		if (_window == nullptr)
@@ -184,6 +207,9 @@ namespace Eugenix
 
 		glfwSetKeyCallback(_window, [](GLFWwindow* window, int key, int code, int action, int mode)
 			{
+#if EUGENIX_DEBUG_UI_ENABLED
+				if (ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureKeyboard && action != GLFW_RELEASE) return;
+#endif
 				if (key == GLFW_KEY_ESCAPE && action == GLFW_PRESS)
 				{
 					glfwSetWindowShouldClose(window, true);
@@ -228,8 +254,15 @@ namespace Eugenix
 						self->_mouseFirstMoved = false;
 					}
 
-					self->_xChange = (GLfloat)xpos - self->_lastX;
-					self->_yChange = self->_lastY - (GLfloat)ypos;
+#if EUGENIX_DEBUG_UI_ENABLED
+					if (ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse)
+					{
+						self->_lastX = (GLfloat)xpos; self->_lastY = (GLfloat)ypos;
+						return;
+					}
+#endif
+					self->_xChange += (GLfloat)xpos - self->_lastX;
+					self->_yChange += self->_lastY - (GLfloat)ypos;
 
 					self->_lastX = (GLfloat)xpos;
 					self->_lastY = (GLfloat)ypos;
@@ -242,6 +275,9 @@ namespace Eugenix
 
 		glfwSetMouseButtonCallback(_window, [](GLFWwindow* window, int button, int action, int mods)
 			{
+#if EUGENIX_DEBUG_UI_ENABLED
+				if (ImGui::GetCurrentContext() && ImGui::GetIO().WantCaptureMouse && action != GLFW_RELEASE) return;
+#endif
 				auto* self = static_cast<SandboxApp*>(glfwGetWindowUserPointer(window));
 				if (self)
 				{
@@ -271,16 +307,19 @@ namespace Eugenix
 					self->_width = width;
 					self->_height = height;
 
-					self->onResize();
+					if (width > 0 && height > 0) self->onResize();
 				}
 			});
 
 		glfwMakeContextCurrent(_window);
+		glfwGetFramebufferSize(_window, &_width, &_height);
 
 		if (!Render::OpenGL::Init())
 		{
 			LogError("Failed to init OpenGL!");
 			glfwTerminate();
+			_window = nullptr;
+			return false;
 		}
 
 		LogInfo("OpenGL Renderer : {}", (const char*)glGetString(GL_RENDERER));
@@ -297,9 +336,14 @@ namespace Eugenix
 		glEnable(GL_FRAMEBUFFER_SRGB);
 
 #if EUGENIX_DEBUG
+		// TODO : нужно ли это, учитывая строки ниже?
+
+
 		glEnable(GL_DEBUG_OUTPUT);
 		glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS);
 		glDebugMessageCallback(debugCallback, nullptr);
+		// TODO : 
+		//glDebugMessageControl(......);
 #endif // EUGENIX_DEBUG
 
 #if EUGENIX_DEBUG_UI_ENABLED
@@ -311,8 +355,14 @@ namespace Eugenix
 
 		ImGui::StyleColorsDark();
 
-		ImGui_ImplGlfw_InitForOpenGL(_window, true);
-		ImGui_ImplOpenGL3_Init("#version 330");
+		if (!ImGui_ImplGlfw_InitForOpenGL(_window, true))
+		{
+			ImGui::DestroyContext(); glfwTerminate(); _window = nullptr; return false;
+		}
+		if (!ImGui_ImplOpenGL3_Init("#version 330"))
+		{
+			ImGui_ImplGlfw_Shutdown(); ImGui::DestroyContext(); glfwTerminate(); _window = nullptr; return false;
+		}
 #endif // EUGENIX_DEBUG_UI_ENABLED
 
 		return true;

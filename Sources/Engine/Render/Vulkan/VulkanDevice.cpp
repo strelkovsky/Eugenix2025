@@ -34,7 +34,9 @@ namespace Eugenix::Render::Vulkan
 		}
 
 		VkPhysicalDeviceFeatures deviceFeatures{};
-		deviceFeatures.samplerAnisotropy = VK_TRUE;
+		VkPhysicalDeviceFeatures supportedFeatures{};
+		vkGetPhysicalDeviceFeatures(_adapter->Handle(), &supportedFeatures);
+		deviceFeatures.samplerAnisotropy = supportedFeatures.samplerAnisotropy;
 
 		VkDeviceCreateInfo createInfo = DeviceInfo(queueCreateInfos, deviceFeatures, deviceExtensions);
 

@@ -57,6 +57,7 @@ namespace Eugenix::Render::OpenGL
 		void Destroy() override
 		{
 			glDeleteShader(_handle);
+			_handle = 0;
 		}
 
 		void CompileGLSL(std::string_view source)
@@ -88,10 +89,10 @@ namespace Eugenix::Render::OpenGL
 			{
 				GLint logLength;
 				glGetShaderiv(_handle, GL_INFO_LOG_LENGTH, &logLength);
-				std::vector<char> shaderLog(logLength);
+				std::vector<char> shaderLog(std::max(1, logLength), 0);
 				glGetShaderInfoLog(_handle, logLength, nullptr, shaderLog.data());
 
-				LogError("Shader compile error - {}", shaderLog.data());
+				throw std::runtime_error(std::string("Shader compile error: ") + shaderLog.data());
 			}
 		}
 

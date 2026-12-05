@@ -29,6 +29,7 @@ namespace Eugenix::Render::OpenGL
 		void Destroy() override
 		{
 			glDeleteProgram(_handle);
+			_handle = 0;
 		}
 
 		ShaderProgram& AttachStage(const ShaderStage& stage)
@@ -124,10 +125,10 @@ namespace Eugenix::Render::OpenGL
 			{
 				GLint logLength;
 				glGetProgramiv(_handle, GL_INFO_LOG_LENGTH, &logLength);
-				std::vector<char> programLog(logLength);
+				std::vector<char> programLog(std::max(1, logLength), 0);
 				glGetProgramInfoLog(_handle, logLength, nullptr, programLog.data());
 
-				LogError("Pipeline link error - {}", programLog.data());
+				throw std::runtime_error(std::string("Program link error: ") + programLog.data());
 			}
 		}
 

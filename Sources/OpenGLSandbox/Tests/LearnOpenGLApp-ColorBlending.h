@@ -270,14 +270,14 @@ namespace Eugenix
 
                 // sort the transparent windows before rendering
                 // ---------------------------------------------
-                std::map<float, glm::vec3> sorted;
+                std::multimap<float, glm::vec3> sorted;
                 for (unsigned int i = 0; i < vegetation.size(); i++)
                 {
                     float distance = glm::length(_camera.Position - vegetation[i]);
-                    sorted[distance] = vegetation[i];
+                    sorted.emplace(distance, vegetation[i]);
                 }
 
-                for (std::map<float, glm::vec3>::reverse_iterator it = sorted.rbegin(); it != sorted.rend(); ++it)
+                for (std::multimap<float, glm::vec3>::reverse_iterator it = sorted.rbegin(); it != sorted.rend(); ++it)
                 {
                     model = glm::mat4(1.0f);
                     model = glm::translate(model, it->second);

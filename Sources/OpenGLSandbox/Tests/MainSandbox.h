@@ -49,6 +49,24 @@ namespace
 	//	Eugenix::Render::Mesh mesh;
 	//	Transform transform;
 	//};
+
+
+	struct Entity
+	{
+		//AABB
+		//Model
+		//Transform
+	};
+
+	struct ScenePostProccess
+	{
+
+	};
+
+	struct Scene
+	{
+		void Addentity();
+	};
 }
 
 namespace Eugenix
@@ -69,7 +87,7 @@ namespace Eugenix
 
 			_camera = Camera(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 2.0f, 0.1f);
 
-			_cameraData.proj = glm::perspective(45.0f, (float)width() / (float)height(), 0.1f, 100.0f);
+			_cameraData.proj = glm::perspective(glm::radians(45.0f), (float)width() / (float)height(), 0.1f, 100.0f);
 
 			_sampler.Create();
 			_sampler.Parameter(Render::TextureParam::WrapS, Render::TextureWrapping::Repeat);
@@ -88,6 +106,12 @@ namespace Eugenix
 				isWireframe = !isWireframe;
 				glPolygonMode(GL_FRONT_AND_BACK, isWireframe ? GL_LINE : GL_FILL);
 			}
+		}
+
+		void onResize() override
+		{
+			if (width() > 0 && height() > 0)
+					_cameraData.proj = glm::perspective(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
 		}
 
 		void onUpdate(float deltaTime) override

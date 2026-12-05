@@ -8,10 +8,31 @@
 #include "Tests/4.1-TinyObjLoader.h"
 #include "Tests/4.2-AssimpLoader.h"
 #include "Tests/6-DebugDraw.h"
+#include "Tests/7-SceneSystem.h"
 #include "Tests/8-Skybox.h"
+#include "Tests/10-BinaryShaders.h"
+#include "Tests/12-UBOTest.h"
 
-#include "Tests/LearnOpenGLApp.h"
+// Games headers
+#include "Games/TicTacToeApp.h"
+#include "Games/Match2App.h"
+#include "Games/IsometricApp.h"
+
+#include "Tests/LearnOpenGLApp-Current.h"
+#include "Tests/LearnOpenGLApp-ColorBlending.h"
+#include "Tests/LearnOpenGLApp-CullFace.h"
+#include "Tests/LearnOpenGLApp-Framebuffers.h"
+#include "Tests/LearnOpenGLApp-Lighting.h"
+#include "Tests/LearnOpenGLApp-Skybox.h"
+#include "Tests/LearnOpenGLApp-Stencil.h"
+
+#include "Tests/OGLDevAppBase.h"
+#include "Tests/OGLDevAppBase-TryingSkeletal.h"
+
 #include "Tests/MainSandbox.h"
+#include "Tests/ShaderEnv.h"
+
+#include "Tests/SpidexEngineApp.h"
 
 using namespace Eugenix;
 
@@ -22,13 +43,13 @@ struct TestEntry
 	std::function<std::shared_ptr<SandboxApp>()> make;
 };
 
-static const std::vector<TestEntry> EugenixTests;
+static std::vector<TestEntry> EugenixTests;
 
 #define REGISTER_TEST(KEY, TITLE, TYPE) \
     namespace { \
         struct TYPE##_AutoReg { \
             TYPE##_AutoReg() { \
-                const_cast<std::vector<TestEntry>&>(EugenixTests).push_back( \
+                EugenixTests.push_back( \
                     TestEntry{ KEY, TITLE, []{ return std::make_shared<TYPE>(); } } \
                 ); \
             } \
@@ -41,8 +62,29 @@ REGISTER_TEST("3", "SimpleCameraApp", SimpleCameraApp);
 REGISTER_TEST("4", "TextureApp", TextureApp);
 REGISTER_TEST("5", "TinyObjLoader", TinyObjLoaderApp);
 REGISTER_TEST("6", "AssimpLoader", AssimpLoaderApp);
-REGISTER_TEST("7", "DebugDraw", DebugDrawerApp);
+//REGISTER_TEST("7", "DebugDraw", DebugDrawerApp);
+REGISTER_TEST("7", "SceneSystem", SceneSystemApp);
 REGISTER_TEST("8", "Skybox", SkyboxApp);
+REGISTER_TEST("9", "BinaryShadersSquad", BinadyShadersSuareApp);
+REGISTER_TEST("10", "MainSandbox", MainSandbox);
+REGISTER_TEST("11", "ShaderEnv", ShaderEnvTest);
+REGISTER_TEST("12", "UBOTestApp", UBOTestApp);
+REGISTER_TEST("13", "LearnOpenGLCurrent", LearnOpenGLCurrentApp);
+REGISTER_TEST("14", "LearnOpenGLBlending", LearnOpenGLColorBlendingApp);
+REGISTER_TEST("15", "LearnOpenGLCullFace", LearnOpenGLCullFaceApp);
+REGISTER_TEST("16", "LearnOpenGLFramebuffers", LearnOpenGLFramebuffersApp);
+REGISTER_TEST("17", "LearnOpenGLLighting", LearnOpenGLLightingApp);
+REGISTER_TEST("18", "LearnOpenGLSkybox", LearnOpenGLSkyboxApp);
+REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp);
+
+REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
+REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
+
+REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
+REGISTER_TEST("51", "Match2", Match2App);
+REGISTER_TEST("52", "Isometric", IsometricApp);
+
+REGISTER_TEST("71", "SpidexEngineApp", SpidexEngineApp);
 
 static inline std::string trim(std::string s) 
 {

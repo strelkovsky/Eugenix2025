@@ -1,7 +1,7 @@
 #pragma once
 
 #include "VulkanCommon.h"
-#include "VulkanUtils.h"
+#include <vector>
 
 namespace Eugenix
 {

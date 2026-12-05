@@ -17,6 +17,7 @@
 
 namespace Eugenix
 {
+	// TODO : try load DDS
 	class TextureApp final : public SandboxApp
 	{
 	protected:
@@ -32,7 +33,7 @@ namespace Eugenix
 
 			_camera = Camera(glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 2.0f, 0.1f);
 
-			_cameraData.proj = glm::perspective(45.0f, (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
+			_cameraData.proj = glm::perspective(glm::radians(45.0f), (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
 
 			_sampler.Create();
 			_sampler.Parameter(Render::TextureParam::WrapS, Render::TextureWrapping::Repeat);
@@ -41,6 +42,12 @@ namespace Eugenix
 			_sampler.Parameter(Render::TextureParam::MagFilter, Render::TextureFilter::Linear);
 
 			return true;
+		}
+
+		void onResize() override
+		{
+			if (width() > 0 && height() > 0)
+					_cameraData.proj = glm::perspective(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
 		}
 
 		void onUpdate(float deltaTime) override

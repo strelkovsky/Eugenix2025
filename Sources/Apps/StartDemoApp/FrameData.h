@@ -4,8 +4,7 @@
 
 struct FrameData
 {
-	VkSemaphore imageAvailable;
-	VkSemaphore renderFinished;
-	VkFence inFlight;
-	VkCommandBuffer commandBuffer;
+	VkSemaphore imageAvailable{ VK_NULL_HANDLE };
+	VkFence inFlight{ VK_NULL_HANDLE };
+	VkCommandBuffer commandBuffer{ VK_NULL_HANDLE };
 };

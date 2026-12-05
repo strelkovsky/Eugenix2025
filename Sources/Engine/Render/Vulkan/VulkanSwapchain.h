@@ -7,7 +7,7 @@ namespace Eugenix::Render::Vulkan
 	class Swapchain final
 	{
 	public:
-		static constexpr auto MaxFramesInFlight = 3;
+		static constexpr auto MaxFramesInFlight = 1;
 
 		bool Create(const Adapter& adapter, const Surface& surface, const Device& device, GLFWwindow* window);
 		void Destroy(VkDevice device);

@@ -176,7 +176,7 @@ private:
         if (_capacityBytes == 0)
             _capacityBytes = std::max<size_t>(1, _settings.initialCapacityBytes);
 
-        if (neededBytes < _capacityBytes)
+        if (neededBytes <= _capacityBytes)
             return;
 
         while (neededBytes > _capacityBytes)
@@ -295,7 +295,8 @@ namespace Eugenix
 
             constexpr Eugenix::Render::Attribute position_attribute{ 0, 3, Eugenix::Render::DataType::Float, GL_FALSE,  0 };
 
-            const auto pieces = _modelLoader.Load ("Models/tictactoe/grid_pieces.obj");
+            const auto pieces = _modelLoader.Load("Models/tictactoe/grid_pieces.obj");
+            if (!pieces || pieces->mNumMeshes < 2) throw std::runtime_error("Failed to load tic-tac-toe pieces");
             const auto o_mesh = pieces->mMeshes[1];
             const auto x_mesh = pieces->mMeshes[0];
 
@@ -346,6 +347,7 @@ namespace Eugenix
             _xVao.Attribute(position_attribute);
 
             const auto grid_scene = _modelLoader.Load("Models/tictactoe/grid.obj");
+            if (!grid_scene || grid_scene->mNumMeshes == 0) throw std::runtime_error("Failed to load tic-tac-toe grid");
             const auto grid_mesh = grid_scene->mMeshes[0];
 
             for (auto i = 0; i < grid_mesh->mNumVertices; i++)
@@ -372,7 +374,7 @@ namespace Eugenix
             _gridVao.Attribute(position_attribute);
 
             _cameraData.view = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -4.0f));
-            _cameraData.proj =  glm::perspective(glm::radians(60.0f), static_cast<float>(1024) / static_cast<float>(768), 0.1f, 100.0f);
+            _cameraData.proj =  glm::perspective(glm::radians(60.0f), static_cast<float>(width()) / static_cast<float>(height()), 0.1f, 100.0f);
 
             _transformUbo.Create();
             _transformUbo.Storage(Core::MakeData(&_model), GL_DYNAMIC_STORAGE_BIT);
@@ -389,11 +391,10 @@ namespace Eugenix
             //glBindBufferBase(GL_UNIFORM_BUFFER, (GLint)UBO::Location::Material, _materialUbo.NativeHandle());
             _materialUbo.Bind(Render::BufferTarget::UBO, Render::BufferBinding::Material);
 
-            auto bt_default_configuration = new btDefaultCollisionConfiguration();
-            _world = std::make_unique<btCollisionWorld>(
-                new btCollisionDispatcher(bt_default_configuration), 
-                new btDbvtBroadphase(), 
-                bt_default_configuration);
+            _configuration = std::make_unique<btDefaultCollisionConfiguration>();
+            _dispatcher = std::make_unique<btCollisionDispatcher>(_configuration.get());
+            _broadphase = std::make_unique<btDbvtBroadphase>();
+            _world = std::make_unique<btCollisionWorld>(_dispatcher.get(), _broadphase.get(), _configuration.get());
 
             _physDebugRenderer = std::make_unique<PhysicsDebugRenderer>(
                 PhysicsDebugRenderer::Settings{
@@ -426,19 +427,44 @@ namespace Eugenix
                     transform.setIdentity();
                     transform.setOrigin(btVector3(x, y, 0.0f));
 
-                    auto bt_collision_object = new btCollisionObject();
+                    auto owned_object = std::make_unique<btCollisionObject>();
+                    auto* bt_collision_object = owned_object.get();
                     bt_collision_object->setCollisionShape(_tileShape.get());
                     bt_collision_object->setWorldTransform(transform);
                     bt_collision_object->setUserIndex(row);
                     bt_collision_object->setUserIndex2(col);
 
                     _world->addCollisionObject(bt_collision_object);
+                    _collisionObjects.push_back(std::move(owned_object));
                 }
             }
 
             Render::OpenGL::Commands::Clear(0.42745098039215684f, 0.8823529411764706f, 0.8235294117647058f);
 
             return true;
+        }
+
+        void onCleanup() override
+        {
+            if (_world)
+            {
+                _world->setDebugDrawer(nullptr);
+                for (auto& object : _collisionObjects) _world->removeCollisionObject(object.get());
+            }
+            _collisionObjects.clear();
+            if (_physDebugRenderer) _physDebugRenderer->Shutdown();
+            _physDebugRenderer.reset();
+            _world.reset(); _tileShape.reset(); _broadphase.reset(); _dispatcher.reset(); _configuration.reset();
+            _oVao.Destroy(); _xVao.Destroy(); _gridVao.Destroy();
+            oVbo.Destroy(); oEbo.Destroy(); xVbo.Destroy(); xEbo.Destroy(); gridVbo.Destroy(); gridEbo.Destroy();
+            _transformUbo.Destroy(); _cameraUbo.Destroy(); _materialUbo.Destroy(); _program.Destroy();
+        }
+
+        void onResize() override
+        {
+            if (width() <= 0 || height() <= 0) return;
+            _cameraData.proj = glm::perspective(glm::radians(60.0f), float(width()) / float(height()), 0.1f, 100.0f);
+            if (_cameraUbo.NativeHandle()) _cameraUbo.Update(Core::MakeData(&_cameraData));
         }
 
         virtual void onKeyHandle(int key, int code, int action, int mode) override
@@ -459,8 +485,10 @@ namespace Eugenix
 
         void onMouseHandle(double xPos, double yPos) override
         {
-            cursor_x = xPos;
-            cursor_y = yPos;
+            int windowWidth = 0, windowHeight = 0;
+            glfwGetWindowSize(WindowHandle(), &windowWidth, &windowHeight);
+            cursor_x = windowWidth > 0 ? xPos * width() / windowWidth : xPos;
+            cursor_y = windowHeight > 0 ? yPos * height() / windowHeight : yPos;
         }
 
         void onMouseButtonHandle(int button, int action, int mods) override
@@ -592,6 +620,10 @@ namespace Eugenix
         glm::vec3 o_color{ 0.9686274509803922f, 0.35294117647058826f, 0.35294117647058826f };
         glm::vec3 grid_color{ 1.0f, 0.6627450980392157f, 0.3333333333333333f };
 
+        std::unique_ptr<btDefaultCollisionConfiguration> _configuration;
+        std::unique_ptr<btCollisionDispatcher> _dispatcher;
+        std::unique_ptr<btDbvtBroadphase> _broadphase;
+        std::vector<std::unique_ptr<btCollisionObject>> _collisionObjects;
         std::unique_ptr<btCollisionWorld> _world;
         std::unique_ptr<btCollisionShape> _tileShape;
 

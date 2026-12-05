@@ -34,6 +34,9 @@ namespace Eugenix
 			public:
 				int Run(const VulkanAppConfig& config)
 				{
+				bool appInitialized = false;
+				try
+				{
 					if (!initWindow(config))
 					{
 						LogError("Failed to create app window!");
@@ -42,13 +45,18 @@ namespace Eugenix
 
 					if (!initVulkan(config, _window))
 					{
-						LogError("Failed to create app window!");
+						LogError("Failed to initialize Vulkan!");
+						cleanupVulkan();
 						return -1;
 					}
 
+					appInitialized = true;
 					if (!onInit())
 					{
 						LogError("App onInit failed!");
+						appInitialized = false;
+						onCleanup();
+						cleanupVulkan();
 						return -1;
 					}
 
@@ -77,10 +85,19 @@ namespace Eugenix
 
 					vkDeviceWaitIdle(_device.Handle());
 
+					appInitialized = false;
 					onCleanup();
 					cleanupVulkan();
 
 					return 0;
+				}
+				catch (...)
+				{
+					if (_device.Handle()) vkDeviceWaitIdle(_device.Handle());
+					if (appInitialized) { try { onCleanup(); } catch (...) {} }
+					cleanupVulkan();
+					throw;
+				}
 				}
 
 			protected:
@@ -116,12 +133,13 @@ namespace Eugenix
 
 				bool initWindow(const VulkanAppConfig& config)
 				{
-					glfwInit();
+					if (!glfwInit()) return false;
 					glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 					glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
 
 					_window = glfwCreateWindow(config.windowWidth, config.windowHeight, "Eugenix", nullptr, nullptr);
 
+					if (!_window) { glfwTerminate(); return false; }
 					glfwSetWindowUserPointer(_window, this);
 
 					glfwSetFramebufferSizeCallback(_window, 
@@ -172,12 +190,14 @@ namespace Eugenix
 
 				void cleanupVulkan()
 				{
-					vkDestroyCommandPool(_device.Handle(), _commandPool, nullptr);
+					if (_device.Handle() && _commandPool) vkDestroyCommandPool(_device.Handle(), _commandPool, nullptr);
+					_commandPool = VK_NULL_HANDLE;
 
 					_swapchain.Destroy(_device.Handle());
 					_device.Destroy();
 					_surface.Destroy(_instance.Handle());
 					_instance.Destroy();
+					if (_window) { glfwDestroyWindow(_window); _window = nullptr; glfwTerminate(); }
 				}
 
 				void createCommandPool()

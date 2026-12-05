@@ -68,10 +68,13 @@ namespace Eugenix::Render::OpenGL
 		void Destroy() override
 		{
 			glDeleteTextures(1, &_handle);
+			_handle = 0;
 		}
 
 		void Upload(const Assets::ImageData& img, const TextureDesc& desc = {})
 		{
+			if (!img.pixels || img.width <= 0 || img.height <= 0 || img.channels < 1 || img.channels > 4)
+				throw std::runtime_error("Invalid image data");
 			// allocate
 			Storage(img.width, img.height, img.channels, desc);
 			// upload base level
@@ -96,7 +99,11 @@ namespace Eugenix::Render::OpenGL
 		{
 			const bool srgb = (colorSpace == TextureColorSpace::SRGB);
 			auto [_, dataFormat] = ChooseTextureFormat(data.channels, srgb);
+			GLint previousAlignment = 4;
+			glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
+			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 			glTextureSubImage2D(_handle, level, 0, 0, data.width, data.height, dataFormat, GL_UNSIGNED_BYTE, data.pixels.get());
+			glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
 		}
 
 		void GenerateMipmaps()

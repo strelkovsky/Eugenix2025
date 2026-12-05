@@ -1,6 +1,8 @@
 #pragma once
 
 #include <iostream>
+#include <format>
+#include <utility>
 
 #include "CompileConfig.h"
 #include "Platform.h"

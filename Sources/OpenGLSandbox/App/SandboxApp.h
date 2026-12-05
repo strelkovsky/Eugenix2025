@@ -17,6 +17,7 @@ namespace Eugenix
 	{
 	public:
 		SandboxApp(int width = DEFAULT_WIDTH, int height = DEFAULT_HEIGHT);
+		virtual ~SandboxApp() = default;
 
 		int Run();
 
@@ -28,6 +29,8 @@ namespace Eugenix
 		virtual void onCleanup() { }
 		virtual void onResize() { }
 
+		// Поработать в сторону работы инпута через член этого класса - Input input;
+		// С коллюеками неудобно миксовать работу с инпутом и deltaTime
 		virtual void onKeyHandle(int key, int code, int action, int mode) { }
 		virtual void onMouseHandle(double xPos, double yPos) { }
 		virtual void onMouseButtonHandle(int button, int action, int mods) { }

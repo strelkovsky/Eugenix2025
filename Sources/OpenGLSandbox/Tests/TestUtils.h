@@ -161,7 +161,7 @@ namespace Eugenix
 	{
 		Render::OpenGL::ShaderStage stage{ type };
 		stage.Create();
-		stage.CompileGLSL(source);
+		try { stage.CompileGLSL(source); } catch (...) { stage.Destroy(); throw; }
 		return stage;
 	}
 
@@ -169,36 +169,38 @@ namespace Eugenix
 	{
 		Render::OpenGL::ShaderStage stage{ type };
 		stage.Create();
-		stage.SpecializeSPIRV(source);
+		try { stage.SpecializeSPIRV(source); } catch (...) { stage.Destroy(); throw; }
 		return stage;
 	}
 
 	inline Render::OpenGL::ShaderProgram MakeShaderProgram(std::string_view vsSource, std::string_view fsSource)
 	{
 		auto vs = CreateStage(vsSource, Render::ShaderStageType::Vertex);
-		auto fs = CreateStage(fsSource, Render::ShaderStageType::Fragment);
-
-		Render::OpenGL::ShaderProgram p;
-		p.Create();
-		p.AttachStage(vs).AttachStage(fs).Build();
-
-		vs.Destroy();
-		fs.Destroy();
-		return p;
+		try
+		{
+			auto fs = CreateStage(fsSource, Render::ShaderStageType::Fragment);
+			Render::OpenGL::ShaderProgram p;
+			try { p.Create(); p.AttachStage(vs).AttachStage(fs).Build(); }
+			catch (...) { p.Destroy(); fs.Destroy(); throw; }
+			vs.Destroy(); fs.Destroy();
+			return p;
+		}
+		catch (...) { vs.Destroy(); throw; }
 	}
 
 	inline Render::OpenGL::ShaderProgram MakeShaderProgram(const std::vector<char>& vsSource, const std::vector<char>& fsSource)
 	{
 		auto vs = CreateStage(vsSource, Render::ShaderStageType::Vertex);
-		auto fs = CreateStage(fsSource, Render::ShaderStageType::Fragment);
-
-		Render::OpenGL::ShaderProgram p;
-		p.Create();
-		p.AttachStage(vs).AttachStage(fs).Build();
-
-		vs.Destroy();
-		fs.Destroy();
-		return p;
+		try
+		{
+			auto fs = CreateStage(fsSource, Render::ShaderStageType::Fragment);
+			Render::OpenGL::ShaderProgram p;
+			try { p.Create(); p.AttachStage(vs).AttachStage(fs).Build(); }
+			catch (...) { p.Destroy(); fs.Destroy(); throw; }
+			vs.Destroy(); fs.Destroy();
+			return p;
+		}
+		catch (...) { vs.Destroy(); throw; }
 	}
 
 	inline Render::OpenGL::ShaderProgram MakeProgramFromFiles(const std::filesystem::path& vsPath, const std::filesystem::path& fsPath)

@@ -120,6 +120,8 @@ public:
         clear();
     }
 
+    void Destroy() { clear(); }
+
     void CreateFromData(const MeshData& data)
     {
 
@@ -263,6 +265,11 @@ private:
         _meshData.vertices.clear();
         _meshData.indices.clear();
 
+        for (auto& material : _materials)
+        {
+            material.diffuse.Destroy();
+            material.specularComponent.Destroy();
+        }
         _materials.clear();
     }
 
@@ -536,6 +543,8 @@ public:
         clear();
     }
 
+    void Destroy() { clear(); }
+
     void CreateFromData(const MeshData& data)
     {
 
@@ -626,9 +635,15 @@ public:
 
         glm::mat4 identity{ 1.0f };
 
-        float TicksPerSecond = (float)(pScene->mAnimations[0]->mTicksPerSecond != 0 ? pScene->mAnimations[0]->mTicksPerSecond : 25.0f);
-        float TimeInTicks = TimeInSeconds * TicksPerSecond;
-        float AnimationTimeTicks = fmod(TimeInTicks, (float)pScene->mAnimations[0]->mDuration);
+        if (!pScene || !pScene->mRootNode) return;
+        float AnimationTimeTicks = 0.0f;
+        if (pScene->mNumAnimations > 0)
+        {
+            const aiAnimation* animation = pScene->mAnimations[0];
+            const float ticksPerSecond = animation->mTicksPerSecond > 0 ? float(animation->mTicksPerSecond) : 25.0f;
+            if (animation->mDuration > 0)
+                AnimationTimeTicks = std::fmod(TimeInSeconds * ticksPerSecond, float(animation->mDuration));
+        }
 
         ReadNodeHierarchy(AnimationTimeTicks, pScene->mRootNode, identity);
 
@@ -652,6 +667,11 @@ private:
 
         _meshData.m_BoneNameToIndexMap.clear();
 
+        for (auto& material : _materials)
+        {
+            material.diffuse.Destroy();
+            material.specularComponent.Destroy();
+        }
         _materials.clear();
 
         m_BoneInfo.clear();
@@ -1001,15 +1021,10 @@ private:
         return true;
     }
 
-    static bool ShouldAnimateTranslation(const std::string& nodeName)
-    {
-        return nodeName == "origin" || nodeName == "pelvis";
-    }
-
     void ReadNodeHierarchy(float animationTimeTicks, const aiNode* pNode, const glm::mat4& parentTransform)
     {
         const std::string nodeName(pNode->mName.C_Str());
-        const aiAnimation* animation = pScene->mAnimations[0];
+        const aiAnimation* animation = pScene->mNumAnimations > 0 ? pScene->mAnimations[0] : nullptr;
 
         aiVector3D bindScaling;
         aiQuaternion bindRotation;
@@ -1020,7 +1035,7 @@ private:
         aiQuaternion rotationQ = bindRotation;
         aiVector3D translation = bindTranslation;
 
-        const aiNodeAnim* nodeAnim = FindNodeAnim(animation, nodeName);
+        const aiNodeAnim* nodeAnim = animation ? FindNodeAnim(animation, nodeName) : nullptr;
         if (nodeAnim)
         {
             if (nodeAnim->mNumRotationKeys > 0)
@@ -1028,11 +1043,13 @@ private:
                 CalcInterpolatedRotation(rotationQ, animationTimeTicks, nodeAnim);
             }
 
-            if (ShouldAnimateTranslation(nodeName) && nodeAnim->mNumPositionKeys > 0)
+            if (nodeAnim->mNumPositionKeys > 0)
             {
                 CalcInterpolatedPosition(translation, animationTimeTicks, nodeAnim);
             }
 
+            if (nodeAnim->mNumScalingKeys > 0)
+                CalcInterpolatedScaling(scaling, animationTimeTicks, nodeAnim);
             // scale пока намеренно не анимируем
         }
 
@@ -1046,7 +1063,7 @@ private:
 
         aiMatrix4x4 nodeTransformationAi = translationM * rotationM * scalingM;
 
-        glm::mat4 nodeTransformation = AssimpToGlm(nodeTransformationAi);
+        glm::mat4 nodeTransformation = nodeAnim ? AssimpToGlm(nodeTransformationAi) : AssimpToGlm(pNode->mTransformation);
         glm::mat4 globalTransformation = parentTransform * nodeTransformation;
 
         auto it = _meshData.m_BoneNameToIndexMap.find(nodeName);

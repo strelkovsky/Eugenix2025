@@ -26,6 +26,7 @@ namespace Eugenix::Render
 
 		static void ConvertFile(const std::filesystem::path& file, const std::filesystem::path& outputDir)
 		{
+			fs::create_directories(outputDir);
 			auto stage = file.extension().string();
 			if (!stage.empty() && stage.front() == '.')
 				stage.erase(stage.begin());

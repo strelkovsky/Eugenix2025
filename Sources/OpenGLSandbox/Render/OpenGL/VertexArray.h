@@ -38,6 +38,7 @@ namespace Eugenix
 			void Destroy() override
 			{
 				glDeleteVertexArrays(1, &_handle);
+			_handle = 0;
 			}
 
 			void AttachVertices(uint32_t bindigSlot, const Buffer& buffer, GLint stride)

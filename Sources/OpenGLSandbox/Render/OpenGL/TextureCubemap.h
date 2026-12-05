@@ -22,6 +22,7 @@ namespace Eugenix::Render::OpenGL
 		void Destroy() override
 		{
 			glDeleteTextures(1, &_handle);
+			_handle = 0;
 		}
 
 		void Storage(const std::array<Eugenix::Assets::ImageData, 6>& images)

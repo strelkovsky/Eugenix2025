@@ -11,7 +11,7 @@
 
 namespace
 {
-#ifdef EUGENIX_DEBUG
+#if EUGENIX_DEBUG
 	static constexpr std::array validationLayers = 
 	{
 		"VK_LAYER_KHRONOS_validation"
@@ -47,14 +47,14 @@ namespace
 	{
 		std::vector<const char*> layers;
 
-#ifdef EUGENIX_DEBUG
-		Eugenix::AppendSpan(layers, std::span<const char* const>(validationLayers));
+#if EUGENIX_DEBUG
+		if (enableValidationLayers) Eugenix::AppendSpan(layers, std::span<const char* const>(validationLayers));
 #endif // EUGENIX_DEBUG
 
 		return layers;
 	}
 
-	std::vector<const char*> getRequiredExtensions()
+	std::vector<const char*> getRequiredExtensions(bool enableValidationLayers)
 	{
 		// TODO : VK_KHR_SURFACE_EXTENSION_NAME etc
 
@@ -62,14 +62,14 @@ namespace
 		const char** glfwExtensions{ glfwGetRequiredInstanceExtensions(&glfwExtensionCount) };
 		std::vector<const char*> extensions(glfwExtensions, glfwExtensions + glfwExtensionCount);
 
-#ifdef EUGENIX_DEBUG
-		Eugenix::AppendSpan(extensions, std::span<const char* const>(debugExtensions));
+#if EUGENIX_DEBUG
+		if (enableValidationLayers) Eugenix::AppendSpan(extensions, std::span<const char* const>(debugExtensions));
 #endif // EUGENIX_DEBUG
 
 		return extensions;
 	}
 
-#ifdef EUGENIX_DEBUG
+#if EUGENIX_DEBUG
 	VkResult CreateDebugUtilsMessengerEXT(VkInstance instance, const VkDebugUtilsMessengerCreateInfoEXT* info, 
 		const VkAllocationCallbacks* allocator, VkDebugUtilsMessengerEXT* messenger)
 	{
@@ -97,10 +97,10 @@ namespace
 
 		switch (logLevel)
 		{
-		case Eugenix::LogSeverity::Error:   Eugenix::LogError("Vulkan: ", data->pMessage); break;
-		case Eugenix::LogSeverity::Warning: Eugenix::LogWarn("Vulkan: ", data->pMessage); break;
-		case Eugenix::LogSeverity::Info:    Eugenix::LogInfo("Vulkan: ", data->pMessage); break;
-		case Eugenix::LogSeverity::Verbose: Eugenix::LogVerbose("Vulkan: ", data->pMessage); break;
+		case Eugenix::LogSeverity::Error:   Eugenix::LogError("Vulkan: {}", data->pMessage); break;
+		case Eugenix::LogSeverity::Warning: Eugenix::LogWarn("Vulkan: {}", data->pMessage); break;
+		case Eugenix::LogSeverity::Info:    Eugenix::LogInfo("Vulkan: {}", data->pMessage); break;
+		case Eugenix::LogSeverity::Verbose: Eugenix::LogVerbose("Vulkan: {}", data->pMessage); break;
 		}
 		return VK_FALSE;
 	}
@@ -114,34 +114,36 @@ namespace Eugenix::Render::Vulkan
 		_availableLayers = getAvailableInstanceLayers();
 		LogInfo("Available instance layers:");
 		for (const auto& prop : _availableLayers)
-			LogInfo("  ", prop.layerName);
+			LogInfo("  {}", prop.layerName);
 
 		_availableExtensions = getAvailableInstanceExtensions();
 		Eugenix::LogInfo("Available instance extensions:");
 		for (const auto& prop : _availableExtensions)
 		{
-			Eugenix::LogInfo("  ", prop.extensionName);
+			Eugenix::LogInfo("  {}", prop.extensionName);
 		}
 
 		const auto requiredLayers = getRequiredLayers(enableValidationLayers);
 		Eugenix::LogInfo("Required layers:");
 		for (const auto& layer : requiredLayers)
 		{
-			Eugenix::LogInfo("  ", layer);
+			Eugenix::LogInfo("  {}", layer);
 			if (!LayerSupported(layer))
 			{
-				LogError("Unsupported Layer - ", layer);
+				LogError("Unsupported Layer - {}", layer);
+				return false;
 			}
 		}
 
-		const auto requiredExtensions = getRequiredExtensions();
+		const auto requiredExtensions = getRequiredExtensions(enableValidationLayers);
 		Eugenix::LogInfo("Required extensions:");
 		for (const auto& ext : requiredExtensions)
 		{
-			Eugenix::LogInfo("  ", ext);
+			Eugenix::LogInfo("  {}", ext);
 			if (!ExtensionSupported(ext))
 			{
-				LogError("Unsupported Extension - ", ext);
+				LogError("Unsupported Extension - {}", ext);
+				return false;
 			}
 		}
 
@@ -157,7 +159,7 @@ namespace Eugenix::Render::Vulkan
 
 		LogSuccess("Vulkan instance created successfully.");
 
-#ifdef EUGENIX_DEBUG
+#if EUGENIX_DEBUG
 		if (enableValidationLayers)
 		{
 			VkDebugUtilsMessengerCreateInfoEXT debugMessengerInfo = DebugMessengerInfo(
@@ -178,11 +180,12 @@ namespace Eugenix::Render::Vulkan
 
 	void Instance::Destroy()
 	{
-#ifdef EUGENIX_DEBUG
+#if EUGENIX_DEBUG
 		if (_debugMessenger)
 		{
 			LogSuccess("Debug messenger destroyed.");
 			DestroyDebugUtilsMessengerEXT(_instance, _debugMessenger, EUGENIX_VULKAN_ALLOCATOR);
+			_debugMessenger = VK_NULL_HANDLE;
 		}
 #endif
 
@@ -190,6 +193,7 @@ namespace Eugenix::Render::Vulkan
 		{
 			LogSuccess("Vulkan instance destroyed.");
 			vkDestroyInstance(_instance, EUGENIX_VULKAN_ALLOCATOR);
+			_instance = VK_NULL_HANDLE;
 		}
 	}
 

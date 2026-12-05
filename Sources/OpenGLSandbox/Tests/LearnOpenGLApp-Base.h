@@ -49,10 +49,11 @@ namespace Eugenix
                 glfwSetInputMode(WindowHandle(), GLFW_CURSOR, _lockCursor ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             }
 
-            if (action == GLFW_PRESS)
-                _keys[key] = true;
-            else if (action == GLFW_RELEASE)
-                _keys[key] = false;
+            if (key >= 0 && key < 1024)
+            {
+                if (action == GLFW_PRESS) _keys[key] = true;
+                else if (action == GLFW_RELEASE) _keys[key] = false;
+            }
         }
 
         void onMouseHandle(double xPos, double yPos) override
@@ -119,10 +120,10 @@ namespace Eugenix
         bool _isLineMode{};
         bool _lockCursor{ true };
 
-        int _selectedLightIndex;
+        int _selectedLightIndex{};
 
         // Common input
-        bool _keys[1024];
+        bool _keys[1024]{};
 
         // Common geometry
         Render::OpenGL::VertexArray _cubeVao;

@@ -36,6 +36,7 @@ protected:
 		createDescriptorSets();
 		createCommandBuffers();
 		createSyncObject();
+		createPresentSemaphores();
 
 		return true;
 	}
@@ -76,18 +77,24 @@ protected:
 	{
 		auto& frame = _frames[_currentFrame];
 
-		vkWaitForFences(_device.Handle(), 1, &frame.inFlight, VK_TRUE, UINT64_MAX);
-
-		uint32_t imageIndex{};
-		VkResult acquireResult = vkAcquireNextImageKHR(_device.Handle(), _swapchain.Handle(), UINT64_MAX, frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
-
-		if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR || acquireResult == VK_SUBOPTIMAL_KHR || _resized)
+		VERIFYVULKANRESULT(vkWaitForFences(_device.Handle(), 1, &frame.inFlight, VK_TRUE, UINT64_MAX));
+		if (_resized)
 		{
 			_resized = false;
 			recreateSwapchain();
 			return;
 		}
-		else if (acquireResult != VK_SUCCESS)
+
+		uint32_t imageIndex{};
+		VkResult acquireResult = vkAcquireNextImageKHR(_device.Handle(), _swapchain.Handle(), UINT64_MAX, frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
+
+		if (acquireResult == VK_ERROR_OUT_OF_DATE_KHR)
+		{
+			_resized = false;
+			recreateSwapchain();
+			return;
+		}
+		else if (acquireResult != VK_SUCCESS && acquireResult != VK_SUBOPTIMAL_KHR)
 		{
 			throw std::runtime_error("Failed to acquire swap chain image!\n");
 		}
@@ -108,7 +115,7 @@ protected:
 		submitInfo.pWaitDstStageMask = waitStages;
 		submitInfo.commandBufferCount = 1;
 		submitInfo.pCommandBuffers = &frame.commandBuffer;
-		VkSemaphore signalSemaphores[] = { frame.renderFinished };
+		VkSemaphore signalSemaphores[] = { _renderFinished[imageIndex] };
 		submitInfo.signalSemaphoreCount = 1;
 		submitInfo.pSignalSemaphores = signalSemaphores;
 
@@ -125,7 +132,7 @@ protected:
 		presentInfo.pImageIndices = &imageIndex;
 
 		VkResult result{ vkQueuePresentKHR(_device.PresentQueue(), &presentInfo) };
-		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || _resized)
+		if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || acquireResult == VK_SUBOPTIMAL_KHR || _resized)
 		{
 			_resized = false;
 			recreateSwapchain();
@@ -141,6 +148,11 @@ protected:
 	void onCleanup() override
 	{
 		cleanupSwapchain();
+		for (auto& frame : _frames)
+		{
+			vkDestroySemaphore(_device.Handle(), frame.imageAvailable, EUGENIX_VULKAN_ALLOCATOR);
+			vkDestroyFence(_device.Handle(), frame.inFlight, EUGENIX_VULKAN_ALLOCATOR);
+		}
 
 		vkDestroySampler(_device.Handle(), _textureSampler, EUGENIX_VULKAN_ALLOCATOR);
 
@@ -163,15 +175,12 @@ protected:
 		std::vector<VkCommandBuffer> commandBuffers;
 		for (const auto& frame : _frames)
 		{
-			commandBuffers.push_back(frame.commandBuffer);
+			if (frame.commandBuffer) commandBuffers.push_back(frame.commandBuffer);
 		}
-		vkFreeCommandBuffers(_device.Handle(), _commandPool,
-			static_cast<uint32_t>(commandBuffers.size()), commandBuffers.data());
+		if (!commandBuffers.empty())
+			vkFreeCommandBuffers(_device.Handle(), _commandPool,
+				static_cast<uint32_t>(commandBuffers.size()), commandBuffers.data());
 
-		vkDestroyCommandPool(_device.Handle(), _commandPool, EUGENIX_VULKAN_ALLOCATOR);
-
-		glfwDestroyWindow(_window);
-		glfwTerminate();
 	}
 
 private:
@@ -180,32 +189,33 @@ private:
 	VkPipeline _graphicsPipeline{ VK_NULL_HANDLE };
 
 	std::vector<VkFramebuffer> _swapchainFramebuffers;
+	std::vector<VkSemaphore> _renderFinished;
 
 	std::array<FrameData, Eugenix::Render::Vulkan::Swapchain::MaxFramesInFlight> _frames;
 	size_t _currentFrame{ 0 };
 
 	VkDescriptorPool _descriptorPool{ VK_NULL_HANDLE };
-	VkDescriptorSetLayout _globalDescriptorSetLayout;  // set = 0 (view/proj)
-	VkDescriptorSetLayout _materialDescriptorSetLayout;  // set = 1 (sampler)
-	VkDescriptorSet _globalDescriptorSet;
-	VkDescriptorSet _materialDescriptorSet;
+	VkDescriptorSetLayout _globalDescriptorSetLayout{ VK_NULL_HANDLE };  // set = 0 (view/proj)
+	VkDescriptorSetLayout _materialDescriptorSetLayout{ VK_NULL_HANDLE };  // set = 1 (sampler)
+	VkDescriptorSet _globalDescriptorSet{ VK_NULL_HANDLE };
+	VkDescriptorSet _materialDescriptorSet{ VK_NULL_HANDLE };
 
 	std::vector<Vertex> vertices;
 	std::vector<uint32_t> indices;
 
-	Eugenix::Render::Vulkan::Buffer _vertexBuffer;
-	Eugenix::Render::Vulkan::Buffer _indexBuffer;
+	Eugenix::Render::Vulkan::Buffer _vertexBuffer{};
+	Eugenix::Render::Vulkan::Buffer _indexBuffer{};
 
-	Eugenix::Render::Vulkan::Buffer _uniformBuffer;
+	Eugenix::Render::Vulkan::Buffer _uniformBuffer{};
 
-	VkImage _textureImage;
-	VkDeviceMemory _textureImageMemory;
-	VkImageView _textureImageView;
-	VkSampler _textureSampler;
+	VkImage _textureImage{ VK_NULL_HANDLE };
+	VkDeviceMemory _textureImageMemory{ VK_NULL_HANDLE };
+	VkImageView _textureImageView{ VK_NULL_HANDLE };
+	VkSampler _textureSampler{ VK_NULL_HANDLE };
 
-	VkImage _depthImage;
-	VkDeviceMemory _depthImageMemory;
-	VkImageView _depthImageView;
+	VkImage _depthImage{ VK_NULL_HANDLE };
+	VkDeviceMemory _depthImageMemory{ VK_NULL_HANDLE };
+	VkImageView _depthImageView{ VK_NULL_HANDLE };
 
 	double _lastTime;
 	int _frameCount{ 0 };
@@ -246,7 +256,8 @@ private:
 
 		cleanupSwapchain();
 
-		_swapchain.Create(_adapter, _surface, _device, _window);
+		if (!_swapchain.Create(_adapter, _surface, _device, _window))
+			throw std::runtime_error("Failed to recreate swapchain");
 		createDepthResources();
 		createRenderPass();
 		createFramebuffers();
@@ -254,8 +265,7 @@ private:
 		createDescriptorPool();
 		createDescriptorSets();
 
-		createCommandBuffers();
-		createSyncObject();
+		createPresentSemaphores();
 
 		_currentFrame = 0;
 	}
@@ -303,10 +313,10 @@ private:
 		VkSubpassDependency dependency{};
 		dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
 		dependency.dstSubpass = 0;
-		dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+		dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
 		dependency.srcAccessMask = 0;
-		dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+		dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT;
+		dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
 		std::array<VkSubpassDependency, 1> dependencies = { dependency };
 
@@ -395,8 +405,8 @@ private:
 
 	void createGraphicsPipeline()
 	{
-		auto vertShaderCode = Eugenix::IO::FileContent("Shaders/Vulkan/vertex.spv", std::ios::binary);
-		auto fragfShaderCode = Eugenix::IO::FileContent("Shaders/Vulkan/fragment.spv", std::ios::binary);
+		auto vertShaderCode = Eugenix::IO::File::ReadBinary("Shaders/Vulkan/vertex.spv");
+		auto fragfShaderCode = Eugenix::IO::File::ReadBinary("Shaders/Vulkan/fragment.spv");
 
 		VkShaderModule vertShaderModule = createShaderModule(vertShaderCode);
 		VkShaderModule fragShaderModule = createShaderModule(fragfShaderCode);
@@ -601,9 +611,16 @@ private:
 		for (auto& frame : _frames)
 		{
 			VERIFYVULKANRESULT(vkCreateSemaphore(_device.Handle(), &semaphoreInfo, EUGENIX_VULKAN_ALLOCATOR, &frame.imageAvailable));
-			VERIFYVULKANRESULT(vkCreateSemaphore(_device.Handle(), &semaphoreInfo, EUGENIX_VULKAN_ALLOCATOR, &frame.renderFinished));
 			VERIFYVULKANRESULT(vkCreateFence(_device.Handle(), &fenceInfo, EUGENIX_VULKAN_ALLOCATOR, &frame.inFlight));
 		}
+	}
+
+	void createPresentSemaphores()
+	{
+		_renderFinished.assign(_swapchain.Images().size(), VK_NULL_HANDLE);
+		auto info = Eugenix::Render::Vulkan::SemaphoreInfo();
+		for (auto& semaphore : _renderFinished)
+			VERIFYVULKANRESULT(vkCreateSemaphore(_device.Handle(), &info, EUGENIX_VULKAN_ALLOCATOR, &semaphore));
 	}
 
 	VkCommandBuffer beginSingleTimeCommands()
@@ -845,8 +862,12 @@ private:
 		samplerInfo.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 		samplerInfo.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
 		samplerInfo.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-		samplerInfo.anisotropyEnable = VK_TRUE;
-		samplerInfo.maxAnisotropy = 4;
+		VkPhysicalDeviceFeatures supportedFeatures{};
+		VkPhysicalDeviceProperties deviceProperties{};
+		vkGetPhysicalDeviceFeatures(_adapter.Handle(), &supportedFeatures);
+		vkGetPhysicalDeviceProperties(_adapter.Handle(), &deviceProperties);
+		samplerInfo.anisotropyEnable = supportedFeatures.samplerAnisotropy;
+		samplerInfo.maxAnisotropy = supportedFeatures.samplerAnisotropy ? std::min(4.0f, deviceProperties.limits.maxSamplerAnisotropy) : 1.0f;
 		samplerInfo.borderColor = VK_BORDER_COLOR_INT_OPAQUE_BLACK;
 		samplerInfo.unnormalizedCoordinates = VK_FALSE;
 		samplerInfo.compareEnable = VK_FALSE;
@@ -960,27 +981,26 @@ private:
 
 	void cleanupSwapchain()
 	{
-		for (auto& frame : _frames)
-		{
-			vkDestroySemaphore(_device.Handle(), frame.renderFinished, EUGENIX_VULKAN_ALLOCATOR);
-			vkDestroySemaphore(_device.Handle(), frame.imageAvailable, EUGENIX_VULKAN_ALLOCATOR);
-			vkDestroyFence(_device.Handle(), frame.inFlight, EUGENIX_VULKAN_ALLOCATOR);
-		}
+		for (auto semaphore : _renderFinished)
+			vkDestroySemaphore(_device.Handle(), semaphore, EUGENIX_VULKAN_ALLOCATOR);
+		_renderFinished.clear();
+		for (auto framebuffer : _swapchainFramebuffers)
+			vkDestroyFramebuffer(_device.Handle(), framebuffer, EUGENIX_VULKAN_ALLOCATOR);
+		_swapchainFramebuffers.clear();
 
 		vkDestroyImageView(_device.Handle(), _depthImageView, EUGENIX_VULKAN_ALLOCATOR);
 		vkDestroyImage(_device.Handle(), _depthImage, EUGENIX_VULKAN_ALLOCATOR);
 		vkFreeMemory(_device.Handle(), _depthImageMemory, EUGENIX_VULKAN_ALLOCATOR);
+		_depthImageView = VK_NULL_HANDLE; _depthImage = VK_NULL_HANDLE; _depthImageMemory = VK_NULL_HANDLE;
 
 		vkDestroyDescriptorPool(_device.Handle(), _descriptorPool, EUGENIX_VULKAN_ALLOCATOR);
+		_descriptorPool = VK_NULL_HANDLE;
 
-		for (auto framebuffer : _swapchainFramebuffers)
-		{
-			vkDestroyFramebuffer(_device.Handle(), framebuffer, EUGENIX_VULKAN_ALLOCATOR);
-		}
 
 		vkDestroyPipeline(_device.Handle(), _graphicsPipeline, EUGENIX_VULKAN_ALLOCATOR);
 		vkDestroyPipelineLayout(_device.Handle(), _pipelineLayout, EUGENIX_VULKAN_ALLOCATOR);
 		vkDestroyRenderPass(_device.Handle(), _renderPass, EUGENIX_VULKAN_ALLOCATOR);
+		_graphicsPipeline = VK_NULL_HANDLE; _pipelineLayout = VK_NULL_HANDLE; _renderPass = VK_NULL_HANDLE;
 
 		_swapchain.Destroy(_device.Handle());
 	}

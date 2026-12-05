@@ -5,6 +5,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -15,22 +16,25 @@ namespace
         std::ios::openmode mode,
         bool addNullTerminator)
     {
-        assert(std::filesystem::is_regular_file(path));
-
-        std::ifstream stream(path, std::ios::in | std::ios::ate | mode);
-        assert(stream.is_open());
+        std::ifstream stream(path, std::ios::in | std::ios::ate | std::ios::binary | mode);
+        if (!stream.is_open())
+            throw std::runtime_error("Failed to open file: " + path.string());
 
         const std::streamsize size = stream.tellg();
-        assert(size >= 0);
+        if (size < 0)
+            throw std::runtime_error("Failed to get file size: " + path.string());
 
         const std::size_t extra = addNullTerminator ? 1u : 0u;
         std::vector<char> data(static_cast<std::size_t>(size) + extra);
 
         stream.seekg(0, std::ios::beg);
+        if (!stream)
+            throw std::runtime_error("Failed to seek file: " + path.string());
 
         if (size > 0)
         {
-            stream.read(data.data(), size);
+            if (!stream.read(data.data(), size))
+                throw std::runtime_error("Failed to read file: " + path.string());
         }
 
         if (addNullTerminator)
@@ -48,12 +52,12 @@ namespace Eugenix::IO
 
         static std::vector<char> ReadText(const std::filesystem::path& path, std::ios::openmode mode = {})
         {
-            return ReadFile(path, /*mode=*/{}, /*addNullTerminator=*/true);
+            return ReadFile(path, mode, /*addNullTerminator=*/true);
         }
 
         static std::vector<char> ReadBinary(const std::filesystem::path& path, std::ios::openmode mode = {})
         {
-            return ReadFile(path, std::ios::binary, /*addNullTerminator=*/false);
+            return ReadFile(path, mode | std::ios::binary, /*addNullTerminator=*/false);
         }
     };
 } // namespace Eugenix::IO

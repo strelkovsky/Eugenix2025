@@ -37,7 +37,7 @@ namespace Eugenix::Render::Vulkan
 			default: type = "Other"; break;
 			}
 
-			LogInfo("  ", props.deviceName, " (", type, ")");
+			LogInfo("  {} ({})", props.deviceName, type);
 		}
 
 		for (const auto& device : devices)
@@ -100,7 +100,7 @@ namespace Eugenix::Render::Vulkan
 
 			vkGetPhysicalDeviceMemoryProperties(_selectedPhysicalDevice, &_memoryProperties);
 
-			LogSuccess("Selected adapter: ", props.deviceName);
+			LogSuccess("Selected adapter: {}", props.deviceName);
 			return true;
 		}
 

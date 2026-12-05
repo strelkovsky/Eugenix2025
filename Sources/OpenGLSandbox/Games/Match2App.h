@@ -77,6 +77,11 @@ namespace Eugenix
 		bool onInit() override
 		{
 			const auto card_scene = _modelLoader.Load("Models/card.obj");
+			if (!card_scene || card_scene->mNumMeshes == 0)
+				throw std::runtime_error("Failed to load card model");
+			for (auto& row : cards) for (auto& card : row) card = {};
+			last_card = nullptr;
+			card_is_matching = card_is_turning = card_is_reversing = false;
 			const auto card_mesh = card_scene->mMeshes[0];
 
 			for (auto i = 0; i < card_mesh->mNumVertices; i++)
@@ -96,7 +101,6 @@ namespace Eugenix
 				}
 			}
 
-			Render::OpenGL::Buffer _cardVbo;
 			_cardVbo.Create();
 			_cardVbo.Storage(Core::MakeData(card_vertices));
 
@@ -132,11 +136,12 @@ namespace Eugenix
 				_cardColors.emplace_back(glm::linearRand(glm::vec3(0.0f), glm::vec3(1.0f)));
 			}
 
-			const auto bt_world_configuration = new btDefaultCollisionConfiguration;
-
-			world = new btCollisionWorld(new btCollisionDispatcher(bt_world_configuration), new btDbvtBroadphase(), bt_world_configuration);
-
-			auto card_shape = new btBoxShape(btVector3(65.0f, 97.0f, 0.2f));
+			_configuration = std::make_unique<btDefaultCollisionConfiguration>();
+			_dispatcher = std::make_unique<btCollisionDispatcher>(_configuration.get());
+			_broadphase = std::make_unique<btDbvtBroadphase>();
+			_world = std::make_unique<btCollisionWorld>(_dispatcher.get(), _broadphase.get(), _configuration.get());
+			world = _world.get();
+			_cardShape = std::make_unique<btBoxShape>(btVector3(65.0f, 97.0f, 0.2f));
 
 			auto card_pairing = false;
 			auto card_type = 0;
@@ -152,14 +157,16 @@ namespace Eugenix
 					transform.setIdentity();
 					transform.setOrigin(btVector3(x, y, 0.0f));
 
-					auto card_object = new btCollisionObject();
-					card_object->setCollisionShape(card_shape);
+					auto owned_object = std::make_unique<btCollisionObject>();
+					auto* card_object = owned_object.get();
+					card_object->setCollisionShape(_cardShape.get());
 					card_object->setWorldTransform(transform);
 
 					card_object->setUserIndex(row);
 					card_object->setUserIndex2(col);
 
 					world->addCollisionObject(card_object);
+					_collisionObjects.push_back(std::move(owned_object));
 
 					cards[row][col].type = card_type;
 
@@ -204,6 +211,22 @@ namespace Eugenix
 			Render::OpenGL::Commands::Clear(0.08627450980392157f, 0.3803921568627451f, 0.05490196f);
 
 			return true;
+		}
+
+		void onResize() override
+		{
+			if (width() <= 0 || height() <= 0) return;
+			_cameraData.proj = glm::ortho(0.0f, float(width()), 0.0f, float(height()), -1.0f, 1.0f);
+			if (_cameraUbo.NativeHandle()) _cameraUbo.Update(Core::MakeData(&_cameraData));
+			for (auto& object : _collisionObjects)
+			{
+				const int row = object->getUserIndex(), col = object->getUserIndex2();
+				btTransform transform = object->getWorldTransform();
+				transform.setOrigin(btVector3(tile_width_size * col - 6.0f * tile_width_size + float(width()) / 2.0f,
+					tile_height_size * row - 1.5f * tile_height_size + float(height()) / 2.0f, 0.0f));
+				object->setWorldTransform(transform);
+				if (_world) _world->updateSingleAabb(object.get());
+			}
 		}
 
 		void onUpdate(float deltaTime) override
@@ -356,8 +379,10 @@ namespace Eugenix
 
 		void onMouseHandle(double xPos, double yPos) override
 		{
-			cursor_x = xPos;
-			cursor_y = yPos;
+			int windowWidth = 0, windowHeight = 0;
+            glfwGetWindowSize(WindowHandle(), &windowWidth, &windowHeight);
+            cursor_x = windowWidth > 0 ? xPos * width() / windowWidth : xPos;
+			cursor_y = windowHeight > 0 ? yPos * height() / windowHeight : yPos;
 		}
 
 		void onMouseButtonHandle(int button, int action, int mods) override
@@ -414,10 +439,30 @@ namespace Eugenix
 			}
 		}
 
+		void onCleanup() override
+		{
+			if (_world) for (auto& object : _collisionObjects) _world->removeCollisionObject(object.get());
+			_collisionObjects.clear();
+			_world.reset();
+			world = nullptr;
+			_cardShape.reset();
+			_broadphase.reset();
+			_dispatcher.reset();
+			_configuration.reset();
+			_cardVao.Destroy(); _cardVbo.Destroy(); _cardEbo.Destroy();
+			_transformUbo.Destroy(); _cameraUbo.Destroy(); _materialUbo.Destroy();
+			_program.Destroy();
+		}
 	private:
+		std::unique_ptr<btDefaultCollisionConfiguration> _configuration;
+		std::unique_ptr<btCollisionDispatcher> _dispatcher;
+		std::unique_ptr<btDbvtBroadphase> _broadphase;
+		std::unique_ptr<btCollisionWorld> _world;
+		std::unique_ptr<btBoxShape> _cardShape;
+		std::vector<std::unique_ptr<btCollisionObject>> _collisionObjects;
 		Assets::AssimpModelLoader _modelLoader{};
 
-		//Render::OpenGL::Buffer _cardVbo;
+		Render::OpenGL::Buffer _cardVbo;
 		Render::OpenGL::Buffer _cardEbo;
 		Render::OpenGL::VertexArray _cardVao;
 
