@@ -1,9 +1,18 @@
 #pragma once
 
+#include "TutorialSupport/SSAOKernel.h"
 #include "TutorialSupport/SSAORoom.h"
+#include "TutorialSupport/SSAOShaders.h"
+#include "TutorialSupport/SSAOTargets.h"
 
 #include <random>
-#include "35-DeferredShadingApp.h"
+#include <string_view>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "TestUtils.h"
 
 namespace Eugenix::SSAO45
 {
@@ -32,14 +41,6 @@ void main() {
     positionOut=vec4(viewPosition,1.0);
     normalOut=vec4(normalize(viewNormal),1.0);
     colorOut=vec4(tint,1.0);
-}
-)glsl";
-    inline constexpr std::string_view screenVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main() {
-    vec2 p=vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv=p; gl_Position=vec4(p*2.0-1.0,0,1);
 }
 )glsl";
     inline constexpr std::string_view aoFragment = R"glsl(
@@ -126,58 +127,6 @@ void main() {
     color=vec4(result,1);
 }
 )glsl";
-    class Targets final
-    {
-    public:
-        Targets()=default;
-        Targets(const Targets&)=delete;
-        Targets& operator=(const Targets&)=delete;
-        void Resize(int width,int height) {
-            if (width<=0 || height<=0 || (_geometry && _width==width && _height==height)) return;
-            Targets next;
-            try { next.create(width,height); } catch (...) { next.Destroy(); throw; }
-            std::swap(_geometry,next._geometry); std::swap(_aoFbo,next._aoFbo); std::swap(_blurFbo,next._blurFbo);
-            std::swap(_depth,next._depth); std::swap(_position,next._position); std::swap(_normal,next._normal);
-            std::swap(_color,next._color); std::swap(_ao,next._ao); std::swap(_blur,next._blur);
-            std::swap(_width,next._width); std::swap(_height,next._height); next.Destroy();
-        }
-        void Geometry() const { glBindFramebuffer(GL_FRAMEBUFFER,_geometry); }
-        void AO() const { glBindFramebuffer(GL_FRAMEBUFFER,_aoFbo); }
-        void Blur() const { glBindFramebuffer(GL_FRAMEBUFFER,_blurFbo); }
-        GLuint Position() const { return _position; } GLuint Normal() const { return _normal; }
-        GLuint Color() const { return _color; } GLuint Raw() const { return _ao; } GLuint Blurred() const { return _blur; }
-        void Destroy() {
-            for (auto* fbo : {&_geometry,&_aoFbo,&_blurFbo}) { if (*fbo) glDeleteFramebuffers(1,fbo); *fbo=0; }
-            for (auto* texture : {&_position,&_normal,&_color,&_ao,&_blur}) { if (*texture) glDeleteTextures(1,texture); *texture=0; }
-            if (_depth) glDeleteRenderbuffers(1,&_depth); _depth=0; _width=_height=0;
-        }
-    private:
-        static void texture(GLuint& handle,GLenum format,int width,int height) {
-            glCreateTextures(GL_TEXTURE_2D,1,&handle); glTextureStorage2D(handle,1,format,width,height);
-            glTextureParameteri(handle,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glTextureParameteri(handle,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-            glTextureParameteri(handle,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE); glTextureParameteri(handle,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        }
-        void create(int width,int height) {
-            _width=width; _height=height;
-            glCreateFramebuffers(1,&_geometry); glCreateFramebuffers(1,&_aoFbo); glCreateFramebuffers(1,&_blurFbo);
-            texture(_position,GL_RGBA16F,width,height); texture(_normal,GL_RGBA16F,width,height);
-            texture(_color,GL_RGBA8,width,height); texture(_ao,GL_R16F,width,height); texture(_blur,GL_R16F,width,height);
-            glNamedFramebufferTexture(_geometry,GL_COLOR_ATTACHMENT0,_position,0);
-            glNamedFramebufferTexture(_geometry,GL_COLOR_ATTACHMENT1,_normal,0);
-            glNamedFramebufferTexture(_geometry,GL_COLOR_ATTACHMENT2,_color,0);
-            constexpr GLenum buffers[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1,GL_COLOR_ATTACHMENT2};
-            glNamedFramebufferDrawBuffers(_geometry,3,buffers);
-            glCreateRenderbuffers(1,&_depth); glNamedRenderbufferStorage(_depth,GL_DEPTH_COMPONENT24,width,height);
-            glNamedFramebufferRenderbuffer(_geometry,GL_DEPTH_ATTACHMENT,GL_RENDERBUFFER,_depth);
-            glNamedFramebufferTexture(_aoFbo,GL_COLOR_ATTACHMENT0,_ao,0); glNamedFramebufferDrawBuffer(_aoFbo,GL_COLOR_ATTACHMENT0);
-            glNamedFramebufferTexture(_blurFbo,GL_COLOR_ATTACHMENT0,_blur,0); glNamedFramebufferDrawBuffer(_blurFbo,GL_COLOR_ATTACHMENT0);
-            for (auto fbo : {_geometry,_aoFbo,_blurFbo})
-                if (glCheckNamedFramebufferStatus(fbo,GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
-                    throw std::runtime_error("Failed to create SSAO framebuffers");
-        }
-        GLuint _geometry{},_aoFbo{},_blurFbo{},_depth{},_position{},_normal{},_color{},_ao{},_blur{};
-        int _width{},_height{};
-    };
 }
 
 namespace Eugenix
@@ -185,13 +134,21 @@ namespace Eugenix
     class OGLDevSSAO45App final : public SandboxApp
     {
     protected:
-        bool onInit() override {
-            _geometry=MakeShaderProgram(SSAO45::geometryVertex,SSAO45::geometryFragment);
-            _ao=MakeShaderProgram(SSAO45::screenVertex,SSAO45::aoFragment);
-            _blur=MakeShaderProgram(SSAO45::screenVertex,SSAO45::blurFragment);
-            _final=MakeShaderProgram(SSAO45::screenVertex,SSAO45::finalFragment);
-            createGeometry(); createKernel(); _screenVao.Create(); _targets.Resize(width(),height());
-            glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL); return true;
+        bool onInit() override
+        {
+            using Tutorial::SSAOShaders::screenVertex;
+
+            _geometry = MakeShaderProgram(SSAO45::geometryVertex, SSAO45::geometryFragment);
+            _ao = MakeShaderProgram(screenVertex, SSAO45::aoFragment);
+            _blur = MakeShaderProgram(screenVertex, SSAO45::blurFragment);
+            _final = MakeShaderProgram(screenVertex, SSAO45::finalFragment);
+            std::mt19937 random(45);
+            Tutorial::UploadSSAOKernel(_ao, 32, random);
+            createGeometry();
+            _screenVao.Create();
+            _targets.Resize(width(), height());
+            glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            return true;
         }
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
@@ -212,7 +169,6 @@ namespace Eugenix
             glBindTextureUnit(0,_targets.Position()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("positions",0); _ao.SetUniform("normals",1);
             _ao.SetUniform("projection",projection); _ao.SetUniform("radius",_radius); _ao.SetUniform("bias",_bias);
-            for (size_t i=0;i<_kernel.size();++i) _ao.SetUniform("kernel["+std::to_string(i)+"]",_kernel[i]);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             _targets.Blur(); _blur.Bind(); _blur.SetUniform("positions",0); _blur.SetUniform("normals",1);
             glBindTextureUnit(2,_targets.Raw()); _blur.SetUniform("aoTexture",2); _blur.SetUniform("radius",_radius);
@@ -241,26 +197,16 @@ namespace Eugenix
             _geometry.Destroy(); _ao.Destroy(); _blur.Destroy(); _final.Destroy();
         }
     private:
-        void createKernel() {
-            std::mt19937 rng(45); std::uniform_real_distribution<float> dist(0.0f,1.0f);
-            for (size_t i=0;i<_kernel.size();++i) {
-                glm::vec3 sample(dist(rng)*2.0f-1.0f,dist(rng)*2.0f-1.0f,dist(rng));
-                sample=glm::normalize(sample)*dist(rng);
-                float scale=float(i)/float(_kernel.size()-1);
-                _kernel[i]=sample*(0.1f+0.9f*scale*scale);
-            }
-        }
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
 
         Camera _camera{glm::vec3(6,5,9),glm::vec3(0,1,0),-123.0f,-24.0f,4.0f,0.12f};
-        SSAO45::Targets _targets;
+        Tutorial::SSAOTargets _targets{ Tutorial::SSAOTargets::PositionSource::ViewPositionTexture };
         Tutorial::Mesh _mesh;
         Render::OpenGL::VertexArray _screenVao;
         Render::OpenGL::ShaderProgram _geometry,_ao,_blur,_final;
-        std::array<glm::vec3,32> _kernel{};
         float _time{},_radius{0.8f},_bias{0.025f},_intensity{1.0f};
         int _mode{4};
         bool _animate{true},_resizePending{};

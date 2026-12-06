@@ -1,28 +1,24 @@
 #pragma once
 
+#include "TutorialSupport/SSAOKernel.h"
 #include "TutorialSupport/SSAORoom.h"
+#include "TutorialSupport/SSAOShaders.h"
+#include "TutorialSupport/SSAOTargets.h"
 
-#include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <random>
-#include <string>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
 #include "Assets/Image.h"
-#include "Core/Data.h"
-#include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "46-SSAODepthApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::SSAOVideo62
@@ -145,10 +141,15 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _geometry = MakeShaderProgram(SSAO46::geometryVertex, SSAO46::geometryFragment);
-            _ao = MakeShaderProgram(SSAO46::screenVertex, SSAOVideo62::aoFragment);
-            _blur = MakeShaderProgram(SSAO46::screenVertex, SSAO46::blurFragment);
-            _final = MakeShaderProgram(SSAO46::screenVertex, SSAOVideo62::finalFragment);
+            using Tutorial::SSAOShaders::screenVertex;
+
+            _geometry = MakeShaderProgram(
+                Tutorial::SSAOShaders::depthGeometryVertex,
+                Tutorial::SSAOShaders::depthGeometryFragment
+            );
+            _ao = MakeShaderProgram(screenVertex, SSAOVideo62::aoFragment);
+            _blur = MakeShaderProgram(screenVertex, Tutorial::SSAOShaders::depthBlurFragment);
+            _final = MakeShaderProgram(screenVertex, SSAOVideo62::finalFragment);
             createGeometry();
             createKernelAndNoise();
             _screenArray.Create();
@@ -291,22 +292,8 @@ namespace Eugenix
 
             std::mt19937 random(62);
             std::uniform_real_distribution<float> distribution(0.0f, 1.0f);
-            _ao.Bind();
-            for (int i = 0; i < 64; ++i)
-            {
-                glm::vec3 sample(
-                    distribution(random) * 2.0f - 1.0f,
-                    distribution(random) * 2.0f - 1.0f,
-                    distribution(random)
-                );
-                if (glm::dot(sample, sample) < 0.000001f)
-                {
-                    sample = glm::vec3(0.0f, 0.0f, 1.0f);
-                }
-                const float scale = float(i) / 63.0f;
-                sample = glm::normalize(sample) * distribution(random) * (0.1f + 0.9f * scale * scale);
-                _ao.SetUniform("kernel[" + std::to_string(i) + "]", sample);
-            }
+            Tutorial::UploadSSAOKernel(_ao, 64, random);
+
             auto image = Assets::MakeEmptyImage(4, 4, 4);
             for (int i = 0; i < 16; ++i)
             {
@@ -342,7 +329,7 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        SSAO46::Targets _targets;
+        Tutorial::SSAOTargets _targets{ Tutorial::SSAOTargets::PositionSource::ReconstructFromDepth };
         Tutorial::Mesh _mesh;
         Render::OpenGL::VertexArray _screenArray;
         Render::OpenGL::Texture2D _noise;
