@@ -40,6 +40,7 @@
 #include "Tests/43-PointShadowApp.h"
 #include "Tests/45-SSAOApp.h"
 #include "Tests/46-SSAODepthApp.h"
+#include "Tests/47-DirectionalShadowApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -103,6 +104,7 @@ REGISTER_TEST("47", "OGLDev 42 - shadow PCF", OGLDevPCF42App);
 REGISTER_TEST("48", "OGLDev 43 - point light shadows", OGLDevPointShadow43App);
 REGISTER_TEST("49", "OGLDev 45 - screen space ambient occlusion", OGLDevSSAO45App);
 REGISTER_TEST("53", "OGLDev 46 - SSAO depth reconstruction", OGLDevSSAO46App);
+REGISTER_TEST("54", "OGLDev 47 - directional shadow mapping", OGLDevDirectionalShadow47App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
