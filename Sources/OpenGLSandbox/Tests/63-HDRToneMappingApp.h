@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ComputeProgram.h"
 #include "TutorialSupport/HdrSceneShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/HdrRoom.h"
@@ -150,29 +151,6 @@ void main()
     color = vec4(mapped, 1.0);
 }
 )glsl";
-
-    inline Render::OpenGL::ShaderProgram MakeComputeProgram(std::string_view source)
-    {
-        using namespace Render;
-        auto stage = CreateStage(source, ShaderStageType::Compute);
-        OpenGL::ShaderProgram program;
-        try
-        {
-            program.Create();
-            program.AttachStage(stage).Build();
-            stage.Destroy();
-            return program;
-        }
-        catch (...)
-        {
-            stage.Destroy();
-            if (program.NativeHandle())
-            {
-                program.Destroy();
-            }
-            throw;
-        }
-    }
 }
 
 namespace Eugenix
@@ -184,8 +162,8 @@ namespace Eugenix
         {
             _sceneProgram = MakeShaderProgram(Tutorial::HdrSceneShaders::sceneVertex, Tutorial::HdrSceneShaders::sceneFragment);
             _toneProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, HDRTutorial63::toneFragment);
-            _tileProgram = HDRTutorial63::MakeComputeProgram(HDRTutorial63::tileCompute);
-            _averageProgram = HDRTutorial63::MakeComputeProgram(HDRTutorial63::averageCompute);
+            _tileProgram = Tutorial::MakeComputeProgram(HDRTutorial63::tileCompute);
+            _averageProgram = Tutorial::MakeComputeProgram(HDRTutorial63::averageCompute);
             createScene();
             _screenArray.Create();
             const float initialAverage = 1.0f;

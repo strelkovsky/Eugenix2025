@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/ComputeProgram.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -118,29 +120,6 @@ void main()
     color = vec4(pointColor.rgb, alpha);
 }
 )glsl";
-
-    inline Render::OpenGL::ShaderProgram MakeComputeProgram()
-    {
-        using namespace Render;
-        auto stage = CreateStage(computeShader, ShaderStageType::Compute);
-        OpenGL::ShaderProgram program;
-        try
-        {
-            program.Create();
-            program.AttachStage(stage).Build();
-            stage.Destroy();
-            return program;
-        }
-        catch (...)
-        {
-            stage.Destroy();
-            if (program.NativeHandle())
-            {
-                program.Destroy();
-            }
-            throw;
-        }
-    }
 }
 
 namespace Eugenix
@@ -152,7 +131,7 @@ namespace Eugenix
         {
             using namespace Render;
 
-            _computeProgram = ComputeParticlesTutorial::MakeComputeProgram();
+            _computeProgram = Tutorial::MakeComputeProgram(ComputeParticlesTutorial::computeShader);
             _particleProgram = MakeShaderProgram(
                 ComputeParticlesTutorial::particleVertex,
                 ComputeParticlesTutorial::fragmentShader

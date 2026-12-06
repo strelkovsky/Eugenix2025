@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/CubemapDirection.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 
 #include <algorithm>
@@ -21,7 +22,6 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/TextureCubemap.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "56-CubemapConversionApp.h"
 #include "TestUtils.h"
 #include "TutorialSupport/Mesh.h"
 
@@ -218,7 +218,7 @@ namespace Eugenix
                     for (int x = 0; x < size; ++x)
                     {
                         const float s = 2.0f * (float(x) + 0.5f) / size - 1.0f;
-                        const auto direction = CubemapConversionTutorial::FaceDirection(face, s, t);
+                        const auto direction = Tutorial::FaceDirection(face, s, t);
                         const float longitude = std::atan2(direction.z, direction.x);
                         const float latitude = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
                         const float band = 0.35f + 0.65f * std::pow(0.5f + 0.5f * std::cos(longitude * 8.0f), 5.0f);

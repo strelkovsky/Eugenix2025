@@ -1,10 +1,10 @@
 #pragma once
 
-#include <stdexcept>
+#include "TutorialSupport/ComputeProgram.h"
+
 #include <string_view>
 
 #include "Render/OpenGL/ShaderProgram.h"
-#include "TestUtils.h"
 
 namespace Eugenix::LearnIBL
 {
@@ -123,33 +123,13 @@ void main()
 }
 )glsl";
 
-    inline Render::OpenGL::ShaderProgram makeCompute(std::string_view source)
-    {
-        using namespace Render;
-        auto stage = CreateStage(source, ShaderStageType::Compute);
-        OpenGL::ShaderProgram program;
-        try
-        {
-            program.Create();
-            program.AttachStage(stage).Build();
-            stage.Destroy();
-            return program;
-        }
-        catch (...)
-        {
-            stage.Destroy();
-            if (program.NativeHandle()) program.Destroy();
-            throw;
-        }
-    }
-
     class Resources
     {
     public:
         void Create()
         {
-            _convolution = makeCompute(convolution);
-            _brdfProgram = makeCompute(brdfIntegration);
+            _convolution = Tutorial::MakeComputeProgram(convolution);
+            _brdfProgram = Tutorial::MakeComputeProgram(brdfIntegration);
             makeCube(_diffuse, 32, 1);
             makeCube(_specular, 128, 5);
             glCreateTextures(GL_TEXTURE_2D, 1, &_brdf);

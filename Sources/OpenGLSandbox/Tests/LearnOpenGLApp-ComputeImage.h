@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ComputeProgram.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 
 #include <algorithm>
@@ -12,7 +13,6 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "LearnOpenGL-IBLResources.h"
 #include "TestUtils.h"
 
 namespace Eugenix::LearnComputeImage
@@ -59,7 +59,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _compute = LearnIBL::makeCompute(LearnComputeImage::compute);
+            _compute = Tutorial::MakeComputeProgram(LearnComputeImage::compute);
             _screen = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnComputeImage::fragment);
             _array.Create();
             glCreateTextures(GL_TEXTURE_2D, 1, &_texture);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/ComputeProgram.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -154,29 +156,6 @@ void main()
     color = vec4(fabric * light, 1.0);
 }
 )glsl";
-
-    inline Render::OpenGL::ShaderProgram MakeComputeProgram(std::string_view source)
-    {
-        using namespace Render;
-        auto stage = CreateStage(source, ShaderStageType::Compute);
-        OpenGL::ShaderProgram program;
-        try
-        {
-            program.Create();
-            program.AttachStage(stage).Build();
-            stage.Destroy();
-            return program;
-        }
-        catch (...)
-        {
-            stage.Destroy();
-            if (program.NativeHandle())
-            {
-                program.Destroy();
-            }
-            throw;
-        }
-    }
 }
 
 namespace Eugenix
@@ -186,8 +165,8 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _simulationProgram = ComputeClothTutorial::MakeComputeProgram(ComputeClothTutorial::simulationShader);
-            _normalProgram = ComputeClothTutorial::MakeComputeProgram(ComputeClothTutorial::normalShader);
+            _simulationProgram = Tutorial::MakeComputeProgram(ComputeClothTutorial::simulationShader);
+            _normalProgram = Tutorial::MakeComputeProgram(ComputeClothTutorial::normalShader);
             _renderProgram = MakeShaderProgram(ComputeClothTutorial::vertexShader, ComputeClothTutorial::fragmentShader);
             createBuffers();
             resetCloth();

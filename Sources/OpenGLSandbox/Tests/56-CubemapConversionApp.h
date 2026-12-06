@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/CubemapDirection.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 
 #include <algorithm>
@@ -61,19 +62,6 @@ void main()
 )glsl";
 
     // Texture rows use OpenGL's bottom-to-top convention, with x pointing right.
-    inline glm::vec3 FaceDirection(int face, float s, float t)
-    {
-        switch (face)
-        {
-        case 0: return glm::normalize(glm::vec3( 1.0f, -t, -s));
-        case 1: return glm::normalize(glm::vec3(-1.0f, -t,  s));
-        case 2: return glm::normalize(glm::vec3( s,  1.0f,  t));
-        case 3: return glm::normalize(glm::vec3( s, -1.0f, -t));
-        case 4: return glm::normalize(glm::vec3( s, -t,  1.0f));
-        default: return glm::normalize(glm::vec3(-s, -t, -1.0f));
-        }
-    }
-
     inline glm::vec3 SamplePanorama(const Assets::ImageData& image, const glm::vec3& direction)
     {
         const float u = std::atan2(direction.z, direction.x) / (2.0f * pi) + 0.5f;
@@ -230,7 +218,7 @@ namespace Eugenix
                     for (int x = 0; x < faceSize; ++x)
                     {
                         const float s = 2.0f * (float(x) + 0.5f) / faceSize - 1.0f;
-                        const auto color = SamplePanorama(image, FaceDirection(face, s, t));
+                        const auto color = SamplePanorama(image, Tutorial::FaceDirection(face, s, t));
                         auto* pixel = faces[face].pixels.get() + (y * faceSize + x) * 4;
                         pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
                         pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
