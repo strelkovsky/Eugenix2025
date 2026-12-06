@@ -1,6 +1,7 @@
 #pragma once
 
 #include "35-DeferredShadingApp.h"
+#include "TutorialSupport/Mesh.h"
 
 namespace Eugenix::PCF42
 {
@@ -122,14 +123,14 @@ namespace Eugenix
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightViewProjection);
-            _meshVao.Bind(); drawScene(_depthProgram);
+            _mesh.Bind(); drawScene(_depthProgram);
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",viewProjection);
             _sceneProgram.SetUniform("lightViewProjection",lightViewProjection); _sceneProgram.SetUniform("lightDirection",toLight);
             _sceneProgram.SetUniform("shadowMap",0); _sceneProgram.SetUniform("screenWidth",float(width()));
             _sceneProgram.SetUniform("mode",_mode); _sceneProgram.SetUniform("bias",_bias); _sceneProgram.SetUniform("radius",_radius);
-            glBindTextureUnit(0,_shadowMap.Texture()); _meshVao.Bind(); drawScene(_sceneProgram);
+            glBindTextureUnit(0,_shadowMap.Texture()); _mesh.Bind(); drawScene(_sceneProgram);
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
@@ -144,13 +145,13 @@ namespace Eugenix
             ImGui::End();
         }
         void onCleanup() override {
-            _shadowMap.Destroy(); _meshVao.Destroy(); _vertexBuffer.Destroy(); _indexBuffer.Destroy();
+            _shadowMap.Destroy(); _mesh.Destroy();
             _depthProgram.Destroy(); _sceneProgram.Destroy();
         }
     private:
         void drawObject(Render::OpenGL::ShaderProgram& program,const glm::mat4& model,const glm::vec3& color) {
             program.SetUniform("model",model); program.SetUniform("tint",color);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
+            _mesh.DrawBound();
         }
         void drawScene(Render::OpenGL::ShaderProgram& program) {
             const auto transform = [](glm::vec3 position,glm::vec3 scale,float angle) {
@@ -163,38 +164,14 @@ namespace Eugenix
         }
         void createGeometry()
         {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
+            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
 
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(5,5,9),glm::vec3(0,1,0),-119.0f,-25.0f,4.0f,0.12f};
         PCF42::ShadowMap _shadowMap;
-        Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
-        Render::OpenGL::VertexArray _meshVao;
+        Tutorial::Mesh _mesh;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram;
-        uint32_t _indexCount{};
         float _time{},_bias{0.0040f},_radius{1.0f};
         int _mode{};
         bool _animate{true};
