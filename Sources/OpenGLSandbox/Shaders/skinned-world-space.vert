@@ -33,7 +33,13 @@ void main()
     
     FragPos0 = worldPos.xyz;
     TexCoord0 = TexCoord;
-    Normal0 = normalize(gNormalMatrix * transpose(inverse(mat3(BoneTransform))) * Normal);
+    // Linear blending can make the skin matrix singular at some poses.
+    mat3 skin = mat3(BoneTransform);
+    vec3 localNormal = abs(determinant(skin)) > 0.000001
+        ? transpose(inverse(skin)) * Normal
+        : skin * Normal;
+    if (dot(localNormal, localNormal) < 0.000001) localNormal = Normal;
+    Normal0 = normalize(gNormalMatrix * localNormal);
 
     BoneIDs0 = BoneIDs;
     Weights0 = Weights;

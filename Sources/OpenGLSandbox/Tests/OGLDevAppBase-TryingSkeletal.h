@@ -7,6 +7,9 @@
 #include "OGLDevMath.h"
 #include "OGLDevLighting.h"
 
+#include <algorithm>
+#include <imgui.h>
+
 #include "App/SandboxApp.h"
 #include "Assets/ImageLoader.h"
 #include "Render/OpenGL/Buffer.h"
@@ -24,8 +27,6 @@ namespace Eugenix
 
     constexpr float SKINNED_ATTEN_STEP = 0.01f;
 
-    // TODO : перевести skinned-шейдер по аналогии на world-based lighting
-    // у скиннед модели проблемы с пиксельным шейдером (флаг found). Что-то с BoneIDs0[i] == gDisplayBoneIndex
     class OGLDevSkeletalApp final : public SandboxApp
     {
     public:
@@ -82,7 +83,10 @@ namespace Eugenix
 
         void onUpdate(float deltaTime) override
         {
-            _time += deltaTime;
+            if (_animateLights)
+            {
+                _time += deltaTime;
+            }
 
             AngleInRadians += deltaTime * DeltaSign;
             if ((Loc >= 0.5f) || (Loc <= -0.4f))
@@ -114,8 +118,9 @@ namespace Eugenix
         void uploadDirectionalLight(const Eugenix::Render::OpenGL::ShaderProgram& shaderProgram, WorldTransform& worldTransform)
         {
             shaderProgram.SetUniform("gDirectionalLight.Base.Color", dirLight.color);
-            shaderProgram.SetUniform("gDirectionalLight.Base.AmbientIntensity", dirLight.ambientIntensity);
-            shaderProgram.SetUniform("gDirectionalLight.Base.DiffuseIntensity", dirLight.diffuseIntensity);
+            const bool enabled = _lightMode == 0 || _lightMode == 1;
+            shaderProgram.SetUniform("gDirectionalLight.Base.AmbientIntensity", enabled ? dirLight.ambientIntensity : 0.0f);
+            shaderProgram.SetUniform("gDirectionalLight.Base.DiffuseIntensity", enabled ? dirLight.diffuseIntensity : 0.0f);
             shaderProgram.SetUniform("gDirectionalLight.Direction", glm::normalize(dirLight.worldDirection));
         }
 
@@ -129,10 +134,10 @@ namespace Eugenix
 
         void uploadPointLights(const Eugenix::Render::OpenGL::ShaderProgram& shaderProgram, WorldTransform& worldTransform)
         {
-            constexpr int numLights = SKINNED_MAX_POINT_LIGHTS;
+            const int numLights = (_lightMode == 0 || _lightMode == 2) ? SKINNED_MAX_POINT_LIGHTS : 0;
             shaderProgram.SetUniform("gNumPointLights", numLights);
 
-            for (unsigned int i = 0; i < numLights; i++)
+            for (int i = 0; i < numLights; i++)
             {
                 char Name[128];
                 memset(Name, 0, sizeof(Name));
@@ -162,9 +167,9 @@ namespace Eugenix
 
         void uploadSpotLights(const Eugenix::Render::OpenGL::ShaderProgram& shaderProgram, WorldTransform& worldTransform)
         {
-            constexpr int numSpots = SKINNED_MAX_SPOT_LIGHTS;
+            const int numSpots = (_lightMode == 0 || _lightMode == 3) ? SKINNED_MAX_SPOT_LIGHTS : 0;
             shaderProgram.SetUniform("gNumSpotLights", numSpots);
-            for (unsigned int i = 0; i < numSpots; i++)
+            for (int i = 0; i < numSpots; i++)
             {
                 //spotLights[i].CalcLocalDirectionAndPosition(worldTransform);
 
@@ -212,10 +217,10 @@ namespace Eugenix
 
             shaderProgram.SetUniform("gViewPos", _camera.GetPosition());
 
-            uploadDirectionalLight(_shaderProgram, worldTransform);
-            uploadMaterial(mesh.GetMaterial(), _shaderProgram);
-            uploadPointLights(_shaderProgram, worldTransform);
-            uploadSpotLights(_shaderProgram, worldTransform);
+            uploadDirectionalLight(shaderProgram, worldTransform);
+            uploadMaterial(mesh.GetMaterial(), shaderProgram);
+            uploadPointLights(shaderProgram, worldTransform);
+            uploadSpotLights(shaderProgram, worldTransform);
         }
 
         void renderMesh(BasicMesh& mesh, const glm::vec3& position, const glm::vec3& rotation, float scale)
@@ -232,14 +237,6 @@ namespace Eugenix
             uploadPerObjectUniforms(mesh, _shaderProgram, worldTransform, mvp);
 
             mesh.Render();
-        }
-
-        void uploadMaterial(SkinnedMesh& mesh)
-        {
-            _shaderProgram.SetUniform("gMaterial.AmbientColor", mesh.GetMaterial().ambientColor);
-            _shaderProgram.SetUniform("gMaterial.DiffuseColor", mesh.GetMaterial().diffuseColor);
-            _shaderProgram.SetUniform("gMaterial.SpecularColor", mesh.GetMaterial().specularColor);
-            _shaderProgram.SetUniform("gMaterial.Shininess", 32.0f);
         }
 
         void uploadBones(SkinnedMesh& mesh)
@@ -280,9 +277,9 @@ namespace Eugenix
             shaderProgram.SetUniform("gNormalMatrix", normalMatrix);
 
             shaderProgram.SetUniform("gViewPos", _camera.GetPosition());
+            shaderProgram.SetUniform("gDebugNormals", _showNormals);
 
             uploadDirectionalLight(shaderProgram, worldTransform);
-            uploadMaterial(mesh.GetMaterial(), shaderProgram);
             uploadPointLights(shaderProgram, worldTransform);
             uploadSpotLights(shaderProgram, worldTransform);
             uploadBones(mesh);
@@ -301,7 +298,7 @@ namespace Eugenix
 
             uploadPerObjectUniforms(mesh, _skinnedShaderProgram, worldTransform, mvp);
 
-            mesh.Render();
+            mesh.Render(_skinnedShaderProgram);
         }
 
         void onRender() override
@@ -310,6 +307,7 @@ namespace Eugenix
             Render::OpenGL::Commands::Clear(Render::ClearFlags::Color | Render::ClearFlags::Depth);
 
             _modelSampler.Bind(0);
+            _modelSampler.Bind(1);
 
             _shaderProgram.Bind();
             {
@@ -336,14 +334,31 @@ namespace Eugenix
             {
                 switch (key)
                 {
+                case GLFW_KEY_5:
+                    _lightMode = (_lightMode + 1) % 4;
+                    break;
+
+                case GLFW_KEY_6:
+                    _showNormals = !_showNormals;
+                    break;
+
+                case GLFW_KEY_7:
+                    _camera = Camera3(glm::vec3(-1.0f, 0.6f, 3.0f));
+                    _cameraController.ResetMouseTracking();
+                    break;
+
+                case GLFW_KEY_8:
+                    _animateLights = !_animateLights;
+                    break;
+
                 case GLFW_KEY_1:
                     pointLights[0].attenuation.linear += SKINNED_ATTEN_STEP;
                     pointLights[1].attenuation.linear += SKINNED_ATTEN_STEP;
                     break;
 
                 case GLFW_KEY_2:
-                    pointLights[0].attenuation.linear -= SKINNED_ATTEN_STEP;
-                    pointLights[1].attenuation.linear -= SKINNED_ATTEN_STEP;
+                    pointLights[0].attenuation.linear = std::max(0.0f, pointLights[0].attenuation.linear - SKINNED_ATTEN_STEP);
+                    pointLights[1].attenuation.linear = std::max(0.0f, pointLights[1].attenuation.linear - SKINNED_ATTEN_STEP);
                     break;
 
                 case GLFW_KEY_3:
@@ -352,8 +367,8 @@ namespace Eugenix
                     break;
 
                 case GLFW_KEY_4:
-                    pointLights[0].attenuation.exp -= SKINNED_ATTEN_STEP;
-                    pointLights[1].attenuation.exp -= SKINNED_ATTEN_STEP;
+                    pointLights[0].attenuation.exp = std::max(0.0f, pointLights[0].attenuation.exp - SKINNED_ATTEN_STEP);
+                    pointLights[1].attenuation.exp = std::max(0.0f, pointLights[1].attenuation.exp - SKINNED_ATTEN_STEP);
                     break;
 
                 }
@@ -365,6 +380,19 @@ namespace Eugenix
             //_camera.ProceedMouse(xPos, yPos);
             // TODO : перенести в Update(?) после того, как будет выделен модуль Platform с инпутом.
             _cameraController.ProcessMouse(_camera, xPos, yPos);
+        }
+
+        void onDebugUI() override
+        {
+            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
+            ImGui::SetNextWindowSize(ImVec2(450.0f, 145.0f), ImGuiCond_Appearing);
+            ImGui::Begin("OGLDev: Skeletal Lighting");
+            const char* modes[] = { "All lights", "Directional", "Point", "Spot" };
+            ImGui::Text("5: light mode: %s", modes[_lightMode]);
+            ImGui::Text("6: world normals: %s", _showNormals ? "on" : "off");
+            ImGui::Text("7: focus model | 8: light motion: %s", _animateLights ? "on" : "paused");
+            ImGui::TextUnformatted("WASD / Q,E: move; mouse: look.");
+            ImGui::End();
         }
 
         void onCleanup() override
@@ -400,6 +428,8 @@ namespace Eugenix
         {
             _shaderProgram = MakeProgramFromFiles("Shaders/phong-lighting4-spot-lights-world-space.vert", "Shaders/phong-lighting4-spot-lights-world-space.frag");
             _skinnedShaderProgram = MakeProgramFromFiles("../../Sources/OpenGLSandbox/Shaders/skinned-world-space.vert", "../../Sources/OpenGLSandbox/Shaders/skinned-world-space.frag");
+            _skinnedShaderProgram.SetUniform("gSampler", 0);
+            _skinnedShaderProgram.SetUniform("gSamplerSpecularExponent", 1);
         }
 
         void createTextures()
@@ -455,5 +485,8 @@ namespace Eugenix
         long long StartTimeMillis = 0;
 
         float _time = 0.0f;
+        int _lightMode = 0;
+        bool _showNormals = false;
+        bool _animateLights = true;
     };
 }

@@ -11,6 +11,7 @@
 #include "Assets/ImageLoader.h"
 #include "Render/OpenGL/EugenixGL.h"
 #include "Render/OpenGL/Texture2D.h"
+#include "Render/OpenGL/ShaderProgram.h"
 
 namespace
 {
@@ -608,6 +609,35 @@ public:
         }
     }
 
+    // Upload the matching material for each submesh and clear absent texture bindings.
+    void Render(const Eugenix::Render::OpenGL::ShaderProgram& program)
+    {
+        _vao.Bind();
+
+        for (const auto& submesh : _meshData.subMeshes)
+        {
+            assert(submesh.materialIndex < _materials.size());
+            const auto& material = _materials[submesh.materialIndex];
+            const auto diffuse = material.diffuse.NativeHandle();
+            const auto specular = material.specularComponent.NativeHandle();
+
+            program.SetUniform("gMaterial.AmbientColor", material.ambientColor);
+            program.SetUniform("gMaterial.DiffuseColor", material.diffuseColor);
+            program.SetUniform("gMaterial.SpecularColor", material.specularColor);
+            program.SetUniform("gMaterial.Shininess", 32.0f);
+            program.SetUniform("gHasDiffuseTexture", diffuse != 0);
+            program.SetUniform("gHasSpecularExponent", specular != 0);
+            glBindTextureUnit(0, diffuse);
+            glBindTextureUnit(1, specular);
+
+            glDrawElementsBaseVertex(GL_TRIANGLES,
+                submesh.numIndices,
+                GL_UNSIGNED_INT,
+                (void*)(sizeof(uint32_t) * submesh.baseIndex),
+                submesh.baseVertex);
+        }
+    }
+
     // ÂÐÅÌÅÍÍÛÉ ÕÀÊ
     const OGLDevMaterial& GetMaterial()
     {
@@ -1169,7 +1199,10 @@ private:
                 }
                 else
                 {
-                    _materials[index].specularComponent.Upload(imgData);
+                    _materials[index].specularComponent.Upload(
+                        imgData,
+                        { .colorSpace = Eugenix::Render::TextureColorSpace::Linear }
+                    );
                     printf("Loaded specular texture '%s'\n", full_path.string().c_str());
                 }
             }

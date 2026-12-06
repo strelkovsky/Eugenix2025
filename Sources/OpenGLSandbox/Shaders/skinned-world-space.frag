@@ -78,6 +78,9 @@ uniform SpotLight gSpotLights[MAX_SPOT_LIGHTS];
 uniform Material gMaterial;
 uniform sampler2D gSampler;
 uniform sampler2D gSamplerSpecularExponent;
+uniform bool gHasDiffuseTexture;
+uniform bool gHasSpecularExponent;
+uniform bool gDebugNormals;
 uniform vec3 gViewPos;
 
 // возвращает вклад в цвет от данного источника света.
@@ -107,7 +110,9 @@ vec4 CalcLightInternal(BaseLight light, vec3 lightDir, vec3 normal, vec3 viewDir
             // Это старый, но рабочий подход. 
             // Просто имей в виду, что часто specular map хранит интенсивность, а exponent задают отдельно.
             // Но если у тебя именно gloss/shininess map, то ок.
-            float specularExponent = texture(gSamplerSpecularExponent, TexCoord0).r * 255.0;
+            float specularExponent = gHasSpecularExponent
+                ? max(texture(gSamplerSpecularExponent, TexCoord0).r * 255.0, 1.0)
+                : max(gMaterial.Shininess, 1.0);
             specFactor = pow(specFactor, specularExponent);
 
             specularColor = vec4(light.Color, 1.0f) *
@@ -160,6 +165,11 @@ vec4 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir)
 void main()
 {
     vec3 normal = normalize(Normal0);
+    if (gDebugNormals)
+    {
+        FragColor = vec4(normal * 0.5 + 0.5, 1.0);
+        return;
+    }
     vec3 viewDir = normalize(gViewPos - FragPos0);
 
     vec4 totalLight = CalcDirectionalLight(normal, viewDir);
@@ -174,5 +184,6 @@ void main()
         totalLight += CalcSpotLight(gSpotLights[i], normal, FragPos0, viewDir);
     }
 
-    FragColor = texture(gSampler, TexCoord0) * totalLight;
+    vec4 albedo = gHasDiffuseTexture ? texture(gSampler, TexCoord0) : vec4(1.0);
+    FragColor = albedo * totalLight;
 }
