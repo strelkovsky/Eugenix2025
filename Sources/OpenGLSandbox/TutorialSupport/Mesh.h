@@ -100,4 +100,13 @@ namespace Eugenix::Tutorial
         { 1, 3, Render::DataType::Float, false, offsetof(Vertex, normal) },
         { 2, 2, Render::DataType::Float, false, offsetof(Vertex, uv) }
     }};
+
+    inline constexpr std::array<Render::Attribute, 5> PositionNormalUVTangent =
+    {{
+        { 0, 3, Render::DataType::Float, false, offsetof(TangentVertex, position) },
+        { 1, 3, Render::DataType::Float, false, offsetof(TangentVertex, normal) },
+        { 2, 2, Render::DataType::Float, false, offsetof(TangentVertex, uv) },
+        { 3, 3, Render::DataType::Float, false, offsetof(TangentVertex, tangent) },
+        { 4, 1, Render::DataType::Float, false, offsetof(TangentVertex, handedness) }
+    }};
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/ProceduralImage.h"
+
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -202,27 +204,18 @@ namespace Eugenix
             }};
             for (int index = 0; index < textureCount; ++index)
             {
-                auto image = Assets::MakeEmptyImage(size, size, 4);
-                for (int y = 0; y < size; ++y)
-                {
-                    for (int x = 0; x < size; ++x)
+                auto image = Tutorial::MakeRgbaImage(size, size, [&](int x, int y) {
+                    bool bright = false;
+                    switch (index)
                     {
-                        bool bright = false;
-                        switch (index)
-                        {
-                        case 0: bright = (x / 16 + y / 16) % 2 == 0; break;
-                        case 1: bright = (x / 12) % 2 == 0; break;
-                        case 2: bright = (y / 12) % 2 == 0; break;
-                        default: bright = ((x + y) / 16) % 2 == 0; break;
-                        }
-                        const float shade = bright ? 1.0f : 0.30f;
-                        auto* pixel = image.pixels.get() + (y * size + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(palette[index].r * shade * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(palette[index].g * shade * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(palette[index].b * shade * 255.0f);
-                        pixel[3] = 255;
+                    case 0: bright = (x / 16 + y / 16) % 2 == 0; break;
+                    case 1: bright = (x / 12) % 2 == 0; break;
+                    case 2: bright = (y / 12) % 2 == 0; break;
+                    default: bright = ((x + y) / 16) % 2 == 0; break;
                     }
-                }
+                    const float shade = bright ? 1.0f : 0.30f;
+                    return Tutorial::OpaqueRgb8(palette[index] * shade);
+                });
                 _textures[index].Create();
                 _textures[index].Upload(
                     image,

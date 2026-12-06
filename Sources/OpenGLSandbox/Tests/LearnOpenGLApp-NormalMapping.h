@@ -1,22 +1,17 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
+#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/ProceduralNormalMap.h"
+
 #include <cmath>
-#include <cstddef>
-#include <cstdint>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Core/Data.h"
-#include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
-#include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
 
 namespace Eugenix::LearnNormalMapping
@@ -93,15 +88,6 @@ void main()
     color = vec4(result, 1.0);
 }
 )glsl";
-
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-        glm::vec2 uv;
-        glm::vec3 tangent;
-        float handedness;
-    };
 }
 
 namespace Eugenix
@@ -112,8 +98,8 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(LearnNormalMapping::vertexShader, LearnNormalMapping::fragmentShader);
-            createGeometry();
-            createNormalMap();
+            _plane.Create(Tutorial::MakeTangentPlane(), Tutorial::PositionNormalUVTangent);
+            Tutorial::CreateSurfaceNormalMap(_normalMap, Tutorial::NormalMapAlpha::Opaque);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -153,7 +139,7 @@ namespace Eugenix
             glClearColor(0.025f, 0.035f, 0.055f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glBindSampler(0, 0);
-            glBindTextureUnit(0, _normalMap);
+            _normalMap.Bind(0);
             _program.Bind();
             _program.SetUniform("model", model);
             _program.SetUniform("viewProjection", viewProjection);
@@ -164,8 +150,8 @@ namespace Eugenix
             _program.SetUniform("screenWidth", float(width()));
             _program.SetUniform("viewMode", _viewMode);
             _program.SetUniform("showPattern", _showPattern);
-            _array.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 6);
+            _plane.Bind();
+            _plane.DrawBound();
         }
 
         void onDebugUI() override
@@ -192,91 +178,12 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            glDeleteTextures(1, &_normalMap);
-            _array.Destroy();
-            _vertices.Destroy();
+            _normalMap.Destroy();
+            _plane.Destroy();
             _program.Destroy();
         }
 
     private:
-        void createGeometry()
-        {
-            using namespace Render;
-            using LearnNormalMapping::Vertex;
-            const std::array<glm::vec3, 4> p = {{{ -2, -2, 0 }, { 2, -2, 0 }, { 2, 2, 0 }, { -2, 2, 0 }}};
-            const std::array<glm::vec2, 4> uv = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
-            const std::array<int, 6> indices = {{ 0, 1, 2, 0, 2, 3 }};
-            std::vector<Vertex> vertices;
-            for (size_t i = 0; i < indices.size(); i += 3)
-            {
-                const int a = indices[i], b = indices[i + 1], c = indices[i + 2];
-                const auto edge1 = p[b] - p[a];
-                const auto edge2 = p[c] - p[a];
-                const auto duv1 = uv[b] - uv[a];
-                const auto duv2 = uv[c] - uv[a];
-                const float inverseDeterminant = 1.0f / (duv1.x * duv2.y - duv1.y * duv2.x);
-                const auto tangent = glm::normalize(
-                    (edge1 * duv2.y - edge2 * duv1.y) * inverseDeterminant
-                );
-                const auto bitangent = (edge2 * duv1.x - edge1 * duv2.x) * inverseDeterminant;
-                const glm::vec3 normal(0, 0, 1);
-                const float sign = glm::dot(glm::cross(normal, tangent), bitangent) < 0.0f ? -1.0f : 1.0f;
-                for (int j = 0; j < 3; ++j)
-                {
-                    const int index = indices[i + j];
-                    vertices.push_back({ p[index], normal, uv[index], tangent, sign });
-                }
-            }
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(Vertex));
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
-            _array.Attribute({ 2, 2, DataType::Float, false, offsetof(Vertex, uv) });
-            _array.Attribute({ 3, 3, DataType::Float, false, offsetof(Vertex, tangent) });
-            _array.Attribute({ 4, 1, DataType::Float, false, offsetof(Vertex, handedness) });
-        }
-
-        void createNormalMap()
-        {
-            constexpr int size = 256;
-            std::vector<uint8_t> pixels(size * size * 4);
-            auto height = [](float u, float v)
-            {
-                constexpr float tau = 6.28318530718f;
-                return 0.018f * (std::cos(tau * 4.0f * u) + std::cos(tau * 4.0f * v))
-                    + 0.003f * std::sin(tau * 20.0f * u) * std::sin(tau * 16.0f * v);
-            };
-            const float step = 1.0f / size;
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) * step;
-                    const float v = (float(y) + 0.5f) * step;
-                    const float du = (height(u + step, v) - height(u - step, v)) / (2.0f * step);
-                    const float dv = (height(u, v + step) - height(u, v - step)) / (2.0f * step);
-                    const auto normal = glm::normalize(glm::vec3(-du, -dv, 1.0f));
-                    const size_t index = size_t(y * size + x) * 4;
-                    for (int channel = 0; channel < 3; ++channel)
-                    {
-                        const float value = std::clamp(normal[channel] * 0.5f + 0.5f, 0.0f, 1.0f);
-                        pixels[index + channel] = static_cast<uint8_t>(value * 255.0f + 0.5f);
-                    }
-                    pixels[index + 3] = 255;
-                }
-            }
-            glCreateTextures(GL_TEXTURE_2D, 1, &_normalMap);
-            glTextureStorage2D(_normalMap, 9, GL_RGBA8, size, size);
-            glTextureSubImage2D(_normalMap, 0, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-            glGenerateTextureMipmap(_normalMap);
-            glTextureParameteri(_normalMap, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(_normalMap, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_normalMap, GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(_normalMap, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 0.0f, 7.0f),
@@ -286,10 +193,9 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        Render::OpenGL::Buffer _vertices;
-        Render::OpenGL::VertexArray _array;
+        Tutorial::Mesh _plane;
         Render::OpenGL::ShaderProgram _program;
-        GLuint _normalMap{};
+        Render::OpenGL::Texture2D _normalMap;
         glm::vec3 _lightPosition{ -1.5f, 1.5f, 3.0f };
         float _normalStrength{ 1.0f };
         float _rotation{ 15.0f };

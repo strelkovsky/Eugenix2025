@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ProceduralTextures.h"
 #include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
@@ -14,7 +15,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -68,7 +68,7 @@ namespace Eugenix
             _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
             _displayProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred35::displayFragment);
             createGeometry();
-            createCheckerTexture();
+            Tutorial::CreateDeferredCheckerTexture(_checkerTexture);
             _screenVao.Create();
             _gBuffer.Resize(width(), height());
             glEnable(GL_DEPTH_TEST);
@@ -160,24 +160,6 @@ namespace Eugenix
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
-        }
-
-        void createCheckerTexture()
-        {
-            constexpr int size = 64;
-            auto image = Assets::MakeEmptyImage(size, size, 4);
-            for (int y = 0; y < size; ++y)
-                for (int x = 0; x < size; ++x)
-                {
-                    const uint8_t c = ((x / 8 + y / 8) % 2) ? 215 : 105;
-                    auto* pixel = image.pixels.get() + (y * size + x) * 4;
-                    pixel[0] = pixel[1] = pixel[2] = c;
-                    pixel[3] = 255;
-                }
-            _checkerTexture.Create();
-            _checkerTexture.Upload(image, {.colorSpace = Render::TextureColorSpace::Linear, .mipLevels = 1, .generateMipmaps = false});
-            glTextureParameteri(_checkerTexture.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_checkerTexture.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         }
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};

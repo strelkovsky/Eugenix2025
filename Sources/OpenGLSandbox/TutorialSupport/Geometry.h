@@ -17,6 +17,15 @@ namespace Eugenix::Tutorial
         glm::vec2 uv;
     };
 
+    struct TangentVertex
+    {
+        glm::vec3 position;
+        glm::vec3 normal;
+        glm::vec2 uv;
+        glm::vec3 tangent;
+        float handedness;
+    };
+
     template <typename VertexType>
     struct MeshData
     {
@@ -53,6 +62,36 @@ namespace Eugenix::Tutorial
             }
             mesh.indices.insert(mesh.indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
         }
+        return mesh;
+    }
+
+    inline MeshData<TangentVertex> MakeTangentPlane()
+    {
+        const std::array<glm::vec3, 4> positions = {{
+            { -2, -2, 0 }, { 2, -2, 0 }, { 2, 2, 0 }, { -2, 2, 0 }
+        }};
+        const std::array<glm::vec2, 4> uvs = {{
+            { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }
+        }};
+
+        // Both triangles have the same UV gradients, so all four corners share a tangent basis.
+        const auto edge1 = positions[1] - positions[0];
+        const auto edge2 = positions[2] - positions[0];
+        const auto duv1 = uvs[1] - uvs[0];
+        const auto duv2 = uvs[2] - uvs[0];
+        const float inverseDeterminant = 1.0f / (duv1.x * duv2.y - duv1.y * duv2.x);
+        const auto tangent = glm::normalize((edge1 * duv2.y - edge2 * duv1.y) * inverseDeterminant);
+        const auto bitangent = (edge2 * duv1.x - edge1 * duv2.x) * inverseDeterminant;
+        const glm::vec3 normal(0, 0, 1);
+        const float handedness = glm::dot(glm::cross(normal, tangent), bitangent) < 0.0f ? -1.0f : 1.0f;
+
+        MeshData<TangentVertex> mesh;
+        mesh.vertices.reserve(positions.size());
+        for (size_t i = 0; i < positions.size(); ++i)
+        {
+            mesh.vertices.push_back({ positions[i], normal, uvs[i], tangent, handedness });
+        }
+        mesh.indices = { 0, 1, 2, 0, 2, 3 };
         return mesh;
     }
 

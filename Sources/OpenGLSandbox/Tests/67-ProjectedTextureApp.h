@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ProceduralImage.h"
 #include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
@@ -237,34 +238,25 @@ namespace Eugenix
         {
             constexpr int size = 512;
             constexpr float pi = 3.14159265358979323846f;
-            auto image = Assets::MakeEmptyImage(size, size, 4);
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
+            auto image = Tutorial::MakeRgbaImage(size, size, [&](int x, int y) {
+                const float u = (float(x) + 0.5f) / size;
+                const float v = (float(y) + 0.5f) / size;
+                const float dx = u - 0.5f;
+                const float dy = v - 0.5f;
+                const float radius = std::sqrt(dx * dx + dy * dy);
+                const bool grid = (x % 64 < 3) || (y % 64 < 3);
+                const bool ring = std::abs(radius - 0.32f) < 0.012f || std::abs(radius - 0.17f) < 0.009f;
+                const bool cross = (std::abs(dx) < 0.01f || std::abs(dy) < 0.01f) && radius < 0.39f;
+                const float fade = std::clamp((0.49f - std::max(std::abs(dx), std::abs(dy))) * 25.0f, 0.0f, 1.0f);
+                const float wave = 0.5f + 0.5f * std::cos(2.0f * pi * (u + v));
+                glm::vec3 rgb = glm::vec3(0.20f + 0.55f * u, 0.22f + 0.48f * v, 0.20f + 0.50f * wave);
+                if (grid || ring || cross)
                 {
-                    const float u = (float(x) + 0.5f) / size;
-                    const float v = (float(y) + 0.5f) / size;
-                    const float dx = u - 0.5f;
-                    const float dy = v - 0.5f;
-                    const float radius = std::sqrt(dx * dx + dy * dy);
-                    const bool grid = (x % 64 < 3) || (y % 64 < 3);
-                    const bool ring = std::abs(radius - 0.32f) < 0.012f || std::abs(radius - 0.17f) < 0.009f;
-                    const bool cross = (std::abs(dx) < 0.01f || std::abs(dy) < 0.01f) && radius < 0.39f;
-                    const float fade = std::clamp((0.49f - std::max(std::abs(dx), std::abs(dy))) * 25.0f, 0.0f, 1.0f);
-                    const float wave = 0.5f + 0.5f * std::cos(2.0f * pi * (u + v));
-                    glm::vec3 rgb = glm::vec3(0.20f + 0.55f * u, 0.22f + 0.48f * v, 0.20f + 0.50f * wave);
-                    if (grid || ring || cross)
-                    {
-                        rgb = glm::vec3(1.0f, 0.95f, 0.72f);
-                    }
-                    rgb *= fade;
-                    auto* pixel = image.pixels.get() + (y * size + x) * 4;
-                    pixel[0] = static_cast<uint8_t>(std::clamp(rgb.r, 0.0f, 1.0f) * 255.0f);
-                    pixel[1] = static_cast<uint8_t>(std::clamp(rgb.g, 0.0f, 1.0f) * 255.0f);
-                    pixel[2] = static_cast<uint8_t>(std::clamp(rgb.b, 0.0f, 1.0f) * 255.0f);
-                    pixel[3] = 255;
+                    rgb = glm::vec3(1.0f, 0.95f, 0.72f);
                 }
-            }
+                rgb *= fade;
+                return Tutorial::OpaqueRgb8(rgb);
+            });
             _pattern.Create();
             Render::OpenGL::TextureDesc desc;
             desc.colorSpace = Render::TextureColorSpace::SRGB;

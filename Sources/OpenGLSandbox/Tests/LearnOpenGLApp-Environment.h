@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ProceduralTextures.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include <array>
 #include <cmath>
@@ -85,26 +86,26 @@ namespace Eugenix
         }
         void onCleanup() override { _sphere.Destroy(); _screenVao.Destroy(); _environment.Destroy(); _object.Destroy(); _background.Destroy(); }
     private:
-        void createEnvironment() {
-            constexpr int size=64;
-            const std::array<std::array<uint8_t,3>,6> colors={{{{235,80,65}},{{60,170,230}},{{100,190,250}},{{120,95,65}},{{230,185,55}},{{110,210,120}}}};
-            std::array<Assets::ImageData,6> images;
-            for(size_t face=0;face<6;++face) {
-                images[face]=Assets::MakeEmptyImage(size,size,4);
-                for(int y=0;y<size;++y) for(int x=0;x<size;++x) {
-                    float shade=((x/8+y/8)%2) ? 1.0f : 0.45f;
-                    auto* p=images[face].pixels.get()+(y*size+x)*4;
-                    for(int c=0;c<3;++c) p[c]=uint8_t(colors[face][c]*shade);
-                    p[3]=255;
+        void createEnvironment()
+        {
+            constexpr int size = 64;
+            constexpr std::array<Tutorial::Rgba8, 6> colors = {{
+                { 235, 80, 65, 255 }, { 60, 170, 230, 255 }, { 100, 190, 250, 255 },
+                { 120, 95, 65, 255 }, { 230, 185, 55, 255 }, { 110, 210, 120, 255 }
+            }};
+            std::array<Assets::ImageData, 6> faces;
+            for (size_t face = 0; face < faces.size(); ++face)
+            {
+                auto dark = colors[face];
+                for (int channel = 0; channel < 3; ++channel)
+                {
+                    dark[channel] = static_cast<uint8_t>(dark[channel] * 0.45f);
                 }
+                faces[face] = Tutorial::MakeCheckerImage(size, 8, dark, colors[face]);
             }
-            _environment.Create(); _environment.Storage(images); _environment.Update(images);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
+            Tutorial::CreateLinearCubemap(_environment, faces);
         }
+
         void createSphere()
         {
             _sphere.Create(Tutorial::MakeSphere(32, 48, 1.35f), Tutorial::PositionNormalUV);
