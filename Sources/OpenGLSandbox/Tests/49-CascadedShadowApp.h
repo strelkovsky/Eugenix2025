@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <limits>
 #include "42-ShadowPCFApp.h"
@@ -102,6 +102,15 @@ namespace Eugenix
             if (_animate) _angle+=dt*0.5f;
         }
         void onRender() override {
+            const auto scene = std::array{
+                Tutorial::MakeObject(_mesh, { 0, -1.15f, -18 }, { 10, 0.15f, 37 }, { 0.57f, 0.62f, 0.68f }),
+                Tutorial::MakeObject(_mesh, { -2.0f, -0.05f, 6 }, { 0.6f, 0.95f, 0.6f }, { 0.9f, 0.38f, 0.16f }, _angle),
+                Tutorial::MakeObject(_mesh, { 2.0f, -0.2f, 1 }, { 0.65f, 0.8f, 0.65f }, { 0.25f, 0.57f, 0.87f }, 0.3f),
+                Tutorial::MakeObject(_mesh, { -2.0f, -0.1f, -6 }, { 0.7f, 0.9f, 0.7f }, { 0.38f, 0.78f, 0.25f }, 0.2f),
+                Tutorial::MakeObject(_mesh, { 2.0f, -0.15f, -15 }, { 0.7f, 0.85f, 0.7f }, { 0.85f, 0.47f, 0.18f }, 0.6f),
+                Tutorial::MakeObject(_mesh, { -2.0f, 0.0f, -26 }, { 0.9f, 1.0f, 0.9f }, { 0.28f, 0.62f, 0.85f }, 0.2f),
+                Tutorial::MakeObject(_mesh, { 2.0f, 0.2f, -38 }, { 1.0f, 1.2f, 1.0f }, { 0.62f, 0.4f, 0.82f }, 0.4f)
+            };
             using namespace Render;
             const float aspect=float(width())/float(height());
             const auto view=_camera.CalculateViewMatrix();
@@ -113,10 +122,11 @@ namespace Eugenix
             _lightVP[3]=fitCascade(view,lightView,aspect,nearPlane,farPlane);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            _depthProgram.Bind(); _mesh.Bind();
+            _depthProgram.Bind();
             for (size_t i=0;i<_shadows.size();++i) {
                 _shadows[i].Bind(); glClear(GL_DEPTH_BUFFER_BIT);
-                _depthProgram.SetUniform("lightViewProjection",_lightVP[i]); drawScene(_depthProgram);
+                _depthProgram.SetUniform("lightViewProjection",_lightVP[i]);
+                Tutorial::DrawDepthScene(scene, _depthProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -133,7 +143,8 @@ namespace Eugenix
                 _sceneProgram.SetUniform("lightDirection",toLight); _sceneProgram.SetUniform("splitDistances",glm::vec2(_splitNear,_splitMiddle));
                 _sceneProgram.SetUniform("farDistance",farPlane); _sceneProgram.SetUniform("bias",_bias);
                 _sceneProgram.SetUniform("pcf",_pcf); _sceneProgram.SetUniform("singleMap",_viewMode==1);
-                _sceneProgram.SetUniform("showCascades",_viewMode==2); _mesh.Bind(); drawScene(_sceneProgram);
+                _sceneProgram.SetUniform("showCascades",_viewMode==2);
+                Tutorial::DrawTintedScene(scene, _sceneProgram);
             }
         }
         void onDebugUI() override {
@@ -172,20 +183,6 @@ namespace Eugenix
             const glm::vec2 pad=(glm::vec2(hi)-glm::vec2(lo))*0.03f+glm::vec2(0.05f);
             constexpr float casterPadding=30.0f;
             return glm::ortho(lo.x-pad.x,hi.x+pad.x,lo.y-pad.y,hi.y+pad.y,-hi.z-casterPadding,-lo.z+casterPadding)*lightView;
-        }
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
-            auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
-            program.SetUniform("model",m); program.SetUniform("tint",tint);
-            _mesh.DrawBound();
-        }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            drawObject(program,{0,-1.15f,-18},{10,0.15f,37},0,{0.57f,0.62f,0.68f});
-            drawObject(program,{-2.0f,-0.05f,6},{0.6f,0.95f,0.6f},_angle,{0.9f,0.38f,0.16f});
-            drawObject(program,{2.0f,-0.2f,1},{0.65f,0.8f,0.65f},0.3f,{0.25f,0.57f,0.87f});
-            drawObject(program,{-2.0f,-0.1f,-6},{0.7f,0.9f,0.7f},0.2f,{0.38f,0.78f,0.25f});
-            drawObject(program,{2.0f,-0.15f,-15},{0.7f,0.85f,0.7f},0.6f,{0.85f,0.47f,0.18f});
-            drawObject(program,{-2.0f,0.0f,-26},{0.9f,1.0f,0.9f},0.2f,{0.28f,0.62f,0.85f});
-            drawObject(program,{2.0f,0.2f,-38},{1.0f,1.2f,1.0f},0.4f,{0.62f,0.4f,0.82f});
         }
         void createGeometry()
         {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
 #include <array>
@@ -177,10 +177,12 @@ namespace Eugenix
             _program.SetUniform("viewMode", _viewMode);
             _program.SetUniform("specularOnly", _specularOnly);
             _program.SetUniform("showPattern", _showPattern);
-            _mesh.Bind();
-
-            drawObject({ 0.0f, -0.05f, 0.0f }, { 6.0f, 0.05f, 6.0f }, false);
-            drawObject(lightPosition, { 0.075f, 0.075f, 0.075f }, true);
+            _scene.back().model = Tutorial::ModelMatrix(lightPosition, glm::vec3(0.075f));
+            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
+            {
+                _program.SetUniform("model", object.model);
+                _program.SetUniform("unlit", object.emissive);
+            });
         }
 
         void onDebugUI() override
@@ -212,18 +214,11 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.SetUniform("model", model);
-            _program.SetUniform("unlit", unlit);
-            _mesh.DrawBound();
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            _scene = { { _mesh, Tutorial::ModelMatrix({ 0, -0.05f, 0 }, { 6, 0.05f, 6 }) } };
+            _scene.push_back({ _mesh, glm::mat4(1), glm::vec3(1), true });
         }
 
         Camera _camera
@@ -236,6 +231,7 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
+        Tutorial::Scene _scene;
         Render::OpenGL::ShaderProgram _program;
         glm::vec3 _lightPosition{ 0.0f, 1.5f, 0.0f };
         float _phongExponent{ 4.0f };

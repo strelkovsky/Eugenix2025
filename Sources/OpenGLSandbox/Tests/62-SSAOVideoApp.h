@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SSAORoom.h"
 
 #include <array>
 #include <cmath>
@@ -201,8 +201,7 @@ namespace Eugenix
             _geometry.Bind();
             _geometry.SetUniform("view", view);
             _geometry.SetUniform("projection", projection);
-            _mesh.Bind();
-            drawScene();
+            Tutorial::DrawTintedScene(Tutorial::MakeSSAORoom(_mesh, _time * 0.4f), _geometry);
 
             glDisable(GL_DEPTH_TEST);
             _screenArray.Bind();
@@ -327,26 +326,6 @@ namespace Eugenix
             glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_NEAREST);
             glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
             glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            _geometry.SetUniform("model", model);
-            _geometry.SetUniform("tint", tint);
-            _mesh.DrawBound();
-        }
-
-        void drawScene()
-        {
-            drawObject({ 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, 0.0f, { 0.64f, 0.67f, 0.70f });
-            drawObject({ 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, 0.0f, { 0.48f, 0.53f, 0.61f });
-            drawObject({ -4.8f, 1.2f, 0.0f }, { 0.15f, 2.2f, 5.0f }, 0.0f, { 0.46f, 0.52f, 0.58f });
-            drawObject({ -1.3f, -0.25f, -1.0f }, { 0.7f, 0.75f, 0.7f }, _time * 0.4f, { 0.85f, 0.43f, 0.17f });
-            drawObject({ 1.2f, -0.45f, 0.2f }, { 0.55f, 0.55f, 0.55f }, 0.3f, { 0.20f, 0.53f, 0.82f });
-            drawObject({ 0.0f, -0.7f, 1.8f }, { 0.3f, 0.3f, 0.3f }, 0.2f, { 0.40f, 0.75f, 0.30f });
         }
 
         void createGeometry()

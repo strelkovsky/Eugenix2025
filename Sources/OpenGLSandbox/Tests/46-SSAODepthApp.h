@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SSAORoom.h"
 
 #include <random>
 #include "35-DeferredShadingApp.h"
@@ -226,7 +226,7 @@ namespace Eugenix
             _targets.Geometry(); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             _geometry.Bind(); _geometry.SetUniform("view",view); _geometry.SetUniform("projection",projection);
-            _mesh.Bind(); drawScene();
+            Tutorial::DrawTintedScene(Tutorial::MakeSSAORoom(_mesh, _time * 0.4f), _geometry);
             glDisable(GL_DEPTH_TEST); _screenVao.Bind();
             glBindTextureUnit(0,_targets.Depth()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("depthMap",0); _ao.SetUniform("normals",1);
@@ -268,19 +268,6 @@ namespace Eugenix
                 float scale=float(i)/float(_kernel.size()-1);
                 _kernel[i]=sample*(0.1f+0.9f*scale*scale);
             }
-        }
-        void drawObject(const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
-            auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
-            _geometry.SetUniform("model",m); _geometry.SetUniform("tint",tint);
-            _mesh.DrawBound();
-        }
-        void drawScene() {
-            drawObject({0,-1.15f,0},{5,0.15f,5},0,{0.64f,0.67f,0.70f});
-            drawObject({0,1.2f,-4.8f},{5,2.2f,0.15f},0,{0.48f,0.53f,0.61f});
-            drawObject({-4.8f,1.2f,0},{0.15f,2.2f,5},0,{0.46f,0.52f,0.58f});
-            drawObject({-1.3f,-0.25f,-1.0f},{0.7f,0.75f,0.7f},_time*0.4f,{0.85f,0.43f,0.17f});
-            drawObject({1.2f,-0.45f,0.2f},{0.55f,0.55f,0.55f},0.3f,{0.20f,0.53f,0.82f});
-            drawObject({0.0f,-0.7f,1.8f},{0.3f,0.3f,0.3f},0.2f,{0.40f,0.75f,0.30f});
         }
         void createGeometry()
         {

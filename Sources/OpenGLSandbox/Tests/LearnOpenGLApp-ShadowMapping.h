@@ -19,7 +19,7 @@
 #include "Render/OpenGL/VertexArray.h"
 #include "42-ShadowPCFApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 namespace Eugenix::LearnShadowMapping
 {
@@ -173,14 +173,20 @@ namespace Eugenix
             glClear(GL_DEPTH_BUFFER_BIT);
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", lightViewProjection);
-            _mesh.Bind();
-            drawFloor(_depthProgram);
+            const std::array scene = {
+                Tutorial::MakeObject(_mesh, { 0, -1.1f, 0 }, { 6, 0.1f, 6 }, { 0.62f, 0.59f, 0.52f }),
+                Tutorial::MakeObject(_mesh, { -1.7f, -0.25f, 0 }, { 0.65f, 0.75f, 0.65f }, { 0.80f, 0.32f, 0.12f }, _angle),
+                Tutorial::MakeObject(_mesh, { 0.6f, -0.4f, -1.5f }, glm::vec3(0.6f), { 0.14f, 0.48f, 0.80f }, 0.4f),
+                Tutorial::MakeObject(_mesh, { 1.5f, -0.5f, 1.5f }, glm::vec3(0.5f), { 0.25f, 0.73f, 0.38f }, 0.2f)
+            };
+            const std::span objects(scene);
+            Tutorial::DrawDepthScene(objects.first(1), _depthProgram);
             if (_frontFaceCulling)
             {
                 glEnable(GL_CULL_FACE);
                 glCullFace(GL_FRONT);
             }
-            drawCubes(_depthProgram);
+            Tutorial::DrawDepthScene(objects.subspan(1), _depthProgram);
             if (_frontFaceCulling)
             {
                 glCullFace(GL_BACK);
@@ -221,9 +227,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("screenWidth", float(width()));
             _sceneProgram.SetUniform("usePCF", _pcf);
             _sceneProgram.SetUniform("viewMode", _viewMode);
-            _mesh.Bind();
-            drawFloor(_sceneProgram);
-            drawCubes(_sceneProgram);
+            Tutorial::DrawTintedScene(scene, _sceneProgram);
         }
 
         void onDebugUI() override
@@ -273,28 +277,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle = 0.0f)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            _mesh.DrawBound();
-        }
-
-        void drawFloor(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.1f, 0.0f }, { 6.0f, 0.1f, 6.0f }, { 0.62f, 0.59f, 0.52f });
-        }
-
-        void drawCubes(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { -1.7f, -0.25f, 0.0f }, { 0.65f, 0.75f, 0.65f }, { 0.80f, 0.32f, 0.12f }, _angle);
-            drawObject(program, { 0.6f, -0.4f, -1.5f }, { 0.6f, 0.6f, 0.6f }, { 0.14f, 0.48f, 0.80f }, 0.4f);
-            drawObject(program, { 1.5f, -0.5f, 1.5f }, { 0.5f, 0.5f, 0.5f }, { 0.25f, 0.73f, 0.38f }, 0.2f);
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);

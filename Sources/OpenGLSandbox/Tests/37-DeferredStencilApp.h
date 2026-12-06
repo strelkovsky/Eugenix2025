@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/DeferredScene.h"
 
 #include "36-DeferredLightingApp.h"
 
@@ -127,12 +127,9 @@ namespace Eugenix
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
             glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
-            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _mesh.Bind();
+            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0);
             const float angle = _time * 0.35f;
-            drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f});
-            drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f});
-            drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f});
-            drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f});
+            Tutorial::DrawDeferredScene(_mesh, _geometryProgram, angle, -angle);
 
             // The lighting framebuffer shares geometry depth/stencil but has its own color texture.
             _gBuffer.BindForLighting(); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);
@@ -222,16 +219,6 @@ namespace Eugenix
         {
             _sphere.Create(Tutorial::MakeSphere(24, 32), Tutorial::PositionNormalUV);
         }
-        void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
-        {
-            auto world = glm::translate(glm::mat4(1.0f), position);
-            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
-            world = glm::scale(world, scale);
-            _geometryProgram.SetUniform("world", world);
-            _geometryProgram.SetUniform("tint", tint);
-            _mesh.DrawBound();
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
 #include <array>
@@ -179,12 +179,11 @@ namespace Eugenix
             _program.SetUniform("errorMode", _errorMode);
             _srgbTexture.Bind(0);
             _rawTexture.Bind(1);
-            _mesh.Bind();
-            drawObject({ 0.0f, -0.05f, 0.0f }, { 6.0f, 0.05f, 6.0f }, false);
-            for (float x : { -3.0f, -1.0f, 1.0f, 3.0f })
+            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
             {
-                drawObject({ x, 0.7f, 0.0f }, { 0.07f, 0.07f, 0.07f }, true);
-            }
+                _program.SetUniform("model", object.model);
+                _program.SetUniform("unlit", object.emissive);
+            });
             if (framebufferSRGB)
             {
                 glEnable(GL_FRAMEBUFFER_SRGB);
@@ -261,18 +260,15 @@ namespace Eugenix
             }
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.SetUniform("model", model);
-            _program.SetUniform("unlit", unlit);
-            _mesh.DrawBound();
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            _scene = { { _mesh, Tutorial::ModelMatrix({ 0, -0.05f, 0 }, { 6, 0.05f, 6 }) } };
+            for (float x : { -3.0f, -1.0f, 1.0f, 3.0f })
+            {
+                const auto model = Tutorial::ModelMatrix({ x, 0.7f, 0 }, glm::vec3(0.07f));
+                _scene.push_back({ _mesh, model, glm::vec3(1), true });
+            }
         }
 
         Camera _camera
@@ -285,6 +281,7 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
+        Tutorial::Scene _scene;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _srgbTexture;
         Render::OpenGL::Texture2D _rawTexture;

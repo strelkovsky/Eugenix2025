@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
 #include <array>
@@ -177,8 +177,7 @@ namespace Eugenix
             glClear(GL_DEPTH_BUFFER_BIT);
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", projectorViewProjection);
-            _mesh.Bind();
-            drawScene(_depthProgram);
+            Tutorial::DrawDepthScene(_scene, _depthProgram);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -199,8 +198,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("screenWidth", float(width()));
             _pattern.Bind(0);
             glBindTextureUnit(1, _depthMap.Texture());
-            _mesh.Bind();
-            drawScene(_sceneProgram);
+            Tutorial::DrawTintedScene(_scene, _sceneProgram);
         }
 
         void onDebugUI() override
@@ -276,23 +274,6 @@ namespace Eugenix
             glTextureParameteri(_pattern.NativeHandle(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         }
 
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            _mesh.DrawBound();
-        }
-
-        void drawScene(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.70f, 0.70f, 0.70f });
-            drawObject(program, { 0.0f, 1.4f, -4.1f }, { 5.0f, 2.6f, 0.15f }, { 0.78f, 0.78f, 0.78f });
-            drawObject(program, { -0.8f, -0.15f, -1.25f }, { 0.8f, 0.85f, 0.65f }, { 0.82f, 0.68f, 0.55f });
-            drawObject(program, { 1.4f, -0.45f, -2.35f }, { 0.55f, 0.55f, 0.55f }, { 0.50f, 0.72f, 0.85f });
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
@@ -309,6 +290,12 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
+        const Tutorial::Scene _scene = {
+            Tutorial::MakeObject(_mesh, { 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.70f, 0.70f, 0.70f }),
+            Tutorial::MakeObject(_mesh, { 0.0f, 1.4f, -4.1f }, { 5.0f, 2.6f, 0.15f }, { 0.78f, 0.78f, 0.78f }),
+            Tutorial::MakeObject(_mesh, { -0.8f, -0.15f, -1.25f }, { 0.8f, 0.85f, 0.65f }, { 0.82f, 0.68f, 0.55f }),
+            Tutorial::MakeObject(_mesh, { 1.4f, -0.45f, -2.35f }, { 0.55f, 0.55f, 0.55f }, { 0.50f, 0.72f, 0.85f })
+        };
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::Texture2D _pattern;

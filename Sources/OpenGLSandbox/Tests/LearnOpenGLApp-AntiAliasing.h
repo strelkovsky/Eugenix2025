@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
 #include <array>
@@ -212,17 +212,22 @@ namespace Eugenix
             OpenGL::Commands::Viewport(0, 0, _targetWidth, _targetHeight);
             _sceneProgram.Bind();
             _sceneProgram.SetUniform("viewProjection", viewProjection);
-            _mesh.Bind();
+            const std::array scene = {
+                makeBox({ 0, 0, 0 }, glm::vec3(1.1f), { 0.95f, 0.70f, 0.20f }, _angle, _checker),
+                makeBox({ -2, 0, -0.5f }, { 0.08f, 2, 0.10f }, { 0.30f, 0.85f, 0.98f }, -0.5f),
+                makeBox({ 2, 0, -0.5f }, { 0.08f, 2, 0.10f }, { 0.95f, 0.35f, 0.20f }, 0.4f),
+                makeBox({ 0, -1.6f, -0.3f }, { 2.4f, 0.05f, 0.10f }, { 0.80f, 0.90f, 1.0f }, 0.3f)
+            };
 
             glBindFramebuffer(GL_FRAMEBUFFER, _targets.singleFramebuffer);
             glDisable(GL_MULTISAMPLE);
-            drawScene();
+            drawScene(scene);
 
             if (!_supportedSamples.empty())
             {
                 glBindFramebuffer(GL_FRAMEBUFFER, _targets.multisampleFramebuffer);
                 glEnable(GL_MULTISAMPLE);
-                drawScene();
+                drawScene(scene);
                 // Resolve only, at the same dimensions; the presentation pass scales afterwards.
                 glBlitNamedFramebuffer(
                     _targets.multisampleFramebuffer,
@@ -400,26 +405,29 @@ namespace Eugenix
             _targetHeight = targetHeight;
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle, bool checker)
+        struct Box : Tutorial::SceneObject
         {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::rotate(model, 0.22f, glm::vec3(0.0f, 0.0f, 1.0f));
-            model = glm::scale(model, scale);
-            _sceneProgram.SetUniform("model", model);
-            _sceneProgram.SetUniform("tint", tint);
-            _sceneProgram.SetUniform("checker", checker);
-            _mesh.DrawBound();
+            bool checker;
+        };
+
+        Box makeBox(glm::vec3 position, glm::vec3 scale, glm::vec3 tint, float angle, bool checker = false)
+        {
+            auto model = glm::translate(glm::mat4(1), position);
+            model = glm::rotate(model, angle, glm::vec3(0, 1, 0));
+            model = glm::rotate(model, 0.22f, glm::vec3(0, 0, 1));
+            return { { _mesh, glm::scale(model, scale), tint }, checker };
         }
 
-        void drawScene()
+        void drawScene(const std::array<Box, 4>& scene)
         {
             glClearColor(0.015f, 0.025f, 0.05f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            drawObject({ 0.0f, 0.0f, 0.0f }, { 1.1f, 1.1f, 1.1f }, { 0.95f, 0.70f, 0.20f }, _angle, _checker);
-            drawObject({ -2.0f, 0.0f, -0.5f }, { 0.08f, 2.0f, 0.10f }, { 0.30f, 0.85f, 0.98f }, -0.5f, false);
-            drawObject({ 2.0f, 0.0f, -0.5f }, { 0.08f, 2.0f, 0.10f }, { 0.95f, 0.35f, 0.20f }, 0.4f, false);
-            drawObject({ 0.0f, -1.6f, -0.3f }, { 2.4f, 0.05f, 0.10f }, { 0.80f, 0.90f, 1.0f }, 0.3f, false);
+            Tutorial::DrawScene(scene, [&](const Box& box)
+            {
+                _sceneProgram.SetUniform("model", box.model);
+                _sceneProgram.SetUniform("tint", box.color);
+                _sceneProgram.SetUniform("checker", box.checker);
+            });
         }
 
         void createGeometry()

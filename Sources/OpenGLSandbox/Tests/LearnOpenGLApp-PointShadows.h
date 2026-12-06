@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/PointShadowRoom.h"
 
 #include <array>
 #include <cmath>
@@ -295,8 +295,7 @@ namespace Eugenix
                 const auto lightView = glm::lookAt(lightPosition, lightPosition + directions[face], upVectors[face]);
                 _depthProgram.SetUniform("shadowMatrices[" + std::to_string(face) + "]", lightProjection * lightView);
             }
-            _mesh.Bind();
-            drawScene(_depthProgram);
+            Tutorial::DrawDepthScene(_scene, _depthProgram);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -334,9 +333,12 @@ namespace Eugenix
             _sceneProgram.SetUniform("usePCF", _pcf);
             _sceneProgram.SetUniform("viewMode", _viewMode);
             _sceneProgram.SetUniform("marker", false);
+            Tutorial::DrawTintedScene(_scene, _sceneProgram);
+            _sceneProgram.SetUniform("marker", true);
+            _sceneProgram.SetUniform("tint", glm::vec3(1.0f, 0.8f, 0.3f));
+            _sceneProgram.SetUniform("model", Tutorial::ModelMatrix(lightPosition, glm::vec3(0.10f)));
             _mesh.Bind();
-            drawScene(_sceneProgram);
-            drawObject(_sceneProgram, lightPosition, { 0.10f, 0.10f, 0.10f }, { 1.0f, 0.8f, 0.3f }, 0.0f, true);
+            _mesh.DrawBound();
         }
 
         void onDebugUI() override
@@ -381,26 +383,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle = 0.0f, bool marker = false)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            program.SetUniform("marker", marker);
-            _mesh.DrawBound();
-        }
-
-        void drawScene(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.56f, 0.61f, 0.66f });
-            drawObject(program, { 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, { 0.48f, 0.55f, 0.63f });
-            drawObject(program, { -1.9f, -0.15f, -1.1f }, { 0.6f, 0.85f, 0.6f }, { 0.84f, 0.35f, 0.12f }, 0.3f);
-            drawObject(program, { 1.8f, -0.35f, -1.3f }, { 0.6f, 0.65f, 0.6f }, { 0.15f, 0.48f, 0.8f }, -0.2f);
-            drawObject(program, { 0.0f, -0.55f, 2.3f }, { 0.45f, 0.45f, 0.45f }, { 0.35f, 0.72f, 0.25f }, 0.4f);
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
@@ -419,6 +401,7 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
+        const Tutorial::Scene _scene = Tutorial::MakePointShadowRoom(_mesh);
         Render::OpenGL::VertexArray _screenArray;
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;

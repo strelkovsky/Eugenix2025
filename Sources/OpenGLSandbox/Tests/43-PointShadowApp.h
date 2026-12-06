@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/PointShadowRoom.h"
 
 #include "42-ShadowPCFApp.h"
 
@@ -158,13 +158,13 @@ namespace Eugenix
             const auto lightProjection=glm::perspective(glm::radians(90.0f),1.0f,0.1f,lightFar);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            _shadowProgram.Bind(); _shadowProgram.SetUniform("lightPosition",_lightPosition); _mesh.Bind();
+            _shadowProgram.Bind(); _shadowProgram.SetUniform("lightPosition",_lightPosition);
             for (int face=0;face<6;++face) {
                 _shadowCube.BindFace(face);
                 const float farClear[]={lightFar * 4.0f,0,0,0};
                 glClearBufferfv(GL_COLOR,0,farClear); glClear(GL_DEPTH_BUFFER_BIT);
                 _shadowProgram.SetUniform("lightViewProjection",lightProjection * glm::lookAt(_lightPosition,_lightPosition+dirs[face],ups[face]));
-                drawScene(_shadowProgram);
+                Tutorial::DrawDepthScene(_scene, _shadowProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.035f,0.05f,0.075f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
@@ -180,9 +180,10 @@ namespace Eugenix
                 _sceneProgram.SetUniform("lightPosition",_lightPosition); _sceneProgram.SetUniform("shadowMap",0);
                 _sceneProgram.SetUniform("lightFar",lightFar); _sceneProgram.SetUniform("bias",_bias);
                 _sceneProgram.SetUniform("shadows",_shadows); _sceneProgram.SetUniform("marker",false);
-                _mesh.Bind(); drawScene(_sceneProgram);
+                Tutorial::DrawTintedScene(_scene, _sceneProgram);
                 const auto marker=glm::scale(glm::translate(glm::mat4(1),_lightPosition),glm::vec3(0.1f));
                 _sceneProgram.SetUniform("model",marker); _sceneProgram.SetUniform("marker",true);
+                _mesh.Bind();
                 _mesh.DrawBound();
             }
         }
@@ -204,20 +205,6 @@ namespace Eugenix
             _shadowProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
         }
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::mat4& model,const glm::vec3& color) {
-            program.SetUniform("model",model); program.SetUniform("tint",color);
-            _mesh.DrawBound();
-        }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            const auto transform=[](glm::vec3 p,glm::vec3 s,float angle=0.0f) {
-                auto m=glm::translate(glm::mat4(1),p); m=glm::rotate(m,angle,glm::vec3(0,1,0)); return glm::scale(m,s);
-            };
-            drawObject(program,transform({0,-1.15f,0},{5,0.15f,5}),{0.56f,0.61f,0.66f});
-            drawObject(program,transform({0,1.2f,-4.8f},{5,2.2f,0.15f}),{0.48f,0.55f,0.63f});
-            drawObject(program,transform({-1.9f,-0.15f,-1.1f},{0.6f,0.85f,0.6f},0.3f),{0.84f,0.35f,0.12f});
-            drawObject(program,transform({1.8f,-0.35f,-1.3f},{0.6f,0.65f,0.6f},-0.2f),{0.15f,0.48f,0.8f});
-            drawObject(program,transform({0.0f,-0.55f,2.3f},{0.45f,0.45f,0.45f},0.4f),{0.35f,0.72f,0.25f});
-        }
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
@@ -228,6 +215,7 @@ namespace Eugenix
         Camera _camera{glm::vec3(7,5.5f,11),glm::vec3(0,1,0),-122.0f,-20.0f,4.0f,0.12f};
         PointShadow43::ShadowCube _shadowCube;
         Tutorial::Mesh _mesh;
+        const Tutorial::Scene _scene = Tutorial::MakePointShadowRoom(_mesh);
         Render::OpenGL::VertexArray _screenVao;
         Render::OpenGL::ShaderProgram _shadowProgram,_sceneProgram,_previewProgram;
         glm::vec3 _lightPosition{1.8f,2.4f,0};

@@ -6,11 +6,11 @@
 namespace Eugenix::Tutorial
 {
     // The pass binds its program and target. The callback sets per-object uniforms.
-    template <typename SetObjectUniforms>
-    void DrawScene(const Scene& scene, SetObjectUniforms setObjectUniforms)
+    template <typename Objects, typename SetObjectUniforms>
+    void DrawScene(const Objects& scene, SetObjectUniforms setObjectUniforms)
     {
         Mesh* boundMesh = nullptr;
-        for (const SceneObject& object : scene)
+        for (const auto& object : scene)
         {
             Mesh& mesh = object.mesh.get();
             if (boundMesh != &mesh)

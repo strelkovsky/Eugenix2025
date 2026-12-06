@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include "42-ShadowPCFApp.h"
 
@@ -81,6 +81,13 @@ namespace Eugenix
             if (_animate) _angle+=dt*0.5f;
         }
         void onRender() override {
+            const auto scene = std::array{
+                Tutorial::MakeObject(_mesh, { 0, -1.15f, 0 }, { 9, 0.15f, 7 }, { 0.57f, 0.62f, 0.68f }),
+                Tutorial::MakeObject(_mesh, { -3.5f, 0.0f, -1.0f }, { 0.6f, 1.0f, 0.6f }, { 0.88f, 0.38f, 0.14f }, _angle),
+                Tutorial::MakeObject(_mesh, { 0.0f, -0.25f, 0.0f }, { 0.75f, 0.75f, 0.75f }, { 0.18f, 0.51f, 0.83f }, 0.3f),
+                Tutorial::MakeObject(_mesh, { 3.5f, -0.45f, -1.6f }, { 0.5f, 0.55f, 0.5f }, { 0.42f, 0.74f, 0.30f }, 0.1f),
+                Tutorial::MakeObject(_mesh, { 2.0f, -0.65f, 3.0f }, { 0.3f, 0.35f, 0.3f }, { 0.74f, 0.40f, 0.72f }, 0.5f)
+            };
             using namespace Render;
             const float az=glm::radians(_azimuth), el=glm::radians(_elevation);
             const glm::vec3 toLight=glm::normalize(glm::vec3(std::cos(el)*std::cos(az),std::sin(el),std::cos(el)*std::sin(az)));
@@ -91,7 +98,7 @@ namespace Eugenix
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightVP);
-            _mesh.Bind(); drawScene(_depthProgram);
+            Tutorial::DrawDepthScene(scene, _depthProgram);
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             glBindTextureUnit(0,_shadowMap.Texture());
@@ -105,7 +112,7 @@ namespace Eugenix
                 _sceneProgram.SetUniform("lightViewProjection",lightVP); _sceneProgram.SetUniform("lightDirection",toLight);
                 _sceneProgram.SetUniform("shadowMap",0); _sceneProgram.SetUniform("bias",_bias);
                 _sceneProgram.SetUniform("pcf",_pcf); _sceneProgram.SetUniform("showCoverage",_coverage);
-                _mesh.Bind(); drawScene(_sceneProgram);
+                Tutorial::DrawTintedScene(scene, _sceneProgram);
             }
         }
         void onDebugUI() override {
@@ -129,20 +136,6 @@ namespace Eugenix
             _depthProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
         }
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::mat4& model,const glm::vec3& color) {
-            program.SetUniform("model",model); program.SetUniform("tint",color);
-            _mesh.DrawBound();
-        }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            const auto transform=[](glm::vec3 p,glm::vec3 s,float angle=0.0f) {
-                auto m=glm::translate(glm::mat4(1),p); m=glm::rotate(m,angle,glm::vec3(0,1,0)); return glm::scale(m,s);
-            };
-            drawObject(program,transform({0,-1.15f,0},{9,0.15f,7}),{0.57f,0.62f,0.68f});
-            drawObject(program,transform({-3.5f,0.0f,-1.0f},{0.6f,1.0f,0.6f},_angle),{0.88f,0.38f,0.14f});
-            drawObject(program,transform({0.0f,-0.25f,0.0f},{0.75f,0.75f,0.75f},0.3f),{0.18f,0.51f,0.83f});
-            drawObject(program,transform({3.5f,-0.45f,-1.6f},{0.5f,0.55f,0.5f},0.1f),{0.42f,0.74f,0.30f});
-            drawObject(program,transform({2.0f,-0.65f,3.0f},{0.3f,0.35f,0.3f},0.5f),{0.74f,0.40f,0.72f});
-        }
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);

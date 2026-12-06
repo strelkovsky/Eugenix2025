@@ -17,7 +17,7 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/PBRGrid.h"
 #include "LearnOpenGL-IBLResources.h"
 
 namespace Eugenix::LearnPBRIBL
@@ -180,20 +180,7 @@ namespace Eugenix
             _program.SetUniform("albedo", _albedo);
             _program.SetUniform("exposure", _exposure);
             _program.SetUniform("displayMode", _displayMode);
-            _mesh.Bind();
-            for (int row = 0; row < 7; ++row)
-            {
-                for (int column = 0; column < 7; ++column)
-                {
-                    const glm::vec3 position((column - 3) * 2.0f, (row - 3) * 2.0f, 0.0f);
-                    auto model = glm::translate(glm::mat4(1.0f), position);
-                    model = glm::scale(model, glm::vec3(0.80f));
-                    _program.SetUniform("model", model);
-                    _program.SetUniform("metallic", float(row) / 6.0f);
-                    _program.SetUniform("roughness", std::max(float(column) / 6.0f, 0.05f));
-                    _mesh.DrawBound();
-                }
-            }
+            Tutorial::DrawPBRGrid(_grid, _program);
         }
 
         void onDebugUI() override
@@ -242,6 +229,7 @@ namespace Eugenix
         };
         LearnIBL::Resources _ibl;
         Tutorial::Mesh _mesh;
+        const std::vector<Tutorial::PBRSphere> _grid = Tutorial::MakePBRGrid(_mesh);
         Render::OpenGL::ShaderProgram _program;
         glm::vec3 _albedo{ 0.5f, 0.035f, 0.02f };
         glm::vec3 _lightPosition{ -5.0f, 6.0f, 10.0f };

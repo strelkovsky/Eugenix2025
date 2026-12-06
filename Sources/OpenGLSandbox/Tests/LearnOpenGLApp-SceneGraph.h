@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
 #include <array>
@@ -109,7 +109,6 @@ namespace Eugenix
                 glm::radians(45.0f), float(width()) / float(height()), 0.1f, 90.0f
             ) * _camera.CalculateViewMatrix();
             _planes = LearnSceneGraph::extractPlanes(viewProjection);
-            _visible = 0;
             _tested = 0;
             _root.children.back().local = glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0));
             Render::OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -122,8 +121,9 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
-            _mesh.Bind();
-            drawNode(_root, glm::mat4(1.0f));
+            _visibleObjects.clear();
+            collectVisible(_root, glm::mat4(1.0f));
+            Tutorial::DrawTintedScene(_visibleObjects, _program);
         }
 
         void onDebugUI() override
@@ -133,7 +133,7 @@ namespace Eugenix
             ImGui::Begin("LearnOpenGL: Scene Graph and Culling");
             ImGui::Checkbox("Frustum culling", &_culling);
             ImGui::Checkbox("Animate parent", &_animate);
-            ImGui::Text("Drawn: %d / %d", _visible, _tested);
+            ImGui::Text("Drawn: %zu / %d", _visibleObjects.size(), _tested);
             ImGui::TextUnformatted("Orange and blue cubes inherit parent rotation.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
@@ -146,7 +146,7 @@ namespace Eugenix
         }
 
     private:
-        void drawNode(const LearnSceneGraph::Node& node, const glm::mat4& parent)
+        void collectVisible(const LearnSceneGraph::Node& node, const glm::mat4& parent)
         {
             const auto world = parent * node.local;
             if (node.renderable)
@@ -161,14 +161,11 @@ namespace Eugenix
                 const bool visible = !_culling || LearnSceneGraph::sphereVisible(_planes, center, 1.732051f * scale);
                 if (visible)
                 {
-                    ++_visible;
-                    _program.SetUniform("model", world);
-                    _program.SetUniform("tint", node.color);
-                    _mesh.DrawBound();
+                    _visibleObjects.push_back({ _mesh, world, node.color });
                 }
             }
             // A hidden parent mesh does not imply its children are outside the frustum.
-            for (const auto& child : node.children) drawNode(child, world);
+            for (const auto& child : node.children) collectVisible(child, world);
         }
 
         void createScene()
@@ -209,9 +206,9 @@ namespace Eugenix
         LearnSceneGraph::Node _root;
         std::array<glm::vec4, 6> _planes{};
         Tutorial::Mesh _mesh;
+        Tutorial::Scene _visibleObjects;
         Render::OpenGL::ShaderProgram _program;
         float _angle{};
-        int _visible{};
         int _tested{};
         bool _culling{ true };
         bool _animate{ true };

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/DeferredScene.h"
 
 #include <array>
 #include <cmath>
@@ -158,12 +158,8 @@ namespace Eugenix
             _geometryProgram.SetUniform("viewProjection", viewProjection);
             _geometryProgram.SetUniform("albedoTexture", 0);
             _checkerTexture.Bind(0);
-            _mesh.Bind();
 
-            drawCube(glm::vec3(0, -1.35f, 0), glm::vec3(4.0f, 0.12f, 3.2f), 0.0f, glm::vec3(0.52f, 0.65f, 0.47f));
-            drawCube(glm::vec3(-1.3f, -0.2f, 0), glm::vec3(0.85f), _angle, glm::vec3(0.35f, 0.65f, 0.90f));
-            drawCube(glm::vec3(1.25f, -0.4f, -1.0f), glm::vec3(0.65f, 1.0f, 0.65f), -_angle * 0.7f, glm::vec3(0.95f, 0.52f, 0.25f));
-            drawCube(glm::vec3(0.3f, -0.65f, 1.3f), glm::vec3(0.55f), _angle * 0.5f, glm::vec3(0.72f, 0.40f, 0.78f));
+            Tutorial::DrawDeferredScene(_mesh, _geometryProgram, _angle, -_angle * 0.7f);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST);
@@ -211,16 +207,6 @@ namespace Eugenix
         }
 
     private:
-        void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
-        {
-            auto world = glm::translate(glm::mat4(1.0f), position);
-            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
-            world = glm::scale(world, scale);
-            _geometryProgram.SetUniform("world", world);
-            _geometryProgram.SetUniform("tint", tint);
-            _mesh.DrawBound();
-        }
-
         void createGeometry()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
