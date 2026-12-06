@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/Mesh.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -177,7 +179,7 @@ namespace Eugenix
             _program.SetUniform("errorMode", _errorMode);
             _srgbTexture.Bind(0);
             _rawTexture.Bind(1);
-            _meshArray.Bind();
+            _mesh.Bind();
             drawObject({ 0.0f, -0.05f, 0.0f }, { 6.0f, 0.05f, 6.0f }, false);
             for (float x : { -3.0f, -1.0f, 1.0f, 3.0f })
             {
@@ -211,9 +213,7 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            _meshArray.Destroy();
-            _vertices.Destroy();
-            _indices.Destroy();
+            _mesh.Destroy();
             _srgbTexture.Destroy();
             _rawTexture.Destroy();
             _program.Destroy();
@@ -267,54 +267,12 @@ namespace Eugenix
             model = glm::scale(model, scale);
             _program.SetUniform("model", model);
             _program.SetUniform("unlit", unlit);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
+            _mesh.DrawBound();
         }
 
         void createGeometry()
         {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals =
-            {{
-                { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 },
-                { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
-            }};
-            const std::array<glm::vec3, 6> tangents =
-            {{
-                { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 },
-                { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }
-            }};
-            const std::array<glm::vec2, 4> uvs = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face];
-                const auto u = tangents[face];
-                const auto v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = { n - u - v, n + u - v, n + u + v, n - u + v };
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i)
-                {
-                    vertices.push_back({ corners[i], n, uvs[i] });
-                }
-                indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _meshArray.Create();
-            _meshArray.AttachVertices(0, _vertices, sizeof(Vertex));
-            _meshArray.AttachIndices(_indices);
-            _meshArray.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
-            _meshArray.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
-            _meshArray.Attribute({ 2, 2, DataType::Float, false, offsetof(Vertex, uv) });
+            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
 
         Camera _camera
@@ -326,13 +284,10 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        Render::OpenGL::Buffer _vertices;
-        Render::OpenGL::Buffer _indices;
-        Render::OpenGL::VertexArray _meshArray;
+        Tutorial::Mesh _mesh;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _srgbTexture;
         Render::OpenGL::Texture2D _rawTexture;
-        uint32_t _indexCount{};
         float _lightIntensity{ 1.0f };
         int _attenuationMode{};
         int _viewMode{};
