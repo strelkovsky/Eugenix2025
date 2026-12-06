@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/ShadowShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/PointShadowRoom.h"
 
@@ -33,19 +34,6 @@ in vec3 worldPosition;
 uniform vec3 lightPosition;
 layout(location=0) out float distanceToLight;
 void main() { distanceToLight = length(worldPosition - lightPosition); }
-)glsl";
-    inline constexpr std::string_view sceneVertex = R"glsl(
-#version 460 core
-layout(location=0) in vec3 position;
-layout(location=1) in vec3 normal;
-uniform mat4 model, viewProjection;
-out vec3 worldPosition, worldNormal;
-void main() {
-    vec4 p = model * vec4(position,1.0);
-    worldPosition = p.xyz;
-    worldNormal = transpose(inverse(mat3(model))) * normal;
-    gl_Position = viewProjection * p;
-}
 )glsl";
     inline constexpr std::string_view sceneFragment = R"glsl(
 #version 460 core
@@ -143,7 +131,7 @@ namespace Eugenix
     protected:
         bool onInit() override {
             _shadowProgram=MakeShaderProgram(PointShadow43::shadowVertex,PointShadow43::shadowFragment);
-            _sceneProgram=MakeShaderProgram(PointShadow43::sceneVertex,PointShadow43::sceneFragment);
+            _sceneProgram=MakeShaderProgram(Tutorial::ShadowShaders::pointSceneVertex,PointShadow43::sceneFragment);
             _previewProgram=MakeShaderProgram(Tutorial::fullscreenTriangleVertex,PointShadow43::previewFragment);
             createGeometry(); _screenVao.Create(); _shadowCube.Create(shadowSize);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL);

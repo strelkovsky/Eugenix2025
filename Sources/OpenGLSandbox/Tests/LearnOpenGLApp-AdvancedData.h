@@ -2,8 +2,14 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <imgui.h>
-#include "35-DeferredShadingApp.h"
+
+#include "App/SandboxApp.h"
+#include "Core/Data.h"
+#include "Render/OpenGL/Buffer.h"
+#include "Render/OpenGL/VertexArray.h"
+#include "TestUtils.h"
 
 namespace Eugenix::LearnAdvancedData
 {

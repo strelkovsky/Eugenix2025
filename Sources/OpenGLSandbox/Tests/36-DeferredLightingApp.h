@@ -1,65 +1,22 @@
 #pragma once
 
+#include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
-
-#include "35-DeferredShadingApp.h"
 #include "TutorialSupport/DeferredScene.h"
 
-namespace Eugenix::Deferred36
-{
-    inline constexpr std::string_view lightVertex = R"glsl(
-#version 460 core
-layout(location = 0) in vec3 position;
-uniform mat4 transform;
-void main() { gl_Position = transform * vec4(position, 1.0); }
-)glsl";
-    inline constexpr std::string_view directionalFragment = R"glsl(
-#version 460 core
-uniform sampler2D positions;
-uniform sampler2D albedo;
-uniform sampler2D normals;
-uniform vec2 screenSize;
-uniform vec3 eyePosition;
-out vec4 color;
-void main() {
-    vec2 uv = gl_FragCoord.xy / screenSize;
-    vec4 p = texture(positions, uv);
-    if (p.a < 0.5) discard;
-    vec3 n = normalize(texture(normals, uv).xyz);
-    vec3 l = normalize(vec3(0.35, 1.0, 0.45));
-    vec3 v = normalize(eyePosition - p.xyz);
-    float diffuse = max(dot(n, l), 0.0);
-    float specular = diffuse > 0.0 ? pow(max(dot(reflect(-l, n), v), 0.0), 32.0) * 0.2 : 0.0;
-    color = vec4(texture(albedo, uv).rgb * (0.10 + 0.30 * diffuse) + vec3(specular), 0.0);
-}
-)glsl";
-    inline constexpr std::string_view pointFragment = R"glsl(
-#version 460 core
-uniform sampler2D positions;
-uniform sampler2D albedo;
-uniform sampler2D normals;
-uniform vec2 screenSize;
-uniform vec3 eyePosition;
-uniform vec3 lightPosition;
-uniform vec3 lightColor;
-uniform float intensity;
-out vec4 color;
-void main() {
-    vec2 uv = gl_FragCoord.xy / screenSize;
-    vec4 p = texture(positions, uv);
-    if (p.a < 0.5) discard;
-    vec3 offset = lightPosition - p.xyz;
-    float distanceToLight = length(offset);
-    vec3 l = offset / max(distanceToLight, 0.0001);
-    vec3 n = normalize(texture(normals, uv).xyz);
-    vec3 v = normalize(eyePosition - p.xyz);
-    float diffuse = max(dot(n, l), 0.0);
-    float specular = diffuse > 0.0 ? pow(max(dot(reflect(-l, n), v), 0.0), 32.0) * 0.3 : 0.0;
-    float attenuation = 1.0 + 0.35 * distanceToLight + 0.44 * distanceToLight * distanceToLight;
-    color = vec4((texture(albedo, uv).rgb * diffuse + vec3(specular)) * lightColor * intensity / attenuation, 0.0);
-}
-)glsl";
-}
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "Assets/Image.h"
+#include "Render/OpenGL/GBuffer.h"
+#include "Render/OpenGL/Texture2D.h"
+#include "TestUtils.h"
 
 namespace Eugenix
 {
@@ -68,9 +25,9 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
-            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred36::directionalFragment);
-            _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
+            _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
+            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Tutorial::DeferredShaders::directionalFragment);
+            _pointProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Tutorial::DeferredShaders::pointFragment);
             createGeometry(); createCheckerTexture(); createSphere();
             _screenVao.Create(); _gBuffer.Resize(width(), height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);

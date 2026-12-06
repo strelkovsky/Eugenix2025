@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/GeometryProgram.h"
+#include "TutorialSupport/ShadowShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/PointShadowRoom.h"
 
@@ -21,8 +23,6 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "39-SilhouetteApp.h"
-#include "43-PointShadowApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::LearnPointShadows
@@ -229,13 +229,13 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            SilhouetteTutorial::BuildProgram(
+            Tutorial::BuildGeometryProgram(
                 _depthProgram,
                 LearnPointShadows::depthVertex,
-                LearnPointShadows::depthFragment,
-                LearnPointShadows::depthGeometry
+                LearnPointShadows::depthGeometry,
+                LearnPointShadows::depthFragment
             );
-            _sceneProgram = MakeShaderProgram(PointShadow43::sceneVertex, LearnPointShadows::sceneFragment);
+            _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::pointSceneVertex, LearnPointShadows::sceneFragment);
             _previewProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnPointShadows::previewFragment);
             createGeometry();
             _screenArray.Create();

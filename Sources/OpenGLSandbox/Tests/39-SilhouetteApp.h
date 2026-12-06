@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/GeometryProgram.h"
 #include "TutorialSupport/Geometry.h"
 
 #include <algorithm>
@@ -84,38 +85,6 @@ void main() {
 out vec4 color;
 void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
 )glsl";
-
-        inline void BuildProgram(Render::OpenGL::ShaderProgram& program,
-                                 std::string_view vertex, std::string_view fragment,
-                                 std::string_view geometry = {})
-        {
-            using namespace Render;
-            OpenGL::ShaderStage vs{ShaderStageType::Vertex};
-            OpenGL::ShaderStage fs{ShaderStageType::Fragment};
-            OpenGL::ShaderStage gs{ShaderStageType::Geometry};
-            const auto cleanup = [&] {
-                if (vs.NativeHandle()) vs.Destroy();
-                if (fs.NativeHandle()) fs.Destroy();
-                if (gs.NativeHandle()) gs.Destroy();
-            };
-            try
-            {
-                vs.Create(); vs.CompileGLSL(vertex);
-                fs.Create(); fs.CompileGLSL(fragment);
-                if (!geometry.empty()) { gs.Create(); gs.CompileGLSL(geometry); }
-                program.Create();
-                program.AttachStage(vs).AttachStage(fs);
-                if (!geometry.empty()) program.AttachStage(gs);
-                program.Build();
-                cleanup();
-            }
-            catch (...)
-            {
-                cleanup();
-                if (program.NativeHandle()) program.Destroy();
-                throw;
-            }
-        }
     }
 
     class OGLDevSilhouetteApp final : public SandboxApp
@@ -124,8 +93,10 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
         bool onInit() override
         {
             using namespace SilhouetteTutorial;
-            BuildProgram(_surfaceProgram, vertexShader, surfaceFragmentShader);
-            BuildProgram(_silhouetteProgram, vertexShader, silhouetteFragmentShader, silhouetteGeometryShader);
+            _surfaceProgram = MakeShaderProgram(vertexShader, surfaceFragmentShader);
+            Tutorial::BuildGeometryProgram(
+                _silhouetteProgram, vertexShader, silhouetteGeometryShader, silhouetteFragmentShader
+            );
             createCube();
             glEnable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);

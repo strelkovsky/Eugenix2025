@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/EndlessGridShaders.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -11,7 +13,6 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "54-EndlessGridApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::GLMCameraTutorial
@@ -110,12 +111,12 @@ namespace Eugenix
         {
             _camera.Reset();
             _gridProgram = MakeShaderProgram(
-                EndlessGridTutorial::gridVertexShader,
-                EndlessGridTutorial::gridFragmentShader
+                Tutorial::EndlessGridShaders::gridVertexShader,
+                Tutorial::EndlessGridShaders::gridFragmentShader
             );
             _objectProgram = MakeShaderProgram(
-                EndlessGridTutorial::objectVertexShader,
-                EndlessGridTutorial::objectFragmentShader
+                Tutorial::EndlessGridShaders::objectVertexShader,
+                Tutorial::EndlessGridShaders::objectFragmentShader
             );
             _vertexArray.Create();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);

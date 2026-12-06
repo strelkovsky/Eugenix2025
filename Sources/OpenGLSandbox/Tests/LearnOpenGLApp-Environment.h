@@ -6,8 +6,10 @@
 #include <cstddef>
 #include <vector>
 #include <imgui.h>
-#include "35-DeferredShadingApp.h"
+#include "App/SandboxApp.h"
+#include "Assets/Image.h"
 #include "TutorialSupport/Mesh.h"
+#include "TestUtils.h"
 #include "Render/OpenGL/TextureCubemap.h"
 
 namespace Eugenix::LearnEnvironment

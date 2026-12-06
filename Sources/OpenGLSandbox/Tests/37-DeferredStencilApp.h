@@ -1,9 +1,24 @@
 #pragma once
 
+#include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
 
-#include "36-DeferredLightingApp.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "Assets/Image.h"
+#include "Render/OpenGL/Texture2D.h"
+#include "TestUtils.h"
 
 namespace Eugenix::Deferred37
 {
@@ -101,10 +116,10 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
-            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred36::directionalFragment);
-            _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
-            _stencilProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred37::stencilFragment);
+            _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
+            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Tutorial::DeferredShaders::directionalFragment);
+            _pointProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Tutorial::DeferredShaders::pointFragment);
+            _stencilProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Deferred37::stencilFragment);
             _presentProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred37::presentFragment);
             createGeometry(); createCheckerTexture(); createSphere();
             _screenVao.Create(); _gBuffer.Resize(width(), height());

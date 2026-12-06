@@ -21,7 +21,6 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "35-DeferredShadingApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::LearnGammaCorrection

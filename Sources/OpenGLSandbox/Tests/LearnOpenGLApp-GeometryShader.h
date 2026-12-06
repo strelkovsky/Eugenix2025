@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/GeometryProgram.h"
+
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -17,7 +19,6 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "39-SilhouetteApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::LearnGeometryShader
@@ -181,9 +182,9 @@ namespace Eugenix
         bool onInit() override
         {
             using namespace LearnGeometryShader;
-            SilhouetteTutorial::BuildProgram(_houseProgram, pointVertex, colorFragment, houseGeometry);
-            SilhouetteTutorial::BuildProgram(_meshProgram, meshVertex, colorFragment, explodeGeometry);
-            SilhouetteTutorial::BuildProgram(_normalProgram, meshVertex, colorFragment, normalGeometry);
+            Tutorial::BuildGeometryProgram(_houseProgram, pointVertex, houseGeometry, colorFragment);
+            Tutorial::BuildGeometryProgram(_meshProgram, meshVertex, explodeGeometry, colorFragment);
+            Tutorial::BuildGeometryProgram(_normalProgram, meshVertex, normalGeometry, colorFragment);
             createPoints();
             createMesh();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);

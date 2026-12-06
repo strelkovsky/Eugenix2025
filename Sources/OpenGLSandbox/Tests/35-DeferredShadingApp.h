@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
 
@@ -25,47 +26,6 @@
 
 namespace Eugenix::Deferred35
 {
-    using Vertex = Tutorial::Vertex;
-
-    inline constexpr std::string_view geometryVertex = R"glsl(
-#version 460 core
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-layout(location = 2) in vec2 uv;
-uniform mat4 world;
-uniform mat4 viewProjection;
-out vec3 worldPosition;
-out vec3 worldNormal;
-out vec2 texCoord;
-void main() {
-    vec4 p = world * vec4(position, 1.0);
-    worldPosition = p.xyz;
-    worldNormal = transpose(inverse(mat3(world))) * normal;
-    texCoord = uv;
-    gl_Position = viewProjection * p;
-}
-)glsl";
-
-    // One geometry pass writes all four attributes using MRT.
-    inline constexpr std::string_view geometryFragment = R"glsl(
-#version 460 core
-in vec3 worldPosition;
-in vec3 worldNormal;
-in vec2 texCoord;
-uniform sampler2D albedoTexture;
-uniform vec3 tint;
-layout(location = 0) out vec4 outPosition;
-layout(location = 1) out vec4 outAlbedo;
-layout(location = 2) out vec4 outNormal;
-layout(location = 3) out vec2 outUV;
-void main() {
-    outPosition = vec4(worldPosition, 1.0);
-    outAlbedo = vec4(texture(albedoTexture, texCoord).rgb * tint, 1.0);
-    outNormal = vec4(normalize(worldNormal), 1.0);
-    outUV = texCoord;
-}
-)glsl";
-
     inline constexpr std::string_view displayFragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -105,7 +65,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
+            _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
             _displayProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred35::displayFragment);
             createGeometry();
             createCheckerTexture();

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/HdrSceneShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/HdrRoom.h"
 #include "TutorialSupport/HdrTarget.h"
@@ -21,7 +22,6 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "63-HDRToneMappingApp.h"
 #include "TestUtils.h"
 
 namespace Eugenix::BloomTutorial66
@@ -132,7 +132,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _sceneProgram = MakeShaderProgram(HDRTutorial63::sceneVertex, HDRTutorial63::sceneFragment);
+            _sceneProgram = MakeShaderProgram(Tutorial::HdrSceneShaders::sceneVertex, Tutorial::HdrSceneShaders::sceneFragment);
             _extractProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, BloomTutorial66::extractFragment);
             _blurProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, BloomTutorial66::blurFragment);
             _compositeProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, BloomTutorial66::compositeFragment);
