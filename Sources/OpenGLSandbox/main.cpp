@@ -27,6 +27,7 @@
 #include "Tests/LearnOpenGLApp-Stencil.h"
 #include "Tests/LearnOpenGLApp-Environment.h"
 #include "Tests/LearnOpenGLApp-AdvancedData.h"
+#include "Tests/LearnOpenGLApp-AdvancedGLSL.h"
 
 #include "Tests/OGLDevAppBase.h"
 #include "Tests/OGLDevAppBase-TryingSkeletal.h"
@@ -95,6 +96,7 @@ REGISTER_TEST("18", "LearnOpenGLSkybox", LearnOpenGLSkyboxApp);
 REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp);
 REGISTER_TEST("20", "LearnOpenGL - environment mapping", LearnOpenGLEnvironmentApp);
 REGISTER_TEST("21", "LearnOpenGL - advanced data", LearnOpenGLAdvancedDataApp);
+REGISTER_TEST("22", "LearnOpenGL - advanced GLSL", LearnOpenGLAdvancedGLSLApp);
 
 REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
 REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
