@@ -1,7 +1,7 @@
 #pragma once
 
 #include "35-DeferredShadingApp.h"
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/SceneRenderer.h"
 
 namespace Eugenix::PCF42
 {
@@ -106,13 +106,19 @@ namespace Eugenix
         bool onInit() override {
             _depthProgram = MakeShaderProgram(PCF42::depthVertex,PCF42::depthFragment);
             _sceneProgram = MakeShaderProgram(PCF42::sceneVertex,PCF42::sceneFragment);
-            createGeometry(); _shadowMap.Create(shadowSize);
+            createScene();
+            _shadowMap.Create(shadowSize);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL);
             return true;
         }
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
-            if (_animate) _time += dt;
+            if (_animate)
+            {
+                _time += dt;
+                constexpr size_t rotatingBox = 1;
+                _scene[rotatingBox].model = rotatingBoxModel(_time * 0.5f);
+            }
         }
         void onRender() override {
             using namespace Render;
@@ -123,14 +129,22 @@ namespace Eugenix
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightViewProjection);
-            _mesh.Bind(); drawScene(_depthProgram);
+            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
+            {
+                _depthProgram.SetUniform("model", object.model);
+            });
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",viewProjection);
             _sceneProgram.SetUniform("lightViewProjection",lightViewProjection); _sceneProgram.SetUniform("lightDirection",toLight);
             _sceneProgram.SetUniform("shadowMap",0); _sceneProgram.SetUniform("screenWidth",float(width()));
             _sceneProgram.SetUniform("mode",_mode); _sceneProgram.SetUniform("bias",_bias); _sceneProgram.SetUniform("radius",_radius);
-            glBindTextureUnit(0,_shadowMap.Texture()); _mesh.Bind(); drawScene(_sceneProgram);
+            glBindTextureUnit(0,_shadowMap.Texture());
+            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
+            {
+                _sceneProgram.SetUniform("model", object.model);
+                _sceneProgram.SetUniform("tint", object.color);
+            });
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
@@ -149,28 +163,34 @@ namespace Eugenix
             _depthProgram.Destroy(); _sceneProgram.Destroy();
         }
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::mat4& model,const glm::vec3& color) {
-            program.SetUniform("model",model); program.SetUniform("tint",color);
-            _mesh.DrawBound();
+        static glm::mat4 transform(glm::vec3 position, glm::vec3 scale, float angle = 0.0f)
+        {
+            auto model = glm::translate(glm::mat4(1.0f), position);
+            model = glm::rotate(model, angle, glm::vec3(0, 1, 0));
+            return glm::scale(model, scale);
         }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            const auto transform = [](glm::vec3 position,glm::vec3 scale,float angle) {
-                auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); return glm::scale(m,scale);
-            };
-            drawObject(program,transform({0,-1.15f,0},{5.0f,0.15f,5.0f},0),{0.56f,0.61f,0.68f});
-            drawObject(program,transform({-0.8f,0.1f,0},{0.7f,1.1f,0.7f},_time*0.5f),{0.82f,0.38f,0.15f});
-            drawObject(program,transform({1.6f,-0.45f,-1.5f},{0.48f,0.55f,0.48f},0.35f),{0.16f,0.50f,0.78f});
-            drawObject(program,transform({0.8f,-0.65f,1.8f},{0.32f,0.35f,0.32f},0.1f),{0.44f,0.72f,0.32f});
+
+        static glm::mat4 rotatingBoxModel(float angle)
+        {
+            return transform({ -0.8f, 0.1f, 0 }, { 0.7f, 1.1f, 0.7f }, angle);
         }
-        void createGeometry()
+
+        void createScene()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            _scene = {
+                { _mesh, transform({ 0, -1.15f, 0 }, { 5, 0.15f, 5 }), { 0.56f, 0.61f, 0.68f } },
+                { _mesh, rotatingBoxModel(0.0f), { 0.82f, 0.38f, 0.15f } },
+                { _mesh, transform({ 1.6f, -0.45f, -1.5f }, { 0.48f, 0.55f, 0.48f }, 0.35f), { 0.16f, 0.50f, 0.78f } },
+                { _mesh, transform({ 0.8f, -0.65f, 1.8f }, { 0.32f, 0.35f, 0.32f }, 0.1f), { 0.44f, 0.72f, 0.32f } }
+            };
         }
 
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(5,5,9),glm::vec3(0,1,0),-119.0f,-25.0f,4.0f,0.12f};
         PCF42::ShadowMap _shadowMap;
         Tutorial::Mesh _mesh;
+        Tutorial::Scene _scene;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram;
         float _time{},_bias{0.0040f},_radius{1.0f};
         int _mode{};

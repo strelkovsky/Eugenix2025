@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
+#include "TutorialSupport/HdrRoom.h"
 
 #include <algorithm>
 #include <array>
@@ -134,7 +134,7 @@ namespace Eugenix
             _extractProgram = MakeShaderProgram(HDRTutorial63::screenVertex, BloomTutorial66::extractFragment);
             _blurProgram = MakeShaderProgram(HDRTutorial63::screenVertex, BloomTutorial66::blurFragment);
             _compositeProgram = MakeShaderProgram(HDRTutorial63::screenVertex, BloomTutorial66::compositeFragment);
-            createGeometry();
+            createScene();
             _screenArray.Create();
             resizeTargets(width(), height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -184,8 +184,7 @@ namespace Eugenix
             _sceneProgram.Bind();
             _sceneProgram.SetUniform("viewProjection", viewProjection);
             _sceneProgram.SetUniform("lightIntensity", _lightIntensity);
-            _mesh.Bind();
-            drawScene();
+            Tutorial::DrawHdrRoom(_scene, _sceneProgram);
 
             glDisable(GL_DEPTH_TEST);
             OpenGL::Commands::Viewport(0, 0, _bloomWidth, _bloomHeight);
@@ -353,31 +352,14 @@ namespace Eugenix
             _blurColor = {};
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color, bool emissive)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _sceneProgram.SetUniform("model", model);
-            _sceneProgram.SetUniform("albedo", color);
-            _sceneProgram.SetUniform("emissive", emissive);
-            _mesh.DrawBound();
-        }
-
-        void drawScene()
-        {
-            drawObject({ 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.35f, 0.35f, 0.35f }, false);
-            drawObject({ 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, { 0.32f, 0.32f, 0.32f }, false);
-            drawObject({ -4.8f, 1.2f, 0.0f }, { 0.15f, 2.2f, 5.0f }, { 0.32f, 0.32f, 0.32f }, false);
-            drawObject({ -1.3f, -0.25f, -1.0f }, { 0.7f, 0.75f, 0.7f }, { 0.60f, 0.26f, 0.10f }, false);
-            drawObject({ 1.2f, -0.45f, 0.2f }, { 0.55f, 0.55f, 0.55f }, { 0.12f, 0.32f, 0.65f }, false);
-            drawObject({ -2.2f, 1.5f, 1.4f }, { 0.22f, 0.22f, 0.22f }, { 1.0f, 0.35f, 0.18f }, true);
-            drawObject({ 2.2f, 1.7f, -1.5f }, { 0.22f, 0.22f, 0.22f }, { 0.18f, 0.40f, 1.0f }, true);
-            drawObject({ 0.0f, 3.2f, 0.0f }, { 0.22f, 0.22f, 0.22f }, { 1.0f, 0.90f, 0.68f }, true);
-        }
-
-        void createGeometry()
+        void createScene()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            _scene = Tutorial::MakeHdrRoom(_mesh, {
+                .floorAlbedo = 0.35f,
+                .wallAlbedo = 0.32f,
+                .lampHalfExtent = 0.22f
+            });
         }
 
         Camera _camera
@@ -390,6 +372,7 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
+        Tutorial::Scene _scene;
         Render::OpenGL::VertexArray _screenArray;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::ShaderProgram _extractProgram;
