@@ -35,6 +35,8 @@
 #include "Tests/35-DeferredShadingApp.h"
 #include "Tests/36-DeferredLightingApp.h"
 #include "Tests/37-DeferredStencilApp.h"
+#include "Tests/41-MotionBlurApp.h"
+#include "Tests/42-ShadowPCFApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -93,6 +95,8 @@ REGISTER_TEST("42", "OGLDev 33 - instanced rendering", OGLDevInstancingApp);
 REGISTER_TEST("43", "OGLDev 35 - deferred G-buffer", OGLDevDeferred35App);
 REGISTER_TEST("44", "OGLDev 36 - deferred lighting", OGLDevDeferred36App);
 REGISTER_TEST("45", "OGLDev 37 - stencil light volumes", OGLDevDeferred37App);
+REGISTER_TEST("46", "OGLDev 41 - object motion blur", OGLDevMotionBlur41App);
+REGISTER_TEST("47", "OGLDev 42 - shadow PCF", OGLDevPCF42App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
