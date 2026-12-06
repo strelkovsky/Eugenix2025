@@ -35,6 +35,19 @@
 #include "Tests/LearnOpenGLApp-GammaCorrection.h"
 #include "Tests/LearnOpenGLApp-ShadowMapping.h"
 #include "Tests/LearnOpenGLApp-PointShadows.h"
+#include "Tests/LearnOpenGLApp-NormalMapping.h"
+#include "Tests/LearnOpenGLApp-ParallaxMapping.h"
+#include "Tests/LearnOpenGLApp-PBRLighting.h"
+#include "Tests/LearnOpenGLApp-PBRIBL.h"
+#include "Tests/LearnOpenGLApp-TextRendering.h"
+#include "Tests/LearnOpenGLApp-Breakout.h"
+#include "Tests/LearnOpenGLApp-WeightedOIT.h"
+#include "Tests/LearnOpenGLApp-SceneGraph.h"
+#include "Tests/LearnOpenGLApp-Heightmap.h"
+#include "Tests/LearnOpenGLApp-ComputeImage.h"
+#include "Tests/LearnOpenGLApp-PhysBloom.h"
+#include "Tests/LearnOpenGLApp-AreaLights.h"
+#include "Tests/LearnOpenGLApp-SkeletalAnimation.h"
 
 #include "Tests/OGLDevAppBase.h"
 #include "Tests/OGLDevAppBase-TryingSkeletal.h"
@@ -127,6 +140,19 @@ REGISTER_TEST("26", "LearnOpenGL - advanced lighting", LearnOpenGLAdvancedLighti
 REGISTER_TEST("27", "LearnOpenGL - gamma correction", LearnOpenGLGammaCorrectionApp);
 REGISTER_TEST("28", "LearnOpenGL - shadow mapping", LearnOpenGLShadowMappingApp);
 REGISTER_TEST("29", "LearnOpenGL - point shadows", LearnOpenGLPointShadowsApp);
+REGISTER_TEST("33", "LearnOpenGL - normal mapping", LearnOpenGLNormalMappingApp);
+REGISTER_TEST("34", "LearnOpenGL - parallax mapping", LearnOpenGLParallaxMappingApp);
+REGISTER_TEST("35", "LearnOpenGL - PBR lighting", LearnOpenGLPBRLightingApp);
+REGISTER_TEST("36", "LearnOpenGL - PBR image-based lighting", LearnOpenGLPBRIBLApp);
+REGISTER_TEST("37", "LearnOpenGL - text rendering", LearnOpenGLTextRenderingApp);
+REGISTER_TEST("38", "LearnOpenGL - Breakout", LearnOpenGLBreakoutApp);
+REGISTER_TEST("39", "LearnOpenGL - weighted OIT", LearnOpenGLWeightedOITApp);
+REGISTER_TEST("74", "LearnOpenGL - scene graph and frustum culling", LearnOpenGLSceneGraphApp);
+REGISTER_TEST("75", "LearnOpenGL - CPU heightmap", LearnOpenGLHeightmapApp);
+REGISTER_TEST("76", "LearnOpenGL - compute image", LearnOpenGLComputeImageApp);
+REGISTER_TEST("77", "LearnOpenGL - physically based bloom", LearnOpenGLPhysBloomApp);
+REGISTER_TEST("78", "LearnOpenGL - LTC area lights", LearnOpenGLAreaLightsApp);
+REGISTER_TEST("79", "LearnOpenGL - skeletal animation", LearnOpenGLSkeletalAnimationApp);
 
 REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
 REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
