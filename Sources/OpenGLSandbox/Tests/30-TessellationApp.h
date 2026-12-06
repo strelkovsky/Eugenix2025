@@ -108,7 +108,11 @@ void main() {
 }
 )glsl";
 
-    inline void BuildProgram(Render::OpenGL::ShaderProgram& program)
+    inline void BuildProgram(Render::OpenGL::ShaderProgram& program,
+                             std::string_view vertex = vertexShader,
+                             std::string_view control = controlShader,
+                             std::string_view evaluation = evaluationShader,
+                             std::string_view fragment = fragmentShader)
     {
         using namespace Render;
         OpenGL::ShaderStage vs{ShaderStageType::Vertex};
@@ -121,10 +125,10 @@ void main() {
         };
         try
         {
-            vs.Create(); vs.CompileGLSL(vertexShader);
-            tcs.Create(); tcs.CompileGLSL(controlShader);
-            tes.Create(); tes.CompileGLSL(evaluationShader);
-            fs.Create(); fs.CompileGLSL(fragmentShader);
+            vs.Create(); vs.CompileGLSL(vertex);
+            tcs.Create(); tcs.CompileGLSL(control);
+            tes.Create(); tes.CompileGLSL(evaluation);
+            fs.Create(); fs.CompileGLSL(fragment);
             program.Create();
             program.AttachStage(vs).AttachStage(tcs).AttachStage(tes).AttachStage(fs).Build();
             cleanup();

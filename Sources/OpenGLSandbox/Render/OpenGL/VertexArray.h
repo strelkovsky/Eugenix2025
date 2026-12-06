@@ -53,6 +53,11 @@ namespace Eugenix
 				glVertexArrayElementBuffer(_handle, buffer.NativeHandle());
 			}
 
+			void BindingDivisor(uint32_t bindingSlot, uint32_t divisor)
+			{
+				glVertexArrayBindingDivisor(_handle, bindingSlot, divisor);
+			}
+
 			void Attribute(const Attribute& attribute)
 			{
 				if (use_integer_format(attribute.type))
