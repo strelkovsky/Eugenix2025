@@ -28,6 +28,13 @@
 #include "Tests/LearnOpenGLApp-Environment.h"
 #include "Tests/LearnOpenGLApp-AdvancedData.h"
 #include "Tests/LearnOpenGLApp-AdvancedGLSL.h"
+#include "Tests/LearnOpenGLApp-GeometryShader.h"
+#include "Tests/LearnOpenGLApp-Instancing.h"
+#include "Tests/LearnOpenGLApp-AntiAliasing.h"
+#include "Tests/LearnOpenGLApp-AdvancedLighting.h"
+#include "Tests/LearnOpenGLApp-GammaCorrection.h"
+#include "Tests/LearnOpenGLApp-ShadowMapping.h"
+#include "Tests/LearnOpenGLApp-PointShadows.h"
 
 #include "Tests/OGLDevAppBase.h"
 #include "Tests/OGLDevAppBase-TryingSkeletal.h"
@@ -49,6 +56,19 @@
 #include "Tests/51-QuadTessellationApp.h"
 #include "Tests/53-VertexPullingApp.h"
 #include "Tests/54-EndlessGridApp.h"
+#include "Tests/55-GLMCameraApp.h"
+#include "Tests/56-CubemapConversionApp.h"
+#include "Tests/57-ComputeParticlesApp.h"
+#include "Tests/58-IndirectRenderingApp.h"
+#include "Tests/59-BindlessTexturesApp.h"
+#include "Tests/60-FresnelEnvironmentApp.h"
+#include "Tests/61-ComputeClothApp.h"
+#include "Tests/62-SSAOVideoApp.h"
+#include "Tests/63-HDRToneMappingApp.h"
+#include "Tests/64-PBRGLTFApp.h"
+#include "Tests/65-ClearcoatApp.h"
+#include "Tests/66-BloomApp.h"
+#include "Tests/67-ProjectedTextureApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -100,6 +120,13 @@ REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp);
 REGISTER_TEST("20", "LearnOpenGL - environment mapping", LearnOpenGLEnvironmentApp);
 REGISTER_TEST("21", "LearnOpenGL - advanced data", LearnOpenGLAdvancedDataApp);
 REGISTER_TEST("22", "LearnOpenGL - advanced GLSL", LearnOpenGLAdvancedGLSLApp);
+REGISTER_TEST("23", "LearnOpenGL - geometry shader", LearnOpenGLGeometryShaderApp);
+REGISTER_TEST("24", "LearnOpenGL - instancing", LearnOpenGLInstancingApp);
+REGISTER_TEST("25", "LearnOpenGL - anti aliasing", LearnOpenGLAntiAliasingApp);
+REGISTER_TEST("26", "LearnOpenGL - advanced lighting", LearnOpenGLAdvancedLightingApp);
+REGISTER_TEST("27", "LearnOpenGL - gamma correction", LearnOpenGLGammaCorrectionApp);
+REGISTER_TEST("28", "LearnOpenGL - shadow mapping", LearnOpenGLShadowMappingApp);
+REGISTER_TEST("29", "LearnOpenGL - point shadows", LearnOpenGLPointShadowsApp);
 
 REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
 REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
@@ -121,6 +148,19 @@ REGISTER_TEST("56", "OGLDev 49 - cascaded shadow mapping", OGLDevCascadedShadow4
 REGISTER_TEST("57", "OGLDev video 51 - quad tessellation", OGLDevQuadTessellation51App);
 REGISTER_TEST("58", "OGLDev video 53 - vertex pulling", OGLDevVertexPulling53App);
 REGISTER_TEST("59", "OGLDev video 54 - endless grid", OGLDevEndlessGrid54App);
+REGISTER_TEST("60", "OGLDev video 55 - GLM camera", OGLDevGLMCamera55App);
+REGISTER_TEST("61", "OGLDev video 56 - panorama to cubemap", OGLDevCubemap56App);
+REGISTER_TEST("62", "OGLDev video 57 - compute particles", OGLDevComputeParticles57App);
+REGISTER_TEST("63", "OGLDev video 58 - indirect rendering", OGLDevIndirectRendering58App);
+REGISTER_TEST("64", "OGLDev video 59 - bindless textures", OGLDevBindlessTextures59App);
+REGISTER_TEST("65", "OGLDev video 60 - Fresnel environment", OGLDevFresnel60App);
+REGISTER_TEST("66", "OGLDev video 61 - compute cloth", OGLDevComputeCloth61App);
+REGISTER_TEST("67", "OGLDev video 62 - SSAO", OGLDevSSAOVideo62App);
+REGISTER_TEST("68", "OGLDev video 63 - HDR tone mapping", OGLDevHDR63App);
+REGISTER_TEST("69", "OGLDev video 64 - PBR glTF", OGLDevPBR64App);
+REGISTER_TEST("70", "OGLDev video 65 - clearcoat", OGLDevClearcoat65App);
+REGISTER_TEST("72", "OGLDev video 66 - bloom", OGLDevBloom66App);
+REGISTER_TEST("73", "OGLDev video 67 - projected textures", OGLDevProjectedTexture67App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
