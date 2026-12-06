@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TutorialSupport/HdrRoom.h"
+#include "TutorialSupport/HdrTarget.h"
 
 #include <algorithm>
 #include <array>
@@ -127,7 +128,7 @@ namespace Eugenix
             {
                 return;
             }
-            if (_resizePending || !_sceneFramebuffer)
+            if (_resizePending || !_sceneTarget.Texture())
             {
                 resizeTargets(width(), height());
                 _resizePending = false;
@@ -140,7 +141,7 @@ namespace Eugenix
                 100.0f
             ) * _camera.CalculateViewMatrix();
 
-            glBindFramebuffer(GL_FRAMEBUFFER, _sceneFramebuffer);
+            _sceneTarget.Bind();
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -158,14 +159,14 @@ namespace Eugenix
             _screenArray.Bind();
             _extractProgram.Bind();
             _extractProgram.SetUniform("sourceImage", 0);
-            GLuint source = _hdrColor;
-            for (size_t i = 0; i < _mipFramebuffer.size(); ++i)
+            GLuint source = _sceneTarget.Texture();
+            for (size_t i = 0; i < _mipTargets.size(); ++i)
             {
-                glBindFramebuffer(GL_FRAMEBUFFER, _mipFramebuffer[i]);
-                OpenGL::Commands::Viewport(0, 0, _mipWidths[i], _mipHeights[i]);
+                _mipTargets[i].Bind();
+                OpenGL::Commands::Viewport(0, 0, _mipTargets[i].Width(), _mipTargets[i].Height());
                 glBindTextureUnit(0, source);
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
-                source = _mipColor[i];
+                source = _mipTargets[i].Texture();
             }
             glEnable(GL_BLEND);
             glBlendEquation(GL_FUNC_ADD);
@@ -173,11 +174,11 @@ namespace Eugenix
             _blurProgram.Bind();
             _blurProgram.SetUniform("sourceImage", 0);
             _blurProgram.SetUniform("filterRadius", _filterRadius);
-            for (int i = int(_mipFramebuffer.size()) - 2; i >= 0; --i)
+            for (int i = int(_mipTargets.size()) - 2; i >= 0; --i)
             {
-                glBindFramebuffer(GL_FRAMEBUFFER, _mipFramebuffer[i]);
-                OpenGL::Commands::Viewport(0, 0, _mipWidths[i], _mipHeights[i]);
-                glBindTextureUnit(0, _mipColor[i + 1]);
+                _mipTargets[i].Bind();
+                OpenGL::Commands::Viewport(0, 0, _mipTargets[i].Width(), _mipTargets[i].Height());
+                glBindTextureUnit(0, _mipTargets[i + 1].Texture());
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             }
             glDisable(GL_BLEND);
@@ -186,8 +187,8 @@ namespace Eugenix
             OpenGL::Commands::Viewport(0, 0, width(), height());
             const bool framebufferSRGB = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
             glDisable(GL_FRAMEBUFFER_SRGB);
-            glBindTextureUnit(0, _hdrColor);
-            glBindTextureUnit(1, _mipColor[0]);
+            glBindTextureUnit(0, _sceneTarget.Texture());
+            glBindTextureUnit(1, _mipTargets[0].Texture());
             _compositeProgram.Bind();
             _compositeProgram.SetUniform("hdrImage", 0);
             _compositeProgram.SetUniform("bloomImage", 1);
@@ -224,7 +225,8 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            destroyTargets();
+            _sceneTarget = {};
+            _mipTargets = {};
             _mesh.Destroy();
             _screenArray.Destroy();
             _sceneProgram.Destroy();
@@ -234,79 +236,25 @@ namespace Eugenix
         }
 
     private:
-        static void createColorTarget(GLuint& framebuffer, GLuint& texture, int width, int height)
-        {
-            glCreateFramebuffers(1, &framebuffer);
-            glCreateTextures(GL_TEXTURE_2D, 1, &texture);
-            glTextureStorage2D(texture, 1, GL_RGBA16F, width, height);
-            glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, texture, 0);
-            glNamedFramebufferDrawBuffer(framebuffer, GL_COLOR_ATTACHMENT0);
-        }
-
         void resizeTargets(int width, int height)
         {
             if (width <= 0 || height <= 0)
             {
                 return;
             }
-            GLuint sceneFramebuffer = 0;
-            GLuint hdrColor = 0;
-            GLuint depth = 0;
-            std::array<GLuint, 5> mipFramebuffer{};
-            std::array<GLuint, 5> mipColor{};
-            std::array<int, 5> mipWidths{};
-            std::array<int, 5> mipHeights{};
-            createColorTarget(sceneFramebuffer, hdrColor, width, height);
-            glCreateRenderbuffers(1, &depth);
-            glNamedRenderbufferStorage(depth, GL_DEPTH_COMPONENT24, width, height);
-            glNamedFramebufferRenderbuffer(sceneFramebuffer, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
-            bool complete = glCheckNamedFramebufferStatus(sceneFramebuffer, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-            int mipWidth = width;
-            int mipHeight = height;
-            for (size_t i = 0; i < mipFramebuffer.size(); ++i)
-            {
-                mipWidth = std::max(1, (mipWidth + 1) / 2);
-                mipHeight = std::max(1, (mipHeight + 1) / 2);
-                mipWidths[i] = mipWidth;
-                mipHeights[i] = mipHeight;
-                createColorTarget(mipFramebuffer[i], mipColor[i], mipWidth, mipHeight);
-                complete = complete && glCheckNamedFramebufferStatus(mipFramebuffer[i], GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-            }
-            if (!complete)
-            {
-                glDeleteFramebuffers(1, &sceneFramebuffer);
-                glDeleteTextures(1, &hdrColor);
-                glDeleteRenderbuffers(1, &depth);
-                glDeleteFramebuffers(GLsizei(mipFramebuffer.size()), mipFramebuffer.data());
-                glDeleteTextures(GLsizei(mipColor.size()), mipColor.data());
-                throw std::runtime_error("Failed to create bloom pyramid");
-            }
-            destroyTargets();
-            _sceneFramebuffer = sceneFramebuffer;
-            _hdrColor = hdrColor;
-            _depth = depth;
-            _mipFramebuffer = mipFramebuffer;
-            _mipColor = mipColor;
-            _mipWidths = mipWidths;
-            _mipHeights = mipHeights;
-        }
 
-        void destroyTargets()
-        {
-            glDeleteFramebuffers(1, &_sceneFramebuffer);
-            glDeleteTextures(1, &_hdrColor);
-            glDeleteRenderbuffers(1, &_depth);
-            glDeleteFramebuffers(GLsizei(_mipFramebuffer.size()), _mipFramebuffer.data());
-            glDeleteTextures(GLsizei(_mipColor.size()), _mipColor.data());
-            _sceneFramebuffer = 0;
-            _hdrColor = 0;
-            _depth = 0;
-            _mipFramebuffer = {};
-            _mipColor = {};
+            using Tutorial::HdrTarget;
+            auto scene = HdrTarget::Create(width, height, GL_LINEAR, HdrTarget::Depth::Depth24);
+            decltype(_mipTargets) mips;
+            for (auto& mip : mips)
+            {
+                width = (width + 1) / 2;
+                height = (height + 1) / 2;
+                mip = HdrTarget::Create(width, height, GL_LINEAR);
+            }
+
+            _sceneTarget = std::move(scene);
+            _mipTargets = std::move(mips);
         }
 
         void createScene()
@@ -335,13 +283,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _extractProgram;
         Render::OpenGL::ShaderProgram _blurProgram;
         Render::OpenGL::ShaderProgram _compositeProgram;
-        GLuint _sceneFramebuffer{};
-        GLuint _hdrColor{};
-        GLuint _depth{};
-        std::array<GLuint, 5> _mipFramebuffer{};
-        std::array<GLuint, 5> _mipColor{};
-        std::array<int, 5> _mipWidths{};
-        std::array<int, 5> _mipHeights{};
+        Tutorial::HdrTarget _sceneTarget;
+        std::array<Tutorial::HdrTarget, 5> _mipTargets;
         float _exposure{ 0.65f };
         float _lightIntensity{ 18.0f };
         float _filterRadius{ 1.0f };

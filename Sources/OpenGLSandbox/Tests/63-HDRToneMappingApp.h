@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TutorialSupport/HdrRoom.h"
+#include "TutorialSupport/HdrTarget.h"
 
 #include <algorithm>
 #include <array>
@@ -282,7 +283,7 @@ namespace Eugenix
                 100.0f
             ) * _camera.CalculateViewMatrix();
 
-            glBindFramebuffer(GL_FRAMEBUFFER, _framebuffer);
+            _sceneTarget.Bind();
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -298,7 +299,7 @@ namespace Eugenix
 
             // Framebuffer writes are available to later texture fetches in this context.
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
-            glBindTextureUnit(0, _hdrColor);
+            glBindTextureUnit(0, _sceneTarget.Texture());
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _tileSums);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, _average.NativeHandle());
             _tileProgram.Bind();
@@ -353,7 +354,9 @@ namespace Eugenix
         {
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0);
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, 0);
-            destroyTargets();
+            _sceneTarget = {};
+            glDeleteBuffers(1, &_tileSums);
+            _tileSums = 0;
             _average.Destroy();
             _mesh.Destroy();
             _screenArray.Destroy();
@@ -370,66 +373,28 @@ namespace Eugenix
             {
                 return;
             }
-            GLuint framebuffer = 0;
-            GLuint color = 0;
-            GLuint depth = 0;
-            GLuint tileSums = 0;
+
+            using Tutorial::HdrTarget;
+            auto scene = HdrTarget::Create(width, height, GL_NEAREST, HdrTarget::Depth::Depth24);
             const GLuint groupsX = (static_cast<GLuint>(width) + 15) / 16;
             const GLuint groupsY = (static_cast<GLuint>(height) + 15) / 16;
-
-            glCreateFramebuffers(1, &framebuffer);
-            glCreateTextures(GL_TEXTURE_2D, 1, &color);
-            glTextureStorage2D(color, 1, GL_RGBA16F, width, height);
-            glTextureParameteri(color, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTextureParameteri(color, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTextureParameteri(color, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(color, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, color, 0);
-            glNamedFramebufferDrawBuffer(framebuffer, GL_COLOR_ATTACHMENT0);
-            glCreateRenderbuffers(1, &depth);
-            glNamedRenderbufferStorage(depth, GL_DEPTH_COMPONENT24, width, height);
-            glNamedFramebufferRenderbuffer(framebuffer, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
-            if (glCheckNamedFramebufferStatus(framebuffer, GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            {
-                glDeleteFramebuffers(1, &framebuffer);
-                glDeleteTextures(1, &color);
-                glDeleteRenderbuffers(1, &depth);
-                throw std::runtime_error("Failed to create HDR framebuffer");
-            }
+            const GLsizeiptr bytes = static_cast<GLsizeiptr>(groupsX) * groupsY * sizeof(float);
+            GLuint tileSums{};
             glCreateBuffers(1, &tileSums);
-            glNamedBufferStorage(tileSums, static_cast<GLsizeiptr>(groupsX) * groupsY * sizeof(float), nullptr, 0);
+            glNamedBufferStorage(tileSums, bytes, nullptr, 0);
+            GLint64 allocated{};
+            glGetNamedBufferParameteri64v(tileSums, GL_BUFFER_SIZE, &allocated);
+            if (allocated != bytes)
+            {
+                glDeleteBuffers(1, &tileSums);
+                throw std::runtime_error("Failed to allocate HDR luminance tiles");
+            }
 
-            destroyTargets();
-            _framebuffer = framebuffer;
-            _hdrColor = color;
-            _depth = depth;
+            _sceneTarget = std::move(scene);
+            glDeleteBuffers(1, &_tileSums);
             _tileSums = tileSums;
             _groupsX = groupsX;
             _groupsY = groupsY;
-        }
-
-        void destroyTargets()
-        {
-            if (_framebuffer)
-            {
-                glDeleteFramebuffers(1, &_framebuffer);
-            }
-            if (_hdrColor)
-            {
-                glDeleteTextures(1, &_hdrColor);
-            }
-            if (_depth)
-            {
-                glDeleteRenderbuffers(1, &_depth);
-            }
-            if (_tileSums)
-            {
-                glDeleteBuffers(1, &_tileSums);
-            }
-            _framebuffer = 0;
-            _hdrColor = 0;
-            _depth = 0;
-            _tileSums = 0;
         }
 
         void createScene()
@@ -459,9 +424,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _toneProgram;
         Render::OpenGL::ShaderProgram _tileProgram;
         Render::OpenGL::ShaderProgram _averageProgram;
-        GLuint _framebuffer{};
-        GLuint _hdrColor{};
-        GLuint _depth{};
+        Tutorial::HdrTarget _sceneTarget;
         GLuint _tileSums{};
         GLuint _groupsX{};
         GLuint _groupsY{};

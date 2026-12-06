@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TutorialSupport/HdrRoom.h"
+#include "TutorialSupport/HdrTarget.h"
 
 #include <algorithm>
 #include <array>
@@ -159,7 +160,7 @@ namespace Eugenix
             {
                 return;
             }
-            if (_resizePending || !_sceneFramebuffer)
+            if (_resizePending || !_sceneTarget.Texture())
             {
                 resizeTargets(width(), height());
                 _resizePending = false;
@@ -172,7 +173,7 @@ namespace Eugenix
                 100.0f
             ) * _camera.CalculateViewMatrix();
 
-            glBindFramebuffer(GL_FRAMEBUFFER, _sceneFramebuffer);
+            _sceneTarget.Bind();
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -187,38 +188,38 @@ namespace Eugenix
             Tutorial::DrawHdrRoom(_scene, _sceneProgram);
 
             glDisable(GL_DEPTH_TEST);
-            OpenGL::Commands::Viewport(0, 0, _bloomWidth, _bloomHeight);
+            OpenGL::Commands::Viewport(0, 0, _brightTarget.Width(), _brightTarget.Height());
             _screenArray.Bind();
-            glBindFramebuffer(GL_FRAMEBUFFER, _brightFramebuffer);
-            glBindTextureUnit(0, _hdrColor);
+            _brightTarget.Bind();
+            glBindTextureUnit(0, _sceneTarget.Texture());
             _extractProgram.Bind();
             _extractProgram.SetUniform("hdrImage", 0);
             _extractProgram.SetUniform("threshold", _threshold);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
 
-            GLuint source = _brightColor;
+            GLuint source = _brightTarget.Texture();
             _blurProgram.Bind();
             _blurProgram.SetUniform("sourceImage", 0);
             for (int i = 0; i < _iterations; ++i)
             {
-                glBindFramebuffer(GL_FRAMEBUFFER, _blurFramebuffer[0]);
+                _blurTargets[0].Bind();
                 glBindTextureUnit(0, source);
                 _blurProgram.SetUniform("direction", glm::vec2(1.0f, 0.0f));
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
 
-                glBindFramebuffer(GL_FRAMEBUFFER, _blurFramebuffer[1]);
-                glBindTextureUnit(0, _blurColor[0]);
+                _blurTargets[1].Bind();
+                glBindTextureUnit(0, _blurTargets[0].Texture());
                 _blurProgram.SetUniform("direction", glm::vec2(0.0f, 1.0f));
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
-                source = _blurColor[1];
+                source = _blurTargets[1].Texture();
             }
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             OpenGL::Commands::Viewport(0, 0, width(), height());
             const bool framebufferSRGB = glIsEnabled(GL_FRAMEBUFFER_SRGB) == GL_TRUE;
             glDisable(GL_FRAMEBUFFER_SRGB);
-            glBindTextureUnit(0, _hdrColor);
-            glBindTextureUnit(1, _brightColor);
+            glBindTextureUnit(0, _sceneTarget.Texture());
+            glBindTextureUnit(1, _brightTarget.Texture());
             glBindTextureUnit(2, source);
             _compositeProgram.Bind();
             _compositeProgram.SetUniform("hdrImage", 0);
@@ -258,7 +259,9 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            destroyTargets();
+            _sceneTarget = {};
+            _brightTarget = {};
+            _blurTargets = {};
             _mesh.Destroy();
             _screenArray.Destroy();
             _sceneProgram.Destroy();
@@ -268,88 +271,27 @@ namespace Eugenix
         }
 
     private:
-        static void createColorTarget(GLuint& framebuffer, GLuint& texture, int width, int height)
-        {
-            glCreateFramebuffers(1, &framebuffer);
-            glCreateTextures(GL_TEXTURE_2D, 1, &texture);
-            glTextureStorage2D(texture, 1, GL_RGBA16F, width, height);
-            glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glNamedFramebufferTexture(framebuffer, GL_COLOR_ATTACHMENT0, texture, 0);
-            glNamedFramebufferDrawBuffer(framebuffer, GL_COLOR_ATTACHMENT0);
-        }
-
         void resizeTargets(int width, int height)
         {
             if (width <= 0 || height <= 0)
             {
                 return;
             }
-            const int bloomWidth = std::max(1, (width + 1) / 2);
-            const int bloomHeight = std::max(1, (height + 1) / 2);
-            GLuint sceneFramebuffer = 0;
-            GLuint hdrColor = 0;
-            GLuint depth = 0;
-            GLuint brightFramebuffer = 0;
-            GLuint brightColor = 0;
-            std::array<GLuint, 2> blurFramebuffer{};
-            std::array<GLuint, 2> blurColor{};
 
-            createColorTarget(sceneFramebuffer, hdrColor, width, height);
-            glCreateRenderbuffers(1, &depth);
-            glNamedRenderbufferStorage(depth, GL_DEPTH_COMPONENT24, width, height);
-            glNamedFramebufferRenderbuffer(sceneFramebuffer, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
-            createColorTarget(brightFramebuffer, brightColor, bloomWidth, bloomHeight);
-            for (size_t i = 0; i < blurFramebuffer.size(); ++i)
+            using Tutorial::HdrTarget;
+            auto scene = HdrTarget::Create(width, height, GL_LINEAR, HdrTarget::Depth::Depth24);
+            const int bloomWidth = (width + 1) / 2;
+            const int bloomHeight = (height + 1) / 2;
+            auto bright = HdrTarget::Create(bloomWidth, bloomHeight, GL_LINEAR);
+            std::array<HdrTarget, 2> blur;
+            for (auto& target : blur)
             {
-                createColorTarget(blurFramebuffer[i], blurColor[i], bloomWidth, bloomHeight);
-            }
-            const bool complete = glCheckNamedFramebufferStatus(sceneFramebuffer, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
-                && glCheckNamedFramebufferStatus(brightFramebuffer, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
-                && glCheckNamedFramebufferStatus(blurFramebuffer[0], GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE
-                && glCheckNamedFramebufferStatus(blurFramebuffer[1], GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
-            if (!complete)
-            {
-                glDeleteFramebuffers(1, &sceneFramebuffer);
-                glDeleteTextures(1, &hdrColor);
-                glDeleteRenderbuffers(1, &depth);
-                glDeleteFramebuffers(1, &brightFramebuffer);
-                glDeleteTextures(1, &brightColor);
-                glDeleteFramebuffers(2, blurFramebuffer.data());
-                glDeleteTextures(2, blurColor.data());
-                throw std::runtime_error("Failed to create bloom framebuffers");
+                target = HdrTarget::Create(bloomWidth, bloomHeight, GL_LINEAR);
             }
 
-            destroyTargets();
-            _sceneFramebuffer = sceneFramebuffer;
-            _hdrColor = hdrColor;
-            _depth = depth;
-            _brightFramebuffer = brightFramebuffer;
-            _brightColor = brightColor;
-            _blurFramebuffer = blurFramebuffer;
-            _blurColor = blurColor;
-            _bloomWidth = bloomWidth;
-            _bloomHeight = bloomHeight;
-        }
-
-        void destroyTargets()
-        {
-            glDeleteFramebuffers(1, &_sceneFramebuffer);
-            glDeleteTextures(1, &_hdrColor);
-            glDeleteRenderbuffers(1, &_depth);
-            glDeleteFramebuffers(1, &_brightFramebuffer);
-            glDeleteTextures(1, &_brightColor);
-            glDeleteFramebuffers(2, _blurFramebuffer.data());
-            glDeleteTextures(2, _blurColor.data());
-            _sceneFramebuffer = 0;
-            _hdrColor = 0;
-            _depth = 0;
-            _brightFramebuffer = 0;
-            _brightColor = 0;
-            _blurFramebuffer = {};
-            _blurColor = {};
+            _sceneTarget = std::move(scene);
+            _brightTarget = std::move(bright);
+            _blurTargets = std::move(blur);
         }
 
         void createScene()
@@ -378,15 +320,9 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _extractProgram;
         Render::OpenGL::ShaderProgram _blurProgram;
         Render::OpenGL::ShaderProgram _compositeProgram;
-        GLuint _sceneFramebuffer{};
-        GLuint _hdrColor{};
-        GLuint _depth{};
-        GLuint _brightFramebuffer{};
-        GLuint _brightColor{};
-        std::array<GLuint, 2> _blurFramebuffer{};
-        std::array<GLuint, 2> _blurColor{};
-        int _bloomWidth{};
-        int _bloomHeight{};
+        Tutorial::HdrTarget _sceneTarget;
+        Tutorial::HdrTarget _brightTarget;
+        std::array<Tutorial::HdrTarget, 2> _blurTargets;
         float _exposure{ 0.65f };
         float _lightIntensity{ 18.0f };
         float _threshold{ 2.0f };
