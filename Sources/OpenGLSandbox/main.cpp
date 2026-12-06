@@ -25,6 +25,8 @@
 #include "Tests/LearnOpenGLApp-Lighting.h"
 #include "Tests/LearnOpenGLApp-Skybox.h"
 #include "Tests/LearnOpenGLApp-Stencil.h"
+#include "Tests/LearnOpenGLApp-Environment.h"
+#include "Tests/LearnOpenGLApp-AdvancedData.h"
 
 #include "Tests/OGLDevAppBase.h"
 #include "Tests/OGLDevAppBase-TryingSkeletal.h"
@@ -41,6 +43,8 @@
 #include "Tests/45-SSAOApp.h"
 #include "Tests/46-SSAODepthApp.h"
 #include "Tests/47-DirectionalShadowApp.h"
+#include "Tests/48-TweakUIApp.h"
+#include "Tests/49-CascadedShadowApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -89,6 +93,8 @@ REGISTER_TEST("16", "LearnOpenGLFramebuffers", LearnOpenGLFramebuffersApp);
 REGISTER_TEST("17", "LearnOpenGLLighting", LearnOpenGLLightingApp);
 REGISTER_TEST("18", "LearnOpenGLSkybox", LearnOpenGLSkyboxApp);
 REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp);
+REGISTER_TEST("20", "LearnOpenGL - environment mapping", LearnOpenGLEnvironmentApp);
+REGISTER_TEST("21", "LearnOpenGL - advanced data", LearnOpenGLAdvancedDataApp);
 
 REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
 REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
@@ -105,6 +111,8 @@ REGISTER_TEST("48", "OGLDev 43 - point light shadows", OGLDevPointShadow43App);
 REGISTER_TEST("49", "OGLDev 45 - screen space ambient occlusion", OGLDevSSAO45App);
 REGISTER_TEST("53", "OGLDev 46 - SSAO depth reconstruction", OGLDevSSAO46App);
 REGISTER_TEST("54", "OGLDev 47 - directional shadow mapping", OGLDevDirectionalShadow47App);
+REGISTER_TEST("55", "OGLDev 48 - scene controls", OGLDevTweakUI48App);
+REGISTER_TEST("56", "OGLDev 49 - cascaded shadow mapping", OGLDevCascadedShadow49App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
