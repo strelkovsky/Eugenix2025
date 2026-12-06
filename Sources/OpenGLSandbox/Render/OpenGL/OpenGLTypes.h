@@ -46,6 +46,7 @@ namespace Eugenix::Render::OpenGL
 		switch (type)
 		{
 		case PrimitiveType::Triangles : return GL_TRIANGLES;
+		case PrimitiveType::TrianglesAdjacency : return GL_TRIANGLES_ADJACENCY;
 		case PrimitiveType::Lines : return GL_LINES;
 		}
 		assert(false && "Invalid PrimitiveType");
@@ -58,6 +59,7 @@ namespace Eugenix::Render::OpenGL
 		{
 		case ShaderStageType::Vertex : return GL_VERTEX_SHADER;
 		case ShaderStageType::Fragment : return GL_FRAGMENT_SHADER;
+		case ShaderStageType::Geometry : return GL_GEOMETRY_SHADER;
 		case ShaderStageType::Compute : return GL_COMPUTE_SHADER;
 		}
 		assert(false && "Invalid ShaderStageType");

@@ -13,6 +13,7 @@ namespace Eugenix::Render
 	enum struct PrimitiveType
 	{
 		Triangles,
+		TrianglesAdjacency,
 		Lines
 	};
 
@@ -20,6 +21,7 @@ namespace Eugenix::Render
 	{
 		Vertex,
 		Fragment,
+		Geometry,
 		Compute
 	};
 
