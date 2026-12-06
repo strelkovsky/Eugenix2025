@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Geometry.h"
-
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -22,6 +20,7 @@
 
 namespace Eugenix::InstancingTutorial
 {
+    struct Vertex { glm::vec3 position; glm::vec3 normal; };
 
     // A mat4 occupies four consecutive attribute locations. Binding 1 has a
     // divisor of one, so all vertices of an instance use the same matrix.
@@ -168,10 +167,19 @@ namespace Eugenix
         void createGeometry()
         {
             using namespace Render;
-            using Vertex = Tutorial::Vertex;
-            const auto cube = Tutorial::MakeCube();
-            const auto& vertices = cube.vertices;
-            const auto& indices = cube.indices;
+            using InstancingTutorial::Vertex;
+            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
+            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (const auto& p : corners) vertices.push_back({p, n});
+                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
+            }
             _indexCount = static_cast<uint32_t>(indices.size());
             _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
             _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));

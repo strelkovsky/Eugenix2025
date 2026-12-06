@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
-
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -24,7 +22,7 @@
 
 namespace Eugenix::Deferred35
 {
-    using Vertex = Tutorial::Vertex;
+    struct Vertex { glm::vec3 position; glm::vec3 normal; glm::vec2 uv; };
 
     inline constexpr std::string_view geometryVertex = R"glsl(
 #version 460 core
@@ -158,7 +156,7 @@ namespace Eugenix
             _geometryProgram.SetUniform("viewProjection", viewProjection);
             _geometryProgram.SetUniform("albedoTexture", 0);
             _checkerTexture.Bind(0);
-            _mesh.Bind();
+            _meshVao.Bind();
 
             drawCube(glm::vec3(0, -1.35f, 0), glm::vec3(4.0f, 0.12f, 3.2f), 0.0f, glm::vec3(0.52f, 0.65f, 0.47f));
             drawCube(glm::vec3(-1.3f, -0.2f, 0), glm::vec3(0.85f), _angle, glm::vec3(0.35f, 0.65f, 0.90f));
@@ -205,8 +203,8 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            _gBuffer.Destroy(); _mesh.Destroy(); _screenVao.Destroy();
-              _checkerTexture.Destroy();
+            _gBuffer.Destroy(); _meshVao.Destroy(); _screenVao.Destroy();
+            _vertexBuffer.Destroy(); _indexBuffer.Destroy(); _checkerTexture.Destroy();
             _geometryProgram.Destroy(); _displayProgram.Destroy();
         }
 
@@ -218,12 +216,34 @@ namespace Eugenix
             world = glm::scale(world, scale);
             _geometryProgram.SetUniform("world", world);
             _geometryProgram.SetUniform("tint", tint);
-            _mesh.DrawBound();
+            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
         }
 
         void createGeometry()
         {
-            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            using namespace Render;
+            using Deferred35::Vertex;
+            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
+            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
+            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
+                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
+            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
+            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
+            _meshVao.AttachIndices(_indexBuffer);
+            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
+            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
+            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         void createCheckerTexture()
@@ -246,10 +266,11 @@ namespace Eugenix
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
         Render::OpenGL::GBuffer _gBuffer;
-        Tutorial::Mesh _mesh;
-        Render::OpenGL::VertexArray _screenVao;
+        Render::OpenGL::Buffer _vertexBuffer, _indexBuffer;
+        Render::OpenGL::VertexArray _meshVao, _screenVao;
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _displayProgram;
+        uint32_t _indexCount{};
         float _angle{0.35f};
         int _viewMode{};
         bool _rotate{true}, _resizePending{};

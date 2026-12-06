@@ -21,10 +21,15 @@
 #include "Render/OpenGL/VertexArray.h"
 #include "56-CubemapConversionApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/Mesh.h"
 
 namespace Eugenix::FresnelTutorial
 {
+    struct Vertex
+    {
+        glm::vec3 position;
+        glm::vec3 normal;
+    };
+
     inline constexpr std::string_view backgroundVertex = R"glsl(
 #version 460 core
 out vec2 uv;
@@ -176,8 +181,8 @@ namespace Eugenix
             _objectProgram.SetUniform("environment", 0);
             _objectProgram.SetUniform("ior", _ior);
             _objectProgram.SetUniform("displayMode", _displayMode);
-            _sphere.Bind();
-            _sphere.DrawBound();
+            _sphereArray.Bind();
+            OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
         }
 
         void onDebugUI() override
@@ -203,8 +208,10 @@ namespace Eugenix
             {
                 glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
             }
-            _sphere.Destroy();
+            _sphereArray.Destroy();
             _screenArray.Destroy();
+            _vertices.Destroy();
+            _indices.Destroy();
             _environment.Destroy();
             _objectProgram.Destroy();
             _backgroundProgram.Destroy();
@@ -213,7 +220,45 @@ namespace Eugenix
     private:
         void createSphere()
         {
-            _sphere.Create(Tutorial::MakeSphere(48, 64, 1.6f), Tutorial::PositionNormalUV);
+            using namespace Render;
+            constexpr int rings = 48;
+            constexpr int segments = 64;
+            constexpr float pi = 3.14159265358979323846f;
+            std::vector<FresnelTutorial::Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (int y = 0; y <= rings; ++y)
+            {
+                for (int x = 0; x <= segments; ++x)
+                {
+                    const float theta = pi * float(y) / rings;
+                    const float phi = 2.0f * pi * float(x) / segments;
+                    const glm::vec3 normal(
+                        std::sin(theta) * std::cos(phi),
+                        std::cos(theta),
+                        std::sin(theta) * std::sin(phi)
+                    );
+                    vertices.push_back({ normal * 1.6f, normal });
+                }
+            }
+            for (int y = 0; y < rings; ++y)
+            {
+                for (int x = 0; x < segments; ++x)
+                {
+                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
+                    const uint32_t b = a + segments + 1;
+                    indices.insert(indices.end(), { a, a + 1, b, a + 1, b + 1, b });
+                }
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertices.Create();
+            _vertices.Storage(Core::MakeData(vertices));
+            _indices.Create();
+            _indices.Storage(Core::MakeData(indices));
+            _sphereArray.Create();
+            _sphereArray.AttachVertices(0, _vertices, sizeof(FresnelTutorial::Vertex));
+            _sphereArray.AttachIndices(_indices);
+            _sphereArray.Attribute({ 0, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, position) });
+            _sphereArray.Attribute({ 1, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, normal) });
         }
 
         void createEnvironment()
@@ -264,11 +309,14 @@ namespace Eugenix
             3.0f,
             0.12f
         };
-        Tutorial::Mesh _sphere;
+        Render::OpenGL::VertexArray _sphereArray;
         Render::OpenGL::VertexArray _screenArray;
+        Render::OpenGL::Buffer _vertices;
+        Render::OpenGL::Buffer _indices;
         Render::OpenGL::TextureCubemap _environment;
         Render::OpenGL::ShaderProgram _objectProgram;
         Render::OpenGL::ShaderProgram _backgroundProgram;
+        uint32_t _indexCount{};
         float _ior{ 1.52f };
         int _displayMode{};
         bool _wasSeamless{};

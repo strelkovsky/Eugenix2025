@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
-
 #include <random>
 #include "35-DeferredShadingApp.h"
 
@@ -207,7 +205,7 @@ namespace Eugenix
             _targets.Geometry(); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             _geometry.Bind(); _geometry.SetUniform("view",view); _geometry.SetUniform("projection",projection);
-            _mesh.Bind(); drawScene();
+            _meshVao.Bind(); drawScene();
             glDisable(GL_DEPTH_TEST); _screenVao.Bind();
             glBindTextureUnit(0,_targets.Position()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("positions",0); _ao.SetUniform("normals",1);
@@ -237,7 +235,7 @@ namespace Eugenix
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
         }
         void onCleanup() override {
-            _targets.Destroy(); _mesh.Destroy(); _screenVao.Destroy();
+            _targets.Destroy(); _meshVao.Destroy(); _screenVao.Destroy(); _vertexBuffer.Destroy(); _indexBuffer.Destroy();
             _geometry.Destroy(); _ao.Destroy(); _blur.Destroy(); _final.Destroy();
         }
     private:
@@ -253,7 +251,7 @@ namespace Eugenix
         void drawObject(const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
             auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
             _geometry.SetUniform("model",m); _geometry.SetUniform("tint",tint);
-            _mesh.DrawBound();
+            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
         }
         void drawScene() {
             drawObject({0,-1.15f,0},{5,0.15f,5},0,{0.64f,0.67f,0.70f});
@@ -265,15 +263,38 @@ namespace Eugenix
         }
         void createGeometry()
         {
-            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            using namespace Render;
+            using Deferred35::Vertex;
+            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
+            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
+            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
+                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
+            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
+            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
+            _meshVao.AttachIndices(_indexBuffer);
+            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
+            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
+            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         Camera _camera{glm::vec3(6,5,9),glm::vec3(0,1,0),-123.0f,-24.0f,4.0f,0.12f};
         SSAO45::Targets _targets;
-        Tutorial::Mesh _mesh;
-        Render::OpenGL::VertexArray _screenVao;
+        Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
+        Render::OpenGL::VertexArray _meshVao,_screenVao;
         Render::OpenGL::ShaderProgram _geometry,_ao,_blur,_final;
         std::array<glm::vec3,32> _kernel{};
+        uint32_t _indexCount{};
         float _time{},_radius{0.8f},_bias{0.025f},_intensity{1.0f};
         int _mode{4};
         bool _animate{true},_resizePending{};

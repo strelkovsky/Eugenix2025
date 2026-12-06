@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Geometry.h"
-
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -298,25 +296,30 @@ namespace Eugenix
             constexpr int rings = 10;
             constexpr int segments = 16;
             constexpr float pi = 3.14159265358979323846f;
-            const auto sphere = Tutorial::MakeSphere(rings, segments);
             std::vector<MeshVertex> planetVertices;
             std::vector<MeshVertex> rockVertices;
-            planetVertices.reserve(sphere.vertices.size());
-            rockVertices.reserve(sphere.vertices.size());
+            std::vector<uint32_t> indices;
             for (int y = 0; y <= rings; ++y)
             {
                 const float theta = pi * float(y) / float(rings);
                 for (int x = 0; x <= segments; ++x)
                 {
                     const float phi = 2.0f * pi * float(x) / float(segments);
-                    const auto& normal = sphere.vertices[y * (segments + 1) + x].normal;
-                    const float variation = 0.82f + 0.12f * std::sin(3.0f * phi) * std::sin(theta)
-                        + 0.08f * std::cos(5.0f * theta);
-                    planetVertices.push_back({ normal, normal });
-                    rockVertices.push_back({ normal * variation, normal });
+                    const glm::vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
+                    const float variation = 0.82f + 0.12f * std::sin(3.0f * phi) * std::sin(theta) + 0.08f * std::cos(5.0f * theta);
+                    planetVertices.push_back({ n, n });
+                    rockVertices.push_back({ n * variation, n });
                 }
             }
-            const auto& indices = sphere.indices;
+            for (int y = 0; y < rings; ++y)
+            {
+                for (int x = 0; x < segments; ++x)
+                {
+                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
+                    const uint32_t b = a + segments + 1;
+                    indices.insert(indices.end(), { a, a + 1, b, a + 1, b + 1, b });
+                }
+            }
             _indexCount = static_cast<uint32_t>(indices.size());
             _planetVertices.Create();
             _planetVertices.Storage(Core::MakeData(planetVertices));

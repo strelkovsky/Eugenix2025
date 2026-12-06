@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
-
 #include "36-DeferredLightingApp.h"
 
 namespace Eugenix::Deferred37
@@ -127,7 +125,7 @@ namespace Eugenix
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
             glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
-            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _mesh.Bind();
+            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
             const float angle = _time * 0.35f;
             drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f});
             drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f});
@@ -144,7 +142,7 @@ namespace Eugenix
                 _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             }
             if (_points) {
-                _sphere.Bind(); glFrontFace(GL_CCW);
+                _sphereVao.Bind(); glFrontFace(GL_CCW);
                 const std::array<glm::vec3, 3> positions = {{{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
                 const std::array<glm::vec3, 3> colors = {{{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
                 // Depth clamp keeps the closed volumes valid at the near and far planes,
@@ -167,7 +165,7 @@ namespace Eugenix
                     glStencilOpSeparate(GL_BACK, GL_KEEP, GL_INCR_WRAP, GL_KEEP);
                     glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_DECR_WRAP, GL_KEEP);
                     _stencilProgram.Bind(); _stencilProgram.SetUniform("transform", transform);
-                    _sphere.DrawBound();
+                    OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _sphereIndexCount, DataType::UInt);
 
                     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glStencilMask(0);
                     glStencilFunc(GL_NOTEQUAL, 0, 0xff); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
@@ -177,7 +175,7 @@ namespace Eugenix
                     _pointProgram.SetUniform("transform", transform);
                     _pointProgram.SetUniform("lightPosition", p); _pointProgram.SetUniform("lightColor", colors[i]);
                     _pointProgram.SetUniform("intensity", intensity);
-                    _sphere.DrawBound();
+                    OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _sphereIndexCount, DataType::UInt);
                 }
                 glDisable(GL_DEPTH_CLAMP); glDisable(GL_STENCIL_TEST);
             }
@@ -207,7 +205,8 @@ namespace Eugenix
         }
         void onCleanup() override
         {
-            _gBuffer.Destroy(); _mesh.Destroy(); _screenVao.Destroy(); _sphere.Destroy();
+            _gBuffer.Destroy(); _meshVao.Destroy(); _screenVao.Destroy(); _sphereVao.Destroy();
+            _vertexBuffer.Destroy(); _indexBuffer.Destroy(); _sphereVertices.Destroy(); _sphereIndices.Destroy();
             _checkerTexture.Destroy(); _geometryProgram.Destroy(); _directionalProgram.Destroy(); _pointProgram.Destroy();
             _stencilProgram.Destroy(); _presentProgram.Destroy();
         }
@@ -220,7 +219,27 @@ namespace Eugenix
         }
         void createSphere()
         {
-            _sphere.Create(Tutorial::MakeSphere(24, 32), Tutorial::PositionNormalUV);
+            using namespace Render;
+            constexpr int rings = 24, segments = 32;
+            constexpr float pi = 3.14159265358979323846f;
+            std::vector<glm::vec3> vertices;
+            std::vector<uint32_t> indices;
+            for (int y = 0; y <= rings; ++y) {
+                const float theta = pi * float(y) / float(rings);
+                for (int x = 0; x <= segments; ++x) {
+                    const float phi = 2.0f * pi * float(x) / float(segments);
+                    vertices.emplace_back(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
+                }
+            }
+            for (int y = 0; y < rings; ++y) for (int x = 0; x < segments; ++x) {
+                const uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
+                indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+            }
+            _sphereIndexCount = static_cast<uint32_t>(indices.size());
+            _sphereVertices.Create(); _sphereVertices.Storage(Core::MakeData(vertices));
+            _sphereIndices.Create(); _sphereIndices.Storage(Core::MakeData(indices));
+            _sphereVao.Create(); _sphereVao.AttachVertices(0, _sphereVertices, sizeof(glm::vec3));
+            _sphereVao.AttachIndices(_sphereIndices); _sphereVao.Attribute({0, 3, DataType::Float, false, 0});
         }
         void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
         {
@@ -229,12 +248,34 @@ namespace Eugenix
             world = glm::scale(world, scale);
             _geometryProgram.SetUniform("world", world);
             _geometryProgram.SetUniform("tint", tint);
-            _mesh.DrawBound();
+            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
         }
 
         void createGeometry()
         {
-            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            using namespace Render;
+            using Deferred35::Vertex;
+            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
+            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
+            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
+                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
+            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
+            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
+            _meshVao.AttachIndices(_indexBuffer);
+            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
+            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
+            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         void createCheckerTexture()
@@ -257,10 +298,11 @@ namespace Eugenix
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
         Deferred37::Buffers _gBuffer;
-        Tutorial::Mesh _mesh, _sphere;
-        Render::OpenGL::VertexArray _screenVao;
+        Render::OpenGL::Buffer _vertexBuffer, _indexBuffer, _sphereVertices, _sphereIndices;
+        Render::OpenGL::VertexArray _meshVao, _screenVao, _sphereVao;
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _directionalProgram, _pointProgram, _stencilProgram, _presentProgram;
+        uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
         bool _animate{true}, _directional{true}, _points{true}, _resizePending{};
     };

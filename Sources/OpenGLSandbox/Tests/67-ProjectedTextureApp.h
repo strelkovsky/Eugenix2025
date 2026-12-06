@@ -1,7 +1,5 @@
 #pragma once
 
-#include "TutorialSupport/Mesh.h"
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -177,7 +175,7 @@ namespace Eugenix
             glClear(GL_DEPTH_BUFFER_BIT);
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", projectorViewProjection);
-            _mesh.Bind();
+            _meshArray.Bind();
             drawScene(_depthProgram);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -199,7 +197,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("screenWidth", float(width()));
             _pattern.Bind(0);
             glBindTextureUnit(1, _depthMap.Texture());
-            _mesh.Bind();
+            _meshArray.Bind();
             drawScene(_sceneProgram);
         }
 
@@ -228,7 +226,9 @@ namespace Eugenix
         {
             _depthMap.Destroy();
             _pattern.Destroy();
-            _mesh.Destroy();
+            _meshArray.Destroy();
+            _vertices.Destroy();
+            _indices.Destroy();
             _depthProgram.Destroy();
             _sceneProgram.Destroy();
         }
@@ -282,7 +282,11 @@ namespace Eugenix
             model = glm::scale(model, scale);
             program.SetUniform("model", model);
             program.SetUniform("tint", tint);
-            _mesh.DrawBound();
+            Render::OpenGL::Commands::DrawIndexed(
+                Render::PrimitiveType::Triangles,
+                _indexCount,
+                Render::DataType::UInt
+            );
         }
 
         void drawScene(Render::OpenGL::ShaderProgram& program)
@@ -295,7 +299,44 @@ namespace Eugenix
 
         void createGeometry()
         {
-            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            using namespace Render;
+            using Deferred35::Vertex;
+            const std::array<glm::vec3, 6> normals =
+            {{
+                { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 },
+                { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
+            }};
+            const std::array<glm::vec3, 6> tangents =
+            {{
+                { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 },
+                { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }
+            }};
+            const std::array<glm::vec2, 4> uvs = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face];
+                const auto u = tangents[face];
+                const auto v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = { n - u - v, n + u - v, n + u + v, n - u + v };
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i)
+                {
+                    vertices.push_back({ corners[i], n, uvs[i] });
+                }
+                indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertices.Create();
+            _vertices.Storage(Core::MakeData(vertices));
+            _indices.Create();
+            _indices.Storage(Core::MakeData(indices));
+            _meshArray.Create();
+            _meshArray.AttachVertices(0, _vertices, sizeof(Vertex));
+            _meshArray.AttachIndices(_indices);
+            _meshArray.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
+            _meshArray.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
         }
 
         static constexpr int shadowSize = 1024;
@@ -308,12 +349,15 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        Tutorial::Mesh _mesh;
+        Render::OpenGL::Buffer _vertices;
+        Render::OpenGL::Buffer _indices;
+        Render::OpenGL::VertexArray _meshArray;
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::Texture2D _pattern;
         PCF42::ShadowMap _depthMap;
         glm::vec3 _projectorPosition{ 2.5f, 4.0f, 5.0f };
+        uint32_t _indexCount{};
         float _fov{ 48.0f };
         float _intensity{ 1.5f };
         float _bias{ 0.0015f };

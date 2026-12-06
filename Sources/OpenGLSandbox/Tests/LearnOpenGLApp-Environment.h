@@ -5,11 +5,11 @@
 #include <vector>
 #include <imgui.h>
 #include "35-DeferredShadingApp.h"
-#include "TutorialSupport/Mesh.h"
 #include "Render/OpenGL/TextureCubemap.h"
 
 namespace Eugenix::LearnEnvironment
 {
+    struct Vertex { glm::vec3 position, normal; };
     inline constexpr std::string_view backgroundVertex=R"glsl(
 #version 460 core
 out vec2 uv;
@@ -74,7 +74,7 @@ namespace Eugenix
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); _object.Bind();
             _object.SetUniform("viewProjection",proj*view); _object.SetUniform("cameraPosition",_camera.getCameraPosition());
             _object.SetUniform("environment",0); _object.SetUniform("mode",_mode); _object.SetUniform("ior",_ior);
-            _sphere.Bind(); _sphere.DrawBound();
+            _vao.Bind(); OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles,_count,DataType::UInt);
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
@@ -84,7 +84,7 @@ namespace Eugenix
             ImGui::SliderFloat("Refractive index",&_ior,1.0f,2.5f,"%.2f");
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
         }
-        void onCleanup() override { _sphere.Destroy(); _screenVao.Destroy(); _environment.Destroy(); _object.Destroy(); _background.Destroy(); }
+        void onCleanup() override { _vao.Destroy(); _screenVao.Destroy(); _vertices.Destroy(); _indices.Destroy(); _environment.Destroy(); _object.Destroy(); _background.Destroy(); }
     private:
         void createEnvironment() {
             constexpr int size=64;
@@ -106,15 +106,28 @@ namespace Eugenix
             glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
             glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
         }
-        void createSphere()
-        {
-            _sphere.Create(Tutorial::MakeSphere(32, 48, 1.35f), Tutorial::PositionNormalUV);
+        void createSphere() {
+            using namespace Render; using LearnEnvironment::Vertex;
+            constexpr int rings=32,segments=48; constexpr float pi=3.14159265358979323846f;
+            std::vector<Vertex> vertices; std::vector<uint32_t> indices;
+            for(int y=0;y<=rings;++y) for(int x=0;x<=segments;++x) {
+                float theta=pi*float(y)/rings,phi=2*pi*float(x)/segments;
+                glm::vec3 n(std::sin(theta)*std::cos(phi),std::cos(theta),std::sin(theta)*std::sin(phi));
+                vertices.push_back({n*1.35f,n});
+            }
+            for(int y=0;y<rings;++y) for(int x=0;x<segments;++x) {
+                uint32_t a=uint32_t(y*(segments+1)+x),b=a+segments+1;
+                indices.insert(indices.end(),{a,a+1,b,a+1,b+1,b});
+            }
+            _count=static_cast<uint32_t>(indices.size());
+            _vertices.Create(); _vertices.Storage(Core::MakeData(vertices)); _indices.Create(); _indices.Storage(Core::MakeData(indices));
+            _vao.Create(); _vao.AttachVertices(0,_vertices,sizeof(Vertex)); _vao.AttachIndices(_indices);
+            _vao.Attribute({0,3,DataType::Float,false,offsetof(Vertex,position)}); _vao.Attribute({1,3,DataType::Float,false,offsetof(Vertex,normal)});
         }
         Camera _camera{glm::vec3(0,0,6),glm::vec3(0,1,0),-90,0,3.0f,0.12f};
         Render::OpenGL::TextureCubemap _environment;
-        Tutorial::Mesh _sphere;
-        Render::OpenGL::VertexArray _screenVao;
+        Render::OpenGL::Buffer _vertices,_indices; Render::OpenGL::VertexArray _vao,_screenVao;
         Render::OpenGL::ShaderProgram _object,_background;
-        int _mode{}; float _ior{1.52f};
+        uint32_t _count{}; int _mode{}; float _ior{1.52f};
     };
 }

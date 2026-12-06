@@ -19,7 +19,6 @@
 #include "Render/OpenGL/VertexArray.h"
 #include "42-ShadowPCFApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/Mesh.h"
 
 namespace Eugenix::LearnShadowMapping
 {
@@ -173,7 +172,7 @@ namespace Eugenix
             glClear(GL_DEPTH_BUFFER_BIT);
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", lightViewProjection);
-            _mesh.Bind();
+            _meshArray.Bind();
             drawFloor(_depthProgram);
             if (_frontFaceCulling)
             {
@@ -221,7 +220,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("screenWidth", float(width()));
             _sceneProgram.SetUniform("usePCF", _pcf);
             _sceneProgram.SetUniform("viewMode", _viewMode);
-            _mesh.Bind();
+            _meshArray.Bind();
             drawFloor(_sceneProgram);
             drawCubes(_sceneProgram);
         }
@@ -265,8 +264,10 @@ namespace Eugenix
                 _rawDepthSampler = 0;
             }
             _shadowMap.Destroy();
-            _mesh.Destroy();
+            _meshArray.Destroy();
             _screenArray.Destroy();
+            _vertices.Destroy();
+            _indices.Destroy();
             _depthProgram.Destroy();
             _sceneProgram.Destroy();
             _previewProgram.Destroy();
@@ -280,7 +281,11 @@ namespace Eugenix
             model = glm::scale(model, scale);
             program.SetUniform("model", model);
             program.SetUniform("tint", tint);
-            _mesh.DrawBound();
+            Render::OpenGL::Commands::DrawIndexed(
+                Render::PrimitiveType::Triangles,
+                _indexCount,
+                Render::DataType::UInt
+            );
         }
 
         void drawFloor(Render::OpenGL::ShaderProgram& program)
@@ -297,7 +302,44 @@ namespace Eugenix
 
         void createGeometry()
         {
-            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
+            using namespace Render;
+            using Deferred35::Vertex;
+            const std::array<glm::vec3, 6> normals =
+            {{
+                { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 },
+                { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
+            }};
+            const std::array<glm::vec3, 6> tangents =
+            {{
+                { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 },
+                { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }
+            }};
+            const std::array<glm::vec2, 4> uvs = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face];
+                const auto u = tangents[face];
+                const auto v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = { n - u - v, n + u - v, n + u + v, n - u + v };
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i)
+                {
+                    vertices.push_back({ corners[i], n, uvs[i] });
+                }
+                indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertices.Create();
+            _vertices.Storage(Core::MakeData(vertices));
+            _indices.Create();
+            _indices.Storage(Core::MakeData(indices));
+            _meshArray.Create();
+            _meshArray.AttachVertices(0, _vertices, sizeof(Vertex));
+            _meshArray.AttachIndices(_indices);
+            _meshArray.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
+            _meshArray.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
         }
 
         static constexpr int shadowSize = 512;
@@ -310,13 +352,16 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        Tutorial::Mesh _mesh;
+        Render::OpenGL::Buffer _vertices;
+        Render::OpenGL::Buffer _indices;
+        Render::OpenGL::VertexArray _meshArray;
         Render::OpenGL::VertexArray _screenArray;
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::ShaderProgram _previewProgram;
         PCF42::ShadowMap _shadowMap;
         GLuint _rawDepthSampler{};
+        uint32_t _indexCount{};
         float _bias{ 0.0015f };
         float _pcfRadius{ 1.0f };
         float _extent{ 6.0f };
