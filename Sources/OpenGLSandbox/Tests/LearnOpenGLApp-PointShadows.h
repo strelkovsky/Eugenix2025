@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/PointShadowRoom.h"
 
 #include <array>
@@ -235,7 +236,7 @@ namespace Eugenix
                 LearnPointShadows::depthGeometry
             );
             _sceneProgram = MakeShaderProgram(PointShadow43::sceneVertex, LearnPointShadows::sceneFragment);
-            _previewProgram = MakeShaderProgram(PointShadow43::previewVertex, LearnPointShadows::previewFragment);
+            _previewProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnPointShadows::previewFragment);
             createGeometry();
             _screenArray.Create();
             _depthCube.Create(shadowSize);
@@ -309,8 +310,7 @@ namespace Eugenix
                 _previewProgram.Bind();
                 _previewProgram.SetUniform("depthCube", 0);
                 _previewProgram.SetUniform("face", _viewMode - 3);
-                _screenArray.Bind();
-                OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
                 glEnable(GL_DEPTH_TEST);
                 return;
             }

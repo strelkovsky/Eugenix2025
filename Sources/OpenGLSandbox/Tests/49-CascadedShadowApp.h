@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/SceneDrawing.h"
 
 #include <limits>
@@ -76,11 +77,6 @@ void main() {
     color=vec4(base*(0.2+0.8*diffuse*lit),1);
 }
 )glsl";
-    inline constexpr std::string_view previewVertex=R"glsl(
-#version 460 core
-out vec2 uv;
-void main() { vec2 p=vec2((gl_VertexID << 1)&2,gl_VertexID&2); uv=p; gl_Position=vec4(p*2.0-1.0,0,1); }
-)glsl";
     inline constexpr std::string_view previewFragment=R"glsl(
 #version 460 core
 in vec2 uv;
@@ -98,7 +94,7 @@ namespace Eugenix
         bool onInit() override {
             _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
             _sceneProgram=MakeShaderProgram(CascadedShadow49::sceneVertex,CascadedShadow49::sceneFragment);
-            _previewProgram=MakeShaderProgram(CascadedShadow49::previewVertex,CascadedShadow49::previewFragment);
+            _previewProgram=MakeShaderProgram(Tutorial::fullscreenTriangleVertex,CascadedShadow49::previewFragment);
             _previewProgram.SetUniform("depthMap",4);
             createGeometry(); _screenVao.Create();
             for(auto& shadow:_shadows) shadow.Create(shadowSize);
@@ -143,7 +139,8 @@ namespace Eugenix
             for (int i=0;i<4;++i) glBindTextureUnit(i,_shadows[i].Texture());
             if (_viewMode>=3) {
                 glDisable(GL_DEPTH_TEST); glBindTextureUnit(4,_shadows[_viewMode-3].Texture()); glBindSampler(4,_rawSampler);
-                _previewProgram.Bind(); _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
+                _previewProgram.Bind();
+                Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
                 glEnable(GL_DEPTH_TEST);
             } else {
                 _sceneProgram.Bind(); _sceneProgram.SetUniform("view",view); _sceneProgram.SetUniform("projection",projection);

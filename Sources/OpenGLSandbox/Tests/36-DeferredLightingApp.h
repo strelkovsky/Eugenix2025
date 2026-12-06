@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include "35-DeferredShadingApp.h"
 #include "TutorialSupport/DeferredScene.h"
 
@@ -67,7 +69,7 @@ namespace Eugenix
         bool onInit() override
         {
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
-            _directionalProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred36::directionalFragment);
+            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred36::directionalFragment);
             _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
             createGeometry(); createCheckerTexture(); createSphere();
             _screenVao.Create(); _gBuffer.Resize(width(), height());
@@ -101,7 +103,7 @@ namespace Eugenix
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
             if (_directional) {
                 _directionalProgram.Bind(); setCommon(_directionalProgram);
-                _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             }
             if (_points) {
                 _pointProgram.Bind(); setCommon(_pointProgram); _sphere.Bind();

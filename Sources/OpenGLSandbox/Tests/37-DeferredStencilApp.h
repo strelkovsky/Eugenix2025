@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
 
 #include "36-DeferredLightingApp.h"
@@ -101,10 +102,10 @@ namespace Eugenix
         bool onInit() override
         {
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
-            _directionalProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred36::directionalFragment);
+            _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred36::directionalFragment);
             _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
             _stencilProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred37::stencilFragment);
-            _presentProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred37::presentFragment);
+            _presentProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred37::presentFragment);
             createGeometry(); createCheckerTexture(); createSphere();
             _screenVao.Create(); _gBuffer.Resize(width(), height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -138,7 +139,7 @@ namespace Eugenix
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
             if (_directional) {
                 _directionalProgram.Bind(); setCommon(_directionalProgram);
-                _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             }
             if (_points) {
                 _sphere.Bind(); glFrontFace(GL_CCW);
@@ -182,8 +183,8 @@ namespace Eugenix
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glStencilMask(0xff);
             glBindFramebuffer(GL_FRAMEBUFFER, 0); glDisable(GL_DEPTH_TEST);
             _presentProgram.Bind(); _presentProgram.SetUniform("lighting", 0);
-            glBindTextureUnit(0, _gBuffer.LightingTexture()); _screenVao.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            glBindTextureUnit(0, _gBuffer.LightingTexture());
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
         }
         void onDebugUI() override

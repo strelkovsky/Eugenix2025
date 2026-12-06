@@ -1,4 +1,6 @@
 #pragma once
+
+#include "TutorialSupport/FullscreenTriangle.h"
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -10,11 +12,6 @@
 
 namespace Eugenix::LearnEnvironment
 {
-    inline constexpr std::string_view backgroundVertex=R"glsl(
-#version 460 core
-out vec2 uv;
-void main() { vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2); uv=p; gl_Position=vec4(p*2.0-1.0,0,1); }
-)glsl";
     inline constexpr std::string_view backgroundFragment=R"glsl(
 #version 460 core
 in vec2 uv;
@@ -56,7 +53,7 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _background=MakeShaderProgram(LearnEnvironment::backgroundVertex,LearnEnvironment::backgroundFragment);
+            _background=MakeShaderProgram(Tutorial::fullscreenTriangleVertex,LearnEnvironment::backgroundFragment);
             _object=MakeShaderProgram(LearnEnvironment::objectVertex,LearnEnvironment::objectFragment);
             createSphere(); createEnvironment(); _screenVao.Create();
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL); return true;
@@ -70,7 +67,7 @@ namespace Eugenix
             glClearColor(0,0,0,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT); glDisable(GL_DEPTH_TEST);
             _environment.Bind(0); _background.Bind(); _background.SetUniform("environment",0);
             _background.SetUniform("inverseView",glm::inverse(view)); _background.SetUniform("inverseProjection",glm::inverse(proj));
-            _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); _object.Bind();
             _object.SetUniform("viewProjection",proj*view); _object.SetUniform("cameraPosition",_camera.getCameraPosition());
             _object.SetUniform("environment",0); _object.SetUniform("mode",_mode); _object.SetUniform("ior",_ior);

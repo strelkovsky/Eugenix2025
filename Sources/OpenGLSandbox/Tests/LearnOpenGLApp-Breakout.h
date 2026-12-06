@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -119,17 +121,6 @@ void main()
 }
 )glsl";
 
-    inline constexpr std::string_view screenVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
-
     inline constexpr std::string_view screenFragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -179,7 +170,7 @@ namespace Eugenix
         {
             using namespace LearnBreakout;
             _sprite = MakeShaderProgram(spriteVertex, spriteFragment);
-            _screen = MakeShaderProgram(screenVertex, screenFragment);
+            _screen = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, screenFragment);
             _array.Create();
             createTargets();
             resetGame();
@@ -240,7 +231,7 @@ namespace Eugenix
             _screen.SetUniform("effect", _effect);
             _screen.SetUniform("time", _time);
             glBindTextureUnit(0, _sceneTexture);
-            Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_array.NativeHandle());
         }
 
         void onDebugUI() override

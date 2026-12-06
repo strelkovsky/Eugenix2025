@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -79,18 +81,6 @@ void main()
 }
 )glsl";
 
-    inline constexpr std::string_view previewVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
-
     inline constexpr std::string_view previewFragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -117,7 +107,7 @@ namespace Eugenix
         {
             _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
             _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex, LearnShadowMapping::sceneFragment);
-            _previewProgram = MakeShaderProgram(LearnShadowMapping::previewVertex, LearnShadowMapping::previewFragment);
+            _previewProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnShadowMapping::previewFragment);
             createGeometry();
             _screenArray.Create();
             _shadowMap.Create(shadowSize);
@@ -207,8 +197,7 @@ namespace Eugenix
                 _previewProgram.SetUniform("depthMap", 1);
                 _previewProgram.SetUniform("previewMin", _previewMin);
                 _previewProgram.SetUniform("previewMax", _previewMax);
-                _screenArray.Bind();
-                OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
                 glBindSampler(1, 0);
                 glBindTextureUnit(1, 0);
                 glEnable(GL_DEPTH_TEST);

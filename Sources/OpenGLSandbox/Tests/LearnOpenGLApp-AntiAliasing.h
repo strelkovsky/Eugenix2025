@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/SceneDrawing.h"
 
 #include <algorithm>
@@ -62,18 +63,6 @@ void main()
         result *= mix(0.18, 1.0, pattern);
     }
     color = vec4(result, 1.0);
-}
-)glsl";
-
-    inline constexpr std::string_view screenVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )glsl";
 
@@ -157,7 +146,7 @@ namespace Eugenix
                 }
             }
             _sceneProgram = MakeShaderProgram(LearnAntiAliasing::sceneVertex, LearnAntiAliasing::sceneFragment);
-            _screenProgram = MakeShaderProgram(LearnAntiAliasing::screenVertex, LearnAntiAliasing::screenFragment);
+            _screenProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnAntiAliasing::screenFragment);
             createGeometry();
             _screenArray.Create();
             resizeTargets();
@@ -251,8 +240,7 @@ namespace Eugenix
             _screenProgram.SetUniform("viewMode", _viewMode);
             _screenProgram.SetUniform("hasMSAA", !_supportedSamples.empty());
             _screenProgram.SetUniform("screenWidth", float(width()));
-            _screenArray.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
             if (framebufferSRGB)
             {
                 glEnable(GL_FRAMEBUFFER_SRGB);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,18 +23,6 @@
 namespace Eugenix::CubemapConversionTutorial
 {
     constexpr float pi = 3.14159265358979323846f;
-
-    inline constexpr std::string_view vertexShader = R"glsl(
-#version 460 core
-out vec2 uv;
-
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
 
     inline constexpr std::string_view fragmentShader = R"glsl(
 #version 460 core
@@ -118,7 +108,7 @@ namespace Eugenix
         {
             _wasSeamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) == GL_TRUE;
             _program = MakeShaderProgram(
-                CubemapConversionTutorial::vertexShader,
+                Tutorial::fullscreenTriangleVertex,
                 CubemapConversionTutorial::fragmentShader
             );
             _vertexArray.Create();
@@ -158,8 +148,7 @@ namespace Eugenix
             _program.SetUniform("displayMode", _displayMode);
             _panorama.Bind(0);
             _cubemap.Bind(1);
-            _vertexArray.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_vertexArray.NativeHandle());
         }
 
         void onDebugUI() override

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/SSAOKernel.h"
 #include "TutorialSupport/SSAORoom.h"
 #include "TutorialSupport/SSAOShaders.h"
@@ -141,15 +142,13 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            using Tutorial::SSAOShaders::screenVertex;
-
             _geometry = MakeShaderProgram(
                 Tutorial::SSAOShaders::depthGeometryVertex,
                 Tutorial::SSAOShaders::depthGeometryFragment
             );
-            _ao = MakeShaderProgram(screenVertex, SSAOVideo62::aoFragment);
-            _blur = MakeShaderProgram(screenVertex, Tutorial::SSAOShaders::depthBlurFragment);
-            _final = MakeShaderProgram(screenVertex, SSAOVideo62::finalFragment);
+            _ao = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, SSAOVideo62::aoFragment);
+            _blur = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Tutorial::SSAOShaders::depthBlurFragment);
+            _final = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, SSAOVideo62::finalFragment);
             createGeometry();
             createKernelAndNoise();
             _screenArray.Create();
@@ -205,7 +204,6 @@ namespace Eugenix
             Tutorial::DrawTintedScene(Tutorial::MakeSSAORoom(_mesh, _time * 0.4f), _geometry);
 
             glDisable(GL_DEPTH_TEST);
-            _screenArray.Bind();
             glBindTextureUnit(0, _targets.Depth());
             glBindTextureUnit(1, _targets.Normal());
             _noise.Bind(2);
@@ -220,7 +218,7 @@ namespace Eugenix
             _ao.SetUniform("bias", _bias);
             _ao.SetUniform("distanceScale", _distanceScale);
             _ao.SetUniform("occlusionScale", _occlusionScale);
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
 
             _targets.Blur();
             _blur.Bind();
@@ -230,7 +228,7 @@ namespace Eugenix
             _blur.SetUniform("radius", _radius);
             glBindTextureUnit(2, _targets.Raw());
             _blur.SetUniform("aoTexture", 2);
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             _final.Bind();
@@ -246,7 +244,7 @@ namespace Eugenix
             _final.SetUniform("displayMode", _displayMode);
             _final.SetUniform("intensity", _intensity);
             _final.SetUniform("screenWidth", float(width()));
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
             glEnable(GL_DEPTH_TEST);
         }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
 
 #include <array>
@@ -65,16 +66,6 @@ void main() {
 }
 )glsl";
 
-    inline constexpr std::string_view displayVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main() {
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
-
     inline constexpr std::string_view displayFragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -115,7 +106,7 @@ namespace Eugenix
         bool onInit() override
         {
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
-            _displayProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred35::displayFragment);
+            _displayProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred35::displayFragment);
             createGeometry();
             createCheckerTexture();
             _screenVao.Create();
@@ -173,8 +164,7 @@ namespace Eugenix
             _displayProgram.SetUniform("viewMode", _viewMode);
             for (int i = 0; i < static_cast<int>(OpenGL::GBuffer::Count); ++i)
                 glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));
-            _screenVao.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             glEnable(GL_DEPTH_TEST);
         }
 

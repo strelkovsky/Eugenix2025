@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/HdrRoom.h"
 #include "TutorialSupport/HdrTarget.h"
 
@@ -145,18 +146,6 @@ void main()
 }
 )glsl";
 
-    inline constexpr std::string_view screenVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
-
     inline constexpr std::string_view toneFragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -243,7 +232,7 @@ namespace Eugenix
         bool onInit() override
         {
             _sceneProgram = MakeShaderProgram(HDRTutorial63::sceneVertex, HDRTutorial63::sceneFragment);
-            _toneProgram = MakeShaderProgram(HDRTutorial63::screenVertex, HDRTutorial63::toneFragment);
+            _toneProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, HDRTutorial63::toneFragment);
             _tileProgram = HDRTutorial63::MakeComputeProgram(HDRTutorial63::tileCompute);
             _averageProgram = HDRTutorial63::MakeComputeProgram(HDRTutorial63::averageCompute);
             createScene();
@@ -322,8 +311,7 @@ namespace Eugenix
             _toneProgram.SetUniform("splitView", _splitView);
             _toneProgram.SetUniform("encodeSRGB", _encodeSRGB);
             _toneProgram.SetUniform("screenWidth", float(width()));
-            _screenArray.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
             if (framebufferSRGB)
             {
                 glEnable(GL_FRAMEBUFFER_SRGB);

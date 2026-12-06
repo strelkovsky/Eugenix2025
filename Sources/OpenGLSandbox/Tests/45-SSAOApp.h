@@ -1,8 +1,8 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/SSAOKernel.h"
 #include "TutorialSupport/SSAORoom.h"
-#include "TutorialSupport/SSAOShaders.h"
 #include "TutorialSupport/SSAOTargets.h"
 
 #include <random>
@@ -136,12 +136,10 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            using Tutorial::SSAOShaders::screenVertex;
-
             _geometry = MakeShaderProgram(SSAO45::geometryVertex, SSAO45::geometryFragment);
-            _ao = MakeShaderProgram(screenVertex, SSAO45::aoFragment);
-            _blur = MakeShaderProgram(screenVertex, SSAO45::blurFragment);
-            _final = MakeShaderProgram(screenVertex, SSAO45::finalFragment);
+            _ao = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, SSAO45::aoFragment);
+            _blur = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, SSAO45::blurFragment);
+            _final = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, SSAO45::finalFragment);
             std::mt19937 random(45);
             Tutorial::UploadSSAOKernel(_ao, 32, random);
             createGeometry();
@@ -165,20 +163,21 @@ namespace Eugenix
             glClearColor(0,0,0,0); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             _geometry.Bind(); _geometry.SetUniform("view",view); _geometry.SetUniform("projection",projection);
             Tutorial::DrawTintedScene(Tutorial::MakeSSAORoom(_mesh, _time * 0.4f), _geometry);
-            glDisable(GL_DEPTH_TEST); _screenVao.Bind();
+            glDisable(GL_DEPTH_TEST);
             glBindTextureUnit(0,_targets.Position()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("positions",0); _ao.SetUniform("normals",1);
             _ao.SetUniform("projection",projection); _ao.SetUniform("radius",_radius); _ao.SetUniform("bias",_bias);
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             _targets.Blur(); _blur.Bind(); _blur.SetUniform("positions",0); _blur.SetUniform("normals",1);
             glBindTextureUnit(2,_targets.Raw()); _blur.SetUniform("aoTexture",2); _blur.SetUniform("radius",_radius);
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             glBindFramebuffer(GL_FRAMEBUFFER,0); _final.Bind();
             glBindTextureUnit(2,_targets.Color()); glBindTextureUnit(3,_targets.Raw()); glBindTextureUnit(4,_targets.Blurred());
             _final.SetUniform("positions",0); _final.SetUniform("normals",1); _final.SetUniform("albedo",2);
             _final.SetUniform("rawAO",3); _final.SetUniform("blurredAO",4); _final.SetUniform("view",view);
             _final.SetUniform("mode",_mode); _final.SetUniform("intensity",_intensity); _final.SetUniform("screenWidth",float(width()));
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3); glEnable(GL_DEPTH_TEST);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
+            glEnable(GL_DEPTH_TEST);
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);

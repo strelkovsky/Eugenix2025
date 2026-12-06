@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/HdrRoom.h"
 #include "TutorialSupport/HdrTarget.h"
 
@@ -100,9 +101,9 @@ namespace Eugenix
         bool onInit() override
         {
             _sceneProgram = MakeShaderProgram(HDRTutorial63::sceneVertex, HDRTutorial63::sceneFragment);
-            _extractProgram = MakeShaderProgram(HDRTutorial63::screenVertex, LearnPhysBloom::extractFragment);
-            _blurProgram = MakeShaderProgram(HDRTutorial63::screenVertex, LearnPhysBloom::blurFragment);
-            _compositeProgram = MakeShaderProgram(HDRTutorial63::screenVertex, LearnPhysBloom::compositeFragment);
+            _extractProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnPhysBloom::extractFragment);
+            _blurProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnPhysBloom::blurFragment);
+            _compositeProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnPhysBloom::compositeFragment);
             createScene();
             _screenArray.Create();
             resizeTargets(width(), height());
@@ -156,7 +157,6 @@ namespace Eugenix
             Tutorial::DrawHdrRoom(_scene, _sceneProgram);
 
             glDisable(GL_DEPTH_TEST);
-            _screenArray.Bind();
             _extractProgram.Bind();
             _extractProgram.SetUniform("sourceImage", 0);
             GLuint source = _sceneTarget.Texture();
@@ -165,7 +165,7 @@ namespace Eugenix
                 _mipTargets[i].Bind();
                 OpenGL::Commands::Viewport(0, 0, _mipTargets[i].Width(), _mipTargets[i].Height());
                 glBindTextureUnit(0, source);
-                OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
                 source = _mipTargets[i].Texture();
             }
             glEnable(GL_BLEND);
@@ -179,7 +179,7 @@ namespace Eugenix
                 _mipTargets[i].Bind();
                 OpenGL::Commands::Viewport(0, 0, _mipTargets[i].Width(), _mipTargets[i].Height());
                 glBindTextureUnit(0, _mipTargets[i + 1].Texture());
-                OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
             }
             glDisable(GL_BLEND);
 
@@ -198,7 +198,7 @@ namespace Eugenix
             _compositeProgram.SetUniform("splitView", _splitView);
             _compositeProgram.SetUniform("displayMode", _displayMode);
             _compositeProgram.SetUniform("screenWidth", float(width()));
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
             if (framebufferSRGB)
             {
                 glEnable(GL_FRAMEBUFFER_SRGB);

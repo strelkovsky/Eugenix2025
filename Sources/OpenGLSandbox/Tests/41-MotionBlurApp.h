@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -53,14 +55,6 @@ void main() {
     velocity = previousClip.w > 0.0001 && currentClip.w > 0.0001
         ? 0.5 * (currentClip.xy / currentClip.w - previousClip.xy / previousClip.w)
         : vec2(0.0);
-}
-)glsl";
-    inline constexpr std::string_view screenVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main() {
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 )glsl";
     inline constexpr std::string_view screenFragment = R"glsl(
@@ -146,7 +140,7 @@ namespace Eugenix
     protected:
         bool onInit() override {
             _scene = MakeShaderProgram(MotionBlur41::sceneVertex, MotionBlur41::sceneFragment);
-            _screen = MakeShaderProgram(MotionBlur41::screenVertex, MotionBlur41::screenFragment);
+            _screen = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, MotionBlur41::screenFragment);
             createMesh(); _screenVao.Create(); _targets.Resize(width(),height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -188,7 +182,7 @@ namespace Eugenix
             // Scale inter-frame displacement to a fixed 1/60 s shutter; avoid huge jumps after stalls.
             _screen.SetUniform("frameScale", _frameTime > 0.0001f ? std::min(4.0f,1.0f/(60.0f*_frameTime)) : 0.0f);
             glBindTextureUnit(0,_targets.Color()); glBindTextureUnit(1,_targets.Velocity());
-            _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
+            Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             glEnable(GL_DEPTH_TEST);
         }
         void onDebugUI() override {

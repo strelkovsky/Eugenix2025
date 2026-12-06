@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
+
 #include <algorithm>
 #include <string_view>
 
@@ -41,17 +43,6 @@ void main()
 }
 )glsl";
 
-    inline constexpr std::string_view vertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main()
-{
-    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)glsl";
-
     inline constexpr std::string_view fragment = R"glsl(
 #version 460 core
 in vec2 uv;
@@ -69,7 +60,7 @@ namespace Eugenix
         bool onInit() override
         {
             _compute = LearnIBL::makeCompute(LearnComputeImage::compute);
-            _screen = MakeShaderProgram(LearnComputeImage::vertex, LearnComputeImage::fragment);
+            _screen = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnComputeImage::fragment);
             _array.Create();
             glCreateTextures(GL_TEXTURE_2D, 1, &_texture);
             glTextureStorage2D(_texture, 1, GL_RGBA16F, imageWidth, imageHeight);
@@ -106,8 +97,7 @@ namespace Eugenix
             _screen.SetUniform("imageTexture", 0);
             glBindSampler(0, 0);
             glBindTextureUnit(0, _texture);
-            _array.Bind();
-            Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 3);
+            Tutorial::DrawFullscreenTriangle(_array.NativeHandle());
         }
 
         void onDebugUI() override

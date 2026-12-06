@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/PointShadowRoom.h"
 
 #include <array>
@@ -69,14 +70,6 @@ void main() {
     }
     float attenuation = 1.0 / (1.0 + 0.10 * distanceToLight + 0.055 * distanceToLight * distanceToLight);
     color = vec4(tint * (0.12 + visibility * diffuse * attenuation * 2.2),1.0);
-}
-)glsl";
-    inline constexpr std::string_view previewVertex = R"glsl(
-#version 460 core
-out vec2 uv;
-void main() {
-    vec2 p=vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
-    uv=p; gl_Position=vec4(p*2.0-1.0,0,1);
 }
 )glsl";
     inline constexpr std::string_view previewFragment = R"glsl(
@@ -151,7 +144,7 @@ namespace Eugenix
         bool onInit() override {
             _shadowProgram=MakeShaderProgram(PointShadow43::shadowVertex,PointShadow43::shadowFragment);
             _sceneProgram=MakeShaderProgram(PointShadow43::sceneVertex,PointShadow43::sceneFragment);
-            _previewProgram=MakeShaderProgram(PointShadow43::previewVertex,PointShadow43::previewFragment);
+            _previewProgram=MakeShaderProgram(Tutorial::fullscreenTriangleVertex,PointShadow43::previewFragment);
             createGeometry(); _screenVao.Create(); _shadowCube.Create(shadowSize);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL);
             return true;
@@ -181,8 +174,9 @@ namespace Eugenix
             if (_viewMode>0) {
                 glDisable(GL_DEPTH_TEST); _previewProgram.Bind();
                 _previewProgram.SetUniform("shadowMap",0); _previewProgram.SetUniform("face",_viewMode-1);
-                _previewProgram.SetUniform("lightFar",lightFar); _screenVao.Bind();
-                OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3); glEnable(GL_DEPTH_TEST);
+                _previewProgram.SetUniform("lightFar",lightFar);
+                Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
+                glEnable(GL_DEPTH_TEST);
             } else {
                 const auto vp=glm::perspective(glm::radians(45.0f),float(width())/float(height()),0.1f,100.0f)*_camera.CalculateViewMatrix();
                 _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",vp);
