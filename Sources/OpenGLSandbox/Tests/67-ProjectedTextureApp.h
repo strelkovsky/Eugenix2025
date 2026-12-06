@@ -21,7 +21,8 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "42-ShadowPCFApp.h"
+#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowShaders.h"
 #include "TestUtils.h"
 
 namespace Eugenix::ProjectedTextureTutorial67
@@ -122,7 +123,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _depthProgram = MakeShaderProgram(PCF42::depthVertex, PCF42::depthFragment);
+            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
             _sceneProgram = MakeShaderProgram(ProjectedTextureTutorial67::sceneVertex, ProjectedTextureTutorial67::sceneFragment);
             createGeometry();
             createPattern();
@@ -299,7 +300,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::Texture2D _pattern;
-        PCF42::ShadowMap _depthMap;
+        Tutorial::ShadowMap _depthMap;
         glm::vec3 _projectorPosition{ 2.5f, 4.0f, 5.0f };
         float _fov{ 48.0f };
         float _intensity{ 1.5f };

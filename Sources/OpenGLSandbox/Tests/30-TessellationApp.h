@@ -19,6 +19,7 @@
 #include "Render/OpenGL/Texture2D.h"
 #include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
+#include "TutorialSupport/TessellationProgram.h"
 
 namespace Eugenix::TessellationTutorial
 {
@@ -108,38 +109,7 @@ void main() {
 }
 )glsl";
 
-    inline void BuildProgram(Render::OpenGL::ShaderProgram& program,
-                             std::string_view vertex = vertexShader,
-                             std::string_view control = controlShader,
-                             std::string_view evaluation = evaluationShader,
-                             std::string_view fragment = fragmentShader)
-    {
-        using namespace Render;
-        OpenGL::ShaderStage vs{ShaderStageType::Vertex};
-        OpenGL::ShaderStage tcs{ShaderStageType::TessellationControl};
-        OpenGL::ShaderStage tes{ShaderStageType::TessellationEvaluation};
-        OpenGL::ShaderStage fs{ShaderStageType::Fragment};
-        const auto cleanup = [&] {
-            for (auto* stage : {&vs, &tcs, &tes, &fs})
-                if (stage->NativeHandle()) stage->Destroy();
-        };
-        try
-        {
-            vs.Create(); vs.CompileGLSL(vertex);
-            tcs.Create(); tcs.CompileGLSL(control);
-            tes.Create(); tes.CompileGLSL(evaluation);
-            fs.Create(); fs.CompileGLSL(fragment);
-            program.Create();
-            program.AttachStage(vs).AttachStage(tcs).AttachStage(tes).AttachStage(fs).Build();
-            cleanup();
-        }
-        catch (...)
-        {
-            cleanup();
-            if (program.NativeHandle()) program.Destroy();
-            throw;
-        }
-    }
+
 }
 
 namespace Eugenix
@@ -156,7 +126,13 @@ namespace Eugenix
                 throw std::runtime_error("This OpenGL context does not support three-point tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
             _tessLevel = std::min(_tessLevel, _maxTessLevel);
-            TessellationTutorial::BuildProgram(_program);
+            Tutorial::BuildTessellationProgram(
+                _program,
+                TessellationTutorial::vertexShader,
+                TessellationTutorial::controlShader,
+                TessellationTutorial::evaluationShader,
+                TessellationTutorial::fragmentShader
+            );
             createTerrain();
             glEnable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);

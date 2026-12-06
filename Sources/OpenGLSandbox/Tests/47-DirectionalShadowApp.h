@@ -2,7 +2,17 @@
 
 #include "TutorialSupport/SceneDrawing.h"
 
-#include "42-ShadowPCFApp.h"
+#include <array>
+#include <cmath>
+#include <string_view>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "TestUtils.h"
+#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowShaders.h"
 
 namespace Eugenix::DirectionalShadow47
 {
@@ -62,8 +72,8 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram=MakeShaderProgram(PCF42::depthVertex,PCF42::depthFragment);
-            _sceneProgram=MakeShaderProgram(PCF42::sceneVertex,DirectionalShadow47::sceneFragment);
+            _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
+            _sceneProgram=MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex,DirectionalShadow47::sceneFragment);
             _previewProgram=MakeShaderProgram(DirectionalShadow47::previewVertex,DirectionalShadow47::previewFragment);
             _previewProgram.SetUniform("depthMap",1);
             createGeometry(); _screenVao.Create(); _shadowMap.Create(shadowSize);
@@ -143,7 +153,7 @@ namespace Eugenix
 
         static constexpr int shadowSize=256;
         Camera _camera{glm::vec3(7,7,13),glm::vec3(0,1,0),-118.0f,-25.0f,4.0f,0.12f};
-        PCF42::ShadowMap _shadowMap;
+        Tutorial::ShadowMap _shadowMap;
         Tutorial::Mesh _mesh;
         Render::OpenGL::VertexArray _screenVao;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram,_previewProgram;

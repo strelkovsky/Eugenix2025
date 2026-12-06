@@ -16,7 +16,7 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "30-TessellationApp.h"
+#include "TutorialSupport/TessellationProgram.h"
 #include "TestUtils.h"
 
 namespace Eugenix::PNTrianglesTutorial
@@ -124,7 +124,7 @@ namespace Eugenix
                 throw std::runtime_error("This OpenGL context does not support tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
             _tessLevel = std::min(_tessLevel, _maxTessLevel);
-            TessellationTutorial::BuildProgram(_program, PNTrianglesTutorial::vertexShader,
+            Tutorial::BuildTessellationProgram(_program, PNTrianglesTutorial::vertexShader,
                 PNTrianglesTutorial::controlShader, PNTrianglesTutorial::evaluationShader,
                 PNTrianglesTutorial::fragmentShader);
             createIcosahedron();

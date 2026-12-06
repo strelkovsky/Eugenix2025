@@ -3,7 +3,17 @@
 #include "TutorialSupport/SceneDrawing.h"
 
 #include <limits>
-#include "42-ShadowPCFApp.h"
+#include <array>
+#include <string>
+#include <string_view>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "TestUtils.h"
+#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowShaders.h"
 
 namespace Eugenix::CascadedShadow49
 {
@@ -86,7 +96,7 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram=MakeShaderProgram(PCF42::depthVertex,PCF42::depthFragment);
+            _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
             _sceneProgram=MakeShaderProgram(CascadedShadow49::sceneVertex,CascadedShadow49::sceneFragment);
             _previewProgram=MakeShaderProgram(CascadedShadow49::previewVertex,CascadedShadow49::previewFragment);
             _previewProgram.SetUniform("depthMap",4);
@@ -192,7 +202,7 @@ namespace Eugenix
         static constexpr int shadowSize=512;
         static constexpr float fov=45.0f,nearPlane=0.1f,farPlane=55.0f;
         Camera _camera{glm::vec3(0,5.5f,14),glm::vec3(0,1,0),-90.0f,-16.0f,5.0f,0.12f};
-        std::array<PCF42::ShadowMap,4> _shadows;
+        std::array<Tutorial::ShadowMap,4> _shadows;
         std::array<glm::mat4,4> _lightVP{};
         Tutorial::Mesh _mesh;
         Render::OpenGL::VertexArray _screenVao;

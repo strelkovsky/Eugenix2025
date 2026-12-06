@@ -1,35 +1,18 @@
 #pragma once
 
-#include "35-DeferredShadingApp.h"
+#include <string_view>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "TestUtils.h"
+#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowShaders.h"
 #include "TutorialSupport/SceneRenderer.h"
 
 namespace Eugenix::PCF42
 {
-    inline constexpr std::string_view depthVertex = R"glsl(
-#version 460 core
-layout(location=0) in vec3 position;
-uniform mat4 model, lightViewProjection;
-void main() { gl_Position = lightViewProjection * model * vec4(position,1.0); }
-)glsl";
-    inline constexpr std::string_view depthFragment = R"glsl(
-#version 460 core
-void main() { }
-)glsl";
-    inline constexpr std::string_view sceneVertex = R"glsl(
-#version 460 core
-layout(location=0) in vec3 position;
-layout(location=1) in vec3 normal;
-uniform mat4 model, viewProjection, lightViewProjection;
-out vec3 worldPos, worldNormal;
-out vec4 lightClip;
-void main() {
-    vec4 world = model * vec4(position,1.0);
-    worldPos = world.xyz;
-    worldNormal = transpose(inverse(mat3(model))) * normal;
-    lightClip = lightViewProjection * world;
-    gl_Position = viewProjection * world;
-}
-)glsl";
     inline constexpr std::string_view sceneFragment = R"glsl(
 #version 460 core
 in vec3 worldPos, worldNormal;
@@ -62,40 +45,6 @@ void main() {
     color = vec4(result,1.0);
 }
 )glsl";
-    class ShadowMap final
-    {
-    public:
-        ShadowMap() = default;
-        ShadowMap(const ShadowMap&) = delete;
-        ShadowMap& operator=(const ShadowMap&) = delete;
-        void Create(int size) {
-            glCreateFramebuffers(1,&_fbo);
-            glCreateTextures(GL_TEXTURE_2D,1,&_depth);
-            glTextureStorage2D(_depth,1,GL_DEPTH_COMPONENT24,size,size);
-            // NEAREST keeps each of the nine comparison results discrete.
-            glTextureParameteri(_depth,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
-            glTextureParameteri(_depth,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-            glTextureParameteri(_depth,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
-            glTextureParameteri(_depth,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
-            glTextureParameteri(_depth,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_BORDER);
-            glTextureParameteri(_depth,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_BORDER);
-            constexpr float border[] = {1,1,1,1}; glTextureParameterfv(_depth,GL_TEXTURE_BORDER_COLOR,border);
-            glNamedFramebufferTexture(_fbo,GL_DEPTH_ATTACHMENT,_depth,0);
-            glNamedFramebufferDrawBuffer(_fbo,GL_NONE); glNamedFramebufferReadBuffer(_fbo,GL_NONE);
-            if (glCheckNamedFramebufferStatus(_fbo,GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE) {
-                Destroy(); throw std::runtime_error("Failed to create shadow map framebuffer");
-            }
-        }
-        void Bind() const { glBindFramebuffer(GL_FRAMEBUFFER,_fbo); }
-        GLuint Texture() const { return _depth; }
-        void Destroy() {
-            if (_fbo) glDeleteFramebuffers(1,&_fbo);
-            if (_depth) glDeleteTextures(1,&_depth);
-            _fbo=_depth=0;
-        }
-    private:
-        GLuint _fbo{},_depth{};
-    };
 }
 
 namespace Eugenix
@@ -104,8 +53,8 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram = MakeShaderProgram(PCF42::depthVertex,PCF42::depthFragment);
-            _sceneProgram = MakeShaderProgram(PCF42::sceneVertex,PCF42::sceneFragment);
+            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
+            _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex,PCF42::sceneFragment);
             createScene();
             _shadowMap.Create(shadowSize);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL);
@@ -188,7 +137,7 @@ namespace Eugenix
 
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(5,5,9),glm::vec3(0,1,0),-119.0f,-25.0f,4.0f,0.12f};
-        PCF42::ShadowMap _shadowMap;
+        Tutorial::ShadowMap _shadowMap;
         Tutorial::Mesh _mesh;
         Tutorial::Scene _scene;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram;

@@ -15,7 +15,8 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "30-TessellationApp.h"
+#include "TestUtils.h"
+#include "TutorialSupport/TessellationProgram.h"
 
 namespace Eugenix::QuadTessellationTutorial
 {
@@ -114,7 +115,7 @@ namespace Eugenix
             {
                 const std::string evaluation = std::string("#version 460 core\n") +
                     layouts[i] + std::string(QuadTessellationTutorial::evaluationBody);
-                TessellationTutorial::BuildProgram(
+                Tutorial::BuildTessellationProgram(
                     _programs[i],
                     QuadTessellationTutorial::vertexShader,
                     QuadTessellationTutorial::controlShader,

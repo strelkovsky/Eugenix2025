@@ -2,7 +2,16 @@
 
 #include "TutorialSupport/PointShadowRoom.h"
 
-#include "42-ShadowPCFApp.h"
+#include <array>
+#include <cmath>
+#include <stdexcept>
+#include <string_view>
+
+#include <imgui.h>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include "App/SandboxApp.h"
+#include "TestUtils.h"
 
 namespace Eugenix::PointShadow43
 {

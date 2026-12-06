@@ -17,7 +17,8 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "42-ShadowPCFApp.h"
+#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowShaders.h"
 #include "TestUtils.h"
 #include "TutorialSupport/SceneDrawing.h"
 
@@ -114,8 +115,8 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _depthProgram = MakeShaderProgram(PCF42::depthVertex, PCF42::depthFragment);
-            _sceneProgram = MakeShaderProgram(PCF42::sceneVertex, LearnShadowMapping::sceneFragment);
+            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
+            _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex, LearnShadowMapping::sceneFragment);
             _previewProgram = MakeShaderProgram(LearnShadowMapping::previewVertex, LearnShadowMapping::previewFragment);
             createGeometry();
             _screenArray.Create();
@@ -297,7 +298,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::ShaderProgram _previewProgram;
-        PCF42::ShadowMap _shadowMap;
+        Tutorial::ShadowMap _shadowMap;
         GLuint _rawDepthSampler{};
         float _bias{ 0.0015f };
         float _pcfRadius{ 1.0f };
