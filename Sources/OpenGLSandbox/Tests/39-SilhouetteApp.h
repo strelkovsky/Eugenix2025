@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/Geometry.h"
+
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -21,7 +23,6 @@ namespace Eugenix
 {
     namespace SilhouetteTutorial
     {
-        struct Vertex { glm::vec3 position; glm::vec3 normal; };
 
         // Both passes use the same positions and world matrix.
         inline constexpr std::string_view vertexShader = R"glsl(
@@ -226,19 +227,15 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
         void createCube()
         {
             using namespace Render;
-            using SilhouetteTutorial::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            std::vector<Vertex> vertices;
+            using Vertex = Tutorial::Vertex;
+            const auto cube = Tutorial::MakeCube();
+            const auto& vertices = cube.vertices;
+            const auto& triangles = cube.indices;
             std::vector<glm::vec3> positions;
-            std::vector<uint32_t> triangles;
-            for (size_t face = 0; face < normals.size(); ++face)
+            positions.reserve(vertices.size());
+            for (const auto& vertex : vertices)
             {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : corners) { vertices.push_back({p, n}); positions.push_back(p); }
-                triangles.insert(triangles.end(), {first, first+1, first+2, first, first+2, first+3});
+                positions.push_back(vertex.position);
             }
             const auto adjacency = Utils::BuildTriangleAdjacency(positions, triangles);
             _triangleIndexCount = static_cast<uint32_t>(triangles.size());

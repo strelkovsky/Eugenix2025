@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/Mesh.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -120,7 +122,7 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
-            _array.Bind();
+            _mesh.Bind();
             drawNode(_root, glm::mat4(1.0f));
         }
 
@@ -139,8 +141,7 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            _array.Destroy();
-            _vertices.Destroy();
+            _mesh.Destroy();
             _program.Destroy();
         }
 
@@ -163,7 +164,7 @@ namespace Eugenix
                     ++_visible;
                     _program.SetUniform("model", world);
                     _program.SetUniform("tint", node.color);
-                    Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
+                    _mesh.DrawBound();
                 }
             }
             // A hidden parent mesh does not imply its children are outside the frustum.
@@ -201,31 +202,13 @@ namespace Eugenix
 
         void createCube()
         {
-            const std::array<glm::vec3, 8> p =
-            {{
-                { -1, -1, -1 }, { 1, -1, -1 }, { 1, 1, -1 }, { -1, 1, -1 },
-                { -1, -1, 1 }, { 1, -1, 1 }, { 1, 1, 1 }, { -1, 1, 1 }
-            }};
-            const std::array<int, 36> indices =
-            {{
-                0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6,
-                0, 4, 5, 0, 5, 1, 3, 2, 6, 3, 6, 7,
-                0, 3, 7, 0, 7, 4, 1, 5, 6, 1, 6, 2
-            }};
-            std::vector<glm::vec3> vertices;
-            for (int index : indices) vertices.push_back(p[index]);
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(glm::vec3));
-            _array.Attribute({ 0, 3, Render::DataType::Float, false, 0 });
+            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
 
         Camera _camera { glm::vec3(0, 10, 22), glm::vec3(0, 1, 0), -90.0f, -20.0f, 8.0f, 0.12f };
         LearnSceneGraph::Node _root;
         std::array<glm::vec4, 6> _planes{};
-        Render::OpenGL::Buffer _vertices;
-        Render::OpenGL::VertexArray _array;
+        Tutorial::Mesh _mesh;
         Render::OpenGL::ShaderProgram _program;
         float _angle{};
         int _visible{};

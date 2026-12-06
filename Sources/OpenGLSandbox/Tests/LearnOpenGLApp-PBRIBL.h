@@ -17,16 +17,11 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
+#include "TutorialSupport/Mesh.h"
 #include "LearnOpenGL-IBLResources.h"
 
 namespace Eugenix::LearnPBRIBL
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-    };
-
     inline constexpr std::string_view vertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -185,7 +180,7 @@ namespace Eugenix
             _program.SetUniform("albedo", _albedo);
             _program.SetUniform("exposure", _exposure);
             _program.SetUniform("displayMode", _displayMode);
-            _array.Bind();
+            _mesh.Bind();
             for (int row = 0; row < 7; ++row)
             {
                 for (int column = 0; column < 7; ++column)
@@ -196,7 +191,7 @@ namespace Eugenix
                     _program.SetUniform("model", model);
                     _program.SetUniform("metallic", float(row) / 6.0f);
                     _program.SetUniform("roughness", std::max(float(column) / 6.0f, 0.05f));
-                    OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
+                    _mesh.DrawBound();
                 }
             }
         }
@@ -229,53 +224,14 @@ namespace Eugenix
         {
             if (!_wasSeamless) glDisable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
             _ibl.Destroy();
-            _array.Destroy();
-            _vertices.Destroy();
-            _indices.Destroy();
+            _mesh.Destroy();
             _program.Destroy();
         }
 
     private:
         void createSphere()
         {
-            using namespace Render;
-            constexpr int rings = 32;
-            constexpr int segments = 48;
-            constexpr float pi = 3.14159265359f;
-            std::vector<LearnPBRIBL::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-            {
-                for (int x = 0; x <= segments; ++x)
-                {
-                    const float theta = pi * float(y) / rings;
-                    const float phi = 2.0f * pi * float(x) / segments;
-                    const glm::vec3 normal(
-                        std::sin(theta) * std::cos(phi), std::cos(theta),
-                        std::sin(theta) * std::sin(phi)
-                    );
-                    vertices.push_back({ normal, normal });
-                }
-            }
-            for (int y = 0; y < rings; ++y)
-            {
-                for (int x = 0; x < segments; ++x)
-                {
-                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
-                    const uint32_t b = a + segments + 1;
-                    indices.insert(indices.end(), { a, a + 1, b, a + 1, b + 1, b });
-                }
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(LearnPBRIBL::Vertex));
-            _array.AttachIndices(_indices);
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(LearnPBRIBL::Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(LearnPBRIBL::Vertex, normal) });
+            _mesh.Create(Tutorial::MakeSphere(32, 48), Tutorial::PositionNormalUV);
         }
 
         Camera _camera
@@ -285,13 +241,10 @@ namespace Eugenix
             -90.0f, 0.0f, 6.0f, 0.12f
         };
         LearnIBL::Resources _ibl;
-        Render::OpenGL::Buffer _vertices;
-        Render::OpenGL::Buffer _indices;
-        Render::OpenGL::VertexArray _array;
+        Tutorial::Mesh _mesh;
         Render::OpenGL::ShaderProgram _program;
         glm::vec3 _albedo{ 0.5f, 0.035f, 0.02f };
         glm::vec3 _lightPosition{ -5.0f, 6.0f, 10.0f };
-        uint32_t _indexCount{};
         float _lightIntensity{ 100.0f };
         float _environmentIntensity{ 1.0f };
         int _iblMode{ 2 };

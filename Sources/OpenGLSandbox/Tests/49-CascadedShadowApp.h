@@ -1,5 +1,7 @@
 #pragma once
 
+#include "TutorialSupport/Mesh.h"
+
 #include <limits>
 #include "42-ShadowPCFApp.h"
 
@@ -111,7 +113,7 @@ namespace Eugenix
             _lightVP[3]=fitCascade(view,lightView,aspect,nearPlane,farPlane);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            _depthProgram.Bind(); _meshVao.Bind();
+            _depthProgram.Bind(); _mesh.Bind();
             for (size_t i=0;i<_shadows.size();++i) {
                 _shadows[i].Bind(); glClear(GL_DEPTH_BUFFER_BIT);
                 _depthProgram.SetUniform("lightViewProjection",_lightVP[i]); drawScene(_depthProgram);
@@ -131,7 +133,7 @@ namespace Eugenix
                 _sceneProgram.SetUniform("lightDirection",toLight); _sceneProgram.SetUniform("splitDistances",glm::vec2(_splitNear,_splitMiddle));
                 _sceneProgram.SetUniform("farDistance",farPlane); _sceneProgram.SetUniform("bias",_bias);
                 _sceneProgram.SetUniform("pcf",_pcf); _sceneProgram.SetUniform("singleMap",_viewMode==1);
-                _sceneProgram.SetUniform("showCascades",_viewMode==2); _meshVao.Bind(); drawScene(_sceneProgram);
+                _sceneProgram.SetUniform("showCascades",_viewMode==2); _mesh.Bind(); drawScene(_sceneProgram);
             }
         }
         void onDebugUI() override {
@@ -152,7 +154,7 @@ namespace Eugenix
             glUseProgram(0); glBindSampler(4,0); glBindTextureUnit(4,0);
             if (_rawSampler) glDeleteSamplers(1,&_rawSampler); _rawSampler=0;
             for(auto& shadow:_shadows) shadow.Destroy();
-            _meshVao.Destroy(); _screenVao.Destroy(); _vertexBuffer.Destroy(); _indexBuffer.Destroy();
+            _mesh.Destroy(); _screenVao.Destroy();
             _depthProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
         }
     private:
@@ -174,7 +176,7 @@ namespace Eugenix
         void drawObject(Render::OpenGL::ShaderProgram& program,const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
             auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
             program.SetUniform("model",m); program.SetUniform("tint",tint);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
+            _mesh.DrawBound();
         }
         void drawScene(Render::OpenGL::ShaderProgram& program) {
             drawObject(program,{0,-1.15f,-18},{10,0.15f,37},0,{0.57f,0.62f,0.68f});
@@ -187,29 +189,7 @@ namespace Eugenix
         }
         void createGeometry()
         {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
+            _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
 
         static constexpr int shadowSize=512;
@@ -217,11 +197,10 @@ namespace Eugenix
         Camera _camera{glm::vec3(0,5.5f,14),glm::vec3(0,1,0),-90.0f,-16.0f,5.0f,0.12f};
         std::array<PCF42::ShadowMap,4> _shadows;
         std::array<glm::mat4,4> _lightVP{};
-        Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
-        Render::OpenGL::VertexArray _meshVao,_screenVao;
+        Tutorial::Mesh _mesh;
+        Render::OpenGL::VertexArray _screenVao;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram,_previewProgram;
         GLuint _rawSampler{};
-        uint32_t _indexCount{};
         float _angle{},_splitNear{10.0f},_splitMiddle{24.0f},_bias{0.0015f};
         int _viewMode{};
         bool _pcf{false},_animate{true};

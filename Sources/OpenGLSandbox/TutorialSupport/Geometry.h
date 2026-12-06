@@ -56,9 +56,9 @@ namespace Eugenix::Tutorial
         return mesh;
     }
 
-    inline MeshData<Vertex> MakeSphere(uint32_t rings, uint32_t segments)
+    inline MeshData<Vertex> MakeSphere(uint32_t rings, uint32_t segments, float radius = 1.0f)
     {
-        if (rings < 2 || segments < 3 || rings > 4096 || segments > 4096)
+        if (rings < 2 || segments < 3 || rings > 4096 || segments > 4096 || !std::isfinite(radius) || radius <= 0.0f)
         {
             throw std::invalid_argument("Invalid sphere tessellation");
         }
@@ -77,7 +77,7 @@ namespace Eugenix::Tutorial
                     std::sin(theta) * std::cos(phi), std::cos(theta),
                     std::sin(theta) * std::sin(phi)
                 );
-                mesh.vertices.push_back({ normal, normal, { float(x) / float(segments), float(y) / float(rings) } });
+                mesh.vertices.push_back({ normal * radius, normal, { float(x) / float(segments), float(y) / float(rings) } });
             }
         }
         for (uint32_t y = 0; y < rings; ++y)

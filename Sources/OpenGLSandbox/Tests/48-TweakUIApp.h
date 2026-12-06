@@ -14,10 +14,10 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
+#include "TutorialSupport/Mesh.h"
 
 namespace Eugenix::TweakUI48
 {
-    struct Vertex { glm::vec3 position, normal; };
     inline constexpr std::string_view vertexShader = R"glsl(
 #version 460 core
 layout(location=0) in vec3 position;
@@ -50,21 +50,6 @@ void main() {
     color=vec4(lit,1.0);
 }
 )glsl";
-    struct Mesh {
-        Render::OpenGL::Buffer vertices, indices;
-        Render::OpenGL::VertexArray vao;
-        uint32_t count{};
-        void Create(const std::vector<Vertex>& v,const std::vector<uint32_t>& i) {
-            using namespace Render;
-            count=static_cast<uint32_t>(i.size());
-            vertices.Create(); vertices.Storage(Core::MakeData(v));
-            indices.Create(); indices.Storage(Core::MakeData(i));
-            vao.Create(); vao.AttachVertices(0,vertices,sizeof(Vertex)); vao.AttachIndices(indices);
-            vao.Attribute({0,3,DataType::Float,false,offsetof(Vertex,position)});
-            vao.Attribute({1,3,DataType::Float,false,offsetof(Vertex,normal)});
-        }
-        void Destroy() { vao.Destroy(); vertices.Destroy(); indices.Destroy(); }
-    };
 }
 
 namespace Eugenix
@@ -96,8 +81,9 @@ namespace Eugenix
             _program.SetUniform("lightPosition",_lightPosition); _program.SetUniform("cameraPosition",_camera.getCameraPosition());
             _program.SetUniform("ambient",_ambient); _program.SetUniform("diffuseIntensity",_diffuse);
             _program.SetUniform("attenuation",_attenuation);
-            auto& mesh=_meshes[static_cast<size_t>(_selectedMesh)]; mesh.vao.Bind();
-            OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles,mesh.count,DataType::UInt);
+            auto& mesh = _meshes[static_cast<size_t>(_selectedMesh)];
+            mesh.Bind();
+            mesh.DrawBound();
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
@@ -135,53 +121,45 @@ namespace Eugenix
         }
         void onCleanup() override { for(auto& m:_meshes) m.Destroy(); _program.Destroy(); }
     private:
-        void createCube() {
-            using TweakUI48::Vertex;
-            const std::array<glm::vec3,6> normals={{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
-            const std::array<glm::vec3,6> tangents={{{0,1,0},{0,1,0},{0,0,1},{0,0,1},{1,0,0},{1,0,0}}};
-            std::vector<Vertex> vertices; std::vector<uint32_t> indices;
-            for(size_t face=0;face<normals.size();++face) {
-                auto n=normals[face], u=tangents[face], v=glm::cross(n,u);
-                auto first=static_cast<uint32_t>(vertices.size());
-                for(const auto& p:std::array<glm::vec3,4>{n-u-v,n+u-v,n+u+v,n-u+v}) vertices.push_back({p,n});
-                indices.insert(indices.end(),{first,first+1,first+2,first,first+2,first+3});
-            }
-            _meshes[0].Create(vertices,indices);
+        void createCube()
+        {
+            _meshes[0].Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
         }
-        void createSphere() {
-            using TweakUI48::Vertex;
-            constexpr int rings=24, segments=32; constexpr float pi=3.14159265358979323846f;
-            std::vector<Vertex> vertices; std::vector<uint32_t> indices;
-            for(int y=0;y<=rings;++y) for(int x=0;x<=segments;++x) {
-                float theta=pi*float(y)/rings, phi=2*pi*float(x)/segments;
-                glm::vec3 n(std::sin(theta)*std::cos(phi),std::cos(theta),std::sin(theta)*std::sin(phi));
-                vertices.push_back({n*1.25f,n});
-            }
-            for(int y=0;y<rings;++y) for(int x=0;x<segments;++x) {
-                uint32_t a=uint32_t(y*(segments+1)+x),b=a+segments+1;
-                indices.insert(indices.end(),{a,a+1,b,a+1,b+1,b});
-            }
-            _meshes[1].Create(vertices,indices);
+        void createSphere()
+        {
+            _meshes[1].Create(Tutorial::MakeSphere(24, 32, 1.25f), Tutorial::PositionNormalUV);
         }
-        void createPyramid() {
-            using TweakUI48::Vertex;
-            const glm::vec3 top(0,1.4f,0);
-            const std::array<glm::vec3,4> base={{{-1,-1,-1},{1,-1,-1},{1,-1,1},{-1,-1,1}}};
-            std::vector<Vertex> vertices; std::vector<uint32_t> indices;
-            for(size_t i=0;i<base.size();++i) {
-                const auto a=base[i],b=base[(i+1)%base.size()];
-                const auto n=glm::normalize(glm::cross(top-a,b-a));
-                const uint32_t first=static_cast<uint32_t>(vertices.size());
-                vertices.insert(vertices.end(),{{a,n},{top,n},{b,n}});
-                indices.insert(indices.end(),{first,first+1,first+2});
+        void createPyramid()
+        {
+            Tutorial::MeshData<Tutorial::Vertex> mesh;
+            auto& vertices = mesh.vertices;
+            auto& indices = mesh.indices;
+            const glm::vec3 top(0, 1.4f, 0);
+            const std::array<glm::vec3, 4> base =
+            {{
+                { -1, -1, -1 }, { 1, -1, -1 },
+                { 1, -1, 1 }, { -1, -1, 1 }
+            }};
+            for (size_t i = 0; i < base.size(); ++i)
+            {
+                const auto a = base[i];
+                const auto b = base[(i + 1) % base.size()];
+                const auto n = glm::normalize(glm::cross(top - a, b - a));
+                const uint32_t first = static_cast<uint32_t>(vertices.size());
+                vertices.insert(vertices.end(), { { a, n }, { top, n }, { b, n } });
+                indices.insert(indices.end(), { first, first + 1, first + 2 });
             }
-            const uint32_t first=static_cast<uint32_t>(vertices.size());
-            for(const auto& p:base) vertices.push_back({p,{0,-1,0}});
-            indices.insert(indices.end(),{first,first+1,first+2,first,first+2,first+3});
-            _meshes[2].Create(vertices,indices);
+            const uint32_t first = static_cast<uint32_t>(vertices.size());
+            for (const auto& position : base)
+            {
+                vertices.push_back({ position, { 0, -1, 0 } });
+            }
+            indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
+            _meshes[2].Create(mesh, Tutorial::PositionNormalUV);
         }
+
         Camera _camera{glm::vec3(0,0,7),glm::vec3(0,1,0),-90,0,3.0f,0.12f};
-        std::array<TweakUI48::Mesh,3> _meshes;
+        std::array<Tutorial::Mesh, 3> _meshes;
         Render::OpenGL::ShaderProgram _program;
         glm::vec3 _rotation{10,25,0},_objectColor{0.20f,0.58f,0.85f};
         glm::vec3 _lightColor{1,1,1},_lightPosition{3,4,5};
