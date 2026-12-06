@@ -7,6 +7,11 @@
 // TODO : move to Render Core
 namespace Eugenix::Render::OpenGL::Commands
 {
+	inline void PatchVertices(uint32_t count)
+	{
+		glPatchParameteri(GL_PATCH_VERTICES, static_cast<GLint>(count));
+	}
+
 	inline void Clear(float r, float g, float b)
 	{
 		glClearColor(r, g, b, 1.0f);

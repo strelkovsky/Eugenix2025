@@ -14,6 +14,7 @@ namespace Eugenix::Render
 	{
 		Triangles,
 		TrianglesAdjacency,
+		Patches,
 		Lines
 	};
 
@@ -22,6 +23,8 @@ namespace Eugenix::Render
 		Vertex,
 		Fragment,
 		Geometry,
+		TessellationControl,
+		TessellationEvaluation,
 		Compute
 	};
 

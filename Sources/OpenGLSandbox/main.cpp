@@ -29,6 +29,7 @@
 #include "Tests/OGLDevAppBase.h"
 #include "Tests/OGLDevAppBase-TryingSkeletal.h"
 #include "Tests/39-SilhouetteApp.h"
+#include "Tests/30-TessellationApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -81,6 +82,7 @@ REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp);
 REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase);
 REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp);
 REGISTER_TEST("32", "OGLDev 39 - silhouette detection", OGLDevSilhouetteApp);
+REGISTER_TEST("40", "OGLDev 30 - basic tessellation", OGLDevTessellationApp);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
