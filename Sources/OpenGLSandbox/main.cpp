@@ -48,6 +48,7 @@
 #include "Tests/49-CascadedShadowApp.h"
 #include "Tests/51-QuadTessellationApp.h"
 #include "Tests/53-VertexPullingApp.h"
+#include "Tests/54-EndlessGridApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -119,6 +120,7 @@ REGISTER_TEST("55", "OGLDev 48 - scene controls", OGLDevTweakUI48App);
 REGISTER_TEST("56", "OGLDev 49 - cascaded shadow mapping", OGLDevCascadedShadow49App);
 REGISTER_TEST("57", "OGLDev video 51 - quad tessellation", OGLDevQuadTessellation51App);
 REGISTER_TEST("58", "OGLDev video 53 - vertex pulling", OGLDevVertexPulling53App);
+REGISTER_TEST("59", "OGLDev video 54 - endless grid", OGLDevEndlessGrid54App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
