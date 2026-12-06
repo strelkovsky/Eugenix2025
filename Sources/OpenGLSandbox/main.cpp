@@ -32,6 +32,7 @@
 #include "Tests/30-TessellationApp.h"
 #include "Tests/31-PNTrianglesApp.h"
 #include "Tests/33-InstancingApp.h"
+#include "Tests/35-DeferredShadingApp.h"
 
 #include "Tests/MainSandbox.h"
 #include "Tests/ShaderEnv.h"
@@ -87,6 +88,7 @@ REGISTER_TEST("32", "OGLDev 39 - silhouette detection", OGLDevSilhouetteApp);
 REGISTER_TEST("40", "OGLDev 30 - basic tessellation", OGLDevTessellationApp);
 REGISTER_TEST("41", "OGLDev 31 - PN triangles", OGLDevPNTrianglesApp);
 REGISTER_TEST("42", "OGLDev 33 - instanced rendering", OGLDevInstancingApp);
+REGISTER_TEST("43", "OGLDev 35 - deferred G-buffer", OGLDevDeferred35App);
 
 REGISTER_TEST("50", "TicTacToe", TicTacToeApp);
 REGISTER_TEST("51", "Match2", Match2App);
