@@ -4,8 +4,9 @@
 
 #include "App/SandboxApp.h"
 #include "Assets/Image.h"
-#include "Render/OpenGL/ShaderProgram.h"
-#include "Render/OpenGL/Texture2D.h"
+#include "Render/OpenGL/Commands.h"
+#include "Render/OpenGL/Pipeline.h"
+#include "TestUtils.h"
 
 #include "Render/Debug/DebugDrawer.h"
 

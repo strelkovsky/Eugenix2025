@@ -1,10 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <string_view>
 #include <vector>
-
-#include "SandboxCompileConfig.h"
-
-#include "Engine/Core/Log.h"
 
 #include "Object.h"
 #include "OpenGLTypes.h"

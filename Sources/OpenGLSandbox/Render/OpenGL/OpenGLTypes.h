@@ -2,7 +2,7 @@
 
 #include <cassert>
 
-#include "SandboxCompileConfig.h"
+#include "EugenixGL.h"
 
 #include "Render/Types.h"
 

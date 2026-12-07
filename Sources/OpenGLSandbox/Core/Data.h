@@ -1,13 +1,16 @@
 #pragma once
 
+#include <cassert>
+#include <cstddef>
 #include <span>
+#include <vector>
 
 namespace Eugenix::Core
 {
 	struct Data
 	{
 		const void* ptr{};
-		size_t      size{};
+		std::size_t size{};
 	};
 
 	template <typename type>
@@ -45,7 +48,7 @@ namespace Eugenix::Core
 	static Data MakeData(const std::vector<T, Alloc>*) = delete;
 	template<class T, class Alloc> 
 	static Data MakeData(std::vector<T, Alloc>*) = delete;
-	template<class T, size_t N>
+	template<class T, std::size_t N>
 	static Data MakeData(const std::span<T, N>*) = delete;
 	template<class T>          
 	static Data MakeData(const std::span<T>*) = delete;

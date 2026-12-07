@@ -1,11 +1,15 @@
 #pragma once
 
 #include <algorithm>
-
-#include "SandboxCompileConfig.h"
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 #include <glm/gtc/type_ptr.hpp>
 
+#include "Engine/Core/Log.h"
 #include "Object.h"
 #include "ShaderStage.h"
 

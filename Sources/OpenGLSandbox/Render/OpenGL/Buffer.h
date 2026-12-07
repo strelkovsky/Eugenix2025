@@ -1,15 +1,12 @@
 #pragma once
 
-#include "SandboxCompileConfig.h"
+#include <cstddef>
 #include <stdexcept>
 
 #include "Object.h"
 #include "OpenGLTypes.h"
 
 #include "Core/Data.h"
-
-// TODO : remove
-#include "../../Tests/TestUtils.h"
 
 namespace Eugenix::Render::OpenGL
 {
@@ -47,6 +44,6 @@ namespace Eugenix::Render::OpenGL
 			glBindBufferBase(to_opengl_type(target), (GLuint)binding, _handle);
 		}
 	private:
-		size_t _size{};
+		std::size_t _size{};
 	};
 } // namespace Eugenix::Render::OpenGL

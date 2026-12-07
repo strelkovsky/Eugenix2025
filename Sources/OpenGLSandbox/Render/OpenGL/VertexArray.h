@@ -1,8 +1,6 @@
 #pragma once
 
-#include <span>
-
-#include "SandboxCompileConfig.h"
+#include <cassert>
 
 #include "Object.h"
 #include "Render/Attribute.h"

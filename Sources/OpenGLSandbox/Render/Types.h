@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+
 namespace Eugenix::Render
 {
 	enum struct DataType

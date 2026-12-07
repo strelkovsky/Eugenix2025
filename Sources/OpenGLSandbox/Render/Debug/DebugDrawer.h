@@ -4,9 +4,9 @@
 #include <vector>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/type_ptr.hpp>
 
-#include "Render/OpenGL/ShaderProgram.h"
-#include "../../Tests/TestUtils.h"
+#include "Render/OpenGL/ShaderProgramBuilder.h"
 
 #define RGB3(r,g,b)   ( ((r)<<16) | ((g)<<8) | (b) )
 #define RED     RGB3(   255,48,48 )
@@ -54,7 +54,7 @@ namespace Eugenix::Render::DebugDraw
 
 	inline bool Init()
 	{
-		pipeline = MakeShaderProgram(vertexSource, fragmentSource);
+		pipeline = OpenGL::MakeShaderProgram(vertexSource, fragmentSource);
 
 		MatrixID = glGetUniformLocation(pipeline.NativeHandle(), "MVP");
 		ColorID = glGetUniformLocation(pipeline.NativeHandle(), "u_color");
