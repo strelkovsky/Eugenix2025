@@ -1,10 +1,10 @@
 #pragma once
 
+#include "TutorialSupport/CubemapDirection.h"
 #include "TutorialSupport/ShadowShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/PointShadowRoom.h"
 
-#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <string_view>
@@ -143,17 +143,16 @@ namespace Eugenix
         }
         void onRender() override {
             using namespace Render;
-            const std::array<glm::vec3,6> dirs = {{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
-            const std::array<glm::vec3,6> ups = {{{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}}};
-            const auto lightProjection=glm::perspective(glm::radians(90.0f),1.0f,0.1f,lightFar);
+            const auto shadowMatrices = Tutorial::MakeCubemapViewProjections(_lightPosition, 0.1f, lightFar);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             _shadowProgram.Bind(); _shadowProgram.SetUniform("lightPosition",_lightPosition);
-            for (int face=0;face<6;++face) {
+            for (int face = 0; face < static_cast<int>(shadowMatrices.size()); ++face)
+            {
                 _shadowCube.BindFace(face);
                 const float farClear[]={lightFar * 4.0f,0,0,0};
                 glClearBufferfv(GL_COLOR,0,farClear); glClear(GL_DEPTH_BUFFER_BIT);
-                _shadowProgram.SetUniform("lightViewProjection",lightProjection * glm::lookAt(_lightPosition,_lightPosition+dirs[face],ups[face]));
+                _shadowProgram.SetUniform("lightViewProjection", shadowMatrices[face]);
                 Tutorial::DrawDepthScene(_scene, _shadowProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());

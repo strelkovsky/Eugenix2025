@@ -1,6 +1,9 @@
 #pragma once
 
+#include <array>
+
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec3.hpp>
 
 namespace Eugenix::Tutorial
@@ -17,5 +20,24 @@ namespace Eugenix::Tutorial
         case 4: return glm::normalize(glm::vec3( s, -t,  1.0f));
         default: return glm::normalize(glm::vec3(-s, -t, -1.0f));
         }
+    }
+
+    inline std::array<glm::mat4, 6> MakeCubemapViewProjections(
+        const glm::vec3& position, float nearPlane, float farPlane)
+    {
+        const auto projection = glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
+        const auto faceMatrix = [&](glm::vec3 direction, glm::vec3 up) {
+            return projection * glm::lookAt(position, position + direction, up);
+        };
+
+        // OpenGL cubemap layers, in the same order and orientation as FaceDirection.
+        return {
+            faceMatrix({  1,  0,  0 }, { 0, -1,  0 }),
+            faceMatrix({ -1,  0,  0 }, { 0, -1,  0 }),
+            faceMatrix({  0,  1,  0 }, { 0,  0,  1 }),
+            faceMatrix({  0, -1,  0 }, { 0,  0, -1 }),
+            faceMatrix({  0,  0,  1 }, { 0, -1,  0 }),
+            faceMatrix({  0,  0, -1 }, { 0, -1,  0 })
+        };
     }
 }
