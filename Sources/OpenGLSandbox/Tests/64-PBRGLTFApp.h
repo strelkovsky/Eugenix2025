@@ -1,13 +1,12 @@
 #pragma once
 
-#include <algorithm>
-#include <array>
-#include <cstddef>
-#include <cstdint>
+#include "TutorialSupport/AssimpMesh.h"
+#include "TutorialSupport/Mesh.h"
+
 #include <filesystem>
 #include <stdexcept>
+#include <string>
 #include <string_view>
-#include <vector>
 
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
@@ -17,22 +16,12 @@
 
 #include "App/SandboxApp.h"
 #include "Assets/ImageLoader.h"
-#include "Core/Data.h"
-#include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/Texture2D.h"
-#include "Render/OpenGL/VertexArray.h"
 #include "TestUtils.h"
 
 namespace Eugenix::PBRTutorial64
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-        glm::vec2 uv;
-    };
-
     inline constexpr std::string_view vertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -252,8 +241,8 @@ namespace Eugenix
             _program.SetUniform("normalMap", 2);
             _program.SetUniform("occlusionMap", 3);
             _program.SetUniform("emissiveMap", 4);
-            _array.Bind();
-            OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
+            _mesh.Bind();
+            _mesh.DrawBound();
             if (framebufferSRGB) glEnable(GL_FRAMEBUFFER_SRGB);
         }
 
@@ -278,9 +267,7 @@ namespace Eugenix
         void onCleanup() override
         {
             _program.Destroy();
-            _array.Destroy();
-            _vertices.Destroy();
-            _indices.Destroy();
+            _mesh.Destroy();
             _baseColor.Destroy();
             _metallicRoughness.Destroy();
             _normal.Destroy();
@@ -304,47 +291,19 @@ namespace Eugenix
 
         void loadModel(const std::filesystem::path& path)
         {
-            using namespace Render;
             Assimp::Importer importer;
             const aiScene* scene = importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_PreTransformVertices | aiProcess_FlipUVs);
             if (!scene || scene->mNumMeshes != 1)
                 throw std::runtime_error(std::string("Tutorial 64: cannot import helmet: ") + importer.GetErrorString());
-            const aiMesh* mesh = scene->mMeshes[0];
-            if (!mesh->HasNormals() || !mesh->HasTextureCoords(0))
-                throw std::runtime_error("Tutorial 64: helmet has no normals or UVs");
-            const aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
+            const aiMesh& mesh = *scene->mMeshes[0];
+            const aiMaterial* material = scene->mMaterials[mesh.mMaterialIndex];
             aiColor4D color(1, 1, 1, 1);
             material->Get(AI_MATKEY_BASE_COLOR, color);
             material->Get(AI_MATKEY_METALLIC_FACTOR, _metallicFactor);
             material->Get(AI_MATKEY_ROUGHNESS_FACTOR, _roughnessFactor);
             _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
-            std::vector<PBRTutorial64::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            vertices.reserve(mesh->mNumVertices);
-            for (unsigned i = 0; i < mesh->mNumVertices; ++i)
-            {
-                const auto& p = mesh->mVertices[i];
-                const auto& n = mesh->mNormals[i];
-                const auto& uv = mesh->mTextureCoords[0][i];
-                vertices.push_back({ { p.x, p.y, p.z }, { n.x, n.y, n.z }, { uv.x, uv.y } });
-            }
-            for (unsigned i = 0; i < mesh->mNumFaces; ++i)
-            {
-                const auto& face = mesh->mFaces[i];
-                if (face.mNumIndices != 3) throw std::runtime_error("Tutorial 64: non-triangle face");
-                indices.insert(indices.end(), { face.mIndices[0], face.mIndices[1], face.mIndices[2] });
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(PBRTutorial64::Vertex));
-            _array.AttachIndices(_indices);
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(PBRTutorial64::Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(PBRTutorial64::Vertex, normal) });
-            _array.Attribute({ 2, 2, DataType::Float, false, offsetof(PBRTutorial64::Vertex, uv) });
+
+            _mesh.Create(Tutorial::MakeMeshData(mesh), Tutorial::PositionNormalUV);
         }
 
         static void loadTexture(Render::OpenGL::Texture2D& texture, const std::filesystem::path& path, bool srgb)
@@ -363,13 +322,10 @@ namespace Eugenix
         }
 
         Camera _camera { glm::vec3(0.0f, 0.0f, 3.7f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f };
-        Render::OpenGL::VertexArray _array;
-        Render::OpenGL::Buffer _vertices;
-        Render::OpenGL::Buffer _indices;
+        Tutorial::Mesh _mesh;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _baseColor, _metallicRoughness, _normal, _occlusion, _emissive;
         glm::vec4 _baseColorFactor{ 1.0f };
-        uint32_t _indexCount{};
         float _metallicFactor{ 1.0f }, _roughnessFactor{ 1.0f };
         float _metallicScale{ 1.0f }, _roughnessScale{ 1.0f };
         float _lightIntensity{ 2.0f }, _environmentIntensity{ 1.0f }, _exposure{ 1.0f };
