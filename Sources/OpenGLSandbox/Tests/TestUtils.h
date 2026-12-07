@@ -10,7 +10,7 @@
 #include "Engine/IO/IO.h"
 
 #include "Render/OpenGL/Commands.h"
-#include "Render/OpenGL/ShaderProgram.h"
+#include "TutorialSupport/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
 
 const int MAX_POINT_LIGHTS = 3;
@@ -157,13 +157,8 @@ namespace Eugenix
 	};
 
 
-	Render::OpenGL::ShaderStage CreateStage(std::string_view source, Render::ShaderStageType type)
-	{
-		Render::OpenGL::ShaderStage stage{ type };
-		stage.Create();
-		try { stage.CompileGLSL(source); } catch (...) { stage.Destroy(); throw; }
-		return stage;
-	}
+	using Tutorial::CreateStage;
+	using Tutorial::MakeShaderProgram;
 
 	Render::OpenGL::ShaderStage CreateStage(const std::vector<char>& source, Render::ShaderStageType type)
 	{
@@ -171,21 +166,6 @@ namespace Eugenix
 		stage.Create();
 		try { stage.SpecializeSPIRV(source); } catch (...) { stage.Destroy(); throw; }
 		return stage;
-	}
-
-	inline Render::OpenGL::ShaderProgram MakeShaderProgram(std::string_view vsSource, std::string_view fsSource)
-	{
-		auto vs = CreateStage(vsSource, Render::ShaderStageType::Vertex);
-		try
-		{
-			auto fs = CreateStage(fsSource, Render::ShaderStageType::Fragment);
-			Render::OpenGL::ShaderProgram p;
-			try { p.Create(); p.AttachStage(vs).AttachStage(fs).Build(); }
-			catch (...) { p.Destroy(); fs.Destroy(); throw; }
-			vs.Destroy(); fs.Destroy();
-			return p;
-		}
-		catch (...) { vs.Destroy(); throw; }
 	}
 
 	inline Render::OpenGL::ShaderProgram MakeShaderProgram(const std::vector<char>& vsSource, const std::vector<char>& fsSource)

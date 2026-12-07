@@ -14,6 +14,21 @@ void main() { gl_Position = lightViewProjection * model * vec4(position,1.0); }
 #version 460 core
 void main() { }
 )glsl";
+    inline constexpr std::string_view depthPreviewFragment = R"glsl(
+#version 460 core
+in vec2 uv;
+layout(binding = 0) uniform sampler2D depthMap;
+uniform vec2 depthRange;
+out vec4 color;
+
+void main()
+{
+    float depth = texture(depthMap, uv).r;
+    float gray = clamp((depth - depthRange.x) / max(depthRange.y - depthRange.x, 0.001), 0.0, 1.0);
+    color = vec4(vec3(gray), 1.0);
+}
+)glsl";
+
     inline constexpr std::string_view sceneVertex = R"glsl(
 #version 460 core
 layout(location=0) in vec3 position;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/FullscreenTriangle.h"
+#include "TutorialSupport/ShadowMapPreview.h"
 
 #include <algorithm>
 #include <array>
@@ -80,22 +80,6 @@ void main()
     color = vec4(result, 1.0);
 }
 )glsl";
-
-    inline constexpr std::string_view previewFragment = R"glsl(
-#version 460 core
-in vec2 uv;
-uniform sampler2D depthMap;
-uniform float previewMin;
-uniform float previewMax;
-out vec4 color;
-
-void main()
-{
-    float depth = texture(depthMap, uv).r;
-    depth = clamp((depth - previewMin) / max(previewMax - previewMin, 0.001), 0.0, 1.0);
-    color = vec4(vec3(depth), 1.0);
-}
-)glsl";
 }
 
 namespace Eugenix
@@ -107,16 +91,9 @@ namespace Eugenix
         {
             _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
             _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex, LearnShadowMapping::sceneFragment);
-            _previewProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, LearnShadowMapping::previewFragment);
+            _preview.Create();
             createGeometry();
-            _screenArray.Create();
             _shadowMap.Create(shadowSize);
-            glCreateSamplers(1, &_rawDepthSampler);
-            glSamplerParameteri(_rawDepthSampler, GL_TEXTURE_COMPARE_MODE, GL_NONE);
-            glSamplerParameteri(_rawDepthSampler, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glSamplerParameteri(_rawDepthSampler, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glSamplerParameteri(_rawDepthSampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glSamplerParameteri(_rawDepthSampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -191,15 +168,7 @@ namespace Eugenix
             if (_viewMode == 4)
             {
                 glDisable(GL_DEPTH_TEST);
-                glBindTextureUnit(1, _shadowMap.Texture());
-                glBindSampler(1, _rawDepthSampler);
-                _previewProgram.Bind();
-                _previewProgram.SetUniform("depthMap", 1);
-                _previewProgram.SetUniform("previewMin", _previewMin);
-                _previewProgram.SetUniform("previewMax", _previewMax);
-                Tutorial::DrawFullscreenTriangle(_screenArray.NativeHandle());
-                glBindSampler(1, 0);
-                glBindTextureUnit(1, 0);
+                _preview.Draw(_shadowMap.Texture(), { _previewMin, _previewMax });
                 glEnable(GL_DEPTH_TEST);
                 return;
             }
@@ -251,19 +220,11 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            glBindSampler(1, 0);
-            glBindTextureUnit(1, 0);
-            if (_rawDepthSampler)
-            {
-                glDeleteSamplers(1, &_rawDepthSampler);
-                _rawDepthSampler = 0;
-            }
             _shadowMap.Destroy();
             _mesh.Destroy();
-            _screenArray.Destroy();
             _depthProgram.Destroy();
             _sceneProgram.Destroy();
-            _previewProgram.Destroy();
+            _preview.Destroy();
         }
 
     private:
@@ -283,12 +244,10 @@ namespace Eugenix
             0.12f
         };
         Tutorial::Mesh _mesh;
-        Render::OpenGL::VertexArray _screenArray;
+        Tutorial::ShadowMapPreview _preview;
         Render::OpenGL::ShaderProgram _depthProgram;
         Render::OpenGL::ShaderProgram _sceneProgram;
-        Render::OpenGL::ShaderProgram _previewProgram;
         Tutorial::ShadowMap _shadowMap;
-        GLuint _rawDepthSampler{};
         float _bias{ 0.0015f };
         float _pcfRadius{ 1.0f };
         float _extent{ 6.0f };

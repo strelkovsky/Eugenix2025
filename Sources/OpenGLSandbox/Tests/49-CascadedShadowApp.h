@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TutorialSupport/FullscreenTriangle.h"
+#include "TutorialSupport/ShadowMapPreview.h"
 #include "TutorialSupport/SceneDrawing.h"
 
 #include <limits>
@@ -77,13 +77,6 @@ void main() {
     color=vec4(base*(0.2+0.8*diffuse*lit),1);
 }
 )glsl";
-    inline constexpr std::string_view previewFragment=R"glsl(
-#version 460 core
-in vec2 uv;
-uniform sampler2D depthMap;
-out vec4 color;
-void main() { float d=texture(depthMap,uv).r; color=vec4(vec3(d),1); }
-)glsl";
 }
 
 namespace Eugenix
@@ -94,13 +87,9 @@ namespace Eugenix
         bool onInit() override {
             _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
             _sceneProgram=MakeShaderProgram(CascadedShadow49::sceneVertex,CascadedShadow49::sceneFragment);
-            _previewProgram=MakeShaderProgram(Tutorial::fullscreenTriangleVertex,CascadedShadow49::previewFragment);
-            _previewProgram.SetUniform("depthMap",4);
-            createGeometry(); _screenVao.Create();
+            _preview.Create();
+            createGeometry();
             for(auto& shadow:_shadows) shadow.Create(shadowSize);
-            glCreateSamplers(1,&_rawSampler); glSamplerParameteri(_rawSampler,GL_TEXTURE_COMPARE_MODE,GL_NONE);
-            glSamplerParameteri(_rawSampler,GL_TEXTURE_MIN_FILTER,GL_NEAREST); glSamplerParameteri(_rawSampler,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
-            glSamplerParameteri(_rawSampler,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE); glSamplerParameteri(_rawSampler,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL); return true;
         }
         void onUpdate(float dt) override {
@@ -136,13 +125,15 @@ namespace Eugenix
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-            for (int i=0;i<4;++i) glBindTextureUnit(i,_shadows[i].Texture());
             if (_viewMode>=3) {
-                glDisable(GL_DEPTH_TEST); glBindTextureUnit(4,_shadows[_viewMode-3].Texture()); glBindSampler(4,_rawSampler);
-                _previewProgram.Bind();
-                Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
+                glDisable(GL_DEPTH_TEST);
+                _preview.Draw(_shadows[_viewMode - 3].Texture());
                 glEnable(GL_DEPTH_TEST);
             } else {
+                for (size_t i = 0; i < _shadows.size(); ++i)
+                {
+                    glBindTextureUnit(static_cast<GLuint>(i), _shadows[i].Texture());
+                }
                 _sceneProgram.Bind(); _sceneProgram.SetUniform("view",view); _sceneProgram.SetUniform("projection",projection);
                 _sceneProgram.SetUniform("shadow0",0); _sceneProgram.SetUniform("shadow1",1);
                 _sceneProgram.SetUniform("shadow2",2); _sceneProgram.SetUniform("shadowSingle",3);
@@ -169,11 +160,11 @@ namespace Eugenix
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
         }
         void onCleanup() override {
-            glUseProgram(0); glBindSampler(4,0); glBindTextureUnit(4,0);
-            if (_rawSampler) glDeleteSamplers(1,&_rawSampler); _rawSampler=0;
+            glUseProgram(0);
             for(auto& shadow:_shadows) shadow.Destroy();
-            _mesh.Destroy(); _screenVao.Destroy();
-            _depthProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
+            _mesh.Destroy();
+            _depthProgram.Destroy(); _sceneProgram.Destroy();
+            _preview.Destroy();
         }
     private:
         glm::mat4 fitCascade(const glm::mat4& view,const glm::mat4& lightView,float aspect,float splitNear,float splitFar) const {
@@ -202,9 +193,8 @@ namespace Eugenix
         std::array<Tutorial::ShadowMap,4> _shadows;
         std::array<glm::mat4,4> _lightVP{};
         Tutorial::Mesh _mesh;
-        Render::OpenGL::VertexArray _screenVao;
-        Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram,_previewProgram;
-        GLuint _rawSampler{};
+        Tutorial::ShadowMapPreview _preview;
+        Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram;
         float _angle{},_splitNear{10.0f},_splitMiddle{24.0f},_bias{0.0015f};
         int _viewMode{};
         bool _pcf{false},_animate{true};
