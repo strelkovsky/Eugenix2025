@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TutorialSupport/AssimpMesh.h"
+#include "TutorialSupport/MaterialTexture.h"
 #include "TutorialSupport/Mesh.h"
 
 #include <filesystem>
@@ -15,7 +16,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/ImageLoader.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "TestUtils.h"
@@ -241,10 +241,12 @@ namespace Eugenix
         {
             const auto directory = findAssets();
             loadModel(directory / "ClearcoatWicker.gltf");
-            loadTexture(_baseColor, directory / "wicker_basecolor.png", true);
-            loadTexture(_metallicRoughness, directory / "wicker_occlusion-rough-metal.png", false);
-            loadTexture(_normal, directory / "wicker_normal.png", false);
-            loadTexture(_clearcoatNormal, directory / "clearcoat_normal.png", false);
+
+            using Render::TextureColorSpace;
+            Tutorial::LoadMaterialTexture(_baseColor, directory / "wicker_basecolor.png", TextureColorSpace::SRGB);
+            Tutorial::LoadMaterialTexture(_metallicRoughness, directory / "wicker_occlusion-rough-metal.png", TextureColorSpace::Linear);
+            Tutorial::LoadMaterialTexture(_normal, directory / "wicker_normal.png", TextureColorSpace::Linear);
+            Tutorial::LoadMaterialTexture(_clearcoatNormal, directory / "clearcoat_normal.png", TextureColorSpace::Linear);
             _program = MakeShaderProgram(ClearcoatTutorial65::vertex, ClearcoatTutorial65::fragment);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -386,24 +388,6 @@ namespace Eugenix
             _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
 
             _mesh.Create(Tutorial::MakeMeshData(mesh), Tutorial::PositionNormalUV);
-        }
-
-        static void loadTexture(Render::OpenGL::Texture2D& texture, const std::filesystem::path& path, bool srgb)
-        {
-            Assets::ImageLoader loader;
-            const auto image = loader.Load(path.string());
-            if (!image.pixels)
-            {
-                throw std::runtime_error("Tutorial 65: failed to load " + path.string());
-            }
-            texture.Create();
-            Render::OpenGL::TextureDesc desc;
-            desc.colorSpace = srgb ? Render::TextureColorSpace::SRGB : Render::TextureColorSpace::Linear;
-            texture.Upload(image, desc);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
         }
 
         Camera _camera { glm::vec3(0.0f, 0.5f, 1.8f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f };

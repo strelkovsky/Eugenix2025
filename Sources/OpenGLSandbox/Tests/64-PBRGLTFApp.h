@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TutorialSupport/AssimpMesh.h"
+#include "TutorialSupport/MaterialTexture.h"
 #include "TutorialSupport/Mesh.h"
 
 #include <filesystem>
@@ -15,7 +16,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/ImageLoader.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "TestUtils.h"
@@ -187,11 +187,13 @@ namespace Eugenix
         {
             const auto directory = findAssets();
             loadModel(directory / "DamagedHelmet.gltf");
-            loadTexture(_baseColor, directory / "Default_albedo.jpg", true);
-            loadTexture(_metallicRoughness, directory / "Default_metalRoughness.jpg", false);
-            loadTexture(_normal, directory / "Default_normal.jpg", false);
-            loadTexture(_occlusion, directory / "Default_AO.jpg", false);
-            loadTexture(_emissive, directory / "Default_emissive.jpg", true);
+
+            using Render::TextureColorSpace;
+            Tutorial::LoadMaterialTexture(_baseColor, directory / "Default_albedo.jpg", TextureColorSpace::SRGB);
+            Tutorial::LoadMaterialTexture(_metallicRoughness, directory / "Default_metalRoughness.jpg", TextureColorSpace::Linear);
+            Tutorial::LoadMaterialTexture(_normal, directory / "Default_normal.jpg", TextureColorSpace::Linear);
+            Tutorial::LoadMaterialTexture(_occlusion, directory / "Default_AO.jpg", TextureColorSpace::Linear);
+            Tutorial::LoadMaterialTexture(_emissive, directory / "Default_emissive.jpg", TextureColorSpace::SRGB);
             _program = MakeShaderProgram(PBRTutorial64::vertex, PBRTutorial64::fragment);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -304,21 +306,6 @@ namespace Eugenix
             _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
 
             _mesh.Create(Tutorial::MakeMeshData(mesh), Tutorial::PositionNormalUV);
-        }
-
-        static void loadTexture(Render::OpenGL::Texture2D& texture, const std::filesystem::path& path, bool srgb)
-        {
-            Assets::ImageLoader loader;
-            const auto image = loader.Load(path.string());
-            if (!image.pixels) throw std::runtime_error("Tutorial 64: failed to load " + path.string());
-            texture.Create();
-            Render::OpenGL::TextureDesc desc;
-            desc.colorSpace = srgb ? Render::TextureColorSpace::SRGB : Render::TextureColorSpace::Linear;
-            texture.Upload(image, desc);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
         }
 
         Camera _camera { glm::vec3(0.0f, 0.0f, 3.7f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f };
