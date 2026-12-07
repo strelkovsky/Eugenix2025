@@ -1,13 +1,12 @@
 #pragma once
 
 #include "TutorialSupport/ProceduralTextures.h"
+#include "TutorialSupport/DeferredLighting.h"
 #include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdint>
 #include <stdexcept>
 #include <string_view>
@@ -119,6 +118,7 @@ namespace Eugenix
             _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
             _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Tutorial::DeferredShaders::directionalFragment);
             _pointProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Tutorial::DeferredShaders::pointFragment);
+            _pointProgram.SetUniform("attenuationCoefficients", Tutorial::DeferredPointAttenuation);
             _stencilProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Deferred37::stencilFragment);
             _presentProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Deferred37::presentFragment);
             createGeometry();
@@ -154,25 +154,24 @@ namespace Eugenix
             glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT);
             for (int i = 0; i < 3; ++i) glBindTextureUnit(i, _gBuffer.Texture(static_cast<Deferred37::Buffers::Channel>(i)));
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
-            if (_directional) {
-                _directionalProgram.Bind(); setCommon(_directionalProgram);
+            const glm::vec2 screenSize(width(), height());
+            const auto eyePosition = _camera.getCameraPosition();
+            if (_directional)
+            {
+                _directionalProgram.Bind();
+                Tutorial::SetDeferredViewUniforms(_directionalProgram, screenSize, eyePosition);
                 Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             }
-            if (_points) {
+            if (_points)
+            {
+                Tutorial::SetDeferredViewUniforms(_pointProgram, screenSize, eyePosition);
                 _sphere.Bind(); glFrontFace(GL_CCW);
-                const std::array<glm::vec3, 3> positions = {{{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
-                const std::array<glm::vec3, 3> colors = {{{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
                 // Depth clamp keeps the closed volumes valid at the near and far planes,
                 // including when the camera is inside a light volume.
                 glEnable(GL_DEPTH_CLAMP); glEnable(GL_STENCIL_TEST);
-                for (size_t i = 0; i < positions.size(); ++i) {
-                    glm::vec3 p = positions[i];
-                    p.x += 0.4f * std::sin(_time + float(i) * 2.0f);
-                    constexpr float intensity = 1.5f, threshold = 0.06f, linear = 0.35f, quadratic = 0.44f;
-                    const float maxColor = std::max(colors[i].x, std::max(colors[i].y, colors[i].z));
-                    const float radius = (-linear + std::sqrt(linear * linear - 4.0f * quadratic * (1.0f - maxColor * intensity / threshold))) / (2.0f * quadratic);
-                    const auto model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(radius));
-                    const auto transform = viewProjection * model;
+                for (const auto& light : Tutorial::MakeDeferredPointLights(_time))
+                {
+                    const auto transform = viewProjection * light.VolumeModel();
 
                     // Z-fail stencil: back faces behind scene increment, front faces decrement.
                     glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST);
@@ -188,10 +187,9 @@ namespace Eugenix
                     glStencilFunc(GL_NOTEQUAL, 0, 0xff); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
                     glDisable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_FRONT);
                     glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
-                    _pointProgram.Bind(); setCommon(_pointProgram);
+                    _pointProgram.Bind();
                     _pointProgram.SetUniform("transform", transform);
-                    _pointProgram.SetUniform("lightPosition", p); _pointProgram.SetUniform("lightColor", colors[i]);
-                    _pointProgram.SetUniform("intensity", intensity);
+                    Tutorial::SetDeferredPointLightUniforms(_pointProgram, light);
                     _sphere.DrawBound();
                 }
                 glDisable(GL_DEPTH_CLAMP); glDisable(GL_STENCIL_TEST);
@@ -227,12 +225,6 @@ namespace Eugenix
             _stencilProgram.Destroy(); _presentProgram.Destroy();
         }
     private:
-        void setCommon(Render::OpenGL::ShaderProgram& program)
-        {
-            program.SetUniform("positions", 0); program.SetUniform("albedo", 1); program.SetUniform("normals", 2);
-            program.SetUniform("screenSize", glm::vec2(float(width()), float(height())));
-            program.SetUniform("eyePosition", _camera.getCameraPosition());
-        }
         void createSphere()
         {
             _sphere.Create(Tutorial::MakeSphere(24, 32), Tutorial::PositionNormalUV);

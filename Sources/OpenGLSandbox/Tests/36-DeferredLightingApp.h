@@ -1,14 +1,10 @@
 #pragma once
 
 #include "TutorialSupport/ProceduralTextures.h"
+#include "TutorialSupport/DeferredLighting.h"
 #include "TutorialSupport/DeferredShaders.h"
 #include "TutorialSupport/FullscreenTriangle.h"
 #include "TutorialSupport/DeferredScene.h"
-
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -28,6 +24,7 @@ namespace Eugenix
             _geometryProgram = MakeShaderProgram(Tutorial::DeferredShaders::geometryVertex, Tutorial::DeferredShaders::geometryFragment);
             _directionalProgram = MakeShaderProgram(Tutorial::fullscreenTriangleVertex, Tutorial::DeferredShaders::directionalFragment);
             _pointProgram = MakeShaderProgram(Tutorial::DeferredShaders::lightVertex, Tutorial::DeferredShaders::pointFragment);
+            _pointProgram.SetUniform("attenuationCoefficients", Tutorial::DeferredPointAttenuation);
             createGeometry();
             Tutorial::CreateDeferredCheckerTexture(_checkerTexture);
             createSphere();
@@ -60,26 +57,24 @@ namespace Eugenix
             glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
             for (int i = 0; i < 3; ++i) glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
-            if (_directional) {
-                _directionalProgram.Bind(); setCommon(_directionalProgram);
+            const glm::vec2 screenSize(width(), height());
+            const auto eyePosition = _camera.getCameraPosition();
+            if (_directional)
+            {
+                _directionalProgram.Bind();
+                Tutorial::SetDeferredViewUniforms(_directionalProgram, screenSize, eyePosition);
                 Tutorial::DrawFullscreenTriangle(_screenVao.NativeHandle());
             }
-            if (_points) {
-                _pointProgram.Bind(); setCommon(_pointProgram); _sphere.Bind();
+            if (_points)
+            {
+                _pointProgram.Bind();
+                Tutorial::SetDeferredViewUniforms(_pointProgram, screenSize, eyePosition);
+                _sphere.Bind();
                 glEnable(GL_CULL_FACE); glCullFace(GL_BACK); glFrontFace(GL_CCW);
-                const std::array<glm::vec3, 3> positions = {{{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
-                const std::array<glm::vec3, 3> colors = {{{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
-                for (size_t i = 0; i < positions.size(); ++i) {
-                    glm::vec3 p = positions[i];
-                    p.x += 0.4f * std::sin(_time + float(i) * 2.0f);
-                    // Solve 1 + linear*r + quadratic*r*r = max(color)*intensity/threshold.
-                    constexpr float intensity = 1.5f, threshold = 0.06f, linear = 0.35f, quadratic = 0.44f;
-                    const float maxColor = std::max(colors[i].x, std::max(colors[i].y, colors[i].z));
-                    const float radius = (-linear + std::sqrt(linear * linear - 4.0f * quadratic * (1.0f - maxColor * intensity / threshold))) / (2.0f * quadratic);
-                    auto model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(radius));
-                    _pointProgram.SetUniform("transform", viewProjection * model);
-                    _pointProgram.SetUniform("lightPosition", p); _pointProgram.SetUniform("lightColor", colors[i]);
-                    _pointProgram.SetUniform("intensity", intensity);
+                for (const auto& light : Tutorial::MakeDeferredPointLights(_time))
+                {
+                    _pointProgram.SetUniform("transform", viewProjection * light.VolumeModel());
+                    Tutorial::SetDeferredPointLightUniforms(_pointProgram, light);
                     _sphere.DrawBound();
                 }
             }
@@ -102,12 +97,6 @@ namespace Eugenix
             _checkerTexture.Destroy(); _geometryProgram.Destroy(); _directionalProgram.Destroy(); _pointProgram.Destroy();
         }
     private:
-        void setCommon(Render::OpenGL::ShaderProgram& program)
-        {
-            program.SetUniform("positions", 0); program.SetUniform("albedo", 1); program.SetUniform("normals", 2);
-            program.SetUniform("screenSize", glm::vec2(float(width()), float(height())));
-            program.SetUniform("eyePosition", _camera.getCameraPosition());
-        }
         void createSphere()
         {
             _sphere.Create(Tutorial::MakeSphere(24, 32), Tutorial::PositionNormalUV);

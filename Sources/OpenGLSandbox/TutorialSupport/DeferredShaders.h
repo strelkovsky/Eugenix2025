@@ -81,6 +81,7 @@ uniform vec3 eyePosition;
 uniform vec3 lightPosition;
 uniform vec3 lightColor;
 uniform float intensity;
+uniform vec2 attenuationCoefficients;
 out vec4 color;
 void main() {
     vec2 uv = gl_FragCoord.xy / screenSize;
@@ -93,7 +94,7 @@ void main() {
     vec3 v = normalize(eyePosition - p.xyz);
     float diffuse = max(dot(n, l), 0.0);
     float specular = diffuse > 0.0 ? pow(max(dot(reflect(-l, n), v), 0.0), 32.0) * 0.3 : 0.0;
-    float attenuation = 1.0 + 0.35 * distanceToLight + 0.44 * distanceToLight * distanceToLight;
+    float attenuation = 1.0 + attenuationCoefficients.x * distanceToLight + attenuationCoefficients.y * distanceToLight * distanceToLight;
     color = vec4((texture(albedo, uv).rgb * diffuse + vec3(specular)) * lightColor * intensity / attenuation, 0.0);
 }
 )glsl";
