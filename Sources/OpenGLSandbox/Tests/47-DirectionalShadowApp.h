@@ -12,7 +12,7 @@
 
 #include "App/SandboxApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowDepthPass.h"
 #include "TutorialSupport/ShadowShaders.h"
 
 namespace Eugenix::DirectionalShadow47
@@ -55,7 +55,7 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
+            _depthProgram = Tutorial::MakeShadowDepthProgram();
             _sceneProgram=MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex,DirectionalShadow47::sceneFragment);
             _preview.Create();
             createGeometry();
@@ -82,8 +82,7 @@ namespace Eugenix
                 * glm::lookAt(toLight*17.0f,glm::vec3(0),glm::vec3(0,1,0));
             const auto viewVP=glm::perspective(glm::radians(45.0f),float(width())/float(height()),0.1f,100.0f)*_camera.CalculateViewMatrix();
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
-            _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightVP);
+            Tutorial::BeginShadowDepthPass(_shadowMap, _depthProgram, lightVP);
             Tutorial::DrawDepthScene(scene, _depthProgram);
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);

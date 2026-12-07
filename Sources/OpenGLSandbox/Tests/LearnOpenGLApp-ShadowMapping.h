@@ -19,7 +19,7 @@
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowDepthPass.h"
 #include "TutorialSupport/ShadowShaders.h"
 #include "TestUtils.h"
 #include "TutorialSupport/SceneDrawing.h"
@@ -89,7 +89,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
+            _depthProgram = Tutorial::MakeShadowDepthProgram();
             _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex, LearnShadowMapping::sceneFragment);
             _preview.Create();
             createGeometry();
@@ -136,11 +136,7 @@ namespace Eugenix
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);
             glDisable(GL_CULL_FACE);
-            _shadowMap.Bind();
-            OpenGL::Commands::Viewport(0, 0, shadowSize, shadowSize);
-            glClear(GL_DEPTH_BUFFER_BIT);
-            _depthProgram.Bind();
-            _depthProgram.SetUniform("lightViewProjection", lightViewProjection);
+            Tutorial::BeginShadowDepthPass(_shadowMap, _depthProgram, lightViewProjection);
             const std::array scene = {
                 Tutorial::MakeObject(_mesh, { 0, -1.1f, 0 }, { 6, 0.1f, 6 }, { 0.62f, 0.59f, 0.52f }),
                 Tutorial::MakeObject(_mesh, { -1.7f, -0.25f, 0 }, { 0.65f, 0.75f, 0.65f }, { 0.80f, 0.32f, 0.12f }, _angle),

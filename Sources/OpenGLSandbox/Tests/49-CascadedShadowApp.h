@@ -13,8 +13,7 @@
 
 #include "App/SandboxApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/ShadowMap.h"
-#include "TutorialSupport/ShadowShaders.h"
+#include "TutorialSupport/ShadowDepthPass.h"
 
 namespace Eugenix::CascadedShadow49
 {
@@ -85,7 +84,7 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram=MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
+            _depthProgram = Tutorial::MakeShadowDepthProgram();
             _sceneProgram=MakeShaderProgram(CascadedShadow49::sceneVertex,CascadedShadow49::sceneFragment);
             _preview.Create();
             createGeometry();
@@ -116,11 +115,9 @@ namespace Eugenix
             for (size_t i=0;i<3;++i) _lightVP[i]=fitCascade(view,lightView,aspect,ends[i],ends[i+1]);
             _lightVP[3]=fitCascade(view,lightView,aspect,nearPlane,farPlane);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
-            OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            _depthProgram.Bind();
-            for (size_t i=0;i<_shadows.size();++i) {
-                _shadows[i].Bind(); glClear(GL_DEPTH_BUFFER_BIT);
-                _depthProgram.SetUniform("lightViewProjection",_lightVP[i]);
+            for (size_t i = 0; i < _shadows.size(); ++i)
+            {
+                Tutorial::BeginShadowDepthPass(_shadows[i], _depthProgram, _lightVP[i]);
                 Tutorial::DrawDepthScene(scene, _depthProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());

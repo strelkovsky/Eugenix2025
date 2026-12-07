@@ -7,9 +7,9 @@
 
 #include "App/SandboxApp.h"
 #include "TestUtils.h"
-#include "TutorialSupport/ShadowMap.h"
+#include "TutorialSupport/ShadowDepthPass.h"
 #include "TutorialSupport/ShadowShaders.h"
-#include "TutorialSupport/SceneRenderer.h"
+#include "TutorialSupport/SceneDrawing.h"
 
 namespace Eugenix::PCF42
 {
@@ -53,7 +53,7 @@ namespace Eugenix
     {
     protected:
         bool onInit() override {
-            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex,Tutorial::ShadowShaders::depthFragment);
+            _depthProgram = Tutorial::MakeShadowDepthProgram();
             _sceneProgram = MakeShaderProgram(Tutorial::ShadowShaders::sceneVertex,PCF42::sceneFragment);
             createScene();
             _shadowMap.Create(shadowSize);
@@ -76,12 +76,8 @@ namespace Eugenix
                 * glm::lookAt(toLight * 12.0f,glm::vec3(0,0,0),glm::vec3(0,1,0));
             const auto viewProjection = glm::perspective(glm::radians(45.0f),float(width())/float(height()),0.1f,100.0f) * _camera.CalculateViewMatrix();
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
-            _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightViewProjection);
-            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
-            {
-                _depthProgram.SetUniform("model", object.model);
-            });
+            Tutorial::BeginShadowDepthPass(_shadowMap, _depthProgram, lightViewProjection);
+            Tutorial::DrawDepthScene(_scene, _depthProgram);
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",viewProjection);
@@ -89,11 +85,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("shadowMap",0); _sceneProgram.SetUniform("screenWidth",float(width()));
             _sceneProgram.SetUniform("mode",_mode); _sceneProgram.SetUniform("bias",_bias); _sceneProgram.SetUniform("radius",_radius);
             glBindTextureUnit(0,_shadowMap.Texture());
-            Tutorial::DrawScene(_scene, [&](const Tutorial::SceneObject& object)
-            {
-                _sceneProgram.SetUniform("model", object.model);
-                _sceneProgram.SetUniform("tint", object.color);
-            });
+            Tutorial::DrawTintedScene(_scene, _sceneProgram);
         }
         void onDebugUI() override {
             ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
@@ -112,26 +104,19 @@ namespace Eugenix
             _depthProgram.Destroy(); _sceneProgram.Destroy();
         }
     private:
-        static glm::mat4 transform(glm::vec3 position, glm::vec3 scale, float angle = 0.0f)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0, 1, 0));
-            return glm::scale(model, scale);
-        }
-
         static glm::mat4 rotatingBoxModel(float angle)
         {
-            return transform({ -0.8f, 0.1f, 0 }, { 0.7f, 1.1f, 0.7f }, angle);
+            return Tutorial::ModelMatrix({ -0.8f, 0.1f, 0 }, { 0.7f, 1.1f, 0.7f }, angle);
         }
 
         void createScene()
         {
             _mesh.Create(Tutorial::MakeCube(), Tutorial::PositionNormalUV);
             _scene = {
-                { _mesh, transform({ 0, -1.15f, 0 }, { 5, 0.15f, 5 }), { 0.56f, 0.61f, 0.68f } },
+                Tutorial::MakeObject(_mesh, { 0, -1.15f, 0 }, { 5, 0.15f, 5 }, { 0.56f, 0.61f, 0.68f }),
                 { _mesh, rotatingBoxModel(0.0f), { 0.82f, 0.38f, 0.15f } },
-                { _mesh, transform({ 1.6f, -0.45f, -1.5f }, { 0.48f, 0.55f, 0.48f }, 0.35f), { 0.16f, 0.50f, 0.78f } },
-                { _mesh, transform({ 0.8f, -0.65f, 1.8f }, { 0.32f, 0.35f, 0.32f }, 0.1f), { 0.44f, 0.72f, 0.32f } }
+                Tutorial::MakeObject(_mesh, { 1.6f, -0.45f, -1.5f }, { 0.48f, 0.55f, 0.48f }, { 0.16f, 0.50f, 0.78f }, 0.35f),
+                Tutorial::MakeObject(_mesh, { 0.8f, -0.65f, 1.8f }, { 0.32f, 0.35f, 0.32f }, { 0.44f, 0.72f, 0.32f }, 0.1f)
             };
         }
 

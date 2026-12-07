@@ -22,8 +22,7 @@
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
 #include "Render/OpenGL/VertexArray.h"
-#include "TutorialSupport/ShadowMap.h"
-#include "TutorialSupport/ShadowShaders.h"
+#include "TutorialSupport/ShadowDepthPass.h"
 #include "TestUtils.h"
 
 namespace Eugenix::ProjectedTextureTutorial67
@@ -124,7 +123,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _depthProgram = MakeShaderProgram(Tutorial::ShadowShaders::depthVertex, Tutorial::ShadowShaders::depthFragment);
+            _depthProgram = Tutorial::MakeShadowDepthProgram();
             _sceneProgram = MakeShaderProgram(ProjectedTextureTutorial67::sceneVertex, ProjectedTextureTutorial67::sceneFragment);
             createGeometry();
             createPattern();
@@ -174,11 +173,7 @@ namespace Eugenix
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);
             glDisable(GL_CULL_FACE);
-            _depthMap.Bind();
-            OpenGL::Commands::Viewport(0, 0, shadowSize, shadowSize);
-            glClear(GL_DEPTH_BUFFER_BIT);
-            _depthProgram.Bind();
-            _depthProgram.SetUniform("lightViewProjection", projectorViewProjection);
+            Tutorial::BeginShadowDepthPass(_depthMap, _depthProgram, projectorViewProjection);
             Tutorial::DrawDepthScene(_scene, _depthProgram);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);

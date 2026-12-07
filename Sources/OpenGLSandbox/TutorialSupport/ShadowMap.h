@@ -37,9 +37,11 @@ namespace Eugenix::Tutorial
                 Destroy();
                 throw std::runtime_error("Failed to create shadow map framebuffer");
             }
+            _size = size;
         }
 
         void Bind() const { glBindFramebuffer(GL_FRAMEBUFFER, _fbo); }
+        int Size() const { return _size; }
         GLuint Texture() const { return _depth; }
 
         void Destroy()
@@ -48,10 +50,12 @@ namespace Eugenix::Tutorial
             glDeleteTextures(1, &_depth);
             _fbo = 0;
             _depth = 0;
+            _size = 0;
         }
 
     private:
         GLuint _fbo{};
         GLuint _depth{};
+        int _size{};
     };
 }
