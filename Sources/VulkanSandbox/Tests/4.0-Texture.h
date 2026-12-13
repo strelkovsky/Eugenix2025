@@ -4,6 +4,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <memory>
 #include <stb_image.h>
 
 #include "Engine/IO/IO.h"
@@ -637,23 +638,23 @@ namespace Eugenix::Vulkan
 
 		void createTextureImage()
 		{
-			int texWidth, texHeight, texChannels;
-			stbi_uc* pixels = stbi_load("Textures/wood.jpg", &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);
-			VkDeviceSize imageSize = texWidth * texHeight * 4;
-
+			int texWidth{}, texHeight{};
+			std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
+				stbi_load("Textures/wood.jpg", &texWidth, &texHeight, nullptr, STBI_rgb_alpha), stbi_image_free);
 			if (!pixels)
-				throw std::runtime_error("Failed to load texture image");
+				throw std::runtime_error("Failed to load Textures/wood.jpg");
 
+			const VkDeviceSize imageSize = VkDeviceSize(texWidth) * texHeight * STBI_rgb_alpha;
 			VkBuffer stagingBuffer;
 			VkDeviceMemory stagingBufferMemory;
 			createBuffer(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer, stagingBufferMemory);
 
 			void* data;
 			vkMapMemory(_device, stagingBufferMemory, 0, imageSize, 0, &data);
-			memcpy(data, pixels, static_cast<size_t>(imageSize));
+			memcpy(data, pixels.get(), static_cast<size_t>(imageSize));
 			vkUnmapMemory(_device, stagingBufferMemory);
 
-			stbi_image_free(pixels);
+			pixels.reset();
 
 			CreateImage(_device, _allocator, _deviceMemoryProperties, texWidth, texHeight, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_textureImage, m_textureImageMemory);
 

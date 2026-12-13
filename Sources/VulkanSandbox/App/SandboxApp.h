@@ -42,17 +42,6 @@ namespace
 		return false;
 	}
 
-	bool isDeviceSuitable(VkPhysicalDevice device)
-	{
-		vkGetPhysicalDeviceProperties(device, &properties);
-		if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU)
-		{
-			return true;
-		}
-		
-		return false;
-	}
-
 	Eugenix::Vulkan::QueueFamilyIndices findQueueFamilies(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
 	{
 		Eugenix::Vulkan::QueueFamilyIndices indices;
@@ -71,8 +60,7 @@ namespace
 			}
 
 			VkBool32 presentSupport{ false };
-			vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, i, surface, &presentSupport);
-			if (presentSupport)
+			if (vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, i, surface, &presentSupport) == VK_SUCCESS && presentSupport)
 			{
 				indices.present = i;
 			}
@@ -269,9 +257,6 @@ namespace Eugenix::Vulkan
 			if (!selectGpuDevice())
 				return false;
 
-			if (!createDevice(_config.vulkan))
-				return false;
-
 			if (!_swapchain.Create(
 				_physicalDevice, 
 				_device, 
@@ -309,7 +294,7 @@ namespace Eugenix::Vulkan
 			uint32_t const requestedMajor{ VK_API_VERSION_MAJOR(requiredVersion) };
 			uint32_t const requestedMinor{ VK_API_VERSION_MINOR(requiredVersion) };
 
-			if (major < requestedMajor || (major >= requestedMajor && minor < requestedMinor))
+			if (major < requestedMajor || (major == requestedMajor && minor < requestedMinor))
 			{
 				LogError("Failed to get requested api version: {}.{}. Please update your GPU driver.",
 					requestedMajor, requestedMinor);
@@ -506,59 +491,65 @@ namespace Eugenix::Vulkan
 			return true;
 		}
 
-		bool selectGpuDevice(/*const DeviceRequirements& requirements*/)
+		bool selectGpuDevice()
 		{
-			uint32_t gpuDeviceCount{ 0 };
-			vkEnumeratePhysicalDevices(_instance, &gpuDeviceCount, nullptr);
-
-			if (gpuDeviceCount == 0)
-			{
-				LogError("Failed to find any GPUs with Vulkan support.");
+			uint32_t count{};
+			if (vkEnumeratePhysicalDevices(_instance, &count, nullptr) != VK_SUCCESS || !count)
 				return false;
-			}
 
-			std::vector<VkPhysicalDevice> physicalDevices(gpuDeviceCount);
-			vkEnumeratePhysicalDevices(_instance, &gpuDeviceCount, physicalDevices.data());
-
-			for (const auto& device : physicalDevices)
-			{
-				if (isDeviceSuitable(device))
-				{
-					_physicalDevice = device;
-					break;
-				}
-			}
-
-			if (_physicalDevice == VK_NULL_HANDLE)
-			{
-				LogError("Failed to find a suitable GPU.");
+			std::vector<VkPhysicalDevice> devices(count);
+			if (vkEnumeratePhysicalDevices(_instance, &count, devices.data()) != VK_SUCCESS)
 				return false;
-			}
 
-			LogInfo("Driver: {}.{}.{}",
-				std::to_string(VK_VERSION_MAJOR(properties.driverVersion)),
-				std::to_string(VK_VERSION_MINOR(properties.driverVersion)),
-				std::to_string(VK_VERSION_PATCH(properties.driverVersion)));
-
-			LogInfo("Vulkan API: {}.{}.{}",
-				std::to_string(VK_VERSION_MAJOR(properties.apiVersion)),
-				std::to_string(VK_VERSION_MINOR(properties.apiVersion)),
-				std::to_string(VK_VERSION_PATCH(properties.apiVersion)));
-
-			if (properties.apiVersion < _config.vulkan.apiVersion)
+			devices.resize(count);
+			std::stable_partition(devices.begin(), devices.end(), [](VkPhysicalDevice device)
 			{
-				LogError("Require Vulkan {}.{}.{} device, update driver!",
-					std::to_string(VK_VERSION_MAJOR(properties.apiVersion)),
-					std::to_string(VK_VERSION_MINOR(properties.apiVersion)),
-					std::to_string(VK_VERSION_PATCH(properties.apiVersion)));
-				return false;
+				VkPhysicalDeviceProperties info{};
+				vkGetPhysicalDeviceProperties(device, &info);
+				return info.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+			});
+
+			for (auto device : devices)
+			{
+				vkGetPhysicalDeviceProperties(device, &properties);
+				if (properties.apiVersion < _config.vulkan.apiVersion)
+					continue;
+
+				auto families = findQueueFamilies(device, _surface);
+				if (!families.IsComplete())
+					continue;
+
+				uint32_t extensionCount{};
+				if (vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, nullptr) != VK_SUCCESS)
+					continue;
+
+				std::vector<VkExtensionProperties> extensions(extensionCount);
+				if (vkEnumerateDeviceExtensionProperties(device, nullptr, &extensionCount, extensions.data()) != VK_SUCCESS ||
+					!extensionSupported2(extensions, VK_KHR_SWAPCHAIN_EXTENSION_NAME))
+					continue;
+
+				VkSurfaceCapabilitiesKHR caps{};
+				const auto usage = _config.vulkan.forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
+				if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device, _surface, &caps) != VK_SUCCESS ||
+					(caps.supportedUsageFlags & usage) != usage)
+					continue;
+
+				// Optional features negotiated on one adapter must not affect the next candidate.
+				auto config = _config.vulkan;
+				_physicalDevice = device;
+				_queueFamilyIndices = families;
+				if (!createDevice(config))
+					continue;
+
+				_config.vulkan = config;
+				vkGetPhysicalDeviceMemoryProperties(device, &_deviceMemoryProperties);
+				LogInfo("GPU: {} (Vulkan {}.{}.{})", properties.deviceName, VK_API_VERSION_MAJOR(properties.apiVersion),
+					VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion));
+				return true;
 			}
 
-			vkGetPhysicalDeviceMemoryProperties(_physicalDevice, &_deviceMemoryProperties);
-
-			_queueFamilyIndices = findQueueFamilies(_physicalDevice, _surface);
-
-			return true;
+			LogError("No compatible Vulkan device supports the requested configuration and presentation.");
+			return false;
 		}
 
 		bool createDevice(VulkanConfig& config)
@@ -644,20 +635,24 @@ namespace Eugenix::Vulkan
 			auto createInfo = VkDeviceCreateInfo
 			{
 				.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-				.pNext = &deviceFeatures,
+				.pNext = config.apiVersion >= VK_API_VERSION_1_1 ? &deviceFeatures : nullptr,
 				.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
 				.pQueueCreateInfos = queueCreateInfos.data(),
 				.enabledLayerCount = 0,
 				.ppEnabledLayerNames = nullptr,
 				.enabledExtensionCount = static_cast<uint32_t>(deviceExtensions.size()),
-				.ppEnabledExtensionNames = deviceExtensions.data()
+				.ppEnabledExtensionNames = deviceExtensions.data(),
+				.pEnabledFeatures = config.apiVersion < VK_API_VERSION_1_1 ? &deviceFeatures.features : nullptr
 			};
 
-			if (vkCreateDevice(_physicalDevice, &createInfo, _allocator, &_device) != VK_SUCCESS)
+			VkDevice device{};
+			const auto result = vkCreateDevice(_physicalDevice, &createInfo, _allocator, &device);
+			if (result != VK_SUCCESS)
 			{
-				LogError("Failed to create Vulkan device");
+				LogWarn("vkCreateDevice failed on {} with VkResult {}", properties.deviceName, int(result));
 				return false;
 			}
+			_device = device;
 
 			vkGetDeviceQueue(_device, _queueFamilyIndices.graphics.value(), 0, &_graphicsQueue);
 			vkGetDeviceQueue(_device, _queueFamilyIndices.present.value(), 0, &_presentQueue);

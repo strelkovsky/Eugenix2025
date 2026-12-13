@@ -14,7 +14,7 @@ namespace
 {
 	// TODO : не лучший метод выюбора конфигов 
 	// возможно перенести указание конфига в Main и передавать его в конструктор класса приложения
-	static Eugenix::Vulkan::AppConfig CreateConfig()
+	static Eugenix::Vulkan::AppConfig CreateDraftTriangleConfig()
 	{
 		Eugenix::Vulkan::AppConfig cfg;
 		cfg.vulkan.apiVersion = VK_API_VERSION_1_3;
@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan
 	class TriangleRendererApp final : public SandboxApp
 	{
 	public:
-		TriangleRendererApp() : SandboxApp(CreateConfig())
+		TriangleRendererApp() : SandboxApp(CreateDraftTriangleConfig())
 		{
 		}
 
@@ -161,7 +161,7 @@ namespace Eugenix::Vulkan
 
 			vkCmdPipelineBarrier(
 				cmdBuffer,
-				VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				0,
 				0, nullptr,
@@ -301,7 +301,7 @@ namespace Eugenix::Vulkan
 				.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
 				.pNext = nullptr,
 				.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-				.queueFamilyIndex = _queueFamilyindices.graphics.value()
+				.queueFamilyIndex = _queueFamilyIndices.graphics.value()
 			};
 
 			if (vkCreateCommandPool(_device, &poolInfo, nullptr, &_commandPool) != VK_SUCCESS)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Engine/Core/Log.h"
+#include <stdexcept>
 
 #include "Render/Types.h"
 #include "Vulkan.h"
@@ -15,7 +15,7 @@ namespace Eugenix::Vulkan
 		{
 		case Color: return VK_IMAGE_ASPECT_COLOR_BIT;
 		case Depth: return VK_IMAGE_ASPECT_DEPTH_BIT;
-		default: LogError("Invalid ImageAspect");
+		default: throw std::invalid_argument("Invalid image aspect");
 		}
 	}
 
@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan
 		{
 		case Linear: return VK_FILTER_LINEAR;
 		case Nearest: return VK_FILTER_NEAREST;
-		default: LogError("Invalid samples count");
+		default: throw std::invalid_argument("Invalid texture filter");
 		}
 	}
 
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan
 		{
 		case Repeat: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
 		case ClampToEdge: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-		default: LogError("Invalid samples count");
+		default: throw std::invalid_argument("Invalid sampler address mode");
 		}
 	}
 } // namespace Eugenix::Vulkan

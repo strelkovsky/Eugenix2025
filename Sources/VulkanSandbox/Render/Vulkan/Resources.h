@@ -104,7 +104,8 @@ namespace Eugenix::Vulkan
 		if (vkAllocateMemory(device, &allocInfo, nullptr, &imageMemory) != VK_SUCCESS)
 			throw std::runtime_error("Failed to allocate image memory.");
 
-		vkBindImageMemory(device, image, imageMemory, 0);
+		if (vkBindImageMemory(device, image, imageMemory, 0) != VK_SUCCESS)
+			throw std::runtime_error("Failed to bind image memory.");
 	}
 
 	// TODO : move to Device?..

@@ -2,6 +2,7 @@
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
 #include "2.1-TriangleDynamicRendering.h"
+#include "2.2-TriangleRendererDrafts.h"
 #include "3.0-UBO.h"
 #include "4.0-Texture.h"
 #include "LearnOpenGLApp-Current.h"
