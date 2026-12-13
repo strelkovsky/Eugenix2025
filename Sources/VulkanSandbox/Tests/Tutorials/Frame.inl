@@ -24,6 +24,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
 {
     cmd = frame.commands;
     firstDispatch = true;
+    debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
     EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
                        "vkResetDescriptorPool"));

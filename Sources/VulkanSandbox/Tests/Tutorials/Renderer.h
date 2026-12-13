@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
+#include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
 
@@ -394,6 +395,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
 #include "Commands.inl"
+#include "DebugDraw.inl"
 #include "Frame.inl"
     };
 } // namespace Eugenix::Vulkan::Tutorial

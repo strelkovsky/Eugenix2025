@@ -7,6 +7,7 @@
 #include "Original/ShaderEnv.h"
 #include "Original/SpidexEngine.h"
 #include "Original/TicTacToe.h"
+#include "DebugDrawApp.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
 #include "2.1-TriangleDynamicRendering.h"
@@ -201,6 +202,7 @@ namespace
         REGISTER_TEST("51", "Match2", Original::Match2App),
         REGISTER_TEST("52", "Isometric", Original::IsometricApp),
         REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp),
+        REGISTER_TEST("80", "DebugDraw", DebugDrawApp),
     };
 #undef REGISTER_TEST
 

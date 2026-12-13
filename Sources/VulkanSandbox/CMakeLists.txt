@@ -98,6 +98,9 @@ file(GLOB shaders RELATIVE "${shaderDir}" CONFIGURE_DEPENDS
 file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
 add_shader_target(TutorialShaders "${shaderDir}" "${CMAKE_CURRENT_BINARY_DIR}/spv" vulkan1.3 "${shaders}" ${includes})
 
+add_shader_target(DebugDrawShaders "${CMAKE_CURRENT_SOURCE_DIR}/Shaders" "${CMAKE_CURRENT_BINARY_DIR}/spv"
+    vulkan1.3 "DebugDraw.vert;DebugDraw.frag")
+
 # ShaderEnv reads its JSON manifest at build time. The script skips unchanged stages.
 add_custom_target(OriginalShaders
     COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assetRoot}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}"
@@ -131,6 +134,19 @@ if(BUILD_TESTING)
             TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
+    add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
+    target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)
+    target_include_directories(DebugDrawChecks PRIVATE . ${deps}/glm)
+    add_test(NAME DebugDrawGeometry COMMAND DebugDrawChecks)
+
+    foreach(frames IN ITEMS 1 2)
+        add_test(NAME DebugDraw${frames} COMMAND VulkanSandbox 80 --frames-in-flight ${frames} --frames 8)
+        set_tests_properties(DebugDraw${frames} PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 45 RUN_SERIAL TRUE)
+    endforeach()
+
     # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.
     foreach(id IN ITEMS 5 66)
         add_test(NAME SingleFrame${id} COMMAND VulkanSandbox ${id} --frames-in-flight 1 --frames 6)
@@ -144,8 +160,8 @@ if(BUILD_TESTING)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
         if(Python3_Interpreter_FOUND AND EXISTS "${sdkBin}/VkLayer_screenshot.json")
-            foreach(id IN ITEMS 1 2 3 4 5 37)
-                if(id EQUAL 37)
+            foreach(id IN ITEMS 1 2 3 4 5 37 80)
+                if(id EQUAL 37 OR id EQUAL 80)
                     set(windowTest TutorialWindow)
                 else()
                     set(windowTest LegacyWindow)
