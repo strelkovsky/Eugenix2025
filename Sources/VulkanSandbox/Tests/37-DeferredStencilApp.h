@@ -61,26 +61,28 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<PresentProgramParams> _presentProgram{
             {"DeferredStencil_presentProgram.vert", "DeferredStencil_presentProgram.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_uv{};
-        void resizeSample() override
+        Result<> resizeSample() override
         {
 
-            _position = texture(extent);
-            _normal = texture(extent);
-            _albedo = texture(extent, VK_FORMAT_R8G8B8A8_UNORM);
-            _uv = texture(extent, VK_FORMAT_R16G16_SFLOAT);
-            _lighting = texture(extent);
+            EX_ASSIGN(_position, texture(extent));
+            EX_ASSIGN(_normal, texture(extent));
+            EX_ASSIGN(_albedo, texture(extent, VK_FORMAT_R8G8B8A8_UNORM));
+            EX_ASSIGN(_uv, texture(extent, VK_FORMAT_R16G16_SFLOAT));
+            EX_ASSIGN(_lighting, texture(extent));
             for (auto target : {_position, _normal, _albedo, _uv, _lighting})
                 target->nearest = true;
+            return {};
         }
         Texture* _lighting{};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            createCheckerTexture();
-            createSphere();
+            EX_TRY(createGeometry());
+            EX_TRY(createCheckerTexture());
+            EX_TRY(createSphere());
+            return {};
         }
         void update(float dt) override
         {
@@ -90,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += dt;
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const auto viewProjection =
@@ -104,10 +106,11 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _checkerTexture;
             select(_meshVao);
             const float angle = _time * 0.35f;
-            drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f});
-            drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f});
-            drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f});
-            drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f});
+            EX_TRY(drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f}));
+            EX_TRY(drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f}));
+            EX_TRY(drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f}));
+            EX_TRY(
+                drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f}));
 
             clearColor(0, 0, 0, 0);
             end();
@@ -123,7 +126,7 @@ namespace Eugenix::Vulkan::Tutorial
                 use(_directionalProgram);
                 setCommon(_directionalProgram);
                 select(_screenVao);
-                vertices(3);
+                EX_TRY(vertices(3));
             }
             if (_points)
             {
@@ -150,7 +153,7 @@ namespace Eugenix::Vulkan::Tutorial
 
                     use(_stencilProgram);
                     _stencilProgram.params.transform = transform;
-                    indexed(_sphereIndexCount);
+                    EX_TRY(indexed(_sphereIndexCount));
 
                     use(_pointProgram);
                     setCommon(_pointProgram);
@@ -158,7 +161,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _pointProgram.params.lightPosition = p;
                     _pointProgram.params.lightColor = colors[i];
                     _pointProgram.params.intensity = intensity;
-                    indexed(_sphereIndexCount);
+                    EX_TRY(indexed(_sphereIndexCount));
                 }
             }
 
@@ -168,11 +171,12 @@ namespace Eugenix::Vulkan::Tutorial
             use(_presentProgram);
             bindings.textures[0] = _lighting;
             select(_screenVao);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::Begin("OGLDev 37: stencil light volumes");
@@ -188,6 +192,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
             ImGui::TextUnformatted("Stencil restricts each point light to its volume.");
             ImGui::End();
+            return {};
         }
 
       private:
@@ -197,7 +202,7 @@ namespace Eugenix::Vulkan::Tutorial
             program.params.screenSize = glm::vec2(float(width()), float(height()));
             program.params.eyePosition = _camera.getCameraPosition();
         }
-        void createSphere()
+        Result<> createSphere()
         {
 
             constexpr int rings = 24, segments = 32;
@@ -221,23 +226,26 @@ namespace Eugenix::Vulkan::Tutorial
                     indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
                 }
             _sphereIndexCount = static_cast<uint32_t>(indices.size());
-            _sphereVertices = upload(vertices);
-            _sphereIndices = upload(indices);
-            _sphereVao.vertices(0, _sphereVertices, sizeof(glm::vec3));
+            EX_ASSIGN(_sphereVertices, upload(vertices));
+            EX_ASSIGN(_sphereIndices, upload(indices));
+            EX_TRY(_sphereVao.vertices(0, _sphereVertices, sizeof(glm::vec3)));
             _sphereVao.indices = _sphereIndices;
             _sphereVao.attribute(0, 3, 0);
+            return {};
         }
-        void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
+        Result<> drawCube(const glm::vec3& position, const glm::vec3& scale, float angle,
+                          const glm::vec3& tint)
         {
             auto world = glm::translate(glm::mat4(1.0f), position);
             world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
             world = glm::scale(world, scale);
             _geometryProgram.params.world = world;
             _geometryProgram.params.tint = tint;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -258,16 +266,17 @@ namespace Eugenix::Vulkan::Tutorial
                 indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
-            _meshVao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
+            EX_TRY(_meshVao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _meshVao.indices = _indexBuffer;
             _meshVao.attribute(0, 3, offsetof(Vertex, position));
             _meshVao.attribute(1, 3, offsetof(Vertex, normal));
             _meshVao.attribute(2, 2, offsetof(Vertex, uv));
+            return {};
         }
 
-        void createCheckerTexture()
+        Result<> createCheckerTexture()
         {
             constexpr int size = 64;
             std::vector<uint8_t> image(size * size * 4);
@@ -280,8 +289,10 @@ namespace Eugenix::Vulkan::Tutorial
                     pixel[3] = 255;
                 }
 
-            _checkerTexture = pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size());
+            EX_ASSIGN(_checkerTexture,
+                      pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
             _checkerTexture->repeat = true;
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};

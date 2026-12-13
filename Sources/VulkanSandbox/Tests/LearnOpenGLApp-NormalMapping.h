@@ -35,11 +35,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"NormalMapping.vert", "NormalMapping.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            createNormalMap();
+            EX_TRY(createGeometry());
+            EX_TRY(createNormalMap());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -52,12 +53,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             auto model = glm::rotate(glm::mat4(1.0f), glm::radians(_rotation), glm::vec3(0.0f, 1.0f, 0.0f));
             model = glm::scale(model, glm::vec3(1.3f, 1.0f, 1.0f));
@@ -82,12 +83,13 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.viewMode = _viewMode;
             _program.params.showPattern = _showPattern;
             select(_array);
-            vertices(6);
+            EX_TRY(vertices(6));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(450.0f, 230.0f), ImGuiCond_Appearing);
@@ -104,10 +106,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::PopItemWidth();
             ImGui::End();
+            return {};
         }
 
       private:
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using LearnNormalMappingData::Vertex;
@@ -134,17 +137,18 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _array.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(Vertex)));
             _array.attribute(0, 3, offsetof(Vertex, position));
             _array.attribute(1, 3, offsetof(Vertex, normal));
             _array.attribute(2, 2, offsetof(Vertex, uv));
             _array.attribute(3, 3, offsetof(Vertex, tangent));
             _array.attribute(4, 1, offsetof(Vertex, handedness));
+            return {};
         }
 
-        void createNormalMap()
+        Result<> createNormalMap()
         {
 
             constexpr int size = 256;
@@ -174,9 +178,10 @@ namespace Eugenix::Vulkan::Tutorial
                     pixels[index + 3] = 255;
                 }
             }
-            _normalMap =
-                this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size(), true);
+            EX_ASSIGN(_normalMap,
+                      this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size(), true));
             _normalMap->repeat = true;
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 4.0f, 0.12f};

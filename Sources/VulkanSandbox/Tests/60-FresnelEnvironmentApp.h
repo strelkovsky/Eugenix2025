@@ -40,11 +40,12 @@ namespace Eugenix::Vulkan::Tutorial
             {"FresnelEnvironment_objectProgram.vert", "FresnelEnvironment_objectProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createSphere();
-            createEnvironment();
+            EX_TRY(createSphere());
+            EX_TRY(createEnvironment());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -53,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -69,7 +70,7 @@ namespace Eugenix::Vulkan::Tutorial
             _backgroundProgram.params.inverseProjection = glm::inverse(projection);
             _backgroundProgram.params.inverseView = glm::inverse(view);
             select(_screenArray);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             use(_objectProgram);
             _objectProgram.params.viewProjection = projection * view;
@@ -79,12 +80,13 @@ namespace Eugenix::Vulkan::Tutorial
             _objectProgram.params.ior = _ior;
             _objectProgram.params.displayMode = _displayMode;
             select(_sphereArray);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(405.0f, 190.0f), ImGuiCond_Appearing);
@@ -99,10 +101,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("White = reflection, black = refraction.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createSphere()
+        Result<> createSphere()
         {
 
             constexpr int rings = 48;
@@ -132,17 +135,18 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _sphereArray.vertices(0, _vertices, sizeof(FresnelTutorial::Vertex));
+            EX_TRY(_sphereArray.vertices(0, _vertices, sizeof(FresnelTutorial::Vertex)));
             _sphereArray.indices = _indices;
             _sphereArray.attribute(0, 3, offsetof(FresnelTutorial::Vertex, position));
             _sphereArray.attribute(1, 3, offsetof(FresnelTutorial::Vertex, normal));
+            return {};
         }
 
-        void createEnvironment()
+        Result<> createEnvironment()
         {
             constexpr int size = 128;
             std::vector<uint8_t> data(6 * size * size * 4);
@@ -174,8 +178,9 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
-            _environment = texture({size, size}, VK_FORMAT_R8G8B8A8_UNORM, 6);
-            queueUpload(_environment, data.data(), data.size());
+            EX_ASSIGN(_environment, texture({size, size}, VK_FORMAT_R8G8B8A8_UNORM, 6));
+            EX_TRY(queueUpload(_environment, data.data(), data.size()));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};

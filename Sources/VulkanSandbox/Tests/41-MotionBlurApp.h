@@ -36,19 +36,21 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<ScreenParams> _screen{{"MotionBlur_screen.vert", "MotionBlur_screen.frag"}};
         Texture *_sceneColor{}, *_velocity{};
-        void resizeSample() override
+        Result<> resizeSample() override
         {
             _historyValid = false;
-            _sceneColor = texture(extent);
-            _velocity = texture(extent, VK_FORMAT_R16G16_SFLOAT);
+            EX_ASSIGN(_sceneColor, texture(extent));
+            EX_ASSIGN(_velocity, texture(extent, VK_FORMAT_R16G16_SFLOAT));
             _velocity->nearest = true;
+            return {};
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createMesh();
+            EX_TRY(createMesh());
+            return {};
         }
         void update(float dt) override
         {
@@ -59,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += dt;
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const auto viewProjection =
@@ -87,13 +89,13 @@ namespace Eugenix::Vulkan::Tutorial
             _scene.params.bone = glm::mat4(1);
             _scene.params.previousBone = glm::mat4(1);
             _scene.params.tint = glm::vec3(0.12f, 0.17f, 0.23f);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
             _scene.params.currentMVP = currentMVP;
             _scene.params.previousMVP = _previousMVP;
             _scene.params.bone = bone;
             _scene.params.previousBone = _previousBone;
             _scene.params.tint = glm::vec3(0.92f, 0.42f, 0.08f);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
             _previousMVP = currentMVP;
             _previousBone = bone;
             _previousViewProjection = viewProjection;
@@ -111,11 +113,12 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _sceneColor;
             bindings.textures[1] = _velocity;
             select(_screenVao);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(400, 190), ImGuiCond_Appearing);
@@ -127,10 +130,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Velocity: red = X, green = Y, gray = zero.");
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createMesh()
+        Result<> createMesh()
         {
 
             std::vector<MotionBlur41::Vertex> vertices;
@@ -149,13 +153,14 @@ namespace Eugenix::Vulkan::Tutorial
                 indices.insert(indices.end(), {a, a + 2, a + 1, a + 1, a + 2, a + 3});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices = upload(vertices);
-            _indices = upload(indices);
-            _vao.vertices(0, _vertices, sizeof(MotionBlur41::Vertex));
+            EX_ASSIGN(_vertices, upload(vertices));
+            EX_ASSIGN(_indices, upload(indices));
+            EX_TRY(_vao.vertices(0, _vertices, sizeof(MotionBlur41::Vertex)));
             _vao.indices = _indices;
             _vao.attribute(0, 3, offsetof(MotionBlur41::Vertex, position));
             _vao.attribute(1, 2, offsetof(MotionBlur41::Vertex, uv));
             _vao.attribute(2, 1, offsetof(MotionBlur41::Vertex, weight));
+            return {};
         }
         Camera _camera{glm::vec3(0, 0, 7), glm::vec3(0, 1, 0), -90, 0, 4.0f, 0.12f};
 

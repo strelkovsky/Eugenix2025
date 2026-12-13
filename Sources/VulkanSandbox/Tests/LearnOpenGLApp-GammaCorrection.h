@@ -24,11 +24,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"GammaCorrection.vert", "GammaCorrection.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            createTextures();
+            EX_TRY(createGeometry());
+            EX_TRY(createTextures());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -37,12 +38,12 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -63,16 +64,17 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _srgbTexture;
             bindings.textures[1] = _rawTexture;
             select(_meshArray);
-            drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false);
+            EX_TRY(drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false));
             for (float x : {-3.0f, -1.0f, 1.0f, 3.0f})
             {
-                drawObject({x, 0.7f, 0.0f}, {0.07f, 0.07f, 0.07f}, true);
+                EX_TRY(drawObject({x, 0.7f, 0.0f}, {0.07f, 0.07f, 0.07f}, true));
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(485.0f, 285.0f), ImGuiCond_Appearing);
@@ -91,10 +93,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::PopItemWidth();
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTextures()
+        Result<> createTextures()
         {
 
             constexpr int size = 256;
@@ -120,21 +123,25 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
-            _srgbTexture = pixels(size, size, VK_FORMAT_R8G8B8A8_SRGB, image.data(), image.size(), true);
-            _rawTexture = pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size(), true);
+            EX_ASSIGN(_srgbTexture,
+                      pixels(size, size, VK_FORMAT_R8G8B8A8_SRGB, image.data(), image.size(), true));
+            EX_ASSIGN(_rawTexture,
+                      pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size(), true));
             _srgbTexture->repeat = _rawTexture->repeat = true;
+            return {};
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             model = glm::scale(model, scale);
             _program.params.model = model;
             _program.params.unlit = unlit;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -160,15 +167,16 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _meshArray.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
             _meshArray.indices = _indices;
             _meshArray.attribute(0, 3, offsetof(Vertex, position));
             _meshArray.attribute(1, 3, offsetof(Vertex, normal));
             _meshArray.attribute(2, 2, offsetof(Vertex, uv));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 4.5f, 8.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -28.0f, 4.0f, 0.12f};

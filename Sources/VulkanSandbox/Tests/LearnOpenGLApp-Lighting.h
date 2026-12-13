@@ -12,23 +12,26 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            prepareScene();
+            EX_TRY(prepareScene());
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
             begin({color}, depth);
-            drawScene();
+            EX_TRY(drawScene());
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
 
             editLights();
+            return {};
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

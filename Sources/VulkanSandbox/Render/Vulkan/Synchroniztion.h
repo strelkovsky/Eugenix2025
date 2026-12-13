@@ -1,6 +1,6 @@
 #pragma once
 
-#include <stdexcept>
+#include "Result.h"
 
 #include "Vulkan.h"
 
@@ -8,19 +8,18 @@
 
 namespace Eugenix::Vulkan
 {
-	inline VkSemaphore CreateSemaphore(VkDevice device, const VkAllocationCallbacks* allocator)
+	[[nodiscard]] inline Result<VkSemaphore> CreateSemaphore(VkDevice device, const VkAllocationCallbacks* allocator)
 	{
 		VkSemaphoreCreateInfo semaphoreInfo{ VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
 		semaphoreInfo.pNext = nullptr;
 
 		VkSemaphore semaphore{};
-		if (vkCreateSemaphore(device, &semaphoreInfo, allocator, &semaphore) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create semaphore.");
+		EX_TRY(checkResult(vkCreateSemaphore(device, &semaphoreInfo, allocator, &semaphore), "vkCreateSemaphore"));
 
 		return semaphore;
 	}
 
-	inline VkFence CreateFence(VkDevice device, const VkAllocationCallbacks* allocator, uint32_t flags = 0)
+	[[nodiscard]] inline Result<VkFence> CreateFence(VkDevice device, const VkAllocationCallbacks* allocator, uint32_t flags = 0)
 	{
 		VkFenceCreateInfo fenceInfo{ VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
 		fenceInfo.pNext = nullptr;
@@ -29,7 +28,7 @@ namespace Eugenix::Vulkan
 		VkFence fence{};
 		if (vkCreateFence(device, &fenceInfo, allocator, &fence) != VK_SUCCESS)
 		{
-			throw std::runtime_error("Failed to create fence.");
+			return fail(ErrorKind::InvalidState, "Failed to create fence.");
 		}
 
 		return fence;

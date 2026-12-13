@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"PNTriangles.vert", "PNTriangles.frag", "", "PNTriangles"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             int patchVertices = 0, maxLevel = 0;
@@ -43,13 +43,14 @@ namespace Eugenix::Vulkan::Tutorial
             patchVertices = int(props.limits.maxTessellationPatchSize);
             maxLevel = int(props.limits.maxTessellationGenerationLevel);
             if (patchVertices < 3 || maxLevel < 1)
-                throw std::runtime_error("This device does not support tessellation patches");
+                return fail(ErrorKind::Unsupported, "This device does not support tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
             _tessLevel = std::min(_tessLevel, _maxTessLevel);
 
-            createIcosahedron();
+            EX_TRY(createIcosahedron());
 
             clearColor(0.08f, 0.11f, 0.16f, 1.0f);
+            return {};
         }
 
         void update(float deltaTime) override
@@ -65,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.35f;
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             start();
@@ -76,13 +77,14 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.viewProjection = viewProjection;
             select(_vao);
 
-            drawModel(glm::vec3(-1.5f, 0, 0), false, 1.0f, glm::vec3(0.35f, 0.55f, 0.78f));
-            drawModel(glm::vec3(1.5f, 0, 0), _pnEnabled, _tessLevel, glm::vec3(0.85f, 0.57f, 0.26f));
+            EX_TRY(drawModel(glm::vec3(-1.5f, 0, 0), false, 1.0f, glm::vec3(0.35f, 0.55f, 0.78f)));
+            EX_TRY(drawModel(glm::vec3(1.5f, 0, 0), _pnEnabled, _tessLevel, glm::vec3(0.85f, 0.57f, 0.26f)));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(385, 175), ImGuiCond_Appearing);
@@ -95,10 +97,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Rotate models", &_rotate);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. Z: wireframe.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawModel(const glm::vec3& position, bool curved, float level, const glm::vec3& color)
+        Result<> drawModel(const glm::vec3& position, bool curved, float level, const glm::vec3& color)
         {
 
             const auto world = glm::translate(glm::mat4(1.0f), position) *
@@ -110,19 +113,20 @@ namespace Eugenix::Vulkan::Tutorial
             _program.program.bias = true;
 
             _program.params.wireframePass = 0;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
             _program.program.bias = false;
             if (_wireframe)
             {
 
                 _program.program.wire = true;
                 _program.params.wireframePass = 1;
-                indexed(_indexCount);
+                EX_TRY(indexed(_indexCount));
                 _program.program.wire = false;
             }
+            return {};
         }
 
-        void createIcosahedron()
+        Result<> createIcosahedron()
         {
 
             using PNTrianglesTutorial::Vertex;
@@ -151,12 +155,13 @@ namespace Eugenix::Vulkan::Tutorial
                 vertices.push_back({normal * 1.2f, normal});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
-            _vao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
+            EX_TRY(_vao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _vao.indices = _indexBuffer;
             _vao.attribute(0, 3, offsetof(Vertex, position));
             _vao.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 0, 8), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f};

@@ -29,10 +29,11 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"SkeletalAnimation.vert", "SkeletalAnimation.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createMesh();
+            EX_TRY(createMesh());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -45,11 +46,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
@@ -71,12 +72,13 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.bindPose = _bindPose;
             _program.params.viewWeights = _viewWeights;
             select(_array);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(425, 190), ImGuiCond_Appearing);
@@ -89,10 +91,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Blue: root bone; orange: child bone.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createMesh()
+        Result<> createMesh()
         {
             using LearnSkeletalData::Vertex;
             constexpr int segments = 48;
@@ -123,15 +126,16 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = uint32_t(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(Vertex, position));
             _array.attribute(1, 3, offsetof(Vertex, normal));
             _array.attribute(2, 1, offsetof(Vertex, weight));
+            return {};
         }
 
         Camera _camera{glm::vec3(2, 0, 8), glm::vec3(0, 1, 0), -90.0f, 0.0f, 4.0f, 0.12f};

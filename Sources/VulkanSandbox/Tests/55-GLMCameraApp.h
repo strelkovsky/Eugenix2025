@@ -30,10 +30,11 @@ namespace Eugenix::Vulkan::Tutorial
             {"GLMCamera_objectProgram.vert", "GLMCamera_objectProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             _camera.Reset();
+            return {};
         }
 
         void update(float deltaTime) override
@@ -41,7 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.Update(getKeys(), getMouseButtons(), getXChange(), getYChange(), deltaTime);
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
@@ -54,9 +55,9 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vertexArray);
             use(_objectProgram);
             _objectProgram.params.viewProjection = viewProjection;
-            drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f));
-            drawObject(glm::vec3(2.0f, 0.5f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f));
-            drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f));
+            EX_TRY(drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f)));
+            EX_TRY(drawObject(glm::vec3(2.0f, 0.5f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f)));
+            EX_TRY(drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f)));
 
             _gridProgram.program.blend = Blend::Alpha;
             _gridProgram.program.depthWrite = false;
@@ -68,12 +69,13 @@ namespace Eugenix::Vulkan::Tutorial
             _gridProgram.params.minPixels = 5.0f;
             _gridProgram.params.showAxes = true;
 
-            vertices(6);
+            EX_TRY(vertices(6));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(420.0f, 335.0f), ImGuiCond_Appearing);
@@ -103,14 +105,16 @@ namespace Eugenix::Vulkan::Tutorial
             }
             ImGui::TextUnformatted("WASD / Q,E: move; Shift: boost; RMB: look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(const glm::vec3& position, const glm::vec3& color)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& color)
         {
             _objectProgram.params.model = glm::translate(glm::mat4(1.0f), position);
             _objectProgram.params.objectColor = color;
-            vertices(36);
+            EX_TRY(vertices(36));
+            return {};
         }
 
         GLMCameraTutorial::FirstPersonCamera _camera;

@@ -38,12 +38,13 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"IndirectRendering.vert", "IndirectRendering.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            createDrawCommands();
+            EX_TRY(createGeometry());
+            EX_TRY(createDrawCommands());
             updateObjects();
+            return {};
         }
 
         void update(float deltaTime) override
@@ -57,7 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
             updateObjects();
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -67,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            _objects->write(_objectData.data(), sizeof(_objectData));
+            EX_TRY(_objects->write(_objectData.data(), sizeof(_objectData)));
             bindings.vertices = _objects;
             use(_program);
             _program.params.viewProjection = viewProjection;
@@ -77,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_indirect)
             {
 
-                bindDraw();
+                EX_TRY(bindDraw());
                 vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _drawCount,
                                          sizeof(VkDrawIndexedIndirectCommand));
             }
@@ -88,14 +89,15 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto& command = _commands[i];
 
                     _program.params.directObjectIndex = i;
-                    indexed(command.count, 1, command.firstIndex, command.baseVertex);
+                    EX_TRY(indexed(command.count, 1, command.firstIndex, command.baseVertex));
                 }
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(405.0f, 180.0f), ImGuiCond_Appearing);
@@ -108,10 +110,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("Draw API calls: %d", _indirect ? 1 : _drawCount);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             const std::array<glm::vec3, 13> vertices = {{{-0.5f, -0.5f, -0.5f},
@@ -131,16 +134,17 @@ namespace Eugenix::Vulkan::Tutorial
                                                        1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4,
                                                        0, 2, 1, 0, 3, 2, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4}};
 
-            _vertices = storage(sizeof(vertices), vertices.data());
+            EX_ASSIGN(_vertices, storage(sizeof(vertices), vertices.data()));
 
-            _indices = storage(sizeof(indices), indices.data());
+            EX_ASSIGN(_indices, storage(sizeof(indices), indices.data()));
 
-            _vertexArray.vertices(0, _vertices, sizeof(glm::vec3));
+            EX_TRY(_vertexArray.vertices(0, _vertices, sizeof(glm::vec3)));
             _vertexArray.indices = _indices;
             _vertexArray.attribute(0, 3, 0);
+            return {};
         }
 
-        void createDrawCommands()
+        Result<> createDrawCommands()
         {
             for (int i = 0; i < maxDraws; ++i)
             {
@@ -149,9 +153,10 @@ namespace Eugenix::Vulkan::Tutorial
                                        : IndirectRenderingTutorial::DrawCommand{36, 1, 0, 0, 0};
             }
 
-            _drawCommands = storage(sizeof(_commands), _commands.data());
+            EX_ASSIGN(_drawCommands, storage(sizeof(_commands), _commands.data()));
 
-            _objects = storage(sizeof(_objectData), nullptr);
+            EX_ASSIGN(_objects, storage(sizeof(_objectData), nullptr));
+            return {};
         }
 
         void updateObjects()

@@ -1,4 +1,5 @@
 #pragma once
+#include "Result.h"
 
 #include "Vulkan.h"
 #include "VulkanTypes.h"
@@ -25,7 +26,7 @@ namespace Eugenix::Vulkan
 	};
 
 	// TODO : также пока есть в SandboxApp
-	inline uint32_t findMemoryType(VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t typeFilter, VkMemoryPropertyFlags memoryProperties)
+	[[nodiscard]] inline Result<uint32_t> findMemoryType(VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t typeFilter, VkMemoryPropertyFlags memoryProperties)
 	{
 		for (uint32_t i = 0; i < deviceMemoryProperties.memoryTypeCount; i++)
 		{
@@ -36,10 +37,10 @@ namespace Eugenix::Vulkan
 				return i;
 		}
 
-		throw std::runtime_error("failed to find suitable memory type!");
+		return fail(ErrorKind::InvalidState, "failed to find suitable memory type!");
 	}
 
-	inline VkSampler CreateSampler(VkDevice device, 
+	[[nodiscard]] inline Result<VkSampler> CreateSampler(VkDevice device,
 		const VkAllocationCallbacks* allocator, 
 		Render::Filter magFilter, 
 		Render::Filter minFilter,
@@ -49,11 +50,11 @@ namespace Eugenix::Vulkan
 		float maxLod)
 	{
 		VkSamplerCreateInfo ci{ VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO };
-		ci.magFilter = to_vulkan(magFilter);
-		ci.minFilter = to_vulkan(minFilter);
-		ci.addressModeU = to_vulkan(mode);
-		ci.addressModeV = to_vulkan(mode);
-		ci.addressModeW = to_vulkan(mode);
+		EX_ASSIGN(ci.magFilter, to_vulkan(magFilter));
+		EX_ASSIGN(ci.minFilter, to_vulkan(minFilter));
+		EX_ASSIGN(ci.addressModeU, to_vulkan(mode));
+		EX_ASSIGN(ci.addressModeV, to_vulkan(mode));
+		EX_ASSIGN(ci.addressModeW, to_vulkan(mode));
 		if (maxAnisotropy > 1.0f) // ???
 			ci.anisotropyEnable = VK_TRUE;
 		ci.maxAnisotropy = maxAnisotropy;
@@ -68,13 +69,12 @@ namespace Eugenix::Vulkan
 
 		VkSampler sampler;
 
-		if (vkCreateSampler(device, &ci, allocator, &sampler) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create textiure sampler.");
+		EX_TRY(checkResult(vkCreateSampler(device, &ci, allocator, &sampler), "vkCreateSampler"));
 
 		return sampler;
 	}
 
-	inline void CreateImage(VkDevice device, const VkAllocationCallbacks* allocator, VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory)
+	[[nodiscard]] inline Result<void> CreateImage(VkDevice device, const VkAllocationCallbacks* allocator, VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory)
 	{
 		VkImageCreateInfo imageInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
 		imageInfo.imageType = VK_IMAGE_TYPE_2D;
@@ -91,8 +91,7 @@ namespace Eugenix::Vulkan
 		imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
 		VkImage createdImage{};
-		if (vkCreateImage(device, &imageInfo, allocator, &createdImage) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create image.");
+		EX_TRY(checkResult(vkCreateImage(device, &imageInfo, allocator, &createdImage), "vkCreateImage"));
 		image = createdImage;
 
 		VkMemoryRequirements memRqmts;
@@ -101,19 +100,18 @@ namespace Eugenix::Vulkan
 		VkMemoryAllocateInfo allocInfo{};
 		allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
 		allocInfo.allocationSize = memRqmts.size;
-		allocInfo.memoryTypeIndex = findMemoryType(deviceMemoryProperties, memRqmts.memoryTypeBits, properties);
+		EX_ASSIGN(allocInfo.memoryTypeIndex, findMemoryType(deviceMemoryProperties, memRqmts.memoryTypeBits, properties));
 
 		VkDeviceMemory memory{};
-		if (vkAllocateMemory(device, &allocInfo, allocator, &memory) != VK_SUCCESS)
-			throw std::runtime_error("Failed to allocate image memory.");
+		EX_TRY(checkResult(vkAllocateMemory(device, &allocInfo, allocator, &memory), "vkAllocateMemory"));
 		imageMemory = memory;
 
-		if (vkBindImageMemory(device, image, imageMemory, 0) != VK_SUCCESS)
-			throw std::runtime_error("Failed to bind image memory.");
+		EX_TRY(checkResult(vkBindImageMemory(device, image, imageMemory, 0), "vkBindImageMemory"));
+		return {};
 	}
 
 	// TODO : move to Device?..
-	inline VkImageView CreateImageView(
+	[[nodiscard]] inline Result<VkImageView> CreateImageView(
 		VkDevice device, 
 		const VkAllocationCallbacks* allocator,
 		VkImage image, 
@@ -124,15 +122,14 @@ namespace Eugenix::Vulkan
 		ci.image = image;
 		ci.viewType = VK_IMAGE_VIEW_TYPE_2D;
 		ci.format = format;
-		ci.subresourceRange.aspectMask = to_vulkan(imageAspect);
+		EX_ASSIGN(ci.subresourceRange.aspectMask, to_vulkan(imageAspect));
 		ci.subresourceRange.baseMipLevel = 0;
 		ci.subresourceRange.levelCount = 1;
 		ci.subresourceRange.baseArrayLayer = 0;
 		ci.subresourceRange.layerCount = 1;
 
 		VkImageView imageView{ VK_NULL_HANDLE };
-		if (vkCreateImageView(device, &ci, allocator, &imageView) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create image view.");
+		EX_TRY(checkResult(vkCreateImageView(device, &ci, allocator, &imageView), "vkCreateImageView"));
 
 		return imageView;
 	}

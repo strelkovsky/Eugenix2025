@@ -31,7 +31,10 @@ namespace Eugenix::Vulkan::Tutorial
             {"EndlessGrid_objectProgram.vert", "EndlessGrid_objectProgram.frag"}};
 
       protected:
-        void prepareSample() override {}
+        Result<> prepareSample() override
+        {
+            return {};
+        }
 
         void update(float deltaTime) override
         {
@@ -39,7 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
@@ -52,9 +55,9 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vertexArray);
             use(_objectProgram);
             _objectProgram.params.viewProjection = viewProjection;
-            drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f));
-            drawObject(glm::vec3(2.0f, 0.0f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f));
-            drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f));
+            EX_TRY(drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f)));
+            EX_TRY(drawObject(glm::vec3(2.0f, 0.0f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f)));
+            EX_TRY(drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f)));
 
             _gridProgram.program.blend = Blend::Alpha;
             _gridProgram.program.depthWrite = false;
@@ -66,12 +69,13 @@ namespace Eugenix::Vulkan::Tutorial
             _gridProgram.params.minPixels = _minPixels;
             _gridProgram.params.showAxes = _showAxes;
 
-            vertices(6);
+            EX_TRY(vertices(6));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(370.0f, 175.0f), ImGuiCond_Appearing);
@@ -85,15 +89,17 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Show world axes", &_showAxes);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(const glm::vec3& position, const glm::vec3& color)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& color)
         {
             const auto model = glm::translate(glm::mat4(1.0f), position);
             _objectProgram.params.model = model;
             _objectProgram.params.objectColor = color;
-            vertices(36);
+            EX_TRY(vertices(36));
+            return {};
         }
 
         Camera _camera{

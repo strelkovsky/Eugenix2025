@@ -37,27 +37,28 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ScreenParams> _screen{{"WeightedOIT_screen.vert", "WeightedOIT_screen.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             VkExtent2D size{targetWidth, targetHeight};
-            _opaqueColor = texture(size);
-            _accumulation = texture(size);
-            _revealage = texture(size, VK_FORMAT_R16_SFLOAT);
-            _depth = texture(size, depthFormat);
+            EX_ASSIGN(_opaqueColor, texture(size));
+            EX_ASSIGN(_accumulation, texture(size));
+            EX_ASSIGN(_revealage, texture(size, VK_FORMAT_R16_SFLOAT));
+            EX_ASSIGN(_depth, texture(size, depthFormat));
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
             clearColor(0.035f, 0.055f, 0.09f, 1.0f);
 
             begin({_opaqueColor}, _depth);
             select(_array);
             use(_opaque);
-            draw(_opaque, {-0.12f, -0.8f, 0.24f, 1.6f}, -0.2f, {0.24f, 0.25f, 0.27f, 1.0f});
+            EX_TRY(draw(_opaque, {-0.12f, -0.8f, 0.24f, 1.6f}, -0.2f, {0.24f, 0.25f, 0.27f, 1.0f}));
 
             const bool weighted = _mode != 0;
             end();
@@ -79,7 +80,8 @@ namespace Eugenix::Vulkan::Tutorial
             for (int i = 0; i < 3; ++i)
             {
                 const int index = _reverse ? 2 - i : i;
-                draw(_transparent, rectangles[index], 0.6f - index * 0.5f, glm::vec4(colors[index], _alpha));
+                EX_TRY(draw(_transparent, rectangles[index], 0.6f - index * 0.5f,
+                            glm::vec4(colors[index], _alpha)));
             }
 
             end();
@@ -95,12 +97,13 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _opaqueColor;
             bindings.textures[1] = _accumulation;
             bindings.textures[2] = _revealage;
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(420, 170), ImGuiCond_Appearing);
@@ -111,15 +114,17 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Reverse draw order", &_reverse);
             ImGui::TextUnformatted("Opaque bar occludes the farther circles.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void draw(auto& program, const glm::vec4& rect, float depth, const glm::vec4& tint)
+        Result<> draw(auto& program, const glm::vec4& rect, float depth, const glm::vec4& tint)
         {
             program.params.rect = rect;
             program.params.depth = depth;
             program.params.tint = tint;
-            vertices(6);
+            EX_TRY(vertices(6));
+            return {};
         }
 
         static constexpr int targetWidth = 800;

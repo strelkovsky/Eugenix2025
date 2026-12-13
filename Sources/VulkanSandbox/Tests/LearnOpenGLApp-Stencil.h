@@ -11,33 +11,37 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            prepareScene();
+            EX_TRY(prepareScene());
             enabled = false;
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
             begin({color}, depth);
             Program p;
             p.stencil = Stencil::Mark;
-            drawScene(p);
+            EX_TRY(drawScene(p));
             if (enabled)
             {
                 p.stencil = Stencil::Outline;
                 p.depthWrite = false;
                 for (const auto& part : suit)
-                    object(part.shape, scale(mat4(1), vec3(.105f)), {.05f, .8f, .55f, 1}, 2, p);
+                    EX_TRY(object(part.shape, scale(mat4(1), vec3(.105f)), {.05f, .8f, .55f, 1}, 2, p));
                 if (suit.empty())
-                    object(cube, world({}, vec3(.53f), radians(elapsed * 25.f)), {.05f, .8f, .55f, 1}, 2, p);
+                    EX_TRY(object(cube, world({}, vec3(.53f), radians(elapsed * 25.f)), {.05f, .8f, .55f, 1},
+                                  2, p));
             }
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             editLights();
+            return {};
         }
         void sceneControls() override
         {

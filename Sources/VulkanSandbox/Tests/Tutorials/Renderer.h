@@ -15,6 +15,7 @@
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Texture.h"
+#include "Render/Vulkan/Pipeline.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -122,10 +123,11 @@ namespace Eugenix::Vulkan::Tutorial
         Texture screen;
         std::deque<Texture> images;
         std::deque<Buffer> buffers, targetBuffers;
-        Buffer* targetBuffer(size_t bytes)
+        Result<Buffer*> targetBuffer(size_t bytes)
         {
-            return &targetBuffers.emplace_back(_device, _deviceMemoryProperties, bytes,
-                                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+            auto& item = targetBuffers.emplace_back();
+            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            return &item;
         }
         std::deque<Buffer> staging;
         std::map<Program, VkPipeline> pipelines;
@@ -145,20 +147,23 @@ namespace Eugenix::Vulkan::Tutorial
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
         bool glfwUI{}, vulkanUI{};
 
-        Buffer* storage(size_t bytes, const void* initial = nullptr)
+        Result<Buffer*> storage(size_t bytes, const void* initial = nullptr)
         {
             constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-            return &buffers.emplace_back(_device, _deviceMemoryProperties, bytes, usage, initial);
+            auto& item = buffers.emplace_back();
+            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage, initial));
+            return &item;
         }
 
-        Texture* texture(VkExtent2D size, VkFormat format = hdr, uint32_t layers = 1,
-                         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1)
+        Result<Texture*> texture(VkExtent2D size, VkFormat format = hdr, uint32_t layers = 1,
+                                 VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1)
         {
-            return &images.emplace_back(_device, _deviceMemoryProperties, size, format, layers, samples,
-                                        levels);
+            auto& item = images.emplace_back();
+            EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels));
+            return &item;
         }
 
         void sample(Texture* t)
@@ -223,24 +228,7 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdEndRendering(cmd);
         }
 
-        VkShaderModule shader(const std::string& name)
-        {
-            std::ifstream file(fs::path(TUTORIAL_SPV) / (name + ".spv"), std::ios::binary | std::ios::ate);
-            if (!file)
-                throw std::runtime_error("Missing SPIR-V: " + name);
-            std::vector<uint32_t> words(size_t(file.tellg()) / 4);
-            file.seekg(0);
-            if (!file.read(reinterpret_cast<char*>(words.data()), words.size() * 4))
-                throw std::runtime_error(name);
-            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-            ci.codeSize = words.size() * 4;
-            ci.pCode = words.data();
-            VkShaderModule module{};
-            check(vkCreateShaderModule(_device, &ci, nullptr, &module));
-            return module;
-        }
-
-        VkPipeline graphics(Program p)
+        Result<VkPipeline> graphics(Program p)
         {
             p.formats = pass.formats;
             p.depth = pass.depth;
@@ -250,32 +238,27 @@ namespace Eugenix::Vulkan::Tutorial
                 return result;
             std::vector<VkPipelineShaderStageCreateInfo> stages;
             stages.reserve(5);
-            auto add = [&](VkShaderStageFlagBits type, const std::string& name)
+            std::deque<ShaderModule> modules;
+            auto add = [&](VkShaderStageFlagBits type, const std::string& name) -> Result<>
             {
                 VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
                 stage.stage = type;
                 stage.pName = "main";
-                stage.module = shader(name);
+                auto& module = modules.emplace_back();
+                EX_TRY(module.load(_device, nullptr, fs::path(TUTORIAL_SPV) / (name + ".spv")));
+                stage.module = module.Get();
                 stages.push_back(stage);
+                return {};
             };
-            try
+            EX_TRY(add(VK_SHADER_STAGE_VERTEX_BIT, p.vertex));
+            if (!p.patch.empty())
             {
-                add(VK_SHADER_STAGE_VERTEX_BIT, p.vertex);
-                if (!p.patch.empty())
-                {
-                    add(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, p.patch + ".tesc");
-                    add(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, p.patch + ".tese");
-                }
-                if (!p.geometry.empty())
-                    add(VK_SHADER_STAGE_GEOMETRY_BIT, p.geometry);
-                add(VK_SHADER_STAGE_FRAGMENT_BIT, p.fragment);
+                EX_TRY(add(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, p.patch + ".tesc"));
+                EX_TRY(add(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, p.patch + ".tese"));
             }
-            catch (...)
-            {
-                for (auto& stage : stages)
-                    vkDestroyShaderModule(_device, stage.module, nullptr);
-                throw;
-            }
+            if (!p.geometry.empty())
+                EX_TRY(add(VK_SHADER_STAGE_GEOMETRY_BIT, p.geometry));
+            EX_TRY(add(VK_SHADER_STAGE_FRAGMENT_BIT, p.fragment));
             VkPipelineVertexInputStateCreateInfo vi{
                 VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
             std::vector<VkVertexInputAttributeDescription> layoutAttributes;
@@ -386,9 +369,7 @@ namespace Eugenix::Vulkan::Tutorial
             ci.pDynamicState = &dyn;
             ci.layout = layout;
             auto status = vkCreateGraphicsPipelines(_device, {}, 1, &ci, nullptr, &result);
-            for (auto& stage : stages)
-                vkDestroyShaderModule(_device, stage.module, nullptr);
-            check(status);
+            EX_TRY(checkResult(status, "vkCreateGraphicsPipelines"));
             return result;
         }
 

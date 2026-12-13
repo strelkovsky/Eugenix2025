@@ -41,13 +41,14 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _z{};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            _shadowCube = texture({shadowSize, shadowSize}, VK_FORMAT_R32_SFLOAT, 6);
+            EX_TRY(createGeometry());
+            EX_ASSIGN(_shadowCube, texture({shadowSize, shadowSize}, VK_FORMAT_R32_SFLOAT, 6));
             _shadowCube->nearest = true;
-            _z = texture({shadowSize, shadowSize}, depthFormat);
+            EX_ASSIGN(_z, texture({shadowSize, shadowSize}, depthFormat));
+            return {};
         }
         void update(float dt) override
         {
@@ -60,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _lightPosition.z = 1.8f * std::sin(_time);
             }
         }
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const std::array<glm::vec3, 6> dirs = {
@@ -78,7 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_shadowCube}, _z, false, nullptr, face);
                 _shadowProgram.params.lightViewProjection =
                     lightProjection * glm::lookAt(_lightPosition, _lightPosition + dirs[face], ups[face]);
-                drawScene(_shadowProgram);
+                EX_TRY(drawScene(_shadowProgram));
                 end();
             }
 
@@ -92,7 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _previewProgram.params.face = _viewMode - 1;
                 _previewProgram.params.lightFar = lightFar;
                 select(_screenVao);
-                vertices(3);
+                EX_TRY(vertices(3));
             }
             else
             {
@@ -107,16 +108,17 @@ namespace Eugenix::Vulkan::Tutorial
                 _sceneProgram.params.shadows = _shadows;
                 _sceneProgram.params.marker = false;
                 select(_meshVao);
-                drawScene(_sceneProgram);
+                EX_TRY(drawScene(_sceneProgram));
                 const auto marker = glm::scale(glm::translate(glm::mat4(1), _lightPosition), glm::vec3(0.1f));
                 _sceneProgram.params.model = marker;
                 _sceneProgram.params.marker = true;
-                indexed(_indexCount);
+                EX_TRY(indexed(_indexCount));
             }
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(395, 220), ImGuiCond_Appearing);
@@ -132,17 +134,19 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Cubemap: dark = near; white = far / empty.");
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
+        Result<> drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
         {
             program.params.model = model;
             if constexpr (requires { program.params.tint; })
                 program.params.tint = color;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
-        void drawScene(auto& program)
+        Result<> drawScene(auto& program)
         {
             const auto transform = [](glm::vec3 p, glm::vec3 s, float angle = 0.0f)
             {
@@ -150,16 +154,17 @@ namespace Eugenix::Vulkan::Tutorial
                 m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
                 return glm::scale(m, s);
             };
-            drawObject(program, transform({0, -1.15f, 0}, {5, 0.15f, 5}), {0.56f, 0.61f, 0.66f});
-            drawObject(program, transform({0, 1.2f, -4.8f}, {5, 2.2f, 0.15f}), {0.48f, 0.55f, 0.63f});
-            drawObject(program, transform({-1.9f, -0.15f, -1.1f}, {0.6f, 0.85f, 0.6f}, 0.3f),
-                       {0.84f, 0.35f, 0.12f});
-            drawObject(program, transform({1.8f, -0.35f, -1.3f}, {0.6f, 0.65f, 0.6f}, -0.2f),
-                       {0.15f, 0.48f, 0.8f});
-            drawObject(program, transform({0.0f, -0.55f, 2.3f}, {0.45f, 0.45f, 0.45f}, 0.4f),
-                       {0.35f, 0.72f, 0.25f});
+            EX_TRY(drawObject(program, transform({0, -1.15f, 0}, {5, 0.15f, 5}), {0.56f, 0.61f, 0.66f}));
+            EX_TRY(drawObject(program, transform({0, 1.2f, -4.8f}, {5, 2.2f, 0.15f}), {0.48f, 0.55f, 0.63f}));
+            EX_TRY(drawObject(program, transform({-1.9f, -0.15f, -1.1f}, {0.6f, 0.85f, 0.6f}, 0.3f),
+                              {0.84f, 0.35f, 0.12f}));
+            EX_TRY(drawObject(program, transform({1.8f, -0.35f, -1.3f}, {0.6f, 0.65f, 0.6f}, -0.2f),
+                              {0.15f, 0.48f, 0.8f}));
+            EX_TRY(drawObject(program, transform({0.0f, -0.55f, 2.3f}, {0.45f, 0.45f, 0.45f}, 0.4f),
+                              {0.35f, 0.72f, 0.25f}));
+            return {};
         }
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -180,13 +185,14 @@ namespace Eugenix::Vulkan::Tutorial
                 indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
-            _meshVao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
+            EX_TRY(_meshVao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _meshVao.indices = _indexBuffer;
             _meshVao.attribute(0, 3, offsetof(Vertex, position));
             _meshVao.attribute(1, 3, offsetof(Vertex, normal));
             _meshVao.attribute(2, 2, offsetof(Vertex, uv));
+            return {};
         }
 
         static constexpr int shadowSize = 512;

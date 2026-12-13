@@ -1,4 +1,4 @@
-void createBindings()
+Result<> createBindings()
 {
     VkDescriptorSetLayoutBinding entries[15]{};
     for (uint32_t i = 0; i < 15; i++)
@@ -15,14 +15,15 @@ void createBindings()
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     ci.bindingCount = 15;
     ci.pBindings = entries;
-    check(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings));
+    EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings),
+                       "vkCreateDescriptorSetLayout"));
     VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, sizeof(Push)};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pi.setLayoutCount = 1;
     pi.pSetLayouts = &bindings;
     pi.pushConstantRangeCount = 1;
     pi.pPushConstantRanges = &range;
-    check(vkCreatePipelineLayout(_device, &pi, nullptr, &layout));
+    EX_TRY(checkResult(vkCreatePipelineLayout(_device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
     const uint32_t sets = maxDraws;
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
@@ -32,39 +33,41 @@ void createBindings()
     poolInfo.maxSets = sets;
     poolInfo.poolSizeCount = 4;
     poolInfo.pPoolSizes = sizes;
-    check(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &descriptors));
+    EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &descriptors),
+                       "vkCreateDescriptorPool"));
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.maxLod = VK_LOD_CLAMP_NONE;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    check(vkCreateSampler(_device, &si, nullptr, &sampler));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &sampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    check(vkCreateSampler(_device, &si, nullptr, &repeatSampler));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
     si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    check(vkCreateSampler(_device, &si, nullptr, &panoramaSampler));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &panoramaSampler), "vkCreateSampler"));
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    check(vkCreateSampler(_device, &si, nullptr, &nearestSampler));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestSampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    check(vkCreateSampler(_device, &si, nullptr, &nearestRepeatSampler));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestRepeatSampler), "vkCreateSampler"));
     si.compareEnable = true;
     si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    check(vkCreateSampler(_device, &si, nullptr, &compareSampler));
-    uniforms = storage(sizeof(Scene));
+    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &compareSampler), "vkCreateSampler"));
+    EX_ASSIGN(uniforms, storage(sizeof(Scene)));
+    return {};
 }
 
-void bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
 {
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = descriptors;
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &bindings;
     VkDescriptorSet set{};
-    check(vkAllocateDescriptorSets(_device, &alloc, &set));
+    EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &alloc, &set), "vkAllocateDescriptorSets"));
     VkDescriptorBufferInfo bufferInfo[5]{};
     VkDescriptorImageInfo imageInfo[17]{};
     VkWriteDescriptorSet writes[15]{};
@@ -99,7 +102,9 @@ void bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_G
             filter = t->repeat ? nearestRepeatSampler : nearestSampler;
         if (t->format == VK_FORMAT_D32_SFLOAT)
             filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
-        imageInfo[i] = {filter, (i == 12 && t->levels > 1) ? t->mipViews.at(in.outputLevel) : t->view,
+        if (i == 12 && t->levels > 1 && in.outputLevel >= t->mipViews.size())
+            return fail(ErrorKind::InvalidState, "Invalid storage image mip level");
+        imageInfo[i] = {filter, (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view,
                         t->layout};
         write(i, i == 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
             .pImageInfo = &imageInfo[i];
@@ -120,6 +125,7 @@ void bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_G
     }
     vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
     vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 0, nullptr);
+    return {};
 }
 
 void push(const Push& values)
@@ -127,17 +133,20 @@ void push(const Push& values)
     vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
 }
 
-void draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
-          uint32_t instances = 1)
+Result<> draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
+              uint32_t instances = 1)
 {
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(program));
-    bind(inputs);
+    VkPipeline active{};
+    EX_ASSIGN(active, graphics(program));
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
+    EX_TRY(bind(inputs));
     push(values);
     vkCmdDraw(cmd, count, instances, 0, 0);
+    return {};
 }
 
-void dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x, uint32_t y = 1,
-              uint32_t z = 1)
+Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
+                  uint32_t y = 1, uint32_t z = 1)
 {
     auto& pipeline = kernels[name];
     if (!pipeline)
@@ -147,13 +156,14 @@ void dispatch(const std::string& name, const Inputs& inputs, const Push& values,
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.pName = "main";
-        ci.stage.module = shader(name);
+        ShaderModule module;
+        EX_TRY(module.load(_device, nullptr, fs::path(TUTORIAL_SPV) / (name + ".spv")));
+        ci.stage.module = module.Get();
         auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
-        vkDestroyShaderModule(_device, ci.stage.module, nullptr);
-        check(result);
+        EX_TRY(checkResult(result, "vkCreateComputePipelines"));
     }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE);
+    EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     push(values);
     vkCmdDispatch(cmd, x, y, z);
     VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
@@ -165,4 +175,5 @@ void dispatch(const std::string& name, const Inputs& inputs, const Push& values,
     dep.memoryBarrierCount = 1;
     dep.pMemoryBarriers = &barrier;
     vkCmdPipelineBarrier2(cmd, &dep);
+    return {};
 }

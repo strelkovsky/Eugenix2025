@@ -38,11 +38,12 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<NormalProgramParams> _normalProgram{"ComputeCloth_normalProgram.comp"};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createBuffers();
-            resetCloth();
+            EX_TRY(createBuffers());
+            EX_TRY(resetCloth());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -55,7 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             int steps = 0;
@@ -73,7 +74,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _simulationProgram.params.stiffness = _stiffness;
                 _simulationProgram.params.damping = _damping;
                 _simulationProgram.params.wind = _wind * (0.65f + 0.35f * std::sin(_time));
-                run(_simulationProgram, groups, groups);
+                EX_TRY(run(_simulationProgram, groups, groups));
 
                 _current = next;
                 _time += fixedStep;
@@ -85,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.instances = _normals;
 
             _normalProgram.params.gridSize = gridSize;
-            run(_normalProgram, groups, groups);
+            EX_TRY(run(_normalProgram, groups, groups));
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             start();
@@ -95,27 +96,28 @@ namespace Eugenix::Vulkan::Tutorial
             use(_renderProgram);
             _renderProgram.params.viewProjection = viewProjection;
             _renderProgram.params.gridSize = gridSize;
-            _vertexArray.vertices(0, _positions[_current], sizeof(glm::vec4));
+            EX_TRY(_vertexArray.vertices(0, _positions[_current], sizeof(glm::vec4)));
             select(_vertexArray);
 
             _renderProgram.program.bias = true;
 
             _renderProgram.params.wireframePass = 0;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
             _renderProgram.program.bias = false;
             if (_wireframe)
             {
 
                 _renderProgram.program.wire = true;
                 _renderProgram.params.wireframePass = 1;
-                indexed(_indexCount);
+                EX_TRY(indexed(_indexCount));
                 _renderProgram.program.wire = false;
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(400.0f, 220.0f), ImGuiCond_Appearing);
@@ -133,31 +135,32 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SameLine();
             if (ImGui::Button("Reset"))
             {
-                resetCloth();
+                EX_TRY(resetCloth());
             }
             ImGui::Checkbox("Show triangles", &_wireframe);
             ImGui::TextUnformatted("Five points on the top edge are pinned.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createBuffers()
+        Result<> createBuffers()
         {
 
             constexpr size_t bytes = gridSize * gridSize * sizeof(glm::vec4);
             for (auto& buffer : _positions)
             {
 
-                buffer = storage(bytes, nullptr);
+                EX_ASSIGN(buffer, storage(bytes, nullptr));
             }
             for (auto& buffer : _velocities)
             {
 
-                buffer = storage(bytes, nullptr);
+                EX_ASSIGN(buffer, storage(bytes, nullptr));
             }
 
-            _normals = storage(bytes, nullptr);
+            EX_ASSIGN(_normals, storage(bytes, nullptr));
 
             std::vector<uint32_t> indices;
             indices.reserve((gridSize - 1) * (gridSize - 1) * 6);
@@ -172,16 +175,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _vertexArray.vertices(0, _positions[0], sizeof(glm::vec4));
-            _vertexArray.vertices(1, _normals, sizeof(glm::vec4));
+            EX_TRY(_vertexArray.vertices(0, _positions[0], sizeof(glm::vec4)));
+            EX_TRY(_vertexArray.vertices(1, _normals, sizeof(glm::vec4)));
             _vertexArray.indices = _indices;
             _vertexArray.attribute(0, 4, 0, 0);
             _vertexArray.attribute(1, 4, 0, 1);
+            return {};
         }
 
-        void resetCloth()
+        Result<> resetCloth()
         {
             std::vector<glm::vec4> positions(gridSize * gridSize);
             const std::vector<glm::vec4> velocities(gridSize * gridSize, glm::vec4(0.0f));
@@ -199,15 +203,16 @@ namespace Eugenix::Vulkan::Tutorial
 
             for (auto& buffer : _positions)
             {
-                buffer->write(positions.data(), positions.size() * sizeof(positions[0]));
+                EX_TRY(buffer->write(positions.data(), positions.size() * sizeof(positions[0])));
             }
             for (auto& buffer : _velocities)
             {
-                buffer->write(velocities.data(), velocities.size() * sizeof(velocities[0]));
+                EX_TRY(buffer->write(velocities.data(), velocities.size() * sizeof(velocities[0])));
             }
             _current = 0;
             _time = 0.0f;
             _accumulator = 0.0f;
+            return {};
         }
 
         static constexpr int gridSize = 32;

@@ -36,16 +36,18 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"PBRGLTF.vert", "PBRGLTF.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            const auto directory = findAssets();
-            loadModel(directory / "DamagedHelmet.gltf");
-            loadTexture(_baseColor, directory / "Default_albedo.jpg", true);
-            loadTexture(_metallicRoughness, directory / "Default_metalRoughness.jpg", false);
-            loadTexture(_normal, directory / "Default_normal.jpg", false);
-            loadTexture(_occlusion, directory / "Default_AO.jpg", false);
-            loadTexture(_emissive, directory / "Default_emissive.jpg", true);
+            fs::path directory;
+            EX_ASSIGN(directory, findAssets());
+            EX_TRY(loadModel(directory / "DamagedHelmet.gltf"));
+            EX_TRY(loadTexture(_baseColor, directory / "Default_albedo.jpg", true));
+            EX_TRY(loadTexture(_metallicRoughness, directory / "Default_metalRoughness.jpg", false));
+            EX_TRY(loadTexture(_normal, directory / "Default_normal.jpg", false));
+            EX_TRY(loadTexture(_occlusion, directory / "Default_AO.jpg", false));
+            EX_TRY(loadTexture(_emissive, directory / "Default_emissive.jpg", true));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -56,11 +58,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.3f;
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
 
             encodedOutput = true;
 
@@ -87,12 +89,13 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[4] = _emissive;
 
             select(_array);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(410.0f, 285.0f), ImGuiCond_Appearing);
@@ -108,26 +111,30 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Rotate", &_rotate);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        static std::filesystem::path findAssets()
+        static Result<fs::path> findAssets()
         {
             const std::filesystem::path relative = "Sources/OpenGLSandbox/Assets/Tutorial64/DamagedHelmet";
-            auto directory = std::filesystem::current_path();
+            std::error_code ec;
+            auto directory = fs::current_path(ec);
+            if (ec)
+                return fail(ErrorKind::Asset, ec.message());
             for (int i = 0; i < 6; ++i)
             {
-                if (std::filesystem::exists(directory / relative / "DamagedHelmet.gltf"))
+                if (fileExists(directory / relative / "DamagedHelmet.gltf"))
                     return directory / relative;
                 if (directory == directory.root_path())
                     break;
                 directory = directory.parent_path();
             }
-            throw std::runtime_error(
-                "Tutorial 64: DamagedHelmet assets not found; run from the project tree");
+            return fail(ErrorKind::Asset,
+                        "Tutorial 64: DamagedHelmet assets not found; run from the project tree");
         }
 
-        void loadModel(const std::filesystem::path& path)
+        Result<> loadModel(const std::filesystem::path& path)
         {
 
             Assimp::Importer importer;
@@ -135,11 +142,11 @@ namespace Eugenix::Vulkan::Tutorial
                 importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals |
                                                      aiProcess_PreTransformVertices | aiProcess_FlipUVs);
             if (!scene || scene->mNumMeshes != 1)
-                throw std::runtime_error(std::string("Tutorial 64: cannot import helmet: ") +
-                                         importer.GetErrorString());
+                return fail(ErrorKind::Asset,
+                            std::string("Tutorial 64: cannot import helmet: ") + importer.GetErrorString());
             const aiMesh* mesh = scene->mMeshes[0];
             if (!mesh->HasNormals() || !mesh->HasTextureCoords(0))
-                throw std::runtime_error("Tutorial 64: helmet has no normals or UVs");
+                return fail(ErrorKind::Asset, "Tutorial 64: helmet has no normals or UVs");
             const aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
             aiColor4D color(1, 1, 1, 1);
             material->Get(AI_MATKEY_BASE_COLOR, color);
@@ -160,26 +167,28 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& face = mesh->mFaces[i];
                 if (face.mNumIndices != 3)
-                    throw std::runtime_error("Tutorial 64: non-triangle face");
+                    return fail(ErrorKind::Asset, "Tutorial 64: non-triangle face");
                 indices.insert(indices.end(), {face.mIndices[0], face.mIndices[1], face.mIndices[2]});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(PBRTutorial64::Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(PBRTutorial64::Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(PBRTutorial64::Vertex, position));
             _array.attribute(1, 3, offsetof(PBRTutorial64::Vertex, normal));
             _array.attribute(2, 2, offsetof(PBRTutorial64::Vertex, uv));
+            return {};
         }
 
-        void loadTexture(Texture*& texture, const fs::path& path, bool srgb)
+        Result<> loadTexture(Texture*& texture, const fs::path& path, bool srgb)
         {
-            texture = loadMap(path, srgb, true);
+            EX_ASSIGN(texture, loadMap(path, srgb, true));
             texture->repeat = true;
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 3.7f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f};

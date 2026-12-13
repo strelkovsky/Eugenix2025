@@ -106,23 +106,26 @@ namespace Eugenix::Vulkan::Tutorial
             p.points[0] = {-2.5f, y, 0, .5f};
             p.points[1] = {2.5f, y, 0, 0};
         }
-        void load(Actor& actor, const fs::path& filename, bool animated = false)
+        Result<> load(Actor& actor, const fs::path& filename, bool animated = false)
         {
             auto path = fs::path(SANDBOX_ASSETS) / "Models" / filename;
-            auto data = actor.model.load(path, animated, false);
-            actor.geometry = mesh(data);
+            auto dataResult = actor.model.load(path, animated, false);
+            if (!dataResult)
+                return std::unexpected(std::move(dataResult.error()));
+            auto data = std::move(*dataResult);
+            EX_ASSIGN(actor.geometry, mesh(data));
             if (animated)
             {
                 if (actor.model.pose.empty())
-                    throw std::runtime_error("Missing skeletal joints");
-                actor.joints = storage(actor.model.pose.size() * sizeof(mat4));
+                    return fail(ErrorKind::Asset, "Missing skeletal joints");
+                EX_ASSIGN(actor.joints, storage(actor.model.pose.size() * sizeof(mat4)));
             }
             if (!_white)
             {
                 const uint32_t white = 0xffffffff;
-                _white = pixels(1, 1, VK_FORMAT_R8G8B8A8_UNORM, &white, 4);
+                EX_ASSIGN(_white, pixels(1, 1, VK_FORMAT_R8G8B8A8_UNORM, &white, 4));
                 mat4 identity(1);
-                _identity = storage(sizeof(mat4), &identity);
+                EX_ASSIGN(_identity, storage(sizeof(mat4), &identity));
             }
             uint32_t first = 0;
             auto scene = actor.model.source;
@@ -136,18 +139,18 @@ namespace Eugenix::Vulkan::Tutorial
                     material.Get(key, type, index, value);
                     return vec3(value.r, value.g, value.b);
                 };
-                auto readMap = [&](aiTextureType type, bool srgb) -> Texture*
+                auto readMap = [&](aiTextureType type, bool srgb) -> Result<Texture*>
                 {
                     aiString file;
                     if (material.GetTexture(type, 0, &file) != AI_SUCCESS)
                         return nullptr;
                     auto image = path.parent_path() / file.C_Str();
-                    if (!fs::exists(image))
+                    if (!fileExists(image))
                         image = path.parent_path() / image.filename();
                     auto& map = _cache[{image.lexically_normal(), srgb}];
                     if (!map)
                     {
-                        map = loadMap(image, srgb);
+                        EX_ASSIGN(map, loadMap(image, srgb));
                         map->repeat = true;
                     }
                     return map;
@@ -156,14 +159,17 @@ namespace Eugenix::Vulkan::Tutorial
                 for (unsigned j = 0; j < source.mNumFaces; ++j)
                     if (source.mFaces[j].mNumIndices == 3)
                         count += 3;
-                actor.parts.push_back(
-                    {first, count, readColor(AI_MATKEY_COLOR_AMBIENT), readColor(AI_MATKEY_COLOR_DIFFUSE),
-                     readColor(AI_MATKEY_COLOR_SPECULAR), readMap(aiTextureType_DIFFUSE, true),
-                     readMap(aiTextureType_SHININESS, false)});
+                Texture *diffuse{}, *shininess{};
+                EX_ASSIGN(diffuse, readMap(aiTextureType_DIFFUSE, true));
+                EX_ASSIGN(shininess, readMap(aiTextureType_SHININESS, false));
+                actor.parts.push_back({first, count, readColor(AI_MATKEY_COLOR_AMBIENT),
+                                       readColor(AI_MATKEY_COLOR_DIFFUSE),
+                                       readColor(AI_MATKEY_COLOR_SPECULAR), diffuse, shininess});
                 first += count;
             }
+            return {};
         }
-        void renderMesh(Actor& actor, vec3 position, vec3 rotation, float factor)
+        Result<> renderMesh(Actor& actor, vec3 position, vec3 rotation, float factor)
         {
             auto& p = _lighting.params;
             auto world = translate(mat4(1), position);
@@ -175,7 +181,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (actor.joints)
             {
                 actor.model.animate(elapsed);
-                actor.joints->write(actor.model.pose.data(), actor.model.pose.size() * sizeof(mat4));
+                EX_TRY(actor.joints->write(actor.model.pose.data(), actor.model.pose.size() * sizeof(mat4)));
             }
             bindings.vertices = actor.geometry;
             bindings.instances = actor.joints ? actor.joints : _identity;
@@ -186,8 +192,9 @@ namespace Eugenix::Vulkan::Tutorial
                 p.specular = part.specular;
                 p.useExponent = part.exponent != nullptr;
                 bindings.textures = {part.base ? part.base : _white, part.exponent ? part.exponent : _white};
-                vertices(part.count, 1, part.first);
+                EX_TRY(vertices(part.count, 1, part.first));
             }
+            return {};
         }
 
       private:

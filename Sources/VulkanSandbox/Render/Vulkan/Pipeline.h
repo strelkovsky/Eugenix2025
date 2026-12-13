@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
-#include <stdexcept>
+#include <filesystem>
+#include <fstream>
+#include "Result.h"
 
 #include <glm/glm.hpp>
 
@@ -30,23 +32,55 @@ namespace Eugenix::Vulkan
 		const char* entryPoint{ "main" };
 	};
 
-	inline VkShaderModule CreateShaderModule(
-		VkDevice device, 
-		const VkAllocationCallbacks* allocator,
-		const std::vector<char>& code)
+	class ShaderModule
 	{
-		VkShaderModuleCreateInfo ci{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
-		ci.codeSize = code.size();
-		ci.pCode = reinterpret_cast<const uint32_t*>(code.data());
+	public:
+		ShaderModule() = default;
+		ShaderModule(const ShaderModule&) = delete;
+		ShaderModule& operator=(const ShaderModule&) = delete;
 
-		VkShaderModule shaderModule{ VK_NULL_HANDLE };
-		if (vkCreateShaderModule(device, &ci, allocator, &shaderModule) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create shader module.");
+		~ShaderModule()
+		{
+			if (_module)
+				vkDestroyShaderModule(_device, _module, _allocator);
+		}
 
-		return shaderModule;
-	}
+		Result<> load(VkDevice device, const VkAllocationCallbacks* allocator, const std::filesystem::path& path)
+		{
+			if (_module)
+				return fail(ErrorKind::InvalidState, "Shader module already loaded");
+			std::ifstream file(path, std::ios::binary | std::ios::ate);
+			if (!file)
+				return fail(ErrorKind::Asset, "Missing SPIR-V: " + path.string());
 
-	inline VkPipelineLayout CreatePipelineLayout(
+			const std::streamoff bytes = file.tellg();
+			if (bytes < 20 || bytes % sizeof(uint32_t))
+				return fail(ErrorKind::Asset, "Invalid SPIR-V size: " + path.string());
+			std::vector<uint32_t> words(size_t(bytes) / sizeof(uint32_t));
+			file.seekg(0);
+			if (!file.read(reinterpret_cast<char*>(words.data()), bytes) || words.front() != 0x07230203u)
+				return fail(ErrorKind::Asset, "Invalid SPIR-V: " + path.string());
+
+			VkShaderModuleCreateInfo info{ VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO };
+			info.codeSize = size_t(bytes);
+			info.pCode = words.data();
+			VkShaderModule module{};
+			EX_TRY(checkResult(vkCreateShaderModule(device, &info, allocator, &module), "vkCreateShaderModule"));
+			_device = device;
+			_allocator = allocator;
+			_module = module;
+			return {};
+		}
+
+		VkShaderModule Get() const { return _module; }
+
+	private:
+		VkDevice _device{};
+		const VkAllocationCallbacks* _allocator{};
+		VkShaderModule _module{};
+	};
+
+	[[nodiscard]] inline Result<VkPipelineLayout> CreatePipelineLayout(
 		VkDevice device,
 		const VkAllocationCallbacks* allocator,
 		const std::vector<VkDescriptorSetLayout> setLayouts = {},
@@ -65,13 +99,12 @@ namespace Eugenix::Vulkan
 		};
 
 		VkPipelineLayout pipelineLayout{};
-		if (vkCreatePipelineLayout(device, &pipelineLayoutInfo, allocator, &pipelineLayout) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create pipeline layout.");
+		EX_TRY(checkResult(vkCreatePipelineLayout(device, &pipelineLayoutInfo, allocator, &pipelineLayout), "vkCreatePipelineLayout"));
 
 		return pipelineLayout;
 	}
 
-	inline VkPipeline CreatePipeline(
+	[[nodiscard]] inline Result<VkPipeline> CreatePipeline(
 		VkDevice device,
 		const VkAllocationCallbacks* allocator,
 		std::vector<ShaderStageDesc> shaderStageDescs,
@@ -240,8 +273,7 @@ namespace Eugenix::Vulkan
 		};
 
 		VkPipeline pipeline{};
-		if (vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, allocator, &pipeline) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create pipeline.");
+		EX_TRY(checkResult(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, allocator, &pipeline), "vkCreateGraphicsPipelines"));
 
 		return pipeline;
 	}

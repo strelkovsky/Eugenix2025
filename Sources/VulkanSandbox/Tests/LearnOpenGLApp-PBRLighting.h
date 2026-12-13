@@ -34,10 +34,11 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"PBRLighting.vert", "PBRLighting.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createSphere();
+            EX_TRY(createSphere());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -50,12 +51,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -84,14 +85,15 @@ namespace Eugenix::Vulkan::Tutorial
                     _program.params.model = model;
                     _program.params.metallic = float(row) / 6.0f;
                     _program.params.roughness = std::max(float(column) / 6.0f, 0.05f);
-                    indexed(_indexCount);
+                    EX_TRY(indexed(_indexCount));
                 }
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Appearing);
@@ -106,10 +108,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Rows: metallic; columns: roughness.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createSphere()
+        Result<> createSphere()
         {
 
             constexpr int rings = 32;
@@ -139,14 +142,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(LearnPBRLightingData::Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(LearnPBRLightingData::Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(LearnPBRLightingData::Vertex, position));
             _array.attribute(1, 3, offsetof(LearnPBRLightingData::Vertex, normal));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 22.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 6.0f, 0.12f};

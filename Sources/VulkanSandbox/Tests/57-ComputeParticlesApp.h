@@ -48,16 +48,17 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<ComputeProgramParams> _computeProgram{"ComputeParticles_computeProgram.comp"};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            _positions = storage(maxParticles * sizeof(glm::vec4), nullptr);
-            _velocities = storage(maxParticles * sizeof(glm::vec4), nullptr);
+            EX_ASSIGN(_positions, storage(maxParticles * sizeof(glm::vec4), nullptr));
+            EX_ASSIGN(_velocities, storage(maxParticles * sizeof(glm::vec4), nullptr));
 
-            _particleArray.vertices(0, _positions, sizeof(glm::vec4));
+            EX_TRY(_particleArray.vertices(0, _positions, sizeof(glm::vec4)));
             _particleArray.attribute(0, 4, 0);
 
-            resetParticles();
+            EX_TRY(resetParticles());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -70,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             bindings.vertices = _positions;
@@ -89,7 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _computeProgram.params.attractorA = attractor;
                 _computeProgram.params.attractorB = -attractor;
                 const uint32_t groups = (static_cast<uint32_t>(_particleCount) + localSize - 1) / localSize;
-                run(_computeProgram, groups, 1);
+                EX_TRY(run(_computeProgram, groups, 1));
 
                 _accumulator -= fixedStep;
                 ++steps;
@@ -108,7 +109,7 @@ namespace Eugenix::Vulkan::Tutorial
             _particleProgram.params.pointSize = _pointSize;
             _particleProgram.params.pointColor = glm::vec4(0.25f, 0.65f, 1.0f, 0.12f);
             select(_particleArray);
-            vertices(_particleCount);
+            EX_TRY(vertices(_particleCount));
 
             use(_markerProgram);
             _markerProgram.params.viewProjection = viewProjection;
@@ -117,12 +118,13 @@ namespace Eugenix::Vulkan::Tutorial
             _markerProgram.params.pointSize = 15.0f;
             _markerProgram.params.pointColor = glm::vec4(1.0f, 0.30f, 0.10f, 1.0f);
             select(_markerArray);
-            vertices(2);
+            EX_TRY(vertices(2));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(390.0f, 200.0f), ImGuiCond_Appearing);
@@ -140,11 +142,12 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SameLine();
             if (ImGui::Button("Reset"))
             {
-                resetParticles();
+                EX_TRY(resetParticles());
             }
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::TextUnformatted("Particles are simulated on the GPU.");
             ImGui::End();
+            return {};
         }
 
       private:
@@ -153,7 +156,7 @@ namespace Eugenix::Vulkan::Tutorial
             return glm::vec3(4.0f * std::cos(_angle), 4.0f * std::sin(_angle), 0.0f);
         }
 
-        void resetParticles()
+        Result<> resetParticles()
         {
             std::mt19937 random(57);
             std::uniform_real_distribution<float> distribution(-1.0f, 1.0f);
@@ -166,10 +169,11 @@ namespace Eugenix::Vulkan::Tutorial
                 velocities[i] = glm::vec4(-p.y * 1.4f, p.x * 1.4f, p.z * 0.2f, 0.0f);
             }
 
-            _positions->write(positions.data(), positions.size() * sizeof(positions[0]));
-            _velocities->write(velocities.data(), velocities.size() * sizeof(velocities[0]));
+            EX_TRY(_positions->write(positions.data(), positions.size() * sizeof(positions[0])));
+            EX_TRY(_velocities->write(velocities.data(), velocities.size() * sizeof(velocities[0])));
             _accumulator = 0.0f;
             _angle = 0.0f;
+            return {};
         }
 
         static constexpr int maxParticles = 65536;

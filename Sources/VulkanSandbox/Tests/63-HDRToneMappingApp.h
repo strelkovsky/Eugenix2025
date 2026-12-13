@@ -43,24 +43,26 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<AverageProgramParams> _averageProgram{"HDRToneMapping_averageProgram.comp"};
         Texture* _hdrColor{};
         Buffer* _tileSums{};
-        void resizeSample() override
+        Result<> resizeSample() override
         {
-            _hdrColor = texture(extent);
+            EX_ASSIGN(_hdrColor, texture(extent));
             _hdrColor->nearest = true;
             _groupsX = (extent.width + 15) / 16;
             _groupsY = (extent.height + 15) / 16;
-            _tileSums = targetBuffer(sizeof(float) * _groupsX * _groupsY);
+            EX_ASSIGN(_tileSums, targetBuffer(sizeof(float) * _groupsX * _groupsY));
+            return {};
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
+            EX_TRY(createGeometry());
 
             const float initialAverage = 1.0f;
 
-            _average = storage(sizeof(initialAverage), &initialAverage);
+            EX_ASSIGN(_average, storage(sizeof(initialAverage), &initialAverage));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -69,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const auto viewProjection =
@@ -82,7 +84,7 @@ namespace Eugenix::Vulkan::Tutorial
             _sceneProgram.params.viewProjection = viewProjection;
             _sceneProgram.params.lightIntensity = _lightIntensity;
             select(_meshArray);
-            drawScene();
+            EX_TRY(drawScene());
 
             end();
             sample(_hdrColor);
@@ -90,11 +92,11 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.vertices = _tileSums;
             bindings.instances = _average;
 
-            run(_tileProgram, _groupsX, _groupsY);
+            EX_TRY(run(_tileProgram, _groupsX, _groupsY));
 
             _averageProgram.params.tileCount = static_cast<int>(_groupsX * _groupsY);
             _averageProgram.params.pixelCount = width() * height();
-            run(_averageProgram, 1, 1);
+            EX_TRY(run(_averageProgram, 1, 1));
 
             encodedOutput = true;
 
@@ -107,12 +109,13 @@ namespace Eugenix::Vulkan::Tutorial
             _toneProgram.params.encodeSRGB = _encodeSRGB;
             _toneProgram.params.screenWidth = float(width());
             select(_screenArray);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430.0f, 205.0f), ImGuiCond_Appearing);
@@ -129,33 +132,36 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Auto exposure uses GPU log-average luminance.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color,
-                        bool emissive)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color,
+                            bool emissive)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             model = glm::scale(model, scale);
             _sceneProgram.params.model = model;
             _sceneProgram.params.albedo = color;
             _sceneProgram.params.emissive = emissive;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void drawScene()
+        Result<> drawScene()
         {
-            drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, {0.65f, 0.65f, 0.65f}, false);
-            drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, {0.55f, 0.55f, 0.55f}, false);
-            drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, {0.55f, 0.55f, 0.55f}, false);
-            drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, {0.60f, 0.26f, 0.10f}, false);
-            drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, {0.12f, 0.32f, 0.65f}, false);
-            drawObject({-2.2f, 1.5f, 1.4f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.35f, 0.18f}, true);
-            drawObject({2.2f, 1.7f, -1.5f}, {0.12f, 0.12f, 0.12f}, {0.18f, 0.40f, 1.0f}, true);
-            drawObject({0.0f, 3.2f, 0.0f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.90f, 0.68f}, true);
+            EX_TRY(drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, {0.65f, 0.65f, 0.65f}, false));
+            EX_TRY(drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, {0.55f, 0.55f, 0.55f}, false));
+            EX_TRY(drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, {0.55f, 0.55f, 0.55f}, false));
+            EX_TRY(drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, {0.60f, 0.26f, 0.10f}, false));
+            EX_TRY(drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, {0.12f, 0.32f, 0.65f}, false));
+            EX_TRY(drawObject({-2.2f, 1.5f, 1.4f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.35f, 0.18f}, true));
+            EX_TRY(drawObject({2.2f, 1.7f, -1.5f}, {0.12f, 0.12f, 0.12f}, {0.18f, 0.40f, 1.0f}, true));
+            EX_TRY(drawObject({0.0f, 3.2f, 0.0f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.90f, 0.68f}, true));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -181,14 +187,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _meshArray.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
             _meshArray.indices = _indices;
             _meshArray.attribute(0, 3, offsetof(Vertex, position));
             _meshArray.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         Camera _camera{

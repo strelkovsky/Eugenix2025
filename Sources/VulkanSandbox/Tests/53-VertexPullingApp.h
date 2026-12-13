@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"VertexPulling_pullingProgram.vert", "VertexPulling_pullingProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             using VertexPullingTutorial::Vertex;
@@ -44,16 +44,17 @@ namespace Eugenix::Vulkan::Tutorial
                  {{-1.0f, 1.0f, 0.0f, 1.0f}, {1.00f, 0.70f, 0.15f, 1.0f}}}};
             const std::array<uint32_t, 6> indices = {0, 1, 2, 0, 2, 3};
 
-            _vertexBuffer = storage(sizeof(vertices), vertices.data());
+            EX_ASSIGN(_vertexBuffer, storage(sizeof(vertices), vertices.data()));
 
-            _indexBuffer = storage(sizeof(indices), indices.data());
+            EX_ASSIGN(_indexBuffer, storage(sizeof(indices), indices.data()));
 
-            _attributeArray.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_TRY(_attributeArray.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _attributeArray.indices = _indexBuffer;
             _attributeArray.attribute(0, 4, offsetof(Vertex, position));
             _attributeArray.attribute(1, 4, offsetof(Vertex, color));
 
             _pullingArray.indices = _indexBuffer;
+            return {};
         }
 
         void update(float deltaTime) override
@@ -67,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -77,14 +78,15 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            drawPanel(_attributeProgram, _attributeArray, viewProjection, -1.45f);
+            EX_TRY(drawPanel(_attributeProgram, _attributeArray, viewProjection, -1.45f));
             bindings.vertices = _vertexBuffer;
-            drawPanel(_pullingProgram, _pullingArray, viewProjection, 1.45f);
+            EX_TRY(drawPanel(_pullingProgram, _pullingArray, viewProjection, 1.45f));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(390.0f, 160.0f), ImGuiCond_Appearing);
@@ -96,10 +98,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Rotate", &_rotate);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawPanel(auto& program, Mesh& vertexArray, const glm::mat4& viewProjection, float x)
+        Result<> drawPanel(auto& program, Mesh& vertexArray, const glm::mat4& viewProjection, float x)
         {
 
             const auto model = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f)) *
@@ -108,7 +111,8 @@ namespace Eugenix::Vulkan::Tutorial
             program.params.transform = viewProjection * model;
             program.params.selectedVertex = _selectedVertex;
             select(vertexArray);
-            indexed(6);
+            EX_TRY(indexed(6));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};

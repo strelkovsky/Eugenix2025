@@ -17,11 +17,14 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<VkDeviceSize, 4> offsets{};
         Buffer* indices{};
 
-        void vertices(uint32_t binding, Buffer* data, uint32_t stride, VkDeviceSize offset = 0)
+        Result<> vertices(uint32_t binding, Buffer* data, uint32_t stride, VkDeviceSize offset = 0)
         {
-            streams.at(binding) = data;
+            if (binding >= streams.size())
+                return fail(ErrorKind::InvalidState, "Invalid vertex binding");
+            streams[binding] = data;
             offsets[binding] = offset;
             layout.strides[binding] = stride;
+            return {};
         }
 
         void attribute(uint32_t location, uint32_t size, uint32_t offset, uint32_t binding = 0)
@@ -44,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
         RasterLesson(const char* title, int frames) : SampleApp(title, 0, frames) {}
         bool encodedOutput{};
         virtual void update(float dt) {}
-        void controls() final
+        Result<> controls() final
         {
             auto& io = ImGui::GetIO();
             std::fill_n(keys, GLFW_KEY_LAST + 1, false);
@@ -53,11 +56,12 @@ namespace Eugenix::Vulkan::Tutorial
                     keys[key] = glfwGetKey(_window.GetGLFWWindow(), key) == GLFW_PRESS;
             buttons[GLFW_MOUSE_BUTTON_RIGHT] = !io.WantCaptureMouse && ImGui::IsMouseDown(1);
             update(delta);
-            drawGui();
-            refreshTargets();
+            EX_TRY(drawGui());
+            EX_TRY(refreshTargets());
             cursor = 0;
             bindings = {};
             boundMesh = nullptr;
+            return {};
         }
 
         int width() const
@@ -85,7 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
             return -ImGui::GetIO().MouseDelta.y;
         }
 
-        template <typename T> Buffer* upload(const T& data)
+        template <typename T> Result<Buffer*> upload(const T& data)
         {
             return storage(data.size() * sizeof(data[0]), data.data());
         }
@@ -175,38 +179,40 @@ namespace Eugenix::Vulkan::Tutorial
                     bindings.textures[i] = pass.inputs.textures[i];
         }
 
-        void storeParameters()
+        Result<> storeParameters()
         {
             if (!constants)
             {
                 VkPhysicalDeviceProperties props{};
                 vkGetPhysicalDeviceProperties(_physicalDevice, &props);
                 alignment = size_t(props.limits.minUniformBufferOffsetAlignment);
-                constants = storage(
-                    std::max(size_t(1024 * 1024), size_t(maxDraws) * std::max(alignment, size_t(256))));
+                EX_ASSIGN(constants, storage(std::max(size_t(1024 * 1024),
+                                                      size_t(maxDraws) * std::max(alignment, size_t(256)))));
             }
             cursor = (cursor + alignment - 1) & ~(alignment - 1);
             if (cursor + parameterSize > constants->size())
-                throw std::runtime_error("Draw uniform buffer is full");
-            std::memcpy(constants->mapped<std::byte>().data() + cursor, parameters, parameterSize);
+                return fail(ErrorKind::InvalidState, "Draw uniform buffer is full");
+            EX_TRY(constants->write(parameters, parameterSize, cursor));
             bindings.constants = {constants->handle(), cursor, parameterSize};
             cursor += parameterSize;
+            return {};
         }
         template <class T> struct Kernel
         {
             const char* shader;
             T params{};
         };
-        template <class T> void run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
+        template <class T> Result<> run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
         {
             parameters = &kernel.params;
             parameterSize = sizeof(T);
-            storeParameters();
-            dispatch(kernel.shader, bindings, {}, x, y, z);
+            EX_TRY(storeParameters());
+            EX_TRY(dispatch(kernel.shader, bindings, {}, x, y, z));
+            return {};
         }
-        void bindDraw()
+        Result<> bindDraw()
         {
-            storeParameters();
+            EX_TRY(storeParameters());
             Program pipeline = *active;
             pipeline.clockwise = true;
             if (boundMesh)
@@ -223,24 +229,30 @@ namespace Eugenix::Vulkan::Tutorial
                 if (boundMesh->indices)
                     vkCmdBindIndexBuffer(cmd, boundMesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
             }
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(pipeline));
-            bind(bindings);
+            VkPipeline active{};
+            EX_ASSIGN(active, graphics(pipeline));
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
+            EX_TRY(bind(bindings));
+            return {};
         }
-        void vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
+        Result<> vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
         {
-            bindDraw();
+            EX_TRY(bindDraw());
             vkCmdDraw(cmd, n, instances, first, 0);
+            return {};
         }
-        void indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
+        Result<> indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
         {
-            bindDraw();
+            EX_TRY(bindDraw());
             vkCmdDrawIndexed(cmd, n, instances, first, base, 0);
+            return {};
         }
-        void present() override
+        Result<> present() override
         {
             Push pushData;
             pushData.mode.x = encodedOutput;
-            fullscreen("lessonPresent.frag", {.textures = {result}}, pushData);
+            EX_TRY(fullscreen("lessonPresent.frag", {.textures = {result}}, pushData));
+            return {};
         }
 
         Inputs bindings{};

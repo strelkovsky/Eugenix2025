@@ -54,13 +54,14 @@ namespace Eugenix::Vulkan::Tutorial
                                                   "GeometryShader_normalProgram.geom"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             using namespace LearnGeometryShaderData;
 
-            createPoints();
-            createMesh();
+            EX_TRY(createPoints());
+            EX_TRY(createMesh());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -73,12 +74,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
 
             clearColor(0.04f, 0.055f, 0.085f, 1.0f);
@@ -93,10 +94,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _houseProgram.params.houseSize = _houseSize;
                 _houseProgram.params.aspectCorrection = float(height()) / float(width());
                 select(_pointsArray);
-                vertices(4);
+                EX_TRY(vertices(4));
                 end();
 
-                return;
+                return {};
             }
 
             const auto viewProjection =
@@ -111,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial
             _meshProgram.params.viewProjection = viewProjection;
             _meshProgram.params.displacement = displacement;
             select(_meshArray);
-            vertices(_vertexCount);
+            EX_TRY(vertices(_vertexCount));
 
             if (_mode == 2)
             {
@@ -121,13 +122,14 @@ namespace Eugenix::Vulkan::Tutorial
                 _normalProgram.params.model = model;
                 _normalProgram.params.viewProjection = viewProjection;
                 _normalProgram.params.normalLength = _normalLength;
-                vertices(_vertexCount);
+                EX_TRY(vertices(_vertexCount));
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(420.0f, 205.0f), ImGuiCond_Appearing);
@@ -153,10 +155,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look (3D).");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createPoints()
+        Result<> createPoints()
         {
 
             using LearnGeometryShaderData::PointVertex;
@@ -165,14 +168,15 @@ namespace Eugenix::Vulkan::Tutorial
                                                         {{0.5f, 0.5f}, {0.25f, 0.45f, 1.0f}},
                                                         {{-0.5f, 0.5f}, {0.95f, 0.65f, 0.15f}}}};
 
-            _pointsBuffer = storage(sizeof(points), points.data());
+            EX_ASSIGN(_pointsBuffer, storage(sizeof(points), points.data()));
 
-            _pointsArray.vertices(0, _pointsBuffer, sizeof(PointVertex));
+            EX_TRY(_pointsArray.vertices(0, _pointsBuffer, sizeof(PointVertex)));
             _pointsArray.attribute(0, 2, offsetof(PointVertex, position));
             _pointsArray.attribute(1, 3, offsetof(PointVertex, color));
+            return {};
         }
 
-        void createMesh()
+        Result<> createMesh()
         {
 
             using LearnGeometryShaderData::MeshVertex;
@@ -208,11 +212,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _vertexCount = static_cast<uint32_t>(vertices.size());
 
-            _meshBuffer = upload(vertices);
+            EX_ASSIGN(_meshBuffer, upload(vertices));
 
-            _meshArray.vertices(0, _meshBuffer, sizeof(MeshVertex));
+            EX_TRY(_meshArray.vertices(0, _meshBuffer, sizeof(MeshVertex)));
             _meshArray.attribute(0, 3, offsetof(MeshVertex, position));
             _meshArray.attribute(1, 3, offsetof(MeshVertex, normal));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};

@@ -176,9 +176,12 @@ namespace Eugenix::Vulkan::Tutorial
             return eye;
         }
         vec3 cameraPosition{0, 0, 4};
-        void updateLights()
+        Result<> updateLights()
         {
-            auto data = lightBuffer->mapped<vec4>();
+            auto span = lightBuffer->mapped<vec4>();
+            if (!span)
+                return std::unexpected(span.error());
+            auto data = *span;
             int i = 0;
             for (auto& lamp : lights)
             {
@@ -199,21 +202,22 @@ namespace Eugenix::Vulkan::Tutorial
                 data[i++] = vec4(lamp.specular, lamp.linear);
                 data[i++] = vec4(lamp.quadratic, 0, 0, 0);
             }
+            return {};
         }
 
-        void prepareScene()
+        Result<> prepareScene()
         {
             background = {{.1f, .1f, .1f, 1}};
-            cube = mesh(box());
-            floorMesh = mesh(floorVertices());
-            plane = mesh(quad({0, 0, 0}, {1, 0, 0}, {0, 1, 0}));
+            EX_ASSIGN(cube, mesh(box()));
+            EX_ASSIGN(floorMesh, mesh(floorVertices()));
+            EX_ASSIGN(plane, mesh(quad({0, 0, 0}, {1, 0, 0}, {0, 1, 0})));
             auto root = fs::path(SANDBOX_ASSETS);
             auto textures = root / "Textures";
 
             {
-                container = loadMap(textures / "container2.png", true);
-                specular = loadMap(textures / "container2_specular.png", false);
-                floorMap = loadMap(textures / "metal.png", true);
+                EX_ASSIGN(container, loadMap(textures / "container2.png", true));
+                EX_ASSIGN(specular, loadMap(textures / "container2_specular.png", false));
+                EX_ASSIGN(floorMap, loadMap(textures / "metal.png", true));
                 floorMap->repeat = container->repeat = specular->repeat = true;
             }
 
@@ -221,7 +225,10 @@ namespace Eugenix::Vulkan::Tutorial
 
             {
                 Model model;
-                auto vertices = model.load(folder / "nanosuit.obj", false);
+                auto verticesResult = model.load(folder / "nanosuit.obj", false);
+                if (!verticesResult)
+                    return std::unexpected(std::move(verticesResult.error()));
+                auto vertices = std::move(*verticesResult);
                 for (unsigned i = 0; i < model.source->mNumMeshes; ++i)
                 {
                     auto material = model.source->mMeshes[i]->mMaterialIndex;
@@ -229,33 +236,38 @@ namespace Eugenix::Vulkan::Tutorial
                     auto texture = container;
                     if (model.source->mMaterials[material]->GetTexture(aiTextureType_DIFFUSE, 0,
                                                                        &textureName) == AI_SUCCESS &&
-                        fs::exists(folder / textureName.C_Str()))
-                        texture = loadMap(folder / textureName.C_Str(), true, true);
+                        fileExists(folder / textureName.C_Str()))
+                        EX_ASSIGN(texture, loadMap(folder / textureName.C_Str(), true, true));
                     auto highlight = specular;
                     if (model.source->mMaterials[material]->GetTexture(aiTextureType_SPECULAR, 0,
                                                                        &textureName) == AI_SUCCESS &&
-                        fs::exists(folder / textureName.C_Str()))
-                        highlight = loadMap(folder / textureName.C_Str(), false, true);
+                        fileExists(folder / textureName.C_Str()))
+                        EX_ASSIGN(highlight, loadMap(folder / textureName.C_Str(), false, true));
                     Vertices part;
                     for (const auto& v : vertices)
                         if (unsigned(v.uv.z) == i)
                             part.push_back(v);
                     if (!part.empty())
-                        suit.push_back({mesh(part), texture, highlight});
+                    {
+                        Buffer* geometry{};
+                        EX_ASSIGN(geometry, mesh(part));
+                        suit.push_back({geometry, texture, highlight});
+                    }
                 }
             }
-            lightBuffer = storage(lights.size() * 6 * sizeof(vec4));
+            EX_ASSIGN(lightBuffer, storage(lights.size() * 6 * sizeof(vec4)));
             glfwSetInputMode(_window.GetGLFWWindow(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
             yaw = -glm::half_pi<float>();
             pitch = 0;
 
             fov = 45;
+            return {};
         }
 
-        void drawScene(Program p = {})
+        Result<> drawScene(Program p = {})
         {
-            updateLights();
+            EX_TRY(updateLights());
             p.wire = wireframe;
             p.fragment = "lights.frag";
             static const glm::vec3 cubePositions[] = {
@@ -271,19 +283,20 @@ namespace Eugenix::Vulkan::Tutorial
                 auto angle = i % 3 == 0 ? elapsed * 25.f : 20.f * i;
                 auto transform = glm::rotate(translate(mat4(1), cubePositions[i]), radians(angle),
                                              normalize(vec3(1, .3f, .5f)));
-                object(cube, transform, vec4(1), 0, p,
-                       {.instances = lightBuffer, .textures = {container, specular}});
+                EX_TRY(object(cube, transform, vec4(1), 0, p,
+                              {.instances = lightBuffer, .textures = {container, specular}}));
             }
             p.stencil = suitStencil;
             for (auto [shape, texture, highlight] : suit)
-                object(shape, scale(mat4(1), vec3(.1f)), vec4(1), 0, p,
-                       {.instances = lightBuffer, .textures = {texture, highlight}});
+                EX_TRY(object(shape, scale(mat4(1), vec3(.1f)), vec4(1), 0, p,
+                              {.instances = lightBuffer, .textures = {texture, highlight}}));
             for (auto& lamp : lights)
                 if (lamp.type == LightType::Point)
-                    object(cube, world(lamp.position, vec3(.2f)), vec4(lamp.diffuse, 1), 2);
+                    EX_TRY(object(cube, world(lamp.position, vec3(.2f)), vec4(lamp.diffuse, 1), 2));
             p.stencil = Stencil::None;
-            object(floorMesh, mat4(1), vec4(1), 1, p,
-                   {.instances = lightBuffer, .textures = {floorMap, specular}});
+            EX_TRY(object(floorMesh, mat4(1), vec4(1), 1, p,
+                          {.instances = lightBuffer, .textures = {floorMap, specular}}));
+            return {};
         }
 
         struct SuitPart

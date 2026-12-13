@@ -140,30 +140,31 @@ namespace Eugenix::Vulkan
 		{
 			currentTime = previousTime = std::chrono::high_resolution_clock::now();
 
-			bool clientStarted = false;
-			try
+			auto status = initRuntime();
+			bool cleanup = false;
+			if (status)
 			{
-				if (!initRuntime())
-					throw std::runtime_error("Failed to init Vulkan runtime");
-				clientStarted = _config.vulkan.cleanupPartialInit;
-				if (!onInit())
-					throw std::runtime_error("Failed to init client app");
-				clientStarted = true;
-
-				runLoop();
+				status = onInit();
+				cleanup = status || _config.vulkan.cleanupPartialInit;
 			}
-			catch (const std::exception& error)
+			if (status)
+				status = runLoop();
+
+			shutdown(cleanup);
+			if (!status)
 			{
-				LogError("{}", error.what());
-				shutdown(clientStarted);
+				const auto& error = status.error();
+				if (error.result == VK_SUCCESS)
+					LogError("{}", error.message);
+				else
+					LogError("{} failed, VkResult = {}", error.message, int(error.result));
 				return EXIT_FAILURE;
 			}
-			shutdown(clientStarted);
 			return EXIT_SUCCESS;
 		}
 
 	private:
-		void runLoop()
+		Result<> runLoop()
 		{
 			while (!_window.ShouldClose())
 			{
@@ -174,7 +175,7 @@ namespace Eugenix::Vulkan
 				previousTime = currentTime;
 
 				onUpdate(deltaTime);
-				onRender();
+				EX_TRY(onRender());
 				
 				if (_config.debug.showFps)
 				{
@@ -193,8 +194,9 @@ namespace Eugenix::Vulkan
 				}
 
 				if (_config.vulkan.waitIdlePerFrame)
-					vkDeviceWaitIdle(_device);
+					EX_TRY(checkResult(vkDeviceWaitIdle(_device), "vkDeviceWaitIdle"));
 			}
+			return {};
 		}
 
 		void shutdown(bool clientStarted)
@@ -213,10 +215,10 @@ namespace Eugenix::Vulkan
 		}
 
 	protected:
-		virtual bool onInit() { return false; }
+		virtual Result<> onInit() = 0;
 		virtual void onCleanup() {};
 		virtual void onUpdate(float deltaTime) {};
-		virtual void onRender() {};
+		virtual Result<> onRender() { return {}; }
 
 	//private:
 	protected:
@@ -243,34 +245,21 @@ namespace Eugenix::Vulkan
 
 		Vulkan::Swapchain _swapchain;
 
-		bool initRuntime()
+		Result<> initRuntime()
 		{
 			if (!_window.Init(_config.window))
-				return false;
-
+				return fail(ErrorKind::Initialization, "Window initialization failed");
 			if (!createInstance(_config.vulkan))
-				return false;
-
+				return fail(ErrorKind::Initialization, "Vulkan instance creation failed");
 			if (!createSurface())
-				return false;
-
+				return fail(ErrorKind::Initialization, "Window surface creation failed");
 			if (!selectGpuDevice())
-				return false;
+				return fail(ErrorKind::Unsupported, "No suitable Vulkan device");
 
-			if (!_swapchain.Create(
-				_physicalDevice, 
-				_device, 
-				_surface, 
-				_window, 
-				_queueFamilyIndices, 
-				_allocator,
-				_config.vulkan.forcedImageUsage,
-				_config.vulkan.forcedPresentMode))
-				return false;
-
-			return true;
+			return _swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
+				_allocator, _config.vulkan.forcedImageUsage, _config.vulkan.forcedPresentMode);
 		}
-				
+
 		bool checkInstanceVersion(uint32_t requiredVersion)
 		{
 			uint32_t apiVersion = VK_API_VERSION_1_0;
@@ -281,7 +270,7 @@ namespace Eugenix::Vulkan
 			if (vkEnumerateInstanceVersionFn)
 			{
 				if (vkEnumerateInstanceVersionFn(&apiVersion) != VK_SUCCESS)
-					throw std::runtime_error("Failed to enumerate instance versions.");
+					return false;
 			}
 	
 			uint32_t const major   { VK_API_VERSION_MAJOR(apiVersion) };
@@ -320,14 +309,14 @@ namespace Eugenix::Vulkan
 		{
 			uint32_t extensionCount = 0;
 			if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, nullptr) != VK_SUCCESS)
-				throw std::runtime_error("Failed to enumerate instance extensions properties.");
+				return false;
 
 			std::vector<VkExtensionProperties> availableExtensions;
 
 			availableExtensions.resize(extensionCount);
 			
 			if (vkEnumerateInstanceExtensionProperties(nullptr, &extensionCount, availableExtensions.data()) != VK_SUCCESS)
-				throw std::runtime_error("Failed to enumerate instance extensions properties.");
+				return false;
 
 			for (const auto& reqExt : requiredExtensions)
 			{
@@ -555,7 +544,7 @@ namespace Eugenix::Vulkan
 		bool createDevice(VulkanConfig& config)
 		{
 			std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
-			std::set<uint32_t> uniqueQueueFamilies = { _queueFamilyIndices.graphics.value(), _queueFamilyIndices.present.value() };
+			std::set<uint32_t> uniqueQueueFamilies = { *_queueFamilyIndices.graphics, *_queueFamilyIndices.present };
 
 			float queuePriority = 1.0f;
 			for (uint32_t queueFamily : uniqueQueueFamilies)
@@ -654,24 +643,10 @@ namespace Eugenix::Vulkan
 			}
 			_device = device;
 
-			vkGetDeviceQueue(_device, _queueFamilyIndices.graphics.value(), 0, &_graphicsQueue);
-			vkGetDeviceQueue(_device, _queueFamilyIndices.present.value(), 0, &_presentQueue);
+			vkGetDeviceQueue(_device, *_queueFamilyIndices.graphics, 0, &_graphicsQueue);
+			vkGetDeviceQueue(_device, *_queueFamilyIndices.present, 0, &_presentQueue);
 
 			return true;
-		}
-
-		inline uint32_t findMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags memoryProperties)
-		{
-			for (uint32_t i = 0; i < _deviceMemoryProperties.memoryTypeCount; i++)
-			{
-				// Check if required memory type is allowed
-				if ((typeFilter & (1 << i)) &&
-					// Check if required properties are satisfied
-					(_deviceMemoryProperties.memoryTypes[i].propertyFlags & memoryProperties) == memoryProperties)
-					return i;
-			}
-
-			throw std::runtime_error("failed to find suitable memory type!");
 		}
 
 		void drawFps()

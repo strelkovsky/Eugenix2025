@@ -2,7 +2,6 @@
 
 #include <fstream>
 
-#include "Engine/IO/IO.h"
 
 #include "LegacySampleApp.h"
 #include "Render/Vertex.h"
@@ -32,22 +31,22 @@ namespace Eugenix::Vulkan
 		}
 
 	protected:
-		void prepareSample() override
+		Result<> prepareSample() override
 		{
-			createPipelineLayout();
-			_vertexBuffer = uploadGeometry(Render::triangleVertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
+			EX_TRY(createPipelineLayout());
+			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::triangleVertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
+			return {};
 		}
 
 	private:
-		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 			beginInfo.pNext = nullptr;
 			beginInfo.flags = 0;
 			beginInfo.pInheritanceInfo = nullptr;
 
-			if (vkBeginCommandBuffer(cmdBuffer, &beginInfo) != VK_SUCCESS)
-				throw std::runtime_error("Failed to begin recording command buffer");
+			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &beginInfo), "vkBeginCommandBuffer"));
 			
 			VkImage image = _swapchain.Images()[imageIndex];
 
@@ -154,22 +153,21 @@ namespace Eugenix::Vulkan
 				1, &barrierToPresent
 			);
 
-			if (vkEndCommandBuffer(cmdBuffer) != VK_SUCCESS)
-				throw std::runtime_error("Failed to record command buffer.");
+			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
+			return {};
 		}
 
-		void createPipelineLayout()
+		Result<> createPipelineLayout()
 		{
-			_pipelineLayout = CreatePipelineLayout(_device, _allocator);
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_device, _allocator));
+			return {};
 		}
 
-		void createPipeline() override
+		Result<> createPipeline() override
 		{
-			auto vertShaderCode = IO::File::ReadBinary("Shaders/Vulkan/TriangleApp/main.vert.spv");
-			auto fragShaderCode = IO::File::ReadBinary("Shaders/Vulkan/TriangleApp/main.frag.spv");
-
-			ShaderModule vertShaderModule(_device, _allocator, vertShaderCode);
-			ShaderModule fragShaderModule(_device, _allocator, fragShaderCode);
+			ShaderModule vertShaderModule, fragShaderModule;
+			EX_TRY(vertShaderModule.load(_device, _allocator, "Shaders/Vulkan/TriangleApp/main.vert.spv"));
+			EX_TRY(fragShaderModule.load(_device, _allocator, "Shaders/Vulkan/TriangleApp/main.frag.spv"));
 
 			auto imgFormat = _swapchain.ImageFormat();
 
@@ -180,7 +178,7 @@ namespace Eugenix::Vulkan
 			std::vector bindings = { Render::Vertex::getBindingDescription() };
 			std::vector attributes = { Render::Vertex::getAttributeDescriptions() };
 
-			_pipeline = CreatePipeline(
+			EX_ASSIGN(_pipeline, CreatePipeline(
 				_device,
 				_allocator,
 				{
@@ -193,7 +191,8 @@ namespace Eugenix::Vulkan
 				_pipelineLayout,
 				VK_NULL_HANDLE,
 				renderingInfo
-				);
+				));
+			return {};
 		}
 
 		VkBuffer _vertexBuffer{};

@@ -44,10 +44,11 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createTextures();
+            EX_TRY(createTextures());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -56,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -72,12 +73,13 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _panorama;
             bindings.textures[1] = _cubemap;
             select(_vertexArray);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(390.0f, 130.0f), ImGuiCond_Appearing);
@@ -89,10 +91,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Hold RMB to look around; WASD / Q,E: move.");
             ImGui::TextUnformatted("The background responds to rotation only.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTextures()
+        Result<> createTextures()
         {
 
             constexpr int panoramaWidth = 1024;
@@ -154,12 +157,13 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
-            _panorama =
-                pixels(panoramaWidth, panoramaHeight, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size());
+            EX_ASSIGN(_panorama, pixels(panoramaWidth, panoramaHeight, VK_FORMAT_R8G8B8A8_UNORM, image.data(),
+                                        image.size()));
             _panorama->panorama = true;
 
-            _cubemap = texture({faceSize, faceSize}, VK_FORMAT_R8G8B8A8_UNORM, 6);
-            queueUpload(_cubemap, data.data(), data.size());
+            EX_ASSIGN(_cubemap, texture({faceSize, faceSize}, VK_FORMAT_R8G8B8A8_UNORM, 6));
+            EX_TRY(queueUpload(_cubemap, data.data(), data.size()));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};

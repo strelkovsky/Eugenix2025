@@ -11,17 +11,19 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            prepareScene();
-            prepareEnvironment();
+            EX_TRY(prepareScene());
+            EX_TRY(prepareEnvironment());
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
-            beginEnvironment();
-            drawScene();
+            EX_TRY(beginEnvironment());
+            EX_TRY(drawScene());
             end();
+            return {};
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

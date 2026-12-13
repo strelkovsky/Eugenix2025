@@ -31,13 +31,14 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Instancing.vert", "Instancing.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
+            EX_TRY(createGeometry());
             _program.program.cull = VK_CULL_MODE_BACK_BIT;
 
             clearColor(0.08f, 0.11f, 0.16f, 1.0f);
+            return {};
         }
 
         void update(float deltaTime) override
@@ -66,7 +67,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             start();
@@ -79,12 +80,12 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vao);
 
             if (_instanced)
-                _instanceBuffer->write(_matrices.data(), _matrices.size() * sizeof(glm::mat4));
+                EX_TRY(_instanceBuffer->write(_matrices.data(), _matrices.size() * sizeof(glm::mat4)));
 
             const auto start = std::chrono::steady_clock::now();
             if (_instanced)
             {
-                indexed(_indexCount, static_cast<uint32_t>(_matrices.size()));
+                EX_TRY(indexed(_indexCount, static_cast<uint32_t>(_matrices.size())));
                 _drawCalls = 1;
             }
             else
@@ -93,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _program.params.singleWorld = _matrices[i];
                     _program.params.singleIndex = static_cast<int>(i);
-                    indexed(_indexCount);
+                    EX_TRY(indexed(_indexCount));
                 }
                 _drawCalls = static_cast<uint32_t>(_matrices.size());
             }
@@ -101,9 +102,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430, 225), ImGuiCond_Appearing);
@@ -117,10 +119,11 @@ namespace Eugenix::Vulkan::Tutorial
                 "Submission timing excludes matrix generation, buffer upload and GPU execution.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. I: switch mode.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using InstancingTutorial::Vertex;
@@ -140,19 +143,20 @@ namespace Eugenix::Vulkan::Tutorial
                 indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
 
-            _instanceBuffer = storage(sizeof(glm::mat4) * maxGridSide * maxGridSide, nullptr);
+            EX_ASSIGN(_instanceBuffer, storage(sizeof(glm::mat4) * maxGridSide * maxGridSide, nullptr));
 
-            _vao.vertices(0, _vertexBuffer, sizeof(Vertex));
-            _vao.vertices(1, _instanceBuffer, sizeof(glm::mat4));
+            EX_TRY(_vao.vertices(0, _vertexBuffer, sizeof(Vertex)));
+            EX_TRY(_vao.vertices(1, _instanceBuffer, sizeof(glm::mat4)));
             _vao.indices = _indexBuffer;
             _vao.attribute(0, 3, offsetof(Vertex, position), 0);
             _vao.attribute(1, 3, offsetof(Vertex, normal), 0);
             for (uint32_t column = 0; column < 4; ++column)
                 _vao.attribute(2 + column, 4, static_cast<uint32_t>(column * sizeof(glm::vec4)), 1);
             _vao.layout.instanced[1] = true;
+            return {};
         }
 
         static constexpr int maxGridSide = 30;

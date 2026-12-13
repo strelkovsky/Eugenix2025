@@ -41,15 +41,17 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Clearcoat.vert", "Clearcoat.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            const auto directory = findAssets();
-            loadModel(directory / "ClearcoatWicker.gltf");
-            loadTexture(_baseColor, directory / "wicker_basecolor.png", true);
-            loadTexture(_metallicRoughness, directory / "wicker_occlusion-rough-metal.png", false);
-            loadTexture(_normal, directory / "wicker_normal.png", false);
-            loadTexture(_clearcoatNormal, directory / "clearcoat_normal.png", false);
+            fs::path directory;
+            EX_ASSIGN(directory, findAssets());
+            EX_TRY(loadModel(directory / "ClearcoatWicker.gltf"));
+            EX_TRY(loadTexture(_baseColor, directory / "wicker_basecolor.png", true));
+            EX_TRY(loadTexture(_metallicRoughness, directory / "wicker_occlusion-rough-metal.png", false));
+            EX_TRY(loadTexture(_normal, directory / "wicker_normal.png", false));
+            EX_TRY(loadTexture(_clearcoatNormal, directory / "clearcoat_normal.png", false));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -62,12 +64,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
 
             encodedOutput = true;
@@ -100,12 +102,13 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[4] = _clearcoatNormal;
 
             select(_array);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(425.0f, 340.0f), ImGuiCond_Appearing);
@@ -125,16 +128,20 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Rotate", &_rotate);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        static std::filesystem::path findAssets()
+        static Result<fs::path> findAssets()
         {
             const std::filesystem::path relative = "Sources/OpenGLSandbox/Assets/Tutorial65/ClearcoatWicker";
-            auto directory = std::filesystem::current_path();
+            std::error_code ec;
+            auto directory = fs::current_path(ec);
+            if (ec)
+                return fail(ErrorKind::Asset, ec.message());
             for (int i = 0; i < 6; ++i)
             {
-                if (std::filesystem::exists(directory / relative / "ClearcoatWicker.gltf"))
+                if (fileExists(directory / relative / "ClearcoatWicker.gltf"))
                 {
                     return directory / relative;
                 }
@@ -144,11 +151,11 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 directory = directory.parent_path();
             }
-            throw std::runtime_error(
-                "Tutorial 65: ClearcoatWicker assets not found; run from the project tree");
+            return fail(ErrorKind::Asset,
+                        "Tutorial 65: ClearcoatWicker assets not found; run from the project tree");
         }
 
-        void loadModel(const std::filesystem::path& path)
+        Result<> loadModel(const std::filesystem::path& path)
         {
 
             Assimp::Importer importer;
@@ -157,13 +164,13 @@ namespace Eugenix::Vulkan::Tutorial
                                                      aiProcess_PreTransformVertices | aiProcess_FlipUVs);
             if (!scene || scene->mNumMeshes != 1)
             {
-                throw std::runtime_error(std::string("Tutorial 65: cannot import wicker: ") +
-                                         importer.GetErrorString());
+                return fail(ErrorKind::Asset,
+                            std::string("Tutorial 65: cannot import wicker: ") + importer.GetErrorString());
             }
             const aiMesh* mesh = scene->mMeshes[0];
             if (!mesh->HasNormals() || !mesh->HasTextureCoords(0))
             {
-                throw std::runtime_error("Tutorial 65: wicker has no normals or UVs");
+                return fail(ErrorKind::Asset, "Tutorial 65: wicker has no normals or UVs");
             }
             const aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
             aiColor4D color(1, 1, 1, 1);
@@ -173,7 +180,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (material->Get(AI_MATKEY_CLEARCOAT_FACTOR, _clearcoatFactor) != AI_SUCCESS ||
                 material->Get(AI_MATKEY_CLEARCOAT_ROUGHNESS_FACTOR, _coatRoughness) != AI_SUCCESS)
             {
-                throw std::runtime_error("Tutorial 65: Assimp did not import clearcoat factors");
+                return fail(ErrorKind::Asset, "Tutorial 65: Assimp did not import clearcoat factors");
             }
             _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
             std::vector<ClearcoatTutorial65::Vertex> vertices;
@@ -191,27 +198,29 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& face = mesh->mFaces[i];
                 if (face.mNumIndices != 3)
                 {
-                    throw std::runtime_error("Tutorial 65: non-triangle face");
+                    return fail(ErrorKind::Asset, "Tutorial 65: non-triangle face");
                 }
                 indices.insert(indices.end(), {face.mIndices[0], face.mIndices[1], face.mIndices[2]});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(ClearcoatTutorial65::Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(ClearcoatTutorial65::Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(ClearcoatTutorial65::Vertex, position));
             _array.attribute(1, 3, offsetof(ClearcoatTutorial65::Vertex, normal));
             _array.attribute(2, 2, offsetof(ClearcoatTutorial65::Vertex, uv));
+            return {};
         }
 
-        void loadTexture(Texture*& texture, const fs::path& path, bool srgb)
+        Result<> loadTexture(Texture*& texture, const fs::path& path, bool srgb)
         {
-            texture = loadMap(path, srgb, true);
+            EX_ASSIGN(texture, loadMap(path, srgb, true));
             texture->repeat = true;
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.5f, 1.8f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f};

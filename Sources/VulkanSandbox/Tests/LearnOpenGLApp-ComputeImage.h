@@ -23,11 +23,12 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<ComputeParams> _compute{"ComputeImage_compute.comp"};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            _texture = texture({imageWidth, imageHeight});
+            EX_ASSIGN(_texture, texture({imageWidth, imageHeight}));
             _texture->nearest = true;
+            return {};
         }
 
         void update(float deltaTime) override
@@ -36,18 +37,18 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += std::min(deltaTime, 0.1f);
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
 
             _compute.params.time = _time;
             _compute.params.mode = _mode;
 
             _texture->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _texture;
-            run(_compute, (imageWidth + 7) / 8, (imageHeight + 7) / 8);
+            EX_TRY(run(_compute, (imageWidth + 7) / 8, (imageHeight + 7) / 8));
 
             sample(_texture);
             start(false);
@@ -56,12 +57,13 @@ namespace Eugenix::Vulkan::Tutorial
 
             bindings.textures[0] = _texture;
             select(_array);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(400, 150), ImGuiCond_Appearing);
@@ -71,6 +73,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Pause", &_paused);
             ImGui::Text("Image %d x %d; groups 8 x 8", imageWidth, imageHeight);
             ImGui::End();
+            return {};
         }
 
       private:

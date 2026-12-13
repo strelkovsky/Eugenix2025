@@ -9,10 +9,11 @@ namespace Eugenix::Vulkan::Tutorial
       public:
         // The swapchain owns both handles of the presentation target.
         Texture() = default;
-        Texture(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
-                VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels)
-            : Texture()
+        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+                      VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels)
         {
+            if (this->device || image)
+                return fail(ErrorKind::InvalidState, "Texture already initialized");
             this->device = device;
             this->extent = size;
             this->format = format;
@@ -46,17 +47,17 @@ namespace Eugenix::Vulkan::Tutorial
                 ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
             if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
                 ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            check(vkCreateImage(device, &ci, nullptr, &image));
+            EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
             VkMemoryRequirements req;
             vkGetImageMemoryRequirements(device, image, &req);
-            memory = allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            check(vkBindImageMemory(device, image, memory, 0));
+            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+            EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
             VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             viewInfo.image = image;
             viewInfo.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
             viewInfo.format = format;
             viewInfo.subresourceRange = {aspect, 0, levels, 0, layers};
-            check(vkCreateImageView(device, &viewInfo, nullptr, &view));
+            EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
             if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
             {
                 mipViews.resize(levels);
@@ -64,7 +65,8 @@ namespace Eugenix::Vulkan::Tutorial
                 for (uint32_t level = 0; level < levels; level++)
                 {
                     viewInfo.subresourceRange.baseMipLevel = level;
-                    check(vkCreateImageView(device, &viewInfo, nullptr, &mipViews[level]));
+                    EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &mipViews[level]),
+                                       "vkCreateImageView"));
                 }
             }
             if (layers == 6)
@@ -73,9 +75,11 @@ namespace Eugenix::Vulkan::Tutorial
                 for (uint32_t i = 0; i < 6; ++i)
                 {
                     viewInfo.subresourceRange = {aspect, 0, 1, i, 1};
-                    check(vkCreateImageView(device, &viewInfo, nullptr, &faces[i]));
+                    EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &faces[i]),
+                                       "vkCreateImageView"));
                 }
             }
+            return {};
         }
 
         Texture(const Texture&) = delete;
@@ -95,13 +99,14 @@ namespace Eugenix::Vulkan::Tutorial
             vkFreeMemory(device, memory, nullptr);
         }
 
-        void attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView)
+        Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView)
         {
             if (device)
-                throw std::logic_error("Cannot replace an owned texture");
+                return fail(ErrorKind::InvalidState, "Cannot replace an owned texture");
             image = borrowedImage;
             view = borrowedView;
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            return {};
         }
 
         void transition(VkCommandBuffer cmd, VkImageLayout next)

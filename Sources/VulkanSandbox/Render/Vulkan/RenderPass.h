@@ -1,6 +1,6 @@
 #pragma once
 
-#include <stdexcept>
+#include "Result.h"
 
 #include "Vulkan.h"
 
@@ -8,7 +8,7 @@ namespace Eugenix::Vulkan
 {
 	// TMP
 	// “swapchain - only” pass
-	inline VkRenderPass DefaultRenderPass(
+	[[nodiscard]] inline Result<VkRenderPass> DefaultRenderPass(
 		VkDevice device,
 		const VkAllocationCallbacks* allocator,
 		VkFormat imageFormat)
@@ -74,8 +74,7 @@ namespace Eugenix::Vulkan
 		};
 
 		VkRenderPass vkRenderPass{ VK_NULL_HANDLE };
-		if (vkCreateRenderPass(device, &renderPassInfo, allocator, &vkRenderPass) != VK_SUCCESS)
-			throw std::runtime_error("Failed to create render pass.");
+		EX_TRY(checkResult(vkCreateRenderPass(device, &renderPassInfo, allocator, &vkRenderPass), "vkCreateRenderPass"));
 
 		return vkRenderPass;
 	}
@@ -83,8 +82,6 @@ namespace Eugenix::Vulkan
 	inline VkRenderPass MsaaWithPostProcessPass()
 	{
 		VkRenderPass vkRenderPass{ VK_NULL_HANDLE };
-		//if (vkCreateRenderPass(device, &renderPassInfo, allocator, &vkRenderPass) != VK_SUCCESS)
-		//	throw std::runtime_error("Failed to create render pass.");
 
 		return vkRenderPass;
 	}

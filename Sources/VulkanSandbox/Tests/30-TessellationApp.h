@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Tessellation.vert", "Tessellation.frag", "", "Tessellation"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             int patchVertices = 0, maxLevel = 0;
@@ -43,13 +43,15 @@ namespace Eugenix::Vulkan::Tutorial
             patchVertices = int(props.limits.maxTessellationPatchSize);
             maxLevel = int(props.limits.maxTessellationGenerationLevel);
             if (patchVertices < 3 || maxLevel < 1)
-                throw std::runtime_error("This device does not support three-point tessellation patches");
+                return fail(ErrorKind::Unsupported,
+                            "This device does not support three-point tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
             _tessLevel = std::min(_tessLevel, _maxTessLevel);
 
-            createTerrain();
+            EX_TRY(createTerrain());
 
             clearColor(0.08f, 0.11f, 0.16f, 1.0f);
+            return {};
         }
 
         void update(float deltaTime) override
@@ -67,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             start();
@@ -87,21 +89,22 @@ namespace Eugenix::Vulkan::Tutorial
             _program.program.bias = true;
 
             _program.params.wireframePass = 0;
-            indexed(6);
+            EX_TRY(indexed(6));
             _program.program.bias = false;
             if (_wireframe)
             {
 
                 _program.program.wire = true;
                 _program.params.wireframePass = 1;
-                indexed(6);
+                EX_TRY(indexed(6));
                 _program.program.wire = false;
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(380, 185), ImGuiCond_Appearing);
@@ -115,19 +118,20 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::TextUnformatted("Z: toggle wireframe; +/-: displacement.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTerrain()
+        Result<> createTerrain()
         {
 
             using TessellationTutorial::Vertex;
             const std::vector<Vertex> vertices = {
                 {{-4, 0, -4}, {0, 0}}, {{-4, 0, 4}, {0, 1}}, {{4, 0, 4}, {1, 1}}, {{4, 0, -4}, {1, 0}}};
             const std::vector<uint32_t> indices = {0, 1, 2, 0, 2, 3};
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
-            _vao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
+            EX_TRY(_vao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _vao.indices = _indexBuffer;
             _vao.attribute(0, 3, offsetof(Vertex, position));
             _vao.attribute(1, 2, offsetof(Vertex, uv));
@@ -150,7 +154,8 @@ namespace Eugenix::Vulkan::Tutorial
                     image[y * size + x] = static_cast<uint8_t>(h * 255.0f);
                 }
 
-            _heightMap = pixels(size, size, VK_FORMAT_R8_UNORM, image.data(), image.size());
+            EX_ASSIGN(_heightMap, pixels(size, size, VK_FORMAT_R8_UNORM, image.data(), image.size()));
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 4.5f, 8), glm::vec3(0, 1, 0), -90.0f, -28.0f, 4.0f, 0.12f};

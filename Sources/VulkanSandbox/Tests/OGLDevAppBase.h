@@ -9,17 +9,19 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         Actor _mesh, _mesh2;
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            load(_mesh, "box_terrain/box_terrain.obj");
-            load(_mesh2, "Vanguard.dae");
+            EX_TRY(load(_mesh, "box_terrain/box_terrain.obj"));
+            EX_TRY(load(_mesh2, "Vanguard.dae"));
+            return {};
         }
-        void drawSample() override
+        Result<> drawSample() override
         {
             startScene();
-            renderMesh(_mesh, {0.0f, -0.5f, 0.0f}, {}, 1.0f);
-            renderMesh(_mesh2, {0.0f, 0.0f, 0.0f}, {glm::radians(-90.0f), 0.0f, 0.0f}, 1.0f);
+            EX_TRY(renderMesh(_mesh, {0.0f, -0.5f, 0.0f}, {}, 1.0f));
+            EX_TRY(renderMesh(_mesh2, {0.0f, 0.0f, 0.0f}, {glm::radians(-90.0f), 0.0f, 0.0f}, 1.0f));
             end();
+            return {};
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

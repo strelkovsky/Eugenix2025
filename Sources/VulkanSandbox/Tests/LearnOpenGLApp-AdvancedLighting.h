@@ -28,10 +28,11 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"AdvancedLighting.vert", "AdvancedLighting.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
+            EX_TRY(createGeometry());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -44,12 +45,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             const glm::vec3 lightPosition =
                 _lightPosition + glm::vec3(_animateLight ? 1.6f * std::sin(_time * 0.6f) : 0.0f, 0.0f, 0.0f);
@@ -72,13 +73,14 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.showPattern = _showPattern;
             select(_meshArray);
 
-            drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false);
-            drawObject(lightPosition, {0.075f, 0.075f, 0.075f}, true);
+            EX_TRY(drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false));
+            EX_TRY(drawObject(lightPosition, {0.075f, 0.075f, 0.075f}, true));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(455.0f, 285.0f), ImGuiCond_Appearing);
@@ -99,19 +101,21 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::PopItemWidth();
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             model = glm::scale(model, scale);
             _program.params.model = model;
             _program.params.unlit = unlit;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -137,14 +141,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _meshArray.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
             _meshArray.indices = _indices;
             _meshArray.attribute(0, 3, offsetof(Vertex, position));
             _meshArray.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 3.4f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -26.0f, 3.0f, 0.12f};

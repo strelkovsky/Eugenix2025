@@ -9,14 +9,14 @@
 
 namespace
 {
-	VkSurfaceFormatKHR chooseFormat(VkPhysicalDevice device, VkSurfaceKHR surface)
+	Eugenix::Vulkan::Result<VkSurfaceFormatKHR> chooseFormat(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
 		uint32_t formatCount{};
 		if (vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr) != VK_SUCCESS || !formatCount)
-			throw std::runtime_error("Failed to query surface formats.");
+			return Eugenix::Vulkan::fail(Eugenix::Vulkan::ErrorKind::Initialization, "Failed to query surface formats.");
 		std::vector<VkSurfaceFormatKHR> availableFormats{ formatCount };
 		if (vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, availableFormats.data()) != VK_SUCCESS || !formatCount)
-			throw std::runtime_error("Failed to query surface formats.");
+			return Eugenix::Vulkan::fail(Eugenix::Vulkan::ErrorKind::Initialization, "Failed to query surface formats.");
 		availableFormats.resize(formatCount);
 
 		for (const auto& availableFormat : availableFormats)
@@ -28,14 +28,14 @@ namespace
 		return availableFormats[0];
 	}
 
-	VkPresentModeKHR choosePresentMode(VkPhysicalDevice device, VkSurfaceKHR surface)
+	Eugenix::Vulkan::Result<VkPresentModeKHR> choosePresentMode(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
 		uint32_t presentModeCount{};
 		if (vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr) != VK_SUCCESS || !presentModeCount)
-			throw std::runtime_error("Failed to query surface presentmodes.");
+			return Eugenix::Vulkan::fail(Eugenix::Vulkan::ErrorKind::Initialization, "Failed to query surface presentmodes.");
 		std::vector<VkPresentModeKHR> availablePresentModes{ presentModeCount };
 		if (vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, availablePresentModes.data()) != VK_SUCCESS || !presentModeCount)
-			throw std::runtime_error("Failed to query surface presentmodes.");
+			return Eugenix::Vulkan::fail(Eugenix::Vulkan::ErrorKind::Initialization, "Failed to query surface presentmodes.");
 		availablePresentModes.resize(presentModeCount);
 
 		for (const auto& availablePresentMode : availablePresentModes)
@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan
 		// прежде чем GPU закончит предыдущие. ƒва Ч хороша€ базова€ величина.
 		static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-		bool Create(
+		Result<> Create(
 			VkPhysicalDevice physicalDevice, 
 			VkDevice device, 
 			VkSurfaceKHR surface, 
@@ -70,14 +70,16 @@ namespace Eugenix::Vulkan
 		{
 			VkSurfaceCapabilitiesKHR surfaceCaps;
 			if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &surfaceCaps) != VK_SUCCESS)
-				return false;
+				return fail(ErrorKind::Initialization, "Swapchain creation failed");
 
 			uint32_t imageCount = surfaceCaps.minImageCount + 1;
 			if (surfaceCaps.maxImageCount > 0 && imageCount > surfaceCaps.maxImageCount)
 				imageCount = surfaceCaps.maxImageCount;
 
-			auto format = chooseFormat(physicalDevice, surface);
-			auto presentMode = choosePresentMode(physicalDevice, surface);
+			VkSurfaceFormatKHR format{};
+			VkPresentModeKHR presentMode{};
+			EX_ASSIGN(format, chooseFormat(physicalDevice, surface));
+			EX_ASSIGN(presentMode, choosePresentMode(physicalDevice, surface));
 			
 			if (surfaceCaps.currentExtent.width != std::numeric_limits<uint32_t>::max())
 			{
@@ -108,16 +110,16 @@ namespace Eugenix::Vulkan
 				.imageColorSpace = format.colorSpace,
 				.imageExtent = _extent,
 				.imageArrayLayers = 1,
-				.imageUsage = forcedImageUsage.has_value() ? forcedImageUsage.value() : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
+				.imageUsage = forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT),
 				.preTransform = surfaceCaps.currentTransform,
 				.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-				.presentMode = forcedPresentMode.has_value() ? forcedPresentMode.value() : presentMode,
+				.presentMode = forcedPresentMode.value_or(presentMode),
 				.clipped = VK_TRUE
 			};
 
-			uint32_t queueFamilyIndices[] = { familyIndices.graphics.value(), familyIndices.present.value()};
+			uint32_t queueFamilyIndices[] = { *familyIndices.graphics, *familyIndices.present};
 
-			if (familyIndices.graphics.value() != familyIndices.present.value())
+			if (*familyIndices.graphics != *familyIndices.present)
 			{
 				// images can be used across multiple queue families without explicit ownership transfers
 				swapchainInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT; 
@@ -133,28 +135,25 @@ namespace Eugenix::Vulkan
 			}
 
 			VkSwapchainKHR swapchain{};
-			if (vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &swapchain) != VK_SUCCESS)
-			{
-				LogError("Failed to create swapchain.");
-				return false;
-			}
-
+			EX_TRY(checkResult(vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &swapchain), "vkCreateSwapchainKHR"));
 			_swapchain = swapchain;
-			if (vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, nullptr) != VK_SUCCESS || !imageCount)
-				return false;
+			EX_TRY(checkResult(vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, nullptr), "vkGetSwapchainImagesKHR"));
+			if (!imageCount)
+				return fail(ErrorKind::Initialization, "Swapchain has no images");
 
 			_images.resize(imageCount);
-			if (vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, _images.data()) != VK_SUCCESS || !imageCount)
-				return false;
+			EX_TRY(checkResult(vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, _images.data()), "vkGetSwapchainImagesKHR"));
+			if (!imageCount)
+				return fail(ErrorKind::Initialization, "Swapchain has no images");
 
 			_images.resize(imageCount);
 			_imageViews.resize(imageCount);
 			for (uint32_t i = 0; i < imageCount; i++)
 			{
-				_imageViews[i] = CreateImageView(device, allocator, _images[i], _imageFormat, Render::ImageAspect::Color);
+				EX_ASSIGN(_imageViews[i], CreateImageView(device, allocator, _images[i], _imageFormat, Render::ImageAspect::Color));
 			}
 
-			return true;
+			return {};
 		}
 
 		void Destroy(VkDevice device, const VkAllocationCallbacks* allocator)

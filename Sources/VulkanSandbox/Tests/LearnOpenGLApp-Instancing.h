@@ -44,11 +44,12 @@ namespace Eugenix::Vulkan::Tutorial
             {"Instancing_asteroidProgram.vert", "Instancing_asteroidProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createQuads();
-            createAsteroidField();
+            EX_TRY(createQuads());
+            EX_TRY(createAsteroidField());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -60,12 +61,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
 
             clearColor(0.015f, 0.025f, 0.055f, 1.0f);
@@ -77,12 +78,12 @@ namespace Eugenix::Vulkan::Tutorial
                 _quadProgram.params.useInstanceAttribute = _useOffsets;
                 _quadProgram.params.aspectCorrection = float(height()) / float(width());
                 select(_quadArray);
-                vertices(6, 100);
+                EX_TRY(vertices(6, 100));
 
                 _drawCalls = 1;
                 _submissionMs = 0.0f;
                 end();
-                return;
+                return {};
             }
 
             const auto viewProjection =
@@ -95,7 +96,7 @@ namespace Eugenix::Vulkan::Tutorial
             _asteroidProgram.params.singleIndex = 0;
             _asteroidProgram.params.singleWorld = glm::scale(glm::mat4(1.0f), glm::vec3(3.0f));
             select(_planetArray);
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
 
             _asteroidProgram.params.planet = false;
             _asteroidProgram.params.useInstancing = _instanced;
@@ -103,7 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto start = std::chrono::steady_clock::now();
             if (_instanced)
             {
-                indexed(_indexCount, static_cast<uint32_t>(_count));
+                EX_TRY(indexed(_indexCount, static_cast<uint32_t>(_count)));
                 _drawCalls = 1;
             }
             else
@@ -112,7 +113,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _asteroidProgram.params.singleWorld = _matrices[i];
                     _asteroidProgram.params.singleIndex = i;
-                    indexed(_indexCount);
+                    EX_TRY(indexed(_indexCount));
                 }
                 _drawCalls = static_cast<uint32_t>(_count);
             }
@@ -120,9 +121,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(450.0f, 240.0f), ImGuiCond_Appearing);
@@ -146,10 +148,11 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             }
             ImGui::End();
+            return {};
         }
 
       private:
-        void createQuads()
+        Result<> createQuads()
         {
 
             using LearnInstancingData::QuadVertex;
@@ -165,19 +168,20 @@ namespace Eugenix::Vulkan::Tutorial
                 offsets[i] = glm::vec2(float(i % 10) - 4.5f, float(i / 10) - 4.5f) * 0.18f;
             }
 
-            _quadVertices = storage(sizeof(vertices), vertices.data());
+            EX_ASSIGN(_quadVertices, storage(sizeof(vertices), vertices.data()));
 
-            _quadOffsets = storage(sizeof(offsets), offsets.data());
+            EX_ASSIGN(_quadOffsets, storage(sizeof(offsets), offsets.data()));
 
-            _quadArray.vertices(0, _quadVertices, sizeof(QuadVertex));
-            _quadArray.vertices(1, _quadOffsets, sizeof(glm::vec2));
+            EX_TRY(_quadArray.vertices(0, _quadVertices, sizeof(QuadVertex)));
+            EX_TRY(_quadArray.vertices(1, _quadOffsets, sizeof(glm::vec2)));
             _quadArray.attribute(0, 2, offsetof(QuadVertex, position), 0);
             _quadArray.attribute(1, 3, offsetof(QuadVertex, color), 0);
             _quadArray.attribute(2, 2, 0, 1);
             _quadArray.layout.instanced[1] = true;
+            return {};
         }
 
-        void createAsteroidField()
+        Result<> createAsteroidField()
         {
 
             using LearnInstancingData::MeshVertex;
@@ -212,11 +216,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _planetVertices = upload(planetVertices);
+            EX_ASSIGN(_planetVertices, upload(planetVertices));
 
-            _rockVertices = upload(rockVertices);
+            EX_ASSIGN(_rockVertices, upload(rockVertices));
 
-            _meshIndices = upload(indices);
+            EX_ASSIGN(_meshIndices, upload(indices));
 
             std::mt19937 generator(2026);
             std::uniform_real_distribution<float> radialOffset(-2.2f, 2.2f);
@@ -238,15 +242,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _matrices.push_back(model);
             }
 
-            _instanceBuffer = upload(_matrices);
+            EX_ASSIGN(_instanceBuffer, upload(_matrices));
 
-            _planetArray.vertices(0, _planetVertices, sizeof(MeshVertex));
+            EX_TRY(_planetArray.vertices(0, _planetVertices, sizeof(MeshVertex)));
             _planetArray.indices = _meshIndices;
             _planetArray.attribute(0, 3, offsetof(MeshVertex, position), 0);
             _planetArray.attribute(1, 3, offsetof(MeshVertex, normal), 0);
 
-            _rockArray.vertices(0, _rockVertices, sizeof(MeshVertex));
-            _rockArray.vertices(1, _instanceBuffer, sizeof(glm::mat4));
+            EX_TRY(_rockArray.vertices(0, _rockVertices, sizeof(MeshVertex)));
+            EX_TRY(_rockArray.vertices(1, _instanceBuffer, sizeof(glm::mat4)));
             _rockArray.indices = _meshIndices;
             _rockArray.attribute(0, 3, offsetof(MeshVertex, position), 0);
             _rockArray.attribute(1, 3, offsetof(MeshVertex, normal), 0);
@@ -255,10 +259,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _rockArray.attribute(2 + column, 4, static_cast<uint32_t>(column * sizeof(glm::vec4)), 1);
             }
             _rockArray.layout.instanced[1] = true;
-            _planetArray.vertices(1, _instanceBuffer, sizeof(glm::mat4));
+            EX_TRY(_planetArray.vertices(1, _instanceBuffer, sizeof(glm::mat4)));
             for (uint32_t column = 0; column < 4; column++)
                 _planetArray.attribute(2 + column, 4, 16 * column, 1);
             _planetArray.layout.instanced[1] = true;
+            return {};
         }
 
         static constexpr int maxInstances = 10000;

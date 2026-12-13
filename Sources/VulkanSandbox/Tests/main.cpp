@@ -196,25 +196,13 @@ namespace
 
         static int Run(const TestEntry& test, int frames)
         {
-            try
+            if (!test.tutorial && frames)
             {
-                if (!test.tutorial && frames)
-                {
-                    std::cerr << "Frame limits are only supported by the tutorial samples.\n";
-                    return 2;
-                }
-                std::cout << "Running " << test.key << " - " << test.title << std::endl;
-                return test.make(test.title, frames)->Run();
+                std::cerr << "Frame limits are only supported by the tutorial samples.\n";
+                return 2;
             }
-            catch (const std::exception& error)
-            {
-                std::cerr << "App threw exception: " << error.what() << '\n';
-            }
-            catch (...)
-            {
-                std::cerr << "App threw unknown exception.\n";
-            }
-            return EXIT_FAILURE;
+            std::cout << "Running " << test.key << " - " << test.title << std::endl;
+            return test.make(test.title, frames)->Run();
         }
 
         static int Menu(int frames)
@@ -285,7 +273,12 @@ int main(int argc, char** argv)
             return 2;
     }
 
-    if (std::filesystem::is_directory(SANDBOX_ASSETS))
-        std::filesystem::current_path(SANDBOX_ASSETS);
+    std::error_code ec;
+    std::filesystem::current_path(SANDBOX_ASSETS, ec);
+    if (ec)
+    {
+        std::cerr << "Cannot open assets directory " << SANDBOX_ASSETS << ": " << ec.message() << '\n';
+        return EXIT_FAILURE;
+    }
     return test ? TestRunner::Run(*test, frames) : TestRunner::Menu(frames);
 }

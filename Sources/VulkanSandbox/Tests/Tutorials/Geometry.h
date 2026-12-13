@@ -114,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<mat4> offsets, pose;
         mat4 fit{1};
 
-        Vertices load(const fs::path& path, bool skinned, bool bakeTransforms = true)
+        Result<Vertices> load(const fs::path& path, bool skinned, bool bakeTransforms = true)
         {
             source = importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals |
                                                           aiProcess_LimitBoneWeights |
@@ -122,14 +122,14 @@ namespace Eugenix::Vulkan::Tutorial
                                                            : skinned       ? 0
                                                                            : aiProcess_PreTransformVertices));
             if (!source || !source->mNumMeshes || (skinned && !source->mNumAnimations))
-                throw std::runtime_error(path.string() + ": " + importer.GetErrorString());
+                return fail(ErrorKind::Asset, path.string() + ": " + importer.GetErrorString());
             Vertices result;
             vec3 lo(1e9f), hi(-1e9f);
             for (unsigned i = 0; i < source->mNumMeshes; i++)
             {
                 auto& m = *source->mMeshes[i];
                 if (!m.HasNormals() || !m.HasPositions())
-                    throw std::runtime_error("Missing mesh positions or normals in " + path.string());
+                    return fail(ErrorKind::Asset, "Missing mesh positions or normals in " + path.string());
                 Vertices unique;
                 for (unsigned k = 0; k < m.mNumVertices; k++)
                 {
@@ -150,7 +150,9 @@ namespace Eugenix::Vulkan::Tutorial
                     for (unsigned w = 0; w < b.mNumWeights; w++)
                     {
                         auto weight = b.mWeights[w];
-                        auto& v = unique.at(weight.mVertexId);
+                        if (weight.mVertexId >= unique.size())
+                            return fail(ErrorKind::Asset, "Invalid bone vertex index");
+                        auto& v = unique[weight.mVertexId];
                         for (int j = 0; j < 4; j++)
                             if (v.weights[j] == 0)
                             {
@@ -163,10 +165,22 @@ namespace Eugenix::Vulkan::Tutorial
                 for (unsigned f = 0; f < m.mNumFaces; f++)
                     if (m.mFaces[f].mNumIndices == 3)
                         for (int j = 0; j < 3; j++)
-                            result.push_back(unique.at(m.mFaces[f].mIndices[j]));
+                        {
+                            auto index = m.mFaces[f].mIndices[j];
+                            if (index >= unique.size())
+                                return fail(ErrorKind::Asset, "Invalid triangle index");
+                            result.push_back(unique[index]);
+                        }
             }
             if (result.empty())
-                throw std::runtime_error("No triangles in " + path.string());
+                return fail(ErrorKind::Asset, "No triangles in " + path.string());
+            if (source->mNumAnimations)
+                for (unsigned i = 0; i < source->mAnimations[0]->mNumChannels; ++i)
+                {
+                    const auto* c = source->mAnimations[0]->mChannels[i];
+                    if (!c->mNumPositionKeys || !c->mNumRotationKeys || !c->mNumScalingKeys)
+                        return fail(ErrorKind::Asset, "Missing animation keys");
+                }
             pose.resize(joints.size(), mat4(1));
             fit = translate(scale(mat4(1), vec3(3.8f / length(hi - lo))), -(lo + hi) * .5f);
             return result;
@@ -175,8 +189,6 @@ namespace Eugenix::Vulkan::Tutorial
         template <class Key, class BlendFn>
         static auto interpolate(Key* keys, unsigned count, double time, BlendFn blend)
         {
-            if (!count)
-                throw std::runtime_error("Missing animation keys");
             unsigned i = 0;
             while (i + 1 < count && keys[i + 1].mTime <= time)
                 ++i;

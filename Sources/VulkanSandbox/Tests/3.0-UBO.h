@@ -5,7 +5,6 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
-#include "Engine/IO/IO.h"
 
 #include "LegacySampleApp.h"
 #include "Render/Vertex.h"
@@ -16,16 +15,17 @@ namespace Eugenix::Vulkan
 	class UBOApp final : public LegacySampleApp
 	{
 	protected:
-		void prepareSample() override
+		Result<> prepareSample() override
 		{
-			createDescriptorSetLayout();
-			createPipelineLayout();
-			_vertexBuffer = uploadGeometry(Render::quad_vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT);
-			_indexBuffer = uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT);
+			EX_TRY(createDescriptorSetLayout());
+			EX_TRY(createPipelineLayout());
+			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::quad_vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
+			EX_ASSIGN(_indexBuffer, uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
 
-			createUniformBuffers();
-			createDescriptorPool();
-			createDescriptorSets();
+			EX_TRY(createUniformBuffers());
+			EX_TRY(createDescriptorPool());
+			EX_TRY(createDescriptorSets());
+			return {};
 		}
 
 		void destroySample() override
@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		void updateFrame(uint32_t frameIndex) override
+		Result<> updateFrame(uint32_t frameIndex) override
 		{
 			static auto startTime = std::chrono::high_resolution_clock::now();
 
@@ -50,18 +50,18 @@ namespace Eugenix::Vulkan
 			ubo.proj = glm::perspective(glm::radians(45.0f), _swapchain.Extent().width / (float)_swapchain.Extent().height, 0.1f, 10.0f);
 			ubo.proj[1][1] *= -1.0f;
 
-			_uniformBuffers[frameIndex].write(&ubo, sizeof(ubo));
+			EX_TRY(_uniformBuffers[frameIndex].write(&ubo, sizeof(ubo)));
+			return {};
 		}
 
-		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 			beginInfo.pNext = nullptr;
 			beginInfo.flags = 0;
 			beginInfo.pInheritanceInfo = nullptr;
 
-			if (vkBeginCommandBuffer(cmdBuffer, &beginInfo) != VK_SUCCESS)
-				throw std::runtime_error("Failed to begin recording command buffer");
+			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &beginInfo), "vkBeginCommandBuffer"));
 
 			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
 			VkRenderPassBeginInfo renderPassInfo{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
@@ -99,27 +99,26 @@ namespace Eugenix::Vulkan
 			vkCmdDrawIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
 			vkCmdEndRenderPass(cmdBuffer);
 
-			if (vkEndCommandBuffer(cmdBuffer) != VK_SUCCESS)
-				throw std::runtime_error("Failed to record command buffer.");
+			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
+			return {};
 		}
 
-		void createPipelineLayout()
+		Result<> createPipelineLayout()
 		{
-			_pipelineLayout = CreatePipelineLayout(_device, _allocator, { _descriptorSetLayout });
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_device, _allocator, { _descriptorSetLayout }));
+			return {};
 		}
 
-		void createPipeline() override
+		Result<> createPipeline() override
 		{
-			auto vertShaderCode = IO::File::ReadBinary("Shaders/Vulkan/UBO/main_ubo.vert.spv");
-			auto fragShaderCode = IO::File::ReadBinary("Shaders/Vulkan/UBO/main_ubo.frag.spv");
-
-			ShaderModule vertShaderModule(_device, _allocator, vertShaderCode);
-			ShaderModule fragShaderModule(_device, _allocator, fragShaderCode);
+			ShaderModule vertShaderModule, fragShaderModule;
+			EX_TRY(vertShaderModule.load(_device, _allocator, "Shaders/Vulkan/UBO/main_ubo.vert.spv"));
+			EX_TRY(fragShaderModule.load(_device, _allocator, "Shaders/Vulkan/UBO/main_ubo.frag.spv"));
 
 			std::vector bindings = { Render::Vertex::getBindingDescription() };
 			std::vector attributes = { Render::Vertex::getAttributeDescriptions() };
 
-			_pipeline = CreatePipeline(
+			EX_ASSIGN(_pipeline, CreatePipeline(
 				_device,
 				_allocator,
 				{
@@ -131,10 +130,11 @@ namespace Eugenix::Vulkan
 				VK_FRONT_FACE_COUNTER_CLOCKWISE,
 				_pipelineLayout,
 				_renderPass
-				);
+				));
+			return {};
 		}
 
-		void createDescriptorSetLayout()
+		Result<> createDescriptorSetLayout()
 		{
 			std::vector<VkDescriptorSetLayoutBinding> vkBindings
 			{
@@ -146,20 +146,22 @@ namespace Eugenix::Vulkan
 			layoutInfo.pBindings = vkBindings.data();
 
 			VkDescriptorSetLayout layout{};
-			checkResult(vkCreateDescriptorSetLayout(_device, &layoutInfo, _allocator, &layout), "vkCreateDescriptorSetLayout");
+			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &layoutInfo, _allocator, &layout), "vkCreateDescriptorSetLayout"));
 			_descriptorSetLayout = layout;
+			return {};
 		}
 
-		void createUniformBuffers()
+		Result<> createUniformBuffers()
 		{
 			for (size_t i = 0; i < Swapchain::MAX_FRAMES_IN_FLIGHT; ++i)
 			{
-				_uniformBuffers.emplace_back(_device, _deviceMemoryProperties,
-					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT);
+				EX_TRY(_uniformBuffers.emplace_back().init(_device, _deviceMemoryProperties,
+					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
 			}
+			return {};
 		}
 
-		void createDescriptorPool()
+		Result<> createDescriptorPool()
 		{
 			std::vector<VkDescriptorPoolSize> poolSizes
 			{
@@ -173,11 +175,12 @@ namespace Eugenix::Vulkan
 			poolInfo.flags = 0;
 
 			VkDescriptorPool pool{};
-			checkResult(vkCreateDescriptorPool(_device, &poolInfo, _allocator, &pool), "vkCreateDescriptorPool");
+			EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, _allocator, &pool), "vkCreateDescriptorPool"));
 			_descriptorPool = pool;
+			return {};
 		}
 
-		void createDescriptorSets()
+		Result<> createDescriptorSets()
 		{
 			std::vector<VkDescriptorSetLayout> layouts(Swapchain::MAX_FRAMES_IN_FLIGHT, _descriptorSetLayout);
 			VkDescriptorSetAllocateInfo allocInfo{};
@@ -187,8 +190,7 @@ namespace Eugenix::Vulkan
 			allocInfo.pSetLayouts = layouts.data();
 
 			m_descriptorSets.resize(Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT);
-			if (vkAllocateDescriptorSets(_device, &allocInfo, m_descriptorSets.data()) != VK_SUCCESS)
-				throw std::runtime_error("Failed to allocate descriptor sets.");
+			EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
 
 			for (size_t i = 0; i < Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT; i++)
 			{
@@ -207,6 +209,7 @@ namespace Eugenix::Vulkan
 
 				vkUpdateDescriptorSets(_device, 1, &descriptorWrite, 0, nullptr);
 			}
+			return {};
 		}
 
 		VkBuffer _vertexBuffer{};

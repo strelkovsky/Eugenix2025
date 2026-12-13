@@ -42,12 +42,13 @@ namespace Eugenix::Vulkan::Tutorial
             {"ShadowMapping_previewProgram.vert", "ShadowMapping_previewProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
+            EX_TRY(createGeometry());
 
-            _shadowMap = texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT, 1);
+            EX_ASSIGN(_shadowMap, texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT, 1));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -60,12 +61,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             const float azimuth = glm::radians(_lightAzimuth);
             const float elevation = glm::radians(_lightElevation);
@@ -84,13 +85,13 @@ namespace Eugenix::Vulkan::Tutorial
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightViewProjection;
             select(_meshArray);
-            drawFloor(_depthProgram);
+            EX_TRY(drawFloor(_depthProgram));
             if (_frontFaceCulling)
             {
 
                 _depthProgram.program.cull = VK_CULL_MODE_FRONT_BIT;
             }
-            drawCubes(_depthProgram);
+            EX_TRY(drawCubes(_depthProgram));
             end();
             sample(_shadowMap);
             if (_frontFaceCulling)
@@ -110,10 +111,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _previewProgram.params.previewMin = _previewMin;
                 _previewProgram.params.previewMax = _previewMax;
                 select(_screenArray);
-                vertices(3);
+                EX_TRY(vertices(3));
 
                 end();
-                return;
+                return {};
             }
 
             bindings.textures[0] = _shadowMap;
@@ -130,13 +131,14 @@ namespace Eugenix::Vulkan::Tutorial
             _sceneProgram.params.usePCF = _pcf;
             _sceneProgram.params.viewMode = _viewMode;
             select(_meshArray);
-            drawFloor(_sceneProgram);
-            drawCubes(_sceneProgram);
+            EX_TRY(drawFloor(_sceneProgram));
+            EX_TRY(drawCubes(_sceneProgram));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(460.0f, 350.0f), ImGuiCond_Appearing);
@@ -164,11 +166,12 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::PopItemWidth();
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale,
-                        const glm::vec3& tint, float angle = 0.0f)
+        Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale,
+                            const glm::vec3& tint, float angle = 0.0f)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
@@ -176,22 +179,27 @@ namespace Eugenix::Vulkan::Tutorial
             program.params.model = model;
             if constexpr (requires { program.params.tint; })
                 program.params.tint = tint;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void drawFloor(auto& program)
+        Result<> drawFloor(auto& program)
         {
-            drawObject(program, {0.0f, -1.1f, 0.0f}, {6.0f, 0.1f, 6.0f}, {0.62f, 0.59f, 0.52f});
+            EX_TRY(drawObject(program, {0.0f, -1.1f, 0.0f}, {6.0f, 0.1f, 6.0f}, {0.62f, 0.59f, 0.52f}));
+            return {};
         }
 
-        void drawCubes(auto& program)
+        Result<> drawCubes(auto& program)
         {
-            drawObject(program, {-1.7f, -0.25f, 0.0f}, {0.65f, 0.75f, 0.65f}, {0.80f, 0.32f, 0.12f}, _angle);
-            drawObject(program, {0.6f, -0.4f, -1.5f}, {0.6f, 0.6f, 0.6f}, {0.14f, 0.48f, 0.80f}, 0.4f);
-            drawObject(program, {1.5f, -0.5f, 1.5f}, {0.5f, 0.5f, 0.5f}, {0.25f, 0.73f, 0.38f}, 0.2f);
+            EX_TRY(drawObject(program, {-1.7f, -0.25f, 0.0f}, {0.65f, 0.75f, 0.65f}, {0.80f, 0.32f, 0.12f},
+                              _angle));
+            EX_TRY(
+                drawObject(program, {0.6f, -0.4f, -1.5f}, {0.6f, 0.6f, 0.6f}, {0.14f, 0.48f, 0.80f}, 0.4f));
+            EX_TRY(drawObject(program, {1.5f, -0.5f, 1.5f}, {0.5f, 0.5f, 0.5f}, {0.25f, 0.73f, 0.38f}, 0.2f));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -217,14 +225,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _meshArray.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
             _meshArray.indices = _indices;
             _meshArray.attribute(0, 3, offsetof(Vertex, position));
             _meshArray.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         static constexpr int shadowSize = 512;

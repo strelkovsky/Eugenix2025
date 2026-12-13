@@ -47,12 +47,12 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<BrdfIntegrationParams> _brdfIntegration{"PBRIBL_brdfIntegration.comp"};
         Texture *_diffuse{}, *_specular{}, *_brdf{};
         bool _ready{};
-        void precomputeEnvironment()
+        Result<> precomputeEnvironment()
         {
             _diffuse->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _diffuse;
             _convolution.params.mode = 0;
-            run(_convolution, 4, 4, 6);
+            EX_TRY(run(_convolution, 4, 4, 6));
             sample(_diffuse);
             _specular->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _specular;
@@ -62,27 +62,29 @@ namespace Eugenix::Vulkan::Tutorial
                 const uint32_t groups = ((128u >> level) + 7) / 8;
                 bindings.outputLevel = level;
                 _convolution.params.roughness = float(level) / float(_specular->levels - 1);
-                run(_convolution, groups, groups, 6);
+                EX_TRY(run(_convolution, groups, groups, 6));
             }
             sample(_specular);
             _brdf->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _brdf;
             bindings.outputLevel = 0;
-            run(_brdfIntegration, 16, 16);
+            EX_TRY(run(_brdfIntegration, 16, 16));
             sample(_brdf);
             bindings.output = nullptr;
             _ready = true;
+            return {};
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createSphere();
+            EX_TRY(createSphere());
 
-            _diffuse = texture({32, 32}, hdr, 6);
-            _specular = texture({128, 128}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, 5);
-            _brdf = texture({128, 128});
+            EX_ASSIGN(_diffuse, texture({32, 32}, hdr, 6));
+            EX_ASSIGN(_specular, texture({128, 128}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, 5));
+            EX_ASSIGN(_brdf, texture({128, 128}));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -95,12 +97,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
             {
-                return;
+                return {};
             }
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -109,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _lightPosition + glm::vec3(_animateLight ? 3.0f * std::sin(_time * 0.7f) : 0.0f, 0.0f, 0.0f);
 
             if (!_ready)
-                precomputeEnvironment();
+                EX_TRY(precomputeEnvironment());
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
             start();
 
@@ -136,14 +138,15 @@ namespace Eugenix::Vulkan::Tutorial
                     _program.params.model = model;
                     _program.params.metallic = float(row) / 6.0f;
                     _program.params.roughness = std::max(float(column) / 6.0f, 0.05f);
-                    indexed(_indexCount);
+                    EX_TRY(indexed(_indexCount));
                 }
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(420.0f, 270.0f), ImGuiCond_Appearing);
@@ -162,10 +165,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Rows: metallic; columns: roughness.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createSphere()
+        Result<> createSphere()
         {
 
             constexpr int rings = 32;
@@ -195,14 +199,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(LearnPBRIBLData::Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(LearnPBRIBLData::Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(LearnPBRIBLData::Vertex, position));
             _array.attribute(1, 3, offsetof(LearnPBRIBLData::Vertex, normal));
+            return {};
         }
 
         Camera _camera{glm::vec3(0.0f, 0.0f, 22.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 6.0f, 0.12f};

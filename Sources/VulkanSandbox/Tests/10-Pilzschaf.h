@@ -44,9 +44,9 @@ namespace Eugenix::Vulkan
 		}
 
 	protected:
-		bool onInit() override
+		Result<> onInit() override
 		{
-			return true;
+			return {};
 		}
 
 	private:

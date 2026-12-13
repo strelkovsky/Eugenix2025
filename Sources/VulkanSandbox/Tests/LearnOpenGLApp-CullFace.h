@@ -12,26 +12,29 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            prepareScene();
+            EX_TRY(prepareScene());
             enabled = false;
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
             begin({color}, depth);
             Program p;
             p.cull = enabled ? (mode ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT) : 0;
-            drawScene(p);
+            EX_TRY(drawScene(p));
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 enabled = !enabled;
             editLights();
+            return {};
         }
         void sceneControls() override
         {

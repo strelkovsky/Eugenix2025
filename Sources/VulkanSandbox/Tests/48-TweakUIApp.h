@@ -35,23 +35,27 @@ namespace Eugenix::Vulkan::Tutorial
             Mesh vao;
             uint32_t count{};
         };
-        void create(Shape& shape, const std::vector<TweakUI48::Vertex>& v, const std::vector<uint32_t>& i)
+        Result<> create(Shape& shape, const std::vector<TweakUI48::Vertex>& v, const std::vector<uint32_t>& i)
         {
             using TweakUI48::Vertex;
             shape.count = uint32_t(i.size());
-            shape.vao.vertices(0, upload(v), sizeof(Vertex));
-            shape.vao.indices = upload(i);
+            Buffer* verts{};
+            EX_ASSIGN(verts, upload(v));
+            EX_TRY(shape.vao.vertices(0, verts, sizeof(Vertex)));
+            EX_ASSIGN(shape.vao.indices, upload(i));
             shape.vao.attribute(0, 3, offsetof(Vertex, position));
             shape.vao.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createCube();
-            createSphere();
-            createPyramid();
+            EX_TRY(createCube());
+            EX_TRY(createSphere());
+            EX_TRY(createPyramid());
+            return {};
         }
         void update(float dt) override
         {
@@ -60,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_autoRotate)
                 _autoAngle = std::fmod(_autoAngle + dt * _speed * 360.0f, 360.0f);
         }
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.045f, 0.065f, 0.095f, 1.0f);
@@ -83,11 +87,12 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.attenuation = _attenuation;
             auto& mesh = _meshes[static_cast<size_t>(_selectedMesh)];
             select(mesh.vao);
-            indexed(mesh.count);
+            EX_TRY(indexed(mesh.count));
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(400, 575), ImGuiCond_Appearing);
@@ -128,10 +133,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera = Camera({0, 0, 7}, {0, 1, 0}, -90, 0, 3.0f, 0.12f);
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createCube()
+        Result<> createCube()
         {
             using TweakUI48::Vertex;
             const std::array<glm::vec3, 6> normals = {
@@ -148,9 +154,10 @@ namespace Eugenix::Vulkan::Tutorial
                     vertices.push_back({p, n});
                 indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
             }
-            create(_meshes[0], vertices, indices);
+            EX_TRY(create(_meshes[0], vertices, indices));
+            return {};
         }
-        void createSphere()
+        Result<> createSphere()
         {
             using TweakUI48::Vertex;
             constexpr int rings = 24, segments = 32;
@@ -171,9 +178,10 @@ namespace Eugenix::Vulkan::Tutorial
                     uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
                     indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
                 }
-            create(_meshes[1], vertices, indices);
+            EX_TRY(create(_meshes[1], vertices, indices));
+            return {};
         }
-        void createPyramid()
+        Result<> createPyramid()
         {
             using TweakUI48::Vertex;
             const glm::vec3 top(0, 1.4f, 0);
@@ -192,7 +200,8 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& p : base)
                 vertices.push_back({p, {0, -1, 0}});
             indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            create(_meshes[2], vertices, indices);
+            EX_TRY(create(_meshes[2], vertices, indices));
+            return {};
         }
         Camera _camera{glm::vec3(0, 0, 7), glm::vec3(0, 1, 0), -90, 0, 3.0f, 0.12f};
         std::array<Shape, 3> _meshes;

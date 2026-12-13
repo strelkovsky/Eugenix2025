@@ -7,10 +7,10 @@ namespace Eugenix::Vulkan
 	class ClearAreaApp final : public LegacySampleApp
 	{
 	private:
-		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-			checkResult(vkBeginCommandBuffer(cmdBuffer, &begin), "vkBeginCommandBuffer");
+			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &begin), "vkBeginCommandBuffer"));
 
 			// DefaultRenderPass clears its color attachment on load. No pipeline is needed.
 			const VkClearValue clearColor{ {{ 0.025f, 0.085f, 0.18f, 1.0f }} };
@@ -23,7 +23,8 @@ namespace Eugenix::Vulkan
 
 			vkCmdBeginRenderPass(cmdBuffer, &pass, VK_SUBPASS_CONTENTS_INLINE);
 			vkCmdEndRenderPass(cmdBuffer);
-			checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer");
+			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
+			return {};
 		}
 	};
 } // namespace Eugenix::Vulkan

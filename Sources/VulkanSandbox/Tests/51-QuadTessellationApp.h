@@ -29,7 +29,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"QuadTessellation.vert", "QuadTessellation.frag", "", "QuadTessellation"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             int maxPatchVertices = 0;
@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
             maxLevel = int(props.limits.maxTessellationGenerationLevel);
             if (maxPatchVertices < 4 || maxLevel < 2)
             {
-                throw std::runtime_error("Four-point tessellation patches are not supported");
+                return fail(ErrorKind::Unsupported, "Four-point tessellation patches are not supported");
             }
             _maxLevel = static_cast<float>(std::min(maxLevel, 32));
 
@@ -48,10 +48,11 @@ namespace Eugenix::Vulkan::Tutorial
             const std::array<glm::vec3, 4> vertices = {
                 {{-2.0f, -2.0f, 0.0f}, {2.0f, -2.0f, 0.0f}, {2.0f, 2.0f, 0.0f}, {-2.0f, 2.0f, 0.0f}}};
 
-            _vertexBuffer = storage(sizeof(vertices), vertices.data());
+            EX_ASSIGN(_vertexBuffer, storage(sizeof(vertices), vertices.data()));
 
-            _vertexArray.vertices(0, _vertexBuffer, sizeof(glm::vec3));
+            EX_TRY(_vertexArray.vertices(0, _vertexBuffer, sizeof(glm::vec3)));
             _vertexArray.attribute(0, 3, 0);
+            return {};
         }
 
         void update(float deltaTime) override
@@ -60,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -87,7 +88,7 @@ namespace Eugenix::Vulkan::Tutorial
             program.program.bias = true;
 
             program.params.wireframePass = 0;
-            vertices(4);
+            EX_TRY(vertices(4));
             program.program.bias = false;
 
             if (_wireframe)
@@ -95,14 +96,15 @@ namespace Eugenix::Vulkan::Tutorial
 
                 program.program.wire = true;
                 program.params.wireframePass = 1;
-                vertices(4);
+                EX_TRY(vertices(4));
                 program.program.wire = false;
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(410.0f, 315.0f), ImGuiCond_Appearing);
@@ -120,6 +122,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Outer level 0 discards the patch.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:

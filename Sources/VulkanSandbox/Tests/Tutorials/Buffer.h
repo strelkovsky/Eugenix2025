@@ -9,29 +9,34 @@ namespace Eugenix::Vulkan::Tutorial
     class Buffer
     {
       public:
-        Buffer(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
-               VkBufferUsageFlags usage, const void* initial = nullptr)
-            : Buffer(device, bytes)
+        Buffer() = default;
+        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
+                      VkBufferUsageFlags usage, const void* initial = nullptr)
         {
-            if (!bytes)
-                throw std::invalid_argument("Empty Vulkan buffer");
+            if (this->device || !bytes)
+                return fail(ErrorKind::Initialization, "Invalid buffer initialization");
+            this->device = device;
+            this->bytes = bytes;
             VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             info.size = bytes;
             info.usage = usage;
             VkBuffer buffer{};
-            check(vkCreateBuffer(device, &info, nullptr, &buffer));
+            EX_TRY(checkResult(vkCreateBuffer(device, &info, nullptr, &buffer), "vkCreateBuffer"));
             resource.buffer = buffer;
             VkMemoryRequirements requirements;
             vkGetBufferMemoryRequirements(device, resource.buffer, &requirements);
-            resource.memory =
-                allocateMemory(device, properties, requirements,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
-            check(vkBindBufferMemory(device, resource.buffer, resource.memory, 0));
+            EX_ASSIGN(resource.memory, allocateMemory(device, properties, requirements,
+                                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                          VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
+            EX_TRY(checkResult(vkBindBufferMemory(device, resource.buffer, resource.memory, 0),
+                               "vkBindBufferMemory"));
             void* mappedData{};
-            check(vkMapMemory(device, resource.memory, 0, bytes, 0, &mappedData));
+            EX_TRY(
+                checkResult(vkMapMemory(device, resource.memory, 0, bytes, 0, &mappedData), "vkMapMemory"));
             data = mappedData;
             if (initial)
-                write(initial, bytes);
+                EX_TRY(write(initial, bytes));
+            return {};
         }
 
         Buffer(const Buffer&) = delete;
@@ -39,6 +44,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         ~Buffer()
         {
+            if (!device)
+                return;
             if (data)
                 vkUnmapMemory(device, resource.memory);
             vkDestroyBuffer(device, resource.buffer, nullptr);
@@ -60,18 +67,19 @@ namespace Eugenix::Vulkan::Tutorial
             return {resource.buffer, 0, bytes};
         }
 
-        template <class T> std::span<T> mapped()
+        template <class T> Result<std::span<T>> mapped()
         {
             if (bytes % sizeof(T))
-                throw std::invalid_argument("Buffer size is not a multiple of the element size");
-            return {static_cast<T*>(data), bytes / sizeof(T)};
+                return fail(ErrorKind::InvalidState, "Buffer size is not a multiple of the element size");
+            return std::span<T>{static_cast<T*>(data), bytes / sizeof(T)};
         }
 
-        void write(const void* source, size_t length)
+        Result<> write(const void* source, size_t length, size_t offset = 0)
         {
-            if (length > bytes)
-                throw std::out_of_range("Buffer upload exceeds allocation");
-            std::memcpy(data, source, length);
+            if (!source || offset > bytes || length > bytes - offset)
+                return fail(ErrorKind::InvalidState, "Buffer upload exceeds allocation");
+            std::memcpy(static_cast<std::byte*>(data) + offset, source, length);
+            return {};
         }
 
         void bindVertex(VkCommandBuffer cmd, uint32_t binding = 0) const
@@ -80,18 +88,18 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdBindVertexBuffers(cmd, binding, 1, &resource.buffer, &offset);
         }
 
-        void copyTo(VkCommandBuffer cmd, Buffer& destination) const
+        Result<> copyTo(VkCommandBuffer cmd, Buffer& destination) const
         {
             if (&destination == this || bytes > destination.bytes)
-                throw std::invalid_argument("Invalid buffer copy");
+                return fail(ErrorKind::InvalidState, "Invalid buffer copy");
             VkBufferCopy copy{0, 0, bytes};
             vkCmdCopyBuffer(cmd, handle(), destination.handle(), 1, &copy);
+            return {};
         }
 
       private:
-        Buffer(VkDevice device, size_t bytes) : device(device), bytes(bytes) {}
-        VkDevice device;
-        size_t bytes;
+        VkDevice device{};
+        size_t bytes{};
         Vulkan::Buffer resource{};
         void* data{};
     };

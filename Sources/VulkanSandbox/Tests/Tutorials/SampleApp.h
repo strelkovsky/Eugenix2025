@@ -21,22 +21,33 @@ namespace Eugenix::Vulkan::Tutorial
             frameLimit = frames;
         }
 
-        virtual void prepareSample() {}
+        virtual Result<> prepareSample()
+        {
+            return {};
+        }
         bool targetsDirty{};
-        void refreshTargets()
+        Result<> refreshTargets()
         {
             if (targetsDirty)
             {
-                resize();
+                EX_TRY(resize());
                 targetsDirty = false;
             }
+            return {};
         }
-        virtual void resizeSample() {}
-        virtual void drawSample() = 0;
-        virtual void drawGui() {}
-        virtual void present()
+        virtual Result<> resizeSample()
         {
-            fullscreen("present.frag", {.textures = {result}});
+            return {};
+        }
+        virtual Result<> drawSample() = 0;
+        virtual Result<> drawGui()
+        {
+            return {};
+        }
+        virtual Result<> present()
+        {
+            EX_TRY(fullscreen("present.frag", {.textures = {result}}));
+            return {};
         }
 
         float elapsed{}, delta{};
@@ -48,7 +59,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer *cube{}, *floorMesh{}, *plane{};
         Texture *color{}, *depth{}, *result{};
 
-        Buffer* mesh(const Vertices& v)
+        Result<Buffer*> mesh(const Vertices& v)
         {
             return storage(sizeof(Vertex) * v.size(), v.data());
         }
@@ -58,33 +69,44 @@ namespace Eugenix::Vulkan::Tutorial
             return uint32_t(v->size() / sizeof(Vertex));
         }
 
-        void queueUpload(Texture* t, const void* bytes, size_t length)
+        Result<> queueUpload(Texture* t, const void* bytes, size_t length)
         {
-            auto& source = staging.emplace_back(_device, _deviceMemoryProperties, length,
-                                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes);
+            auto& source = staging.emplace_back();
+            EX_TRY(source.init(_device, _deviceMemoryProperties, length, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                               bytes));
             uploads.emplace_back(t, &source);
+            return {};
         }
-        Texture* pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
-                        bool mipmaps = false)
+        Result<Texture*> pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
+                                bool mipmaps = false)
         {
             const auto levels = mipmaps ? std::bit_width(std::max(w, h)) : 1u;
-            auto t = texture({w, h}, format, 1, VK_SAMPLE_COUNT_1_BIT, levels);
-            queueUpload(t, bytes, length);
+            auto tResult = texture({w, h}, format, 1, VK_SAMPLE_COUNT_1_BIT, levels);
+            if (!tResult)
+                return std::unexpected(std::move(tResult.error()));
+            auto t = std::move(*tResult);
+            EX_TRY(queueUpload(t, bytes, length));
             return t;
         }
 
-        Texture* loadMap(const fs::path& path, bool srgb, bool mipmaps = false)
+        static bool fileExists(const fs::path& path)
+        {
+            std::error_code ec;
+            return fs::exists(path, ec);
+        }
+
+        Result<Texture*> loadMap(const fs::path& path, bool srgb, bool mipmaps = false)
         {
             int w, h, n;
             std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> data(
                 stbi_load(path.string().c_str(), &w, &h, &n, 4), stbi_image_free);
             if (!data)
-                throw std::runtime_error("Missing image: " + path.string());
+                return fail(ErrorKind::Asset, "Missing image: " + path.string());
             return pixels(w, h, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, data.get(),
                           size_t(w) * h * 4, mipmaps);
         }
 
-        void object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})
+        Result<> object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})
         {
             in.vertices = data;
             Push pushData;
@@ -92,15 +114,18 @@ namespace Eugenix::Vulkan::Tutorial
             pushData.color = tint;
             pushData.mode.x = kind;
 
-            draw(p, in, pushData, size(data));
+            EX_TRY(draw(p, in, pushData, size(data)));
+            return {};
         }
 
-        void fullscreen(std::string fragment, Inputs inputs = {}, Push data = {}, Blend blend = Blend::Opaque)
+        Result<> fullscreen(std::string fragment, Inputs inputs = {}, Push data = {},
+                            Blend blend = Blend::Opaque)
         {
             Program p{"screen.vert", fragment};
             p.blend = blend;
             p.depthWrite = false;
-            draw(p, inputs, data, 3);
+            EX_TRY(draw(p, inputs, data, 3));
+            return {};
         }
 
         void toggle(const char* name)
@@ -123,21 +148,23 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<std::pair<Texture*, Buffer*>> uploads;
         size_t permanentImages{};
 
-        void prepare() final
+        Result<> prepare() final
         {
-            prepareSample();
+            EX_TRY(prepareSample());
             permanentImages = images.size();
+            return {};
         }
 
-        void resize() final
+        Result<> resize() final
         {
             targetBuffers.clear();
             while (images.size() > permanentImages)
                 images.pop_back();
-            color = texture(extent);
-            depth = texture(extent, depthFormat);
+            EX_ASSIGN(color, texture(extent));
+            EX_ASSIGN(depth, texture(extent, depthFormat));
 
-            resizeSample();
+            EX_TRY(resizeSample());
+            return {};
         }
 
         void onUpdate(float dt) override
@@ -146,10 +173,10 @@ namespace Eugenix::Vulkan::Tutorial
             elapsed += delta;
         }
 
-        void controls() override
+        Result<> controls() override
         {
             auto& io = ImGui::GetIO();
-            drawGui();
+            EX_TRY(drawGui());
             vec3 eye = updateCamera(io);
             mat4 projection = perspectiveRH(radians(fov), float(extent.width) / extent.height, .1f, 100.f);
             projection[1][1] *= -1;
@@ -157,20 +184,22 @@ namespace Eugenix::Vulkan::Tutorial
             scene.inverseVP = inverse(scene.vp);
             scene.eye = vec4(eye, 1);
             scene.options = {shaderVariant, mode, 0, 0};
+            return {};
         }
 
-        void render() final
+        Result<> render() final
         {
             for (auto [target, source] : uploads)
                 target->upload(cmd, *source);
             uploads.clear();
             result = color;
 
-            drawSample();
+            EX_TRY(drawSample());
             sample(result);
             begin({&screen});
-            present();
+            EX_TRY(present());
             end();
+            return {};
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -51,11 +51,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"SceneGraph.vert", "SceneGraph.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createCube();
+            EX_TRY(createCube());
             createScene();
+            return {};
         }
 
         void update(float deltaTime) override
@@ -66,11 +67,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.45f;
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 90.0f) *
                 _camera.CalculateViewMatrix();
@@ -84,12 +85,13 @@ namespace Eugenix::Vulkan::Tutorial
             use(_program);
             _program.params.viewProjection = viewProjection;
             select(_array);
-            drawNode(_root, glm::mat4(1.0f));
+            EX_TRY(drawNode(_root, glm::mat4(1.0f)));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430, 180), ImGuiCond_Appearing);
@@ -100,10 +102,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("Orange and blue cubes inherit parent rotation.");
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawNode(const LearnSceneGraphData::Node& node, const glm::mat4& parent)
+        Result<> drawNode(const LearnSceneGraphData::Node& node, const glm::mat4& parent)
         {
             const auto world = parent * node.local;
             if (node.renderable)
@@ -120,12 +123,13 @@ namespace Eugenix::Vulkan::Tutorial
                     ++_visible;
                     _program.params.model = world;
                     _program.params.tint = node.color;
-                    vertices(36);
+                    EX_TRY(vertices(36));
                 }
             }
 
             for (const auto& child : node.children)
-                drawNode(child, world);
+                EX_TRY(drawNode(child, world));
+            return {};
         }
 
         void createScene()
@@ -157,7 +161,7 @@ namespace Eugenix::Vulkan::Tutorial
             _root.children.push_back(parent);
         }
 
-        void createCube()
+        Result<> createCube()
         {
             const std::array<glm::vec3, 8> p = {{{-1, -1, -1},
                                                  {1, -1, -1},
@@ -173,10 +177,11 @@ namespace Eugenix::Vulkan::Tutorial
             for (int index : indices)
                 vertices.push_back(p[index]);
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _array.vertices(0, _vertices, sizeof(glm::vec3));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(glm::vec3)));
             _array.attribute(0, 3, 0);
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 10, 22), glm::vec3(0, 1, 0), -90.0f, -20.0f, 8.0f, 0.12f};

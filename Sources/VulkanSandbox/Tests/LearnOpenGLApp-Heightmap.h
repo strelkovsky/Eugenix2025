@@ -35,10 +35,11 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Heightmap.vert", "Heightmap.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createTerrain();
+            EX_TRY(createTerrain());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -47,11 +48,11 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
@@ -64,21 +65,22 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.wireframePass = false;
             select(_array);
             _program.program.bias = _wireframe;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
             if (_wireframe)
             {
 
                 _program.program.bias = false;
                 _program.program.wire = true;
                 _program.params.wireframePass = true;
-                indexed(_indexCount);
+                EX_TRY(indexed(_indexCount));
                 _program.program.wire = false;
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(390, 160), ImGuiCond_Appearing);
@@ -88,10 +90,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("CPU grid: %d x %d; triangles: %u", gridSize, gridSize, _indexCount / 3);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTerrain()
+        Result<> createTerrain()
         {
             using LearnHeightmapData::Vertex;
             constexpr float extent = 15.0f;
@@ -125,14 +128,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = uint32_t(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _array.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(Vertex)));
             _array.indices = _indices;
             _array.attribute(0, 3, offsetof(Vertex, position));
             _array.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         static constexpr int gridSize = 97;

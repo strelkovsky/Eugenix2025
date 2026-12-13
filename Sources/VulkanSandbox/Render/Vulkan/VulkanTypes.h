@@ -1,13 +1,13 @@
 #pragma once
 
-#include <stdexcept>
+#include "Result.h"
 
 #include "Render/Types.h"
 #include "Vulkan.h"
 
 namespace Eugenix::Vulkan
 {
-	inline VkImageAspectFlags to_vulkan(Render::ImageAspect aspect)
+	[[nodiscard]] inline Result<VkImageAspectFlags> to_vulkan(Render::ImageAspect aspect)
 	{
 		using enum Render::ImageAspect;
 
@@ -15,11 +15,11 @@ namespace Eugenix::Vulkan
 		{
 		case Color: return VK_IMAGE_ASPECT_COLOR_BIT;
 		case Depth: return VK_IMAGE_ASPECT_DEPTH_BIT;
-		default: throw std::invalid_argument("Invalid image aspect");
+		default: return fail(ErrorKind::InvalidState, "Invalid image aspect");
 		}
 	}
 
-	inline VkFilter to_vulkan(Render::Filter filter)
+	[[nodiscard]] inline Result<VkFilter> to_vulkan(Render::Filter filter)
 	{
 		using enum Render::Filter;
 
@@ -27,11 +27,11 @@ namespace Eugenix::Vulkan
 		{
 		case Linear: return VK_FILTER_LINEAR;
 		case Nearest: return VK_FILTER_NEAREST;
-		default: throw std::invalid_argument("Invalid texture filter");
+		default: return fail(ErrorKind::InvalidState, "Invalid texture filter");
 		}
 	}
 
-	inline VkSamplerAddressMode to_vulkan(Render::AddressMode mode)
+	[[nodiscard]] inline Result<VkSamplerAddressMode> to_vulkan(Render::AddressMode mode)
 	{
 		using enum Render::AddressMode;
 
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan
 		{
 		case Repeat: return VK_SAMPLER_ADDRESS_MODE_REPEAT;
 		case ClampToEdge: return VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-		default: throw std::invalid_argument("Invalid sampler address mode");
+		default: return fail(ErrorKind::InvalidState, "Invalid sampler address mode");
 		}
 	}
 } // namespace Eugenix::Vulkan

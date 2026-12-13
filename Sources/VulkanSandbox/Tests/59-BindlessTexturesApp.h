@@ -30,11 +30,12 @@ namespace Eugenix::Vulkan::Tutorial
             {"BindlessTextures_bindlessProgram.vert", "BindlessTextures_bindlessProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createTextures();
+            EX_TRY(createTextures());
             _available = _useBindless = _config.vulkan.descriptorIndexing;
+            return {};
         }
 
         void update(float deltaTime) override
@@ -50,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -81,13 +82,14 @@ namespace Eugenix::Vulkan::Tutorial
                     _boundProgram.params.halfSize = halfSize;
                     bindings.textures[0] = _textures[index];
                 }
-                vertices(6);
+                EX_TRY(vertices(6));
             }
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430.0f, 170.0f), ImGuiCond_Appearing);
@@ -104,10 +106,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SliderInt("First texture", &_firstTexture, 0, textureCount - 1);
             ImGui::TextUnformatted("Four draws; texture index is uniform per draw.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTextures()
+        Result<> createTextures()
         {
 
             constexpr int size = 128;
@@ -144,8 +147,10 @@ namespace Eugenix::Vulkan::Tutorial
                         pixel[3] = 255;
                     }
                 }
-                _textures[index] = pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size());
+                EX_ASSIGN(_textures[index],
+                          pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
             }
+            return {};
         }
 
         static constexpr int textureCount = 4;

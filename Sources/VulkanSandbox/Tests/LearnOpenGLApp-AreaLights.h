@@ -27,11 +27,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"AreaLights.vert", "AreaLights.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            loadTable(_matrix, "ltc1.bin");
-            loadTable(_amplitude, "ltc2.bin");
+            EX_TRY(loadTable(_matrix, "ltc1.bin"));
+            EX_TRY(loadTable(_amplitude, "ltc2.bin"));
+            return {};
         }
 
         void update(float deltaTime) override
@@ -40,11 +41,11 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
@@ -67,14 +68,15 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[1] = _amplitude;
             select(_array);
             _program.params.drawLight = false;
-            vertices(6);
+            EX_TRY(vertices(6));
             _program.params.drawLight = true;
-            vertices(6);
+            EX_TRY(vertices(6));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430, 250), ImGuiCond_Appearing);
@@ -88,19 +90,21 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 3.0f);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void loadTable(Texture*& texture, const char* filename)
+        Result<> loadTable(Texture*& texture, const char* filename)
         {
 
             std::array<float, 64 * 64 * 4> data{};
             std::ifstream input(fs::path(TUTORIAL_ASSETS) / "LearnAreaLights" / filename, std::ios::binary);
             if (!input.read(reinterpret_cast<char*>(data.data()), sizeof(data)))
             {
-                throw std::runtime_error("Cannot read LTC lookup table");
+                return fail(ErrorKind::Asset, "Cannot read LTC lookup table");
             }
-            texture = pixels(64, 64, VK_FORMAT_R32G32B32A32_SFLOAT, data.data(), sizeof(data));
+            EX_ASSIGN(texture, pixels(64, 64, VK_FORMAT_R32G32B32A32_SFLOAT, data.data(), sizeof(data)));
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 5, 9), glm::vec3(0, 1, 0), -90.0f, -23.0f, 4.0f, 0.12f};

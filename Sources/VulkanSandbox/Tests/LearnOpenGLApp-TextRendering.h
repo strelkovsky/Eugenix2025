@@ -36,21 +36,22 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _nextGlyph{};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            _vertices = storage(maxGlyphs * 6 * sizeof(glm::vec4), nullptr);
+            EX_ASSIGN(_vertices, storage(maxGlyphs * 6 * sizeof(glm::vec4), nullptr));
 
-            _array.vertices(0, _vertices, sizeof(glm::vec4));
+            EX_TRY(_array.vertices(0, _vertices, sizeof(glm::vec4)));
             _array.attribute(0, 4, 0);
-            loadGlyphs();
+            EX_TRY(loadGlyphs());
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
             start(false);
@@ -59,16 +60,17 @@ namespace Eugenix::Vulkan::Tutorial
 
             _nextGlyph = 0;
             select(_array);
-            drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _scale, _color);
-            drawText("FreeType glyphs + Vulkan alpha blending", 40.0f, float(height()) * 0.40f,
-                     _scale * 0.65f, {0.65f, 0.8f, 1.0f});
-            drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f, _scale * 0.65f,
-                     {1.0f, 0.72f, 0.3f});
+            EX_TRY(drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _scale, _color));
+            EX_TRY(drawText("FreeType glyphs + Vulkan alpha blending", 40.0f, float(height()) * 0.40f,
+                            _scale * 0.65f, {0.65f, 0.8f, 1.0f}));
+            EX_TRY(drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f, _scale * 0.65f,
+                            {1.0f, 0.72f, 0.3f}));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::Begin("LearnOpenGL: Text Rendering");
@@ -76,21 +78,22 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::ColorEdit3("Text color", &_color.x);
             ImGui::TextUnformatted("Rasterized once at 48 px; ASCII only.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void loadGlyphs()
+        Result<> loadGlyphs()
         {
             const std::string font = TUTORIAL_FONT;
             FT_Library library{};
             FT_Face face{};
             if (FT_Init_FreeType(&library))
-                throw std::runtime_error("FreeType initialization failed");
+                return fail(ErrorKind::Initialization, "FreeType initialization failed");
             std::unique_ptr<FT_LibraryRec_, decltype(&FT_Done_FreeType)> owner(library, FT_Done_FreeType);
             if (FT_New_Face(library, font.c_str(), 0, &face))
             {
 
-                throw std::runtime_error("Cannot load the tutorial font");
+                return fail(ErrorKind::Asset, "Cannot load the tutorial font");
             }
             std::unique_ptr<FT_FaceRec_, decltype(&FT_Done_Face)> holder(face, FT_Done_Face);
             FT_Set_Pixel_Sizes(face, 0, 48);
@@ -115,12 +118,13 @@ namespace Eugenix::Vulkan::Tutorial
                     for (int x = 0; x < glyph.width; ++x)
                         pixels[size_t(y) * glyph.width + x] = row[x];
                 }
-                glyph.texture =
-                    this->pixels(glyph.width, glyph.height, VK_FORMAT_R8_UNORM, pixels.data(), pixels.size());
+                EX_ASSIGN(glyph.texture, this->pixels(glyph.width, glyph.height, VK_FORMAT_R8_UNORM,
+                                                      pixels.data(), pixels.size()));
             }
+            return {};
         }
 
-        void drawText(std::string_view text, float x, float baseline, float scale, const glm::vec3& color)
+        Result<> drawText(std::string_view text, float x, float baseline, float scale, const glm::vec3& color)
         {
             _program.params.textColor = color;
             for (unsigned char c : text)
@@ -141,15 +145,15 @@ namespace Eugenix::Vulkan::Tutorial
                                                                 {right, bottom, 1, 1},
                                                                 {right, top, 1, 0}}};
                     if (_nextGlyph >= maxGlyphs)
-                        throw std::runtime_error("Text vertex buffer full");
+                        return fail(ErrorKind::InvalidState, "Text vertex buffer full");
                     auto first = _nextGlyph++ * 6;
-                    std::copy(vertices.begin(), vertices.end(),
-                              _vertices->mapped<glm::vec4>().begin() + first);
+                    EX_TRY(_vertices->write(vertices.data(), sizeof(vertices), first * sizeof(glm::vec4)));
                     bindings.textures[0] = glyph.texture;
-                    this->vertices(6, 1, first);
+                    EX_TRY(this->vertices(6, 1, first));
                 }
                 x += float(glyph.advance) / 64.0f * scale;
             }
+            return {};
         }
 
         std::array<LearnTextRenderingData::Glyph, 128> _glyphs{};

@@ -41,12 +41,12 @@ namespace Eugenix::Vulkan::Tutorial
                                                           "Silhouette_silhouetteProgram.geom"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             using namespace SilhouetteTutorial;
 
-            createCube();
+            EX_TRY(createCube());
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -55,6 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
             _silhouetteProgram.program.lineWidth = _lineWidth;
             _silhouetteProgram.program.compare = VK_COMPARE_OP_LESS_OR_EQUAL;
             clearColor(0.055f, 0.07f, 0.10f, 1.0f);
+            return {};
         }
 
         void update(float deltaTime) override
@@ -70,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             start();
@@ -88,7 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
             _surfaceProgram.params.objectColor = glm::vec3(0.38f, 0.58f, 0.78f);
             _surfaceProgram.params.unlit = 0;
             select(_surfaceVao);
-            indexed(_triangleIndexCount);
+            EX_TRY(indexed(_triangleIndexCount));
             _surfaceProgram.program.bias = false;
 
             if (_showSilhouette)
@@ -99,7 +100,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _silhouetteProgram.params.world = world;
                 _silhouetteProgram.params.lightPosition = _lightPosition;
                 select(_adjacencyVao);
-                indexed(_adjacencyIndexCount);
+                EX_TRY(indexed(_adjacencyIndexCount));
             }
 
             use(_surfaceProgram);
@@ -108,12 +109,13 @@ namespace Eugenix::Vulkan::Tutorial
             _surfaceProgram.params.objectColor = glm::vec3(1.0f, 0.83f, 0.3f);
             _surfaceProgram.params.unlit = 1;
             select(_surfaceVao);
-            indexed(_triangleIndexCount);
+            EX_TRY(indexed(_triangleIndexCount));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(385.0f, 195.0f), ImGuiCond_Appearing);
@@ -131,10 +133,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::TextUnformatted("Tab: toggle silhouette. P: pause light.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createCube()
+        Result<> createCube()
         {
 
             using SilhouetteTutorial::Vertex;
@@ -161,18 +164,19 @@ namespace Eugenix::Vulkan::Tutorial
             _triangleIndexCount = static_cast<uint32_t>(triangles.size());
             _adjacencyIndexCount = static_cast<uint32_t>(adjacency.size());
 
-            _vertexBuffer = upload(vertices);
-            _triangleBuffer = upload(triangles);
-            _adjacencyBuffer = upload(adjacency);
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_triangleBuffer, upload(triangles));
+            EX_ASSIGN(_adjacencyBuffer, upload(adjacency));
             for (auto* vao : {&_surfaceVao, &_adjacencyVao})
             {
 
-                (*vao).vertices(0, _vertexBuffer, sizeof(Vertex));
+                EX_TRY((*vao).vertices(0, _vertexBuffer, sizeof(Vertex)));
                 (*vao).attribute(0, 3, offsetof(Vertex, position));
                 (*vao).attribute(1, 3, offsetof(Vertex, normal));
             }
             _surfaceVao.indices = _triangleBuffer;
             _adjacencyVao.indices = _adjacencyBuffer;
+            return {};
         }
 
         Camera _camera{glm::vec3(0, 0, 6), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f};

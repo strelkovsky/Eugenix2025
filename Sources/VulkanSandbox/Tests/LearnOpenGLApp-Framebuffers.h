@@ -12,30 +12,33 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void present() override
+        Result<> present() override
         {
-            SampleApp::present();
+            EX_TRY(SampleApp::present());
             // The second quad occupies [-.3,.3] by [.7,1] in the original NDC.
             VkViewport inset{.35f * extent.width, 0, .3f * extent.width, .15f * extent.height, 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &inset);
-            SampleApp::present();
+            EX_TRY(SampleApp::present());
+            return {};
         }
-        void prepareSample() override
+        Result<> prepareSample() override
         {
-            prepareScene();
+            EX_TRY(prepareScene());
             enabled = false;
+            return {};
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
             begin({color}, depth);
             Program p;
             p.cull = enabled ? VK_CULL_MODE_BACK_BIT : VK_CULL_MODE_NONE;
-            drawScene(p);
+            EX_TRY(drawScene(p));
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 enabled = !enabled;
@@ -48,6 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("Selected - %d\n1 - Simple\n2 - ColorInverse\n3 - GrayScale\n4 - Kernel\n5 - Blur",
                         mode + 1);
             ImGui::End();
+            return {};
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

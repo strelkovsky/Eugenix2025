@@ -38,11 +38,12 @@ namespace Eugenix::Vulkan::Tutorial
             {"DirectionalShadow_previewProgram.vert", "DirectionalShadow_previewProgram.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            _shadowMap = texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT, 1);
+            EX_TRY(createGeometry());
+            EX_ASSIGN(_shadowMap, texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT, 1));
+            return {};
         }
         void update(float dt) override
         {
@@ -51,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_animate)
                 _angle += dt * 0.5f;
         }
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const float az = glm::radians(_azimuth), el = glm::radians(_elevation);
@@ -68,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightVP;
             select(_meshVao);
-            drawScene(_depthProgram);
+            EX_TRY(drawScene(_depthProgram));
             end();
             sample(_shadowMap);
 
@@ -80,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial
                 bindings.textures[1] = _shadowMap;
                 use(_previewProgram);
                 select(_screenVao);
-                vertices(3);
+                EX_TRY(vertices(3));
             }
             else
             {
@@ -93,12 +94,13 @@ namespace Eugenix::Vulkan::Tutorial
                 _sceneProgram.params.pcf = _pcf;
                 _sceneProgram.params.showCoverage = _coverage;
                 select(_meshVao);
-                drawScene(_sceneProgram);
+                EX_TRY(drawScene(_sceneProgram));
             }
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(415, 250), ImGuiCond_Appearing);
@@ -116,17 +118,19 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("Shadow map: %d x %d", shadowSize, shadowSize);
             ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
             ImGui::End();
+            return {};
         }
 
       private:
-        void drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
+        Result<> drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
         {
             program.params.model = model;
             if constexpr (requires { program.params.tint; })
                 program.params.tint = color;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
-        void drawScene(auto& program)
+        Result<> drawScene(auto& program)
         {
             const auto transform = [](glm::vec3 p, glm::vec3 s, float angle = 0.0f)
             {
@@ -134,17 +138,18 @@ namespace Eugenix::Vulkan::Tutorial
                 m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
                 return glm::scale(m, s);
             };
-            drawObject(program, transform({0, -1.15f, 0}, {9, 0.15f, 7}), {0.57f, 0.62f, 0.68f});
-            drawObject(program, transform({-3.5f, 0.0f, -1.0f}, {0.6f, 1.0f, 0.6f}, _angle),
-                       {0.88f, 0.38f, 0.14f});
-            drawObject(program, transform({0.0f, -0.25f, 0.0f}, {0.75f, 0.75f, 0.75f}, 0.3f),
-                       {0.18f, 0.51f, 0.83f});
-            drawObject(program, transform({3.5f, -0.45f, -1.6f}, {0.5f, 0.55f, 0.5f}, 0.1f),
-                       {0.42f, 0.74f, 0.30f});
-            drawObject(program, transform({2.0f, -0.65f, 3.0f}, {0.3f, 0.35f, 0.3f}, 0.5f),
-                       {0.74f, 0.40f, 0.72f});
+            EX_TRY(drawObject(program, transform({0, -1.15f, 0}, {9, 0.15f, 7}), {0.57f, 0.62f, 0.68f}));
+            EX_TRY(drawObject(program, transform({-3.5f, 0.0f, -1.0f}, {0.6f, 1.0f, 0.6f}, _angle),
+                              {0.88f, 0.38f, 0.14f}));
+            EX_TRY(drawObject(program, transform({0.0f, -0.25f, 0.0f}, {0.75f, 0.75f, 0.75f}, 0.3f),
+                              {0.18f, 0.51f, 0.83f}));
+            EX_TRY(drawObject(program, transform({3.5f, -0.45f, -1.6f}, {0.5f, 0.55f, 0.5f}, 0.1f),
+                              {0.42f, 0.74f, 0.30f}));
+            EX_TRY(drawObject(program, transform({2.0f, -0.65f, 3.0f}, {0.3f, 0.35f, 0.3f}, 0.5f),
+                              {0.74f, 0.40f, 0.72f}));
+            return {};
         }
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -165,13 +170,14 @@ namespace Eugenix::Vulkan::Tutorial
                 indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
             }
             _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer = upload(vertices);
-            _indexBuffer = upload(indices);
-            _meshVao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            EX_ASSIGN(_vertexBuffer, upload(vertices));
+            EX_ASSIGN(_indexBuffer, upload(indices));
+            EX_TRY(_meshVao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             _meshVao.indices = _indexBuffer;
             _meshVao.attribute(0, 3, offsetof(Vertex, position));
             _meshVao.attribute(1, 3, offsetof(Vertex, normal));
             _meshVao.attribute(2, 2, offsetof(Vertex, uv));
+            return {};
         }
 
         static constexpr int shadowSize = 256;

@@ -29,13 +29,14 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ScreenParams> _screen{{"Breakout_screen.vert", "Breakout_screen.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
             using namespace BrickGame;
 
-            createTargets();
-            resetGame();
+            EX_TRY(createTargets());
+            EX_TRY(resetGame());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -49,12 +50,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             using namespace BrickGame;
             if (width() <= 0 || height() <= 0)
-                return;
+                return {};
 
             clearColor(0.025f, 0.04f, 0.08f, 1.0f);
             begin({_sceneTexture});
@@ -66,19 +67,21 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& brick : _bricks)
             {
                 if (brick.alive)
-                    drawSprite(brick.position, brick.size, glm::vec4(brick.color, 1.0f));
+                    EX_TRY(drawSprite(brick.position, brick.size, glm::vec4(brick.color, 1.0f)));
             }
             for (const auto& particle : _particles)
             {
-                drawSprite(particle.position, {7, 7}, {1.0f, 0.55f, 0.15f, particle.life / 0.5f}, true);
+                EX_TRY(
+                    drawSprite(particle.position, {7, 7}, {1.0f, 0.55f, 0.15f, particle.life / 0.5f}, true));
             }
             for (const auto& powerup : _powerups)
             {
                 if (powerup.active)
-                    drawSprite(powerup.position, {26, 14}, {0.2f, 1.0f, 0.45f, 1.0f});
+                    EX_TRY(drawSprite(powerup.position, {26, 14}, {0.2f, 1.0f, 0.45f, 1.0f}));
             }
-            drawSprite({_paddleX, paddleY}, {paddleWidth(), paddleHeight}, {0.3f, 0.7f, 1.0f, 1.0f});
-            drawSprite(_ball - glm::vec2(ballRadius), glm::vec2(ballRadius * 2), {1, 1, 0.8f, 1}, true);
+            EX_TRY(drawSprite({_paddleX, paddleY}, {paddleWidth(), paddleHeight}, {0.3f, 0.7f, 1.0f, 1.0f}));
+            EX_TRY(
+                drawSprite(_ball - glm::vec2(ballRadius), glm::vec2(ballRadius * 2), {1, 1, 0.8f, 1}, true));
 
             end();
             sample(_sceneTexture);
@@ -90,16 +93,17 @@ namespace Eugenix::Vulkan::Tutorial
             _screen.params.effect = _effect;
             _screen.params.time = _time;
             bindings.textures[0] = _sceneTexture;
-            vertices(3);
+            EX_TRY(vertices(3));
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             if (!ImGui::GetIO().WantCaptureKeyboard)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_R, false))
-                    resetGame();
+                    EX_TRY(resetGame());
                 if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !_gameOver && !_won)
                     _stuck = false;
             }
@@ -114,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TextUnformatted(status);
             const char* levels[] = {"Level 1", "Level 2", "Level 3"};
             if (ImGui::Combo("Level", &_level, levels, IM_ARRAYSIZE(levels)))
-                resetGame();
+                EX_TRY(resetGame());
             const char* effects[] = {"None", "Wave", "Invert"};
             ImGui::Combo("Postprocess", &_effect, effects, IM_ARRAYSIZE(effects));
             ImGui::Checkbox("Particles", &_showParticles);
@@ -123,12 +127,14 @@ namespace Eugenix::Vulkan::Tutorial
 #endif
             ImGui::Text("Wide paddle: %.1f s", _wideTime);
             ImGui::End();
+            return {};
         }
 
       private:
-        void createTargets()
+        Result<> createTargets()
         {
-            _sceneTexture = texture({uint32_t(BrickGame::canvasWidth), uint32_t(BrickGame::canvasHeight)});
+            EX_ASSIGN(_sceneTexture,
+                      texture({uint32_t(BrickGame::canvasWidth), uint32_t(BrickGame::canvasHeight)}));
             constexpr int size = 8;
             std::array<uint8_t, size * size * 4> pixels{};
             for (int y = 0; y < size; ++y)
@@ -141,15 +147,18 @@ namespace Eugenix::Vulkan::Tutorial
                     pixels[index + 3] = 255;
                 }
             }
-            _spriteTexture = this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size());
+            EX_ASSIGN(_spriteTexture,
+                      this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size()));
+            return {};
         }
 
-        void drawSprite(glm::vec2 position, glm::vec2 size, const glm::vec4& color, bool circle = false)
+        Result<> drawSprite(glm::vec2 position, glm::vec2 size, const glm::vec4& color, bool circle = false)
         {
             _sprite.params.rect = glm::vec4(position, size);
             _sprite.params.tint = color;
             _sprite.params.circle = circle;
-            vertices(6);
+            EX_TRY(vertices(6));
+            return {};
         }
 
         void resetBall()
@@ -159,7 +168,7 @@ namespace Eugenix::Vulkan::Tutorial
             _stuck = true;
         }
 
-        void resetGame()
+        Result<> resetGame()
         {
             using namespace BrickGame;
             _bricks.clear();
@@ -175,7 +184,7 @@ namespace Eugenix::Vulkan::Tutorial
                 fs::path(TUTORIAL_ASSETS) / "LearnBreakout" / ("level" + std::to_string(_level + 1) + ".txt");
             std::ifstream input(path);
             if (!input)
-                throw std::runtime_error("Failed to open Breakout level");
+                return fail(ErrorKind::Asset, "Failed to open Breakout level");
             for (int row = 0; row < 5; ++row)
             {
                 for (int column = 0; column < 10; ++column)
@@ -183,8 +192,8 @@ namespace Eugenix::Vulkan::Tutorial
                     int tile = -1;
                     if (!(input >> tile) || tile < 0 || tile > 2)
                     {
-                        throw std::runtime_error(
-                            "Invalid Breakout level: expected 5 rows of 10 tiles in range 0..2");
+                        return fail(ErrorKind::Asset,
+                                    "Invalid Breakout level: expected 5 rows of 10 tiles in range 0..2");
                     }
                     if (tile == 0)
                         continue;
@@ -197,6 +206,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
             resetBall();
+            return {};
         }
 
         float paddleWidth() const

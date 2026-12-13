@@ -17,29 +17,30 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"AdvancedData.vert", "AdvancedData.frag"}};
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            _source = storage(totalBytes, nullptr);
-            _source->write(positions.data(), positionsBytes);
-            _copy = storage(totalBytes, nullptr);
+            EX_ASSIGN(_source, storage(totalBytes, nullptr));
+            EX_TRY(_source->write(positions.data(), positionsBytes));
+            EX_ASSIGN(_copy, storage(totalBytes, nullptr));
 
-            setupVao(_sourceVao, _source);
-            setupVao(_copyVao, _copy);
+            EX_TRY(setupVao(_sourceVao, _source));
+            EX_TRY(setupVao(_copyVao, _copy));
             _dirty = true;
             _copyPending = true;
+            return {};
         }
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             if (_dirty)
             {
-                updateColors();
+                EX_TRY(updateColors());
                 _dirty = false;
             }
             if (_copyPending)
             {
-                copyBuffer();
+                EX_TRY(copyBuffer());
                 _copyPending = false;
             }
 
@@ -48,14 +49,15 @@ namespace Eugenix::Vulkan::Tutorial
             use(_program);
             _program.params.xOffset = -0.48f;
             select(_sourceVao);
-            vertices(3);
+            EX_TRY(vertices(3));
             _program.params.xOffset = 0.48f;
             select(_copyVao);
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(430, 220), ImGuiCond_Appearing);
@@ -70,6 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("Positions: %zu bytes; colors: %zu bytes", positionsBytes, colorsBytes);
             ImGui::TextUnformatted("Change source, then copy: right stays unchanged until copied.");
             ImGui::End();
+            return {};
         }
 
       private:
@@ -77,14 +80,15 @@ namespace Eugenix::Vulkan::Tutorial
                                                            0.0f,   0.0f,   0.45f, 0.0f};
         static constexpr size_t positionsBytes = sizeof(positions), colorsBytes = sizeof(positions),
                                 totalBytes = positionsBytes + colorsBytes;
-        void setupVao(Mesh& vao, Buffer* buffer)
+        Result<> setupVao(Mesh& vao, Buffer* buffer)
         {
-            vao.vertices(0, buffer, 3 * sizeof(float));
-            vao.vertices(1, buffer, 3 * sizeof(float), positionsBytes);
+            EX_TRY(vao.vertices(0, buffer, 3 * sizeof(float)));
+            EX_TRY(vao.vertices(1, buffer, 3 * sizeof(float), positionsBytes));
             vao.attribute(0, 3, 0);
             vao.attribute(1, 3, 0, 1);
+            return {};
         }
-        void updateColors()
+        Result<> updateColors()
         {
 
             const std::array<float, 9> colors = {
@@ -98,13 +102,15 @@ namespace Eugenix::Vulkan::Tutorial
                         VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
             }
             else
-                std::memcpy(_source->mapped<std::byte>().data() + positionsBytes, colors.data(), colorsBytes);
+                EX_TRY(_source->write(colors.data(), colorsBytes, positionsBytes));
+            return {};
         }
-        void copyBuffer()
+        Result<> copyBuffer()
         {
-            _source->copyTo(cmd, *_copy);
+            EX_TRY(_source->copyTo(cmd, *_copy));
             barrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT, VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);
+            return {};
         }
         Buffer *_source{}, *_copy{};
         Mesh _sourceVao, _copyVao;

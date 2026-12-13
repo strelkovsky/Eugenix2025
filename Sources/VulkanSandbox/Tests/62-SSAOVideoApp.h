@@ -44,24 +44,26 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<FinalParams> _final{{"SSAOVideo_final.vert", "SSAOVideo_final.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_raw{}, *_filtered{};
-        void resizeSample() override
+        Result<> resizeSample() override
         {
 
-            _normal = texture(extent);
-            _position = texture(extent, VK_FORMAT_D32_SFLOAT);
-            _albedo = texture(extent, VK_FORMAT_R8G8B8A8_UNORM);
-            _raw = texture(extent, VK_FORMAT_R16_SFLOAT);
-            _filtered = texture(extent, VK_FORMAT_R16_SFLOAT);
+            EX_ASSIGN(_normal, texture(extent));
+            EX_ASSIGN(_position, texture(extent, VK_FORMAT_D32_SFLOAT));
+            EX_ASSIGN(_albedo, texture(extent, VK_FORMAT_R8G8B8A8_UNORM));
+            EX_ASSIGN(_raw, texture(extent, VK_FORMAT_R16_SFLOAT));
+            EX_ASSIGN(_filtered, texture(extent, VK_FORMAT_R16_SFLOAT));
             for (auto target : {_position, _normal, _albedo, _raw, _filtered})
                 target->nearest = true;
+            return {};
         }
 
       protected:
-        void prepareSample() override
+        Result<> prepareSample() override
         {
 
-            createGeometry();
-            createKernelAndNoise();
+            EX_TRY(createGeometry());
+            EX_TRY(createKernelAndNoise());
+            return {};
         }
 
         void update(float deltaTime) override
@@ -74,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        void drawSample() override
+        Result<> drawSample() override
         {
 
             const auto view = _camera.CalculateViewMatrix();
@@ -90,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
             _geometry.params.view = view;
             _geometry.params.projection = projection;
             select(_meshArray);
-            drawScene();
+            EX_TRY(drawScene());
             end();
             sample(_position);
             sample(_normal);
@@ -109,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.params.bias = _bias;
             _ao.params.distanceScale = _distanceScale;
             _ao.params.occlusionScale = _occlusionScale;
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
             sample(_raw);
@@ -120,7 +122,7 @@ namespace Eugenix::Vulkan::Tutorial
             _blur.params.radius = _radius;
             bindings.textures[2] = _raw;
 
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
             sample(_filtered);
@@ -134,12 +136,13 @@ namespace Eugenix::Vulkan::Tutorial
             _final.params.displayMode = _displayMode;
             _final.params.intensity = _intensity;
             _final.params.screenWidth = float(width());
-            vertices(3);
+            EX_TRY(vertices(3));
 
             end();
+            return {};
         }
 
-        void drawGui() override
+        Result<> drawGui() override
         {
             ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(410.0f, 245.0f), ImGuiCond_Appearing);
@@ -160,10 +163,11 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Checkbox("Animate object", &_animate);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
+            return {};
         }
 
       private:
-        void createKernelAndNoise()
+        Result<> createKernelAndNoise()
         {
 
             std::mt19937 random(62);
@@ -192,32 +196,37 @@ namespace Eugenix::Vulkan::Tutorial
                 pixel[3] = 255;
             }
 
-            _noise = pixels(4, 4, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size());
+            EX_ASSIGN(_noise, pixels(4, 4, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
             _noise->repeat = true;
             _noise->nearest = true;
+            return {};
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
+        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, float angle,
+                            const glm::vec3& tint)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
             model = glm::scale(model, scale);
             _geometry.params.model = model;
             _geometry.params.tint = tint;
-            indexed(_indexCount);
+            EX_TRY(indexed(_indexCount));
+            return {};
         }
 
-        void drawScene()
+        Result<> drawScene()
         {
-            drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, 0.0f, {0.64f, 0.67f, 0.70f});
-            drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, 0.0f, {0.48f, 0.53f, 0.61f});
-            drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, 0.0f, {0.46f, 0.52f, 0.58f});
-            drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, _time * 0.4f, {0.85f, 0.43f, 0.17f});
-            drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, 0.3f, {0.20f, 0.53f, 0.82f});
-            drawObject({0.0f, -0.7f, 1.8f}, {0.3f, 0.3f, 0.3f}, 0.2f, {0.40f, 0.75f, 0.30f});
+            EX_TRY(drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, 0.0f, {0.64f, 0.67f, 0.70f}));
+            EX_TRY(drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, 0.0f, {0.48f, 0.53f, 0.61f}));
+            EX_TRY(drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, 0.0f, {0.46f, 0.52f, 0.58f}));
+            EX_TRY(
+                drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, _time * 0.4f, {0.85f, 0.43f, 0.17f}));
+            EX_TRY(drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, 0.3f, {0.20f, 0.53f, 0.82f}));
+            EX_TRY(drawObject({0.0f, -0.7f, 1.8f}, {0.3f, 0.3f, 0.3f}, 0.2f, {0.40f, 0.75f, 0.30f}));
+            return {};
         }
 
-        void createGeometry()
+        Result<> createGeometry()
         {
 
             using Vertex = SceneVertex;
@@ -243,14 +252,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _indexCount = static_cast<uint32_t>(indices.size());
 
-            _vertices = upload(vertices);
+            EX_ASSIGN(_vertices, upload(vertices));
 
-            _indices = upload(indices);
+            EX_ASSIGN(_indices, upload(indices));
 
-            _meshArray.vertices(0, _vertices, sizeof(Vertex));
+            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
             _meshArray.indices = _indices;
             _meshArray.attribute(0, 3, offsetof(Vertex, position));
             _meshArray.attribute(1, 3, offsetof(Vertex, normal));
+            return {};
         }
 
         Camera _camera{
