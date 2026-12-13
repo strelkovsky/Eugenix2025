@@ -90,8 +90,10 @@ namespace Eugenix::Vulkan
 		imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
 		imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
 
-		if (vkCreateImage(device, &imageInfo, allocator, &image) != VK_SUCCESS)
+		VkImage createdImage{};
+		if (vkCreateImage(device, &imageInfo, allocator, &createdImage) != VK_SUCCESS)
 			throw std::runtime_error("Failed to create image.");
+		image = createdImage;
 
 		VkMemoryRequirements memRqmts;
 		vkGetImageMemoryRequirements(device, image, &memRqmts);
@@ -101,8 +103,10 @@ namespace Eugenix::Vulkan
 		allocInfo.allocationSize = memRqmts.size;
 		allocInfo.memoryTypeIndex = findMemoryType(deviceMemoryProperties, memRqmts.memoryTypeBits, properties);
 
-		if (vkAllocateMemory(device, &allocInfo, nullptr, &imageMemory) != VK_SUCCESS)
+		VkDeviceMemory memory{};
+		if (vkAllocateMemory(device, &allocInfo, allocator, &memory) != VK_SUCCESS)
 			throw std::runtime_error("Failed to allocate image memory.");
+		imageMemory = memory;
 
 		if (vkBindImageMemory(device, image, imageMemory, 0) != VK_SUCCESS)
 			throw std::runtime_error("Failed to bind image memory.");

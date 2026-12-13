@@ -18,14 +18,18 @@ namespace Eugenix::Vulkan::Tutorial
             VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             info.size = bytes;
             info.usage = usage;
-            check(vkCreateBuffer(device, &info, nullptr, &resource.buffer));
+            VkBuffer buffer{};
+            check(vkCreateBuffer(device, &info, nullptr, &buffer));
+            resource.buffer = buffer;
             VkMemoryRequirements requirements;
             vkGetBufferMemoryRequirements(device, resource.buffer, &requirements);
             resource.memory =
                 allocateMemory(device, properties, requirements,
                                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
             check(vkBindBufferMemory(device, resource.buffer, resource.memory, 0));
-            check(vkMapMemory(device, resource.memory, 0, bytes, 0, &data));
+            void* mappedData{};
+            check(vkMapMemory(device, resource.memory, 0, bytes, 0, &mappedData));
+            data = mappedData;
             if (initial)
                 write(initial, bytes);
         }

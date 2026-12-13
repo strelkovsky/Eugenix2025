@@ -5,8 +5,10 @@
 #include <string>
 
 #include "App/SandboxApp.h"
+#include "Render/Vulkan/Pipeline.h"
 #include "Render/Vulkan/RenderPass.h"
 #include "Render/Vulkan/Synchroniztion.h"
+#include "Tutorials/Buffer.h"
 
 namespace Eugenix::Vulkan
 {
@@ -16,13 +18,14 @@ namespace Eugenix::Vulkan
 		explicit LegacySampleApp(const AppConfig& config = {})
 			: SandboxApp(config)
 		{
+			_config.vulkan.cleanupPartialInit = true;
 		}
 
-		virtual void prepareSample() = 0;
-		virtual void createPipeline() = 0;
+		virtual void prepareSample() {}
+		virtual void createPipeline() {}
 		virtual void updateFrame(uint32_t frameIndex) {}
 		virtual void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
-		virtual void destroySample() = 0;
+		virtual void destroySample() {}
 
 		static void checkResult(VkResult result, const char* operation)
 		{
@@ -30,7 +33,92 @@ namespace Eugenix::Vulkan
 				throw std::runtime_error(std::string(operation) + " failed, VkResult = " + std::to_string(result));
 		}
 
-		VkCommandPool _commandPool{};
+		// Transfer commands only run during preparation. The staging data must outlive the submission.
+		template <typename Record>
+		void submitUpload(Record record)
+		{
+			VkCommandBufferAllocateInfo alloc{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
+			alloc.commandPool = _commandPool;
+			alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+			alloc.commandBufferCount = 1;
+
+			VkCommandBuffer cmd{};
+			checkResult(vkAllocateCommandBuffers(_device, &alloc, &cmd), "vkAllocateCommandBuffers");
+			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+			checkResult(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
+			record(cmd);
+			checkResult(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+
+			VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			submit.commandBufferCount = 1;
+			submit.pCommandBuffers = &cmd;
+			checkResult(vkQueueSubmit(_graphicsQueue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit");
+			checkResult(vkQueueWaitIdle(_graphicsQueue), "vkQueueWaitIdle");
+			vkFreeCommandBuffers(_device, _commandPool, 1, &cmd);
+		}
+
+		template <typename T>
+		VkBuffer uploadGeometry(const std::vector<T>& data, VkBufferUsageFlagBits usage)
+		{
+			const auto size = sizeof(T) * data.size();
+			Tutorial::Buffer staging(_device, _deviceMemoryProperties, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data());
+
+			VkBufferCreateInfo info{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+			info.size = size;
+			info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage;
+			info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+
+			// Retain each successful allocation even if the next initialization step fails.
+			auto& geometry = _geometry.emplace_back();
+			VkBuffer buffer{};
+			checkResult(vkCreateBuffer(_device, &info, nullptr, &buffer), "vkCreateBuffer");
+			geometry.buffer = buffer;
+			VkMemoryRequirements requirements{};
+			vkGetBufferMemoryRequirements(_device, buffer, &requirements);
+			geometry.memory = Tutorial::allocateMemory(_device, _deviceMemoryProperties, requirements,
+				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+			checkResult(vkBindBufferMemory(_device, buffer, geometry.memory, 0), "vkBindBufferMemory");
+
+			submitUpload([&](VkCommandBuffer cmd)
+			{
+				VkBufferCopy region{ 0, 0, size };
+				vkCmdCopyBuffer(cmd, staging.handle(), buffer, 1, &region);
+
+				VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+				barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+				barrier.dstAccessMask = usage == VK_BUFFER_USAGE_INDEX_BUFFER_BIT
+					? VK_ACCESS_INDEX_READ_BIT : VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
+				vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
+					0, 1, &barrier, 0, nullptr, 0, nullptr);
+			});
+			return buffer;
+		}
+
+		class ShaderModule
+		{
+		public:
+			ShaderModule(VkDevice device, const VkAllocationCallbacks* allocator, const std::vector<char>& code)
+				: _device(device), _allocator(allocator), _module(CreateShaderModule(device, allocator, code))
+			{
+			}
+
+			ShaderModule(const ShaderModule&) = delete;
+			ShaderModule& operator=(const ShaderModule&) = delete;
+
+			~ShaderModule()
+			{
+				vkDestroyShaderModule(_device, _module, _allocator);
+			}
+
+			VkShaderModule Get() const { return _module; }
+
+		private:
+			VkDevice _device;
+			const VkAllocationCallbacks* _allocator;
+			VkShaderModule _module;
+		};
+
 		VkRenderPass _renderPass{};
 		VkPipelineLayout _pipelineLayout{};
 		VkPipeline _pipeline{};
@@ -46,6 +134,8 @@ namespace Eugenix::Vulkan
 			VkFence completed{};
 		};
 
+		VkCommandPool _commandPool{};
+		std::vector<Buffer> _geometry;
 		std::array<Frame, Swapchain::MAX_FRAMES_IN_FLIGHT> _frames{};
 		// Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
 		std::vector<VkSemaphore> _renderFinished;
@@ -55,7 +145,9 @@ namespace Eugenix::Vulkan
 			VkCommandPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
 			poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 			poolInfo.queueFamilyIndex = _queueFamilyIndices.graphics.value();
-			checkResult(vkCreateCommandPool(_device, &poolInfo, _allocator, &_commandPool), "vkCreateCommandPool");
+			VkCommandPool pool{};
+			checkResult(vkCreateCommandPool(_device, &poolInfo, _allocator, &pool), "vkCreateCommandPool");
+			_commandPool = pool;
 
 			VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
 			allocInfo.commandPool = _commandPool;
@@ -227,6 +319,13 @@ namespace Eugenix::Vulkan
 			destroyFormatResources();
 			vkDestroyPipelineLayout(_device, _pipelineLayout, _allocator);
 			destroySample();
+
+			for (const auto& geometry : _geometry)
+			{
+				vkDestroyBuffer(_device, geometry.buffer, nullptr);
+				vkFreeMemory(_device, geometry.memory, nullptr);
+			}
+			_geometry.clear();
 		}
 	};
 } // namespace Eugenix::Vulkan

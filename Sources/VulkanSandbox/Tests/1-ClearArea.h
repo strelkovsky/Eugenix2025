@@ -1,55 +1,29 @@
 #pragma once
 
-#include "App/SandboxApp.h"
-
-// Current Anton code
+#include "LegacySampleApp.h"
 
 namespace Eugenix::Vulkan
 {
-	class ClearAreaApp final : public SandboxApp
+	class ClearAreaApp final : public LegacySampleApp
 	{
-	protected:
-		bool onInit() override
-		{
-			const uint32_t imageCount = _swapchain.ImageCount();
-
-			readyToPresentPerImage.resize(imageCount);
-			readyToRenderPerImage.resize(imageCount);
-
-			for (uint32_t i = 0; i < imageCount; i++)
-			{
-				const auto semaphoreCreateInfo = VkSemaphoreCreateInfo
-				{
-					.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO,
-					.pNext = nullptr,
-					.flags = {}
-				};
-
-				{
-					const auto result = vkCreateSemaphore(_device, &semaphoreCreateInfo, nullptr, &readyToPresentPerImage[i]);
-					assert(result == VK_SUCCESS);
-				}
-
-				{
-					const auto result = vkCreateSemaphore(_device, &semaphoreCreateInfo, nullptr, &readyToRenderPerImage[i]);
-					assert(result == VK_SUCCESS);
-				}
-			}
-
-			return true;
-		}
-
-		void onCleanup() override
-		{
-			for (uint32_t i = 0; i < _swapchain.ImageCount(); i++)
-			{
-				vkDestroySemaphore(_device, readyToPresentPerImage[i], _allocator);
-				vkDestroySemaphore(_device, readyToRenderPerImage[i], _allocator);
-			}
-		}
-
 	private:
-		std::vector<VkSemaphore> readyToPresentPerImage;
-		std::vector<VkSemaphore> readyToRenderPerImage;
+		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		{
+			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
+			checkResult(vkBeginCommandBuffer(cmdBuffer, &begin), "vkBeginCommandBuffer");
+
+			// DefaultRenderPass clears its color attachment on load. No pipeline is needed.
+			const VkClearValue clearColor{ {{ 0.025f, 0.085f, 0.18f, 1.0f }} };
+			VkRenderPassBeginInfo pass{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
+			pass.renderPass = _renderPass;
+			pass.framebuffer = _swapChainFramebuffers[imageIndex];
+			pass.renderArea.extent = _swapchain.Extent();
+			pass.clearValueCount = 1;
+			pass.pClearValues = &clearColor;
+
+			vkCmdBeginRenderPass(cmdBuffer, &pass, VK_SUBPASS_CONTENTS_INLINE);
+			vkCmdEndRenderPass(cmdBuffer);
+			checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer");
+		}
 	};
 } // namespace Eugenix::Vulkan
