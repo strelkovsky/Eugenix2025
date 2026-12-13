@@ -9,9 +9,7 @@
 #include <string>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include <imgui.h>
-#include <backends/imgui_impl_glfw.h>
-#include <backends/imgui_impl_vulkan.h>
+#include "../ImGuiLayer.h"
 #include "../VulkanSampleApp.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
@@ -141,7 +139,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
-        bool glfwUI{}, vulkanUI{};
+        ImGuiLayer ui;
 
         Result<Buffer*> storage(size_t bytes, const void* initial = nullptr)
         {
