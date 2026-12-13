@@ -1,13 +1,14 @@
 #pragma once
 
 #include <array>
+#include <deque>
 #include <string>
 
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Pipeline.h"
 #include "Render/Vulkan/RenderPass.h"
 #include "Render/Vulkan/Synchroniztion.h"
-#include "Tutorials/Buffer.h"
+#include "Render/Vulkan/Buffer.h"
 
 namespace Eugenix::Vulkan
 {
@@ -57,29 +58,15 @@ namespace Eugenix::Vulkan
 		Result<VkBuffer> uploadGeometry(const std::vector<T>& data, VkBufferUsageFlagBits usage)
 		{
 			const auto size = sizeof(T) * data.size();
-			Tutorial::Buffer staging;
+			Buffer staging;
 			EX_TRY(staging.init(_device, _deviceMemoryProperties, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data()));
 
-			VkBufferCreateInfo info{ VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-			info.size = size;
-			info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage;
-			info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-			// Retain each successful allocation even if the next initialization step fails.
 			auto& geometry = _geometry.emplace_back();
-			VkBuffer buffer{};
-			EX_TRY(checkResult(vkCreateBuffer(_device, &info, nullptr, &buffer), "vkCreateBuffer"));
-			geometry.buffer = buffer;
-			VkMemoryRequirements requirements{};
-			vkGetBufferMemoryRequirements(_device, buffer, &requirements);
-			EX_ASSIGN(geometry.memory, Tutorial::allocateMemory(_device, _deviceMemoryProperties, requirements,
-				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
-			EX_TRY(checkResult(vkBindBufferMemory(_device, buffer, geometry.memory, 0), "vkBindBufferMemory"));
-
+			EX_TRY(geometry.init(_device, _deviceMemoryProperties, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+				nullptr, BufferMemory::DeviceLocal));
 			EX_TRY(submitUpload([&](VkCommandBuffer cmd) -> Result<>
 			{
-				VkBufferCopy region{ 0, 0, size };
-				vkCmdCopyBuffer(cmd, staging.handle(), buffer, 1, &region);
+				EX_TRY(staging.copyTo(cmd, geometry));
 
 				VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
 				barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -89,7 +76,7 @@ namespace Eugenix::Vulkan
 					0, 1, &barrier, 0, nullptr, 0, nullptr);
 				return {};
 			}));
-			return buffer;
+			return geometry.handle();
 		}
 
 		VkRenderPass _renderPass{};
@@ -108,7 +95,7 @@ namespace Eugenix::Vulkan
 		};
 
 		VkCommandPool _commandPool{};
-		std::vector<Buffer> _geometry;
+		std::deque<Buffer> _geometry;
 		std::array<Frame, Swapchain::MAX_FRAMES_IN_FLIGHT> _frames{};
 		// Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
 		std::vector<VkSemaphore> _renderFinished;
@@ -296,11 +283,6 @@ namespace Eugenix::Vulkan
 			vkDestroyPipelineLayout(_device, _pipelineLayout, _allocator);
 			destroySample();
 
-			for (const auto& geometry : _geometry)
-			{
-				vkDestroyBuffer(_device, geometry.buffer, nullptr);
-				vkFreeMemory(_device, geometry.memory, nullptr);
-			}
 			_geometry.clear();
 		}
 	};

@@ -1,22 +1,11 @@
 #pragma once
-#include "Result.h"
+#include "DeviceMemory.h"
 
 #include "Vulkan.h"
 #include "VulkanTypes.h"
 
 namespace Eugenix::Vulkan
 {
-
-	// find memory type
-	// buffer
-	// image
-
-	struct Buffer
-	{
-		VkBuffer buffer{ VK_NULL_HANDLE };
-		VkDeviceMemory memory{ VK_NULL_HANDLE };
-	};
-
 	struct Image
 	{
 		VkImage image;
@@ -24,21 +13,6 @@ namespace Eugenix::Vulkan
 		// нужно ли это в Image?
 		VkImageView imageView;
 	};
-
-	// TODO : также пока есть в SandboxApp
-	[[nodiscard]] inline Result<uint32_t> findMemoryType(VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t typeFilter, VkMemoryPropertyFlags memoryProperties)
-	{
-		for (uint32_t i = 0; i < deviceMemoryProperties.memoryTypeCount; i++)
-		{
-			// Check if required memory type is allowed
-			if ((typeFilter & (1 << i)) &&
-				// Check if required properties are satisfied
-				(deviceMemoryProperties.memoryTypes[i].propertyFlags & memoryProperties) == memoryProperties)
-				return i;
-		}
-
-		return fail(ErrorKind::InvalidState, "failed to find suitable memory type!");
-	}
 
 	[[nodiscard]] inline Result<VkSampler> CreateSampler(VkDevice device,
 		const VkAllocationCallbacks* allocator, 

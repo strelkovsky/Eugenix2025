@@ -217,7 +217,7 @@ namespace Eugenix::Vulkan
 
 		VkDescriptorSetLayout _descriptorSetLayout{};
 
-		std::deque<Tutorial::Buffer> _uniformBuffers;
+		std::deque<Buffer> _uniformBuffers;
 		VkDescriptorPool _descriptorPool{};
 		std::vector<VkDescriptorSet> m_descriptorSets;
 	};

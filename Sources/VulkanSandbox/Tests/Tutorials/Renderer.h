@@ -15,7 +15,7 @@
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Texture.h"
-#include "Render/Vulkan/Pipeline.h"
+#include "Render/Vulkan/ShaderModule.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {

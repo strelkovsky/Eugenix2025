@@ -6,6 +6,7 @@
 
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Resources.h"
+#include "Render/Vulkan/Buffer.h"
 
 namespace
 {

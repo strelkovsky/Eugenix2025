@@ -235,7 +235,7 @@ namespace Eugenix::Vulkan
 				return fail(ErrorKind::Asset, "Failed to load Textures/wood.jpg");
 
 			const VkDeviceSize imageSize = VkDeviceSize(texWidth) * texHeight * STBI_rgb_alpha;
-			Tutorial::Buffer staging;
+			Buffer staging;
 			EX_TRY(staging.init(_device, _deviceMemoryProperties, imageSize,
 				VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.get()));
 			pixels.reset();
@@ -358,7 +358,7 @@ namespace Eugenix::Vulkan
 
 		VkDescriptorSetLayout _descriptorSetLayout{};
 
-		std::deque<Tutorial::Buffer> _uniformBuffers;
+		std::deque<Buffer> _uniformBuffers;
 		VkDescriptorPool _descriptorPool{};
 		std::vector<VkDescriptorSet> m_descriptorSets;
 

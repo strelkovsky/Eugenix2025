@@ -1,13 +1,24 @@
 #pragma once
-#include "Render/Vulkan/Resources.h"
+#include "Result.h"
 #include <string>
 
-namespace Eugenix::Vulkan::Tutorial
+namespace Eugenix::Vulkan
 {
-    constexpr auto hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
-    constexpr auto depthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
-    constexpr auto depthBits = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
-    constexpr auto allStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    [[nodiscard]] inline Result<uint32_t> findMemoryType(
+        const VkPhysicalDeviceMemoryProperties& deviceMemoryProperties, uint32_t typeFilter,
+        VkMemoryPropertyFlags memoryProperties)
+    {
+        for (uint32_t i = 0; i < deviceMemoryProperties.memoryTypeCount; i++)
+        {
+            // Check if required memory type is allowed
+            if ((typeFilter & (1u << i)) &&
+                // Check if required properties are satisfied
+                (deviceMemoryProperties.memoryTypes[i].propertyFlags & memoryProperties) == memoryProperties)
+                return i;
+        }
+
+        return fail(ErrorKind::Unsupported, "No compatible memory type");
+    }
 
     inline Result<VkDeviceMemory> allocateMemory(VkDevice device,
                                                  const VkPhysicalDeviceMemoryProperties& properties,
@@ -22,4 +33,4 @@ namespace Eugenix::Vulkan::Tutorial
         EX_TRY(checkResult(vkAllocateMemory(device, &alloc, nullptr, &memory), "vkAllocateMemory"));
         return memory;
     }
-} // namespace Eugenix::Vulkan::Tutorial
+} // namespace Eugenix::Vulkan
