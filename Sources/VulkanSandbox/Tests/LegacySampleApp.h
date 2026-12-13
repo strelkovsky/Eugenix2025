@@ -1,25 +1,21 @@
 #pragma once
 
-#include <array>
 #include <deque>
 #include <string>
 
-#include "App/SandboxApp.h"
+#include "VulkanSampleApp.h"
 #include "Render/Vulkan/Pipeline.h"
 #include "Render/Vulkan/RenderPass.h"
-#include "Render/Vulkan/Synchroniztion.h"
 #include "Render/Vulkan/Buffer.h"
 
 namespace Eugenix::Vulkan
 {
-	class LegacySampleApp : public SandboxApp
+	class LegacySampleApp : public VulkanSampleApp
 	{
 	protected:
 		explicit LegacySampleApp(const AppConfig& config = {})
-			: SandboxApp(config)
+			: VulkanSampleApp(config, Swapchain::MAX_FRAMES_IN_FLIGHT)
 		{
-			_config.vulkan.cleanupPartialInit = true;
-			_config.vulkan.waitIdlePerFrame = false;
 		}
 
 		virtual Result<> prepareSample() { return {}; }
@@ -83,48 +79,23 @@ namespace Eugenix::Vulkan
 		VkPipelineLayout _pipelineLayout{};
 		VkPipeline _pipeline{};
 		std::vector<VkFramebuffer> _swapChainFramebuffers;
-		uint32_t _frameIndex{};
 
 	private:
-		// A frame slot can be reused once its graphics submission has completed.
-		struct Frame
-		{
-			VkCommandBuffer commands{};
-			VkSemaphore imageAvailable{};
-			VkFence completed{};
-		};
-
-		VkCommandPool _commandPool{};
 		std::deque<Buffer> _geometry;
-		std::array<Frame, Swapchain::MAX_FRAMES_IN_FLIGHT> _frames{};
-		// Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
-		std::vector<VkSemaphore> _renderFinished;
 
-		Result<> onInit() final
+		Result<> initializeResources() final
 		{
-			VkCommandPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO };
-			poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-			poolInfo.queueFamilyIndex = *_queueFamilyIndices.graphics;
-			VkCommandPool pool{};
-			EX_TRY(checkResult(vkCreateCommandPool(_device, &poolInfo, _allocator, &pool), "vkCreateCommandPool"));
-			_commandPool = pool;
+			return prepareSample();
+		}
 
-			VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-			allocInfo.commandPool = _commandPool;
-			allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-			allocInfo.commandBufferCount = 1;
-
-			for (auto& frame : _frames)
+		Result<> createPresentation(bool formatChanged) final
+		{
+			if (formatChanged)
 			{
-				EX_TRY(checkResult(vkAllocateCommandBuffers(_device, &allocInfo, &frame.commands), "vkAllocateCommandBuffers"));
-				EX_ASSIGN(frame.imageAvailable, CreateSemaphore(_device, _allocator));
-				EX_ASSIGN(frame.completed, CreateFence(_device, _allocator, VK_FENCE_CREATE_SIGNALED_BIT));
+				destroyFormatResources();
+				EX_TRY(createFormatResources());
 			}
-
-			EX_TRY(prepareSample());
-			EX_TRY(createFormatResources());
-			EX_TRY(createImageResources());
-			return {};
+			return createImageResources();
 		}
 
 		Result<> createFormatResources()
@@ -146,10 +117,6 @@ namespace Eugenix::Vulkan
 
 		Result<> createImageResources()
 		{
-			_renderFinished.resize(_swapchain.ImageCount());
-			for (auto& semaphore : _renderFinished)
-				EX_ASSIGN(semaphore, CreateSemaphore(_device, _allocator));
-
 			if (_config.vulkan.enableDynamicRendering)
 				return {};
 
@@ -171,114 +138,21 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		void destroyImageResources()
+		void releasePresentation() final
 		{
 			for (auto framebuffer : _swapChainFramebuffers)
 				vkDestroyFramebuffer(_device, framebuffer, _allocator);
 			_swapChainFramebuffers.clear();
-
-			for (auto semaphore : _renderFinished)
-				vkDestroySemaphore(_device, semaphore, _allocator);
-			_renderFinished.clear();
 		}
 
-		Result<> recreateSwapchain()
+		Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) final
 		{
-			while (!_window.ShouldClose())
-			{
-				int width{}, height{};
-				glfwGetFramebufferSize(_window.GetGLFWWindow(), &width, &height);
-				if (width > 0 && height > 0)
-					break;
-
-				glfwWaitEvents();
-			}
-			if (_window.ShouldClose())
-				return {};
-
-			EX_TRY(checkResult(vkDeviceWaitIdle(_device), "vkDeviceWaitIdle"));
-			const auto oldFormat = _swapchain.ImageFormat();
-			destroyImageResources();
-			_swapchain.Destroy(_device, _allocator);
-
-			EX_TRY(_swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
-				_allocator, _config.vulkan.forcedImageUsage, _config.vulkan.forcedPresentMode));
-
-			if (_swapchain.ImageFormat() != oldFormat)
-			{
-				destroyFormatResources();
-				EX_TRY(createFormatResources());
-			}
-
-			EX_TRY(createImageResources());
-			_window.ResetResizeFlag();
-			return {};
-		}
-
-		Result<> onRender() final
-		{
-			if (_window.ShouldClose())
-				return {};
-
-			if (_window.WasResized())
-			{
-				EX_TRY(recreateSwapchain());
-				return {};
-			}
-
-			const auto& frame = _frames[_frameIndex];
-			EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX), "vkWaitForFences"));
-
-			uint32_t imageIndex{};
-			const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.MativeHandle(), UINT64_MAX,
-				frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
-			if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
-			{
-				EX_TRY(recreateSwapchain());
-				return {};
-			}
-			if (acquired != VK_SUBOPTIMAL_KHR)
-				EX_TRY(checkResult(acquired, "vkAcquireNextImageKHR"));
-
 			EX_TRY(updateFrame(_frameIndex));
-			EX_TRY(checkResult(vkResetCommandBuffer(frame.commands, 0), "vkResetCommandBuffer"));
-			EX_TRY(recordCommandBuffers(frame.commands, imageIndex));
-
-			const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-			VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-			submit.waitSemaphoreCount = 1;
-			submit.pWaitSemaphores = &frame.imageAvailable;
-			submit.pWaitDstStageMask = &waitStage;
-			submit.commandBufferCount = 1;
-			submit.pCommandBuffers = &frame.commands;
-			submit.signalSemaphoreCount = 1;
-			submit.pSignalSemaphores = &_renderFinished[imageIndex];
-
-			// A skipped acquire must leave the fence signaled.
-			EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
-			EX_TRY(checkResult(vkQueueSubmit(_graphicsQueue, 1, &submit, frame.completed), "vkQueueSubmit"));
-
-			const auto presented = _swapchain.Present(_device, _presentQueue, { _renderFinished[imageIndex] }, imageIndex);
-			if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
-				EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
-
-			if (presented != VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR)
-				EX_TRY(recreateSwapchain());
-
-			_frameIndex = (_frameIndex + 1) % Swapchain::MAX_FRAMES_IN_FLIGHT;
-			return {};
+			return recordCommandBuffers(frame.commands, imageIndex);
 		}
 
-		void onCleanup() final
+		void releaseResources() final
 		{
-			vkDestroyCommandPool(_device, _commandPool, _allocator);
-			for (const auto& frame : _frames)
-			{
-				vkDestroySemaphore(_device, frame.imageAvailable, _allocator);
-				vkDestroyFence(_device, frame.completed, _allocator);
-			}
-
-			destroyImageResources();
 			destroyFormatResources();
 			vkDestroyPipelineLayout(_device, _pipelineLayout, _allocator);
 			destroySample();
