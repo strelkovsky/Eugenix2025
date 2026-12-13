@@ -152,6 +152,9 @@ namespace Eugenix::Vulkan
 			}
 
 			vkDestroySwapchainKHR(device, _swapchain, allocator);
+			_swapchain = VK_NULL_HANDLE;
+			_imageViews.clear();
+			_images.clear();
 		}
 
 		VkResult Present(

@@ -1,0 +1,192 @@
+#pragma once
+#include "Buffer.h"
+#include <array>
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    class Texture
+    {
+      public:
+        // The swapchain owns both handles of the presentation target.
+        Texture() = default;
+        Texture(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+                VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels)
+            : Texture()
+        {
+            this->device = device;
+            this->extent = size;
+            this->format = format;
+            this->layers = layers;
+            this->samples = samples;
+            const bool depth = format == depthFormat;
+            if (depth)
+                aspect = depthBits;
+            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            ci.imageType = VK_IMAGE_TYPE_2D;
+            ci.format = format;
+            ci.extent = {extent.width, extent.height, 1};
+            this->levels = levels;
+            ci.mipLevels = levels;
+            ci.arrayLayers = layers;
+            ci.samples = samples;
+            ci.flags = layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
+            ci.usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
+                             : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            if (levels > 1)
+                ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            if (format == VK_FORMAT_D32_SFLOAT)
+            {
+                aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
+                ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+            }
+            if (format == VK_FORMAT_R32_SFLOAT || format == VK_FORMAT_R16_SFLOAT ||
+                format == VK_FORMAT_R16G16_SFLOAT || format == VK_FORMAT_R8G8B8A8_UNORM)
+                ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            if (format == hdr)
+                ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+            if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
+                ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            check(vkCreateImage(device, &ci, nullptr, &image));
+            VkMemoryRequirements req;
+            vkGetImageMemoryRequirements(device, image, &req);
+            memory = allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+            check(vkBindImageMemory(device, image, memory, 0));
+            VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            viewInfo.image = image;
+            viewInfo.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            viewInfo.format = format;
+            viewInfo.subresourceRange = {aspect, 0, levels, 0, layers};
+            check(vkCreateImageView(device, &viewInfo, nullptr, &view));
+            if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
+            {
+                mipViews.resize(levels);
+                viewInfo.subresourceRange.levelCount = 1;
+                for (uint32_t level = 0; level < levels; level++)
+                {
+                    viewInfo.subresourceRange.baseMipLevel = level;
+                    check(vkCreateImageView(device, &viewInfo, nullptr, &mipViews[level]));
+                }
+            }
+            if (layers == 6)
+            {
+                viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                for (uint32_t i = 0; i < 6; ++i)
+                {
+                    viewInfo.subresourceRange = {aspect, 0, 1, i, 1};
+                    check(vkCreateImageView(device, &viewInfo, nullptr, &faces[i]));
+                }
+            }
+        }
+
+        Texture(const Texture&) = delete;
+        Texture& operator=(const Texture&) = delete;
+
+        ~Texture()
+        {
+            if (!device)
+                return;
+            for (auto v : mipViews)
+                vkDestroyImageView(device, v, nullptr);
+            for (auto face : faces)
+                if (face)
+                    vkDestroyImageView(device, face, nullptr);
+            vkDestroyImageView(device, view, nullptr);
+            vkDestroyImage(device, image, nullptr);
+            vkFreeMemory(device, memory, nullptr);
+        }
+
+        void attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView)
+        {
+            if (device)
+                throw std::logic_error("Cannot replace an owned texture");
+            image = borrowedImage;
+            view = borrowedView;
+            layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
+        void transition(VkCommandBuffer cmd, VkImageLayout next)
+        {
+            // Each offscreen pass consumes complete images, including all six cube faces.
+            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+            b.srcStageMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : allStages;
+            b.srcAccessMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_MEMORY_WRITE_BIT;
+            b.dstStageMask = allStages;
+            b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = {aspect, 0, levels, 0, layers};
+            b.oldLayout = layout;
+            b.newLayout = next;
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.imageMemoryBarrierCount = 1;
+            dep.pImageMemoryBarriers = &b;
+            vkCmdPipelineBarrier2(cmd, &dep);
+            layout = next;
+        }
+
+        void upload(VkCommandBuffer cmd, const Buffer& source)
+        {
+            transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
+            copy.imageExtent = {extent.width, extent.height, 1};
+            vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, 1, &copy);
+            if (levels > 1)
+                buildMipChain(cmd);
+            transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        bool panorama{}, repeat{}, nearest{};
+        VkImageView view{};
+        VkFormat format{};
+        VkExtent2D extent{};
+        VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        uint32_t layers = 1, levels = 1;
+        std::vector<VkImageView> mipViews;
+        VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+        std::array<VkImageView, 6> faces{};
+
+      private:
+        // Blit each level from the previous one, respecting sRGB decoding and re-encoding.
+        void buildMipChain(VkCommandBuffer cmd)
+        {
+            auto change =
+                [&](uint32_t first, uint32_t count, VkImageLayout oldLayout, VkImageLayout newLayout)
+            {
+                VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                b.srcAccessMask = b.dstAccessMask =
+                    VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.oldLayout = oldLayout;
+                b.newLayout = newLayout;
+                b.image = image;
+                b.subresourceRange = {aspect, first, count, 0, layers};
+                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                dep.imageMemoryBarrierCount = 1;
+                dep.pImageMemoryBarriers = &b;
+                vkCmdPipelineBarrier2(cmd, &dep);
+            };
+            VkOffset3D size{int(extent.width), int(extent.height), 1};
+            for (uint32_t level = 1; level < levels; level++)
+            {
+                change(level - 1, 1, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                VkImageBlit blit{};
+                blit.srcSubresource = {aspect, level - 1, 0, layers};
+                blit.dstSubresource = {aspect, level, 0, layers};
+                blit.srcOffsets[1] = size;
+                size.x = std::max(1, size.x / 2);
+                size.y = std::max(1, size.y / 2);
+                blit.dstOffsets[1] = size;
+                vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, layout, 1, &blit,
+                               VK_FILTER_LINEAR);
+            }
+            change(levels - 1, 1, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        }
+        VkDevice device{};
+        VkImage image{};
+        VkDeviceMemory memory{};
+        VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
+    };
+} // namespace Eugenix::Vulkan::Tutorial

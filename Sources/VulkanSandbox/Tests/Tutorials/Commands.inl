@@ -1,0 +1,168 @@
+void createBindings()
+{
+    VkDescriptorSetLayoutBinding entries[15]{};
+    for (uint32_t i = 0; i < 15; i++)
+    {
+        auto& e = entries[i];
+        e.binding = i;
+        e.descriptorCount = i == 13 ? 4 : 1;
+        e.stageFlags = VK_SHADER_STAGE_ALL;
+        e.descriptorType = (i == 0 || i == 14) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
+                           : i <= 4            ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
+                           : i == 12           ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                                               : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    }
+    VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    ci.bindingCount = 15;
+    ci.pBindings = entries;
+    check(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings));
+    VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, sizeof(Push)};
+    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    pi.setLayoutCount = 1;
+    pi.pSetLayouts = &bindings;
+    pi.pushConstantRangeCount = 1;
+    pi.pPushConstantRanges = &range;
+    check(vkCreatePipelineLayout(_device, &pi, nullptr, &layout));
+    const uint32_t sets = maxDraws;
+    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * sets},
+                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
+                                    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 11 * sets}};
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.maxSets = sets;
+    poolInfo.poolSizeCount = 4;
+    poolInfo.pPoolSizes = sizes;
+    check(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &descriptors));
+    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
+    si.maxLod = VK_LOD_CLAMP_NONE;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    check(vkCreateSampler(_device, &si, nullptr, &sampler));
+    si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    check(vkCreateSampler(_device, &si, nullptr, &repeatSampler));
+    si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    check(vkCreateSampler(_device, &si, nullptr, &panoramaSampler));
+    si.magFilter = si.minFilter = VK_FILTER_NEAREST;
+    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    check(vkCreateSampler(_device, &si, nullptr, &nearestSampler));
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    check(vkCreateSampler(_device, &si, nullptr, &nearestRepeatSampler));
+    si.compareEnable = true;
+    si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
+    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+    si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    check(vkCreateSampler(_device, &si, nullptr, &compareSampler));
+    uniforms = storage(sizeof(Scene));
+}
+
+void bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+{
+    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    alloc.descriptorPool = descriptors;
+    alloc.descriptorSetCount = 1;
+    alloc.pSetLayouts = &bindings;
+    VkDescriptorSet set{};
+    check(vkAllocateDescriptorSets(_device, &alloc, &set));
+    VkDescriptorBufferInfo bufferInfo[5]{};
+    VkDescriptorImageInfo imageInfo[17]{};
+    VkWriteDescriptorSet writes[15]{};
+    uint32_t count = 0;
+    auto write = [&](uint32_t slot, VkDescriptorType type) -> VkWriteDescriptorSet&
+    {
+        auto& w = writes[count++];
+        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        w.dstSet = set;
+        w.dstBinding = slot;
+        w.descriptorCount = 1;
+        w.descriptorType = type;
+        return w;
+    };
+    Buffer* sources[] = {uniforms, in.vertices, in.instances, in.extra, in.auxiliary};
+    for (uint32_t i = 0; i < 5; i++)
+        if (auto b = sources[i])
+        {
+            bufferInfo[i] = (i == 0 && in.constants.buffer) ? in.constants : b->descriptor();
+            write(i, i ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo =
+                &bufferInfo[i];
+        }
+    for (uint32_t i = 5; i <= 12; i++)
+    {
+        auto t = i == 12 ? in.output : i == 11 ? in.cube : in.textures[i - 5];
+        if (!t)
+            continue;
+        auto filter = t->repeat ? repeatSampler : sampler;
+        if (t->panorama)
+            filter = panoramaSampler;
+        if (t->nearest)
+            filter = t->repeat ? nearestRepeatSampler : nearestSampler;
+        if (t->format == VK_FORMAT_D32_SFLOAT)
+            filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
+        imageInfo[i] = {filter, (i == 12 && t->levels > 1) ? t->mipViews.at(in.outputLevel) : t->view,
+                        t->layout};
+        write(i, i == 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
+            .pImageInfo = &imageInfo[i];
+    }
+    if (in.table[0])
+    {
+        for (int i = 0; i < 4; i++)
+            imageInfo[13 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
+        auto& w = write(13, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
+        w.descriptorCount = 4;
+        w.pImageInfo = &imageInfo[13];
+    }
+    VkDescriptorBufferInfo cameraInfo{};
+    if (in.camera)
+    {
+        cameraInfo = in.camera->descriptor();
+        write(14, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &cameraInfo;
+    }
+    vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
+    vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 0, nullptr);
+}
+
+void push(const Push& values)
+{
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
+}
+
+void draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
+          uint32_t instances = 1)
+{
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, graphics(program));
+    bind(inputs);
+    push(values);
+    vkCmdDraw(cmd, count, instances, 0, 0);
+}
+
+void dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x, uint32_t y = 1,
+              uint32_t z = 1)
+{
+    auto& pipeline = kernels[name];
+    if (!pipeline)
+    {
+        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        ci.layout = layout;
+        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        ci.stage.pName = "main";
+        ci.stage.module = shader(name);
+        auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
+        vkDestroyShaderModule(_device, ci.stage.module, nullptr);
+        check(result);
+    }
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE);
+    push(values);
+    vkCmdDispatch(cmd, x, y, z);
+    VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
+    barrier.dstStageMask = allStages;
+    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &barrier;
+    vkCmdPipelineBarrier2(cmd, &dep);
+}

@@ -1,0 +1,258 @@
+#pragma once
+#include "Tutorials/RasterLesson.h"
+#include <random>
+namespace Eugenix::Vulkan::Tutorial
+{
+
+    class OGLDevDeferred36App final : public RasterLesson
+    {
+      public:
+        OGLDevDeferred36App(const char* title, int frames) : RasterLesson(title, frames)
+        {
+            _directionalProgram.program.blend = Blend::Add;
+            _directionalProgram.program.useDepth = false;
+            _pointProgram.program.blend = Blend::Add;
+            _pointProgram.program.useDepth = false;
+            _pointProgram.program.cull = VK_CULL_MODE_BACK_BIT;
+            _config.vulkan.demoteToHelper = true;
+        }
+
+      private:
+        struct alignas(16) GeometryProgramParams
+        {
+            alignas(16) glm::mat4 world{};
+            alignas(16) glm::mat4 viewProjection{};
+            alignas(16) glm::vec3 tint{};
+        };
+        Pass<GeometryProgramParams> _geometryProgram{
+            {"DeferredLighting_geometryProgram.vert", "DeferredLighting_geometryProgram.frag"}};
+        struct alignas(16) DirectionalProgramParams
+        {
+            alignas(16) glm::vec2 screenSize{};
+            alignas(16) glm::vec3 eyePosition{};
+        };
+        Pass<DirectionalProgramParams> _directionalProgram{
+            {"DeferredLighting_directionalProgram.vert", "DeferredLighting_directionalProgram.frag"}};
+        struct alignas(16) PointProgramParams
+        {
+            alignas(16) glm::mat4 transform{};
+            alignas(16) glm::vec2 screenSize{};
+            alignas(16) glm::vec3 eyePosition{};
+            alignas(16) glm::vec3 lightPosition{};
+            alignas(16) glm::vec3 lightColor{};
+            alignas(16) float intensity{};
+        };
+        Pass<PointProgramParams> _pointProgram{
+            {"DeferredLighting_pointProgram.vert", "DeferredLighting_pointProgram.frag"}};
+        Texture *_position{}, *_normal{}, *_albedo{}, *_uv{};
+        void resizeSample() override
+        {
+
+            _position = texture(extent);
+            _normal = texture(extent);
+            _albedo = texture(extent, VK_FORMAT_R8G8B8A8_UNORM);
+            _uv = texture(extent, VK_FORMAT_R16G16_SFLOAT);
+            for (auto target : {_position, _normal, _albedo, _uv})
+                target->nearest = true;
+        }
+
+      protected:
+        void prepareSample() override
+        {
+
+            createGeometry();
+            createCheckerTexture();
+            createSphere();
+        }
+        void update(float dt) override
+        {
+            _camera.keyControl(getKeys(), dt);
+            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            if (_animate)
+                _time += dt;
+        }
+
+        void drawSample() override
+        {
+
+            const auto viewProjection =
+                perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
+                _camera.CalculateViewMatrix();
+            begin({_position, _albedo, _normal, _uv}, depth);
+
+            clearColor(0, 0, 0, 0);
+            use(_geometryProgram);
+            _geometryProgram.params.viewProjection = viewProjection;
+            bindings.textures[0] = _checkerTexture;
+            select(_meshVao);
+            const float angle = _time * 0.35f;
+            drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f});
+            drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f});
+            drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f});
+            drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f});
+
+            clearColor(0, 0, 0, 1);
+            end();
+            sample(_position);
+            sample(_normal);
+            sample(_albedo);
+            sample(_uv);
+            bindings.textures = {_position, _albedo, _normal, _uv};
+            start(false);
+
+            if (_directional)
+            {
+                use(_directionalProgram);
+                setCommon(_directionalProgram);
+                select(_screenVao);
+                vertices(3);
+            }
+            if (_points)
+            {
+                use(_pointProgram);
+                setCommon(_pointProgram);
+                select(_sphereVao);
+
+                const std::array<glm::vec3, 3> positions = {
+                    {{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
+                const std::array<glm::vec3, 3> colors = {
+                    {{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
+                for (size_t i = 0; i < positions.size(); ++i)
+                {
+                    glm::vec3 p = positions[i];
+                    p.x += 0.4f * std::sin(_time + float(i) * 2.0f);
+
+                    constexpr float intensity = 1.5f, threshold = 0.06f, linear = 0.35f, quadratic = 0.44f;
+                    const float maxColor = std::max(colors[i].x, std::max(colors[i].y, colors[i].z));
+                    const float radius =
+                        (-linear + std::sqrt(linear * linear -
+                                             4.0f * quadratic * (1.0f - maxColor * intensity / threshold))) /
+                        (2.0f * quadratic);
+                    auto model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(radius));
+                    _pointProgram.params.transform = viewProjection * model;
+                    _pointProgram.params.lightPosition = p;
+                    _pointProgram.params.lightColor = colors[i];
+                    _pointProgram.params.intensity = intensity;
+                    indexed(_sphereIndexCount);
+                }
+            }
+
+            end();
+        }
+        void drawGui() override
+        {
+            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
+            ImGui::Begin("OGLDev 36: deferred lighting");
+            ImGui::Checkbox("Directional light", &_directional);
+            ImGui::Checkbox("Point lights", &_points);
+            ImGui::Checkbox("Animate", &_animate);
+            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
+            ImGui::TextUnformatted("Light volumes demonstrate tutorial 36 limitations.");
+            ImGui::End();
+        }
+
+      private:
+        void setCommon(auto& program)
+        {
+
+            program.params.screenSize = glm::vec2(float(width()), float(height()));
+            program.params.eyePosition = _camera.getCameraPosition();
+        }
+        void createSphere()
+        {
+
+            constexpr int rings = 24, segments = 32;
+            constexpr float pi = 3.14159265358979323846f;
+            std::vector<glm::vec3> vertices;
+            std::vector<uint32_t> indices;
+            for (int y = 0; y <= rings; ++y)
+            {
+                const float theta = pi * float(y) / float(rings);
+                for (int x = 0; x <= segments; ++x)
+                {
+                    const float phi = 2.0f * pi * float(x) / float(segments);
+                    vertices.emplace_back(std::sin(theta) * std::cos(phi), std::cos(theta),
+                                          std::sin(theta) * std::sin(phi));
+                }
+            }
+            for (int y = 0; y < rings; ++y)
+                for (int x = 0; x < segments; ++x)
+                {
+                    const uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
+                    indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
+                }
+            _sphereIndexCount = static_cast<uint32_t>(indices.size());
+            _sphereVertices = upload(vertices);
+            _sphereIndices = upload(indices);
+            _sphereVao.vertices(0, _sphereVertices, sizeof(glm::vec3));
+            _sphereVao.indices = _sphereIndices;
+            _sphereVao.attribute(0, 3, 0);
+        }
+        void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
+        {
+            auto world = glm::translate(glm::mat4(1.0f), position);
+            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
+            world = glm::scale(world, scale);
+            _geometryProgram.params.world = world;
+            _geometryProgram.params.tint = tint;
+            indexed(_indexCount);
+        }
+
+        void createGeometry()
+        {
+
+            using Vertex = SceneVertex;
+            const std::array<glm::vec3, 6> normals = {
+                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
+            const std::array<glm::vec3, 6> tangents = {
+                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
+            const std::array<glm::vec2, 4> uvs = {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
+            std::vector<Vertex> vertices;
+            std::vector<uint32_t> indices;
+            for (size_t face = 0; face < normals.size(); ++face)
+            {
+                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
+                const std::array<glm::vec3, 4> corners = {n - u - v, n + u - v, n + u + v, n - u + v};
+                const auto first = static_cast<uint32_t>(vertices.size());
+                for (size_t i = 0; i < corners.size(); ++i)
+                    vertices.push_back({corners[i], n, uvs[i]});
+                indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
+            }
+            _indexCount = static_cast<uint32_t>(indices.size());
+            _vertexBuffer = upload(vertices);
+            _indexBuffer = upload(indices);
+            _meshVao.vertices(0, _vertexBuffer, sizeof(Vertex));
+            _meshVao.indices = _indexBuffer;
+            _meshVao.attribute(0, 3, offsetof(Vertex, position));
+            _meshVao.attribute(1, 3, offsetof(Vertex, normal));
+            _meshVao.attribute(2, 2, offsetof(Vertex, uv));
+        }
+
+        void createCheckerTexture()
+        {
+            constexpr int size = 64;
+            std::vector<uint8_t> image(size * size * 4);
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                {
+                    const uint8_t c = ((x / 8 + y / 8) % 2) ? 215 : 105;
+                    auto* pixel = image.data() + (y * size + x) * 4;
+                    pixel[0] = pixel[1] = pixel[2] = c;
+                    pixel[3] = 255;
+                }
+
+            _checkerTexture = pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size());
+            _checkerTexture->repeat = true;
+        }
+
+        Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
+
+        Buffer *_vertexBuffer{}, *_indexBuffer{}, *_sphereVertices{}, *_sphereIndices{};
+        Mesh _meshVao, _screenVao, _sphereVao;
+        Texture* _checkerTexture{};
+
+        uint32_t _indexCount{}, _sphereIndexCount{};
+        float _time{0.35f};
+        bool _animate{true}, _directional{true}, _points{true};
+    };
+} // namespace Eugenix::Vulkan::Tutorial

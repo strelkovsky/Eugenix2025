@@ -158,7 +158,7 @@ namespace Eugenix::Vulkan
 
 			vkCmdPipelineBarrier(
 				cmdBuffer,
-				VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
 				0,
 				0, nullptr,

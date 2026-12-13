@@ -126,6 +126,7 @@ namespace Eugenix
 			auto* winClass = static_cast<Window*>(glfwGetWindowUserPointer(window));
 			if (winClass)
 			{
+				winClass->_framebufferResized = true;
 				winClass->_width = static_cast<uint32_t>(width);
 				winClass->_height = static_cast<uint32_t>(height);
 			}

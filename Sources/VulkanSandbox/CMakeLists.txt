@@ -1,0 +1,101 @@
+cmake_minimum_required(VERSION 3.24)
+project(VulkanSandbox LANGUAGES CXX C)
+find_package(Vulkan 1.3 REQUIRED COMPONENTS glslc)
+include(FetchContent)
+set(deps "${CMAKE_CURRENT_SOURCE_DIR}/../../Deps")
+set(GLFW_BUILD_DOCS OFF)
+set(GLFW_BUILD_EXAMPLES OFF)
+set(GLFW_BUILD_TESTS OFF)
+set(GLFW_INSTALL OFF)
+FetchContent_Declare(glfw
+    URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
+    URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01)
+FetchContent_MakeAvailable(glfw)
+find_package(assimp CONFIG QUIET)
+if(NOT TARGET assimp::assimp)
+    set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "")
+    set(ASSIMP_BUILD_ASSIMP_TOOLS OFF CACHE BOOL "")
+    set(ASSIMP_INSTALL OFF CACHE BOOL "")
+    set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "")
+    set(ASSIMP_BUILD_ALL_IMPORTERS_BY_DEFAULT OFF CACHE BOOL "")
+    set(ASSIMP_BUILD_GLTF_IMPORTER ON CACHE BOOL "")
+    set(ASSIMP_BUILD_MD5_IMPORTER ON CACHE BOOL "")
+    set(ASSIMP_BUILD_COLLADA_IMPORTER ON CACHE BOOL "")
+    set(ASSIMP_BUILD_OBJ_IMPORTER ON CACHE BOOL "")
+    set(ASSIMP_NO_EXPORT ON CACHE BOOL "")
+    set(ASSIMP_BUILD_ZLIB ON CACHE BOOL "")
+    set(BUILD_SHARED_LIBS OFF CACHE BOOL "")
+    FetchContent_Declare(assimp
+        URL https://codeload.github.com/assimp/assimp/tar.gz/refs/tags/v5.4.3
+        URL_HASH SHA256=66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb)
+    FetchContent_MakeAvailable(assimp)
+endif()
+set(FT_DISABLE_ZLIB ON CACHE BOOL "")
+set(FT_DISABLE_BZIP2 ON CACHE BOOL "")
+set(FT_DISABLE_PNG ON CACHE BOOL "")
+set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "")
+set(FT_DISABLE_BROTLI ON CACHE BOOL "")
+add_subdirectory("${deps}/freetype" freetype)
+set(imgui "${deps}/imgui")
+file(GLOB_RECURSE headers CONFIGURE_DEPENDS App/*.h Render/*.h Tests/*.h Tests/*.inl)
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
+add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp ${headers}
+    ${deps}/vendors.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
+    ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
+    ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
+target_compile_features(VulkanSandbox PRIVATE cxx_std_23)
+target_link_libraries(VulkanSandbox PRIVATE Vulkan::Vulkan glfw assimp::assimp freetype)
+target_include_directories(VulkanSandbox PRIVATE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
+set(assetRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64" CACHE PATH "Existing sandbox runtime assets")
+target_compile_definitions(VulkanSandbox PRIVATE
+    TUTORIAL_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../OpenGLSandbox/Assets"
+    SANDBOX_ASSETS="${assetRoot}" TUTORIAL_FONT="${imgui}/misc/fonts/Roboto-Medium.ttf"
+    TUTORIAL_SPV="${CMAKE_CURRENT_BINARY_DIR}/spv")
+set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT VulkanSandbox)
+if(IS_DIRECTORY "${assetRoot}")
+    set_property(TARGET VulkanSandbox PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${assetRoot}")
+endif()
+if(MSVC)
+    target_compile_options(VulkanSandbox PRIVATE /bigobj /MP /wd4819)
+endif()
+set(shaderDir "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64/Shaders/Vulkan/Tutorials")
+if(NOT EXISTS "${shaderDir}/lessons.glsl")
+    message(FATAL_ERROR "Copy the local Vulkan tutorial shader sources to ${shaderDir} before configuring.")
+endif()
+target_include_directories(VulkanSandbox PRIVATE "${shaderDir}")
+file(GLOB shaders CONFIGURE_DEPENDS
+    "${shaderDir}/*.vert" "${shaderDir}/*.frag" "${shaderDir}/*.geom"
+    "${shaderDir}/*.tesc" "${shaderDir}/*.tese" "${shaderDir}/*.comp")
+file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/spv")
+foreach(shader IN LISTS shaders)
+    get_filename_component(name "${shader}" NAME)
+    set(output "${CMAKE_CURRENT_BINARY_DIR}/spv/${name}.spv")
+    add_custom_command(OUTPUT "${output}" COMMAND Vulkan::glslc --target-env=vulkan1.3
+        "${shader}" -o "${output}" DEPENDS "${shader}" ${includes} VERBATIM)
+    list(APPEND spirv "${output}")
+endforeach()
+add_custom_target(TutorialShaders DEPENDS ${spirv} SOURCES ${shaders} ${includes})
+add_dependencies(VulkanSandbox TutorialShaders)
+
+# Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
+include(CTest)
+if(BUILD_TESTING)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shaderDir}/lessons.glsl")
+    file(STRINGS "${shaderDir}/lessons.glsl" tests REGEX "^const int ")
+    foreach(entry IN LISTS tests)
+        if(entry MATCHES "const int ([a-zA-Z0-9_]+) = ([0-9]+)")
+            set(testName "${CMAKE_MATCH_1}")
+            add_test(NAME "${testName}" COMMAND VulkanSandbox "${CMAKE_MATCH_2}" --frames 4)
+            set_tests_properties("${testName}" PROPERTIES
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+                TIMEOUT 45 RUN_SERIAL TRUE)
+        endif()
+    endforeach()
+
+    add_test(NAME TestRunnerMenu COMMAND "${CMAKE_COMMAND}"
+        "-DAPP=$<TARGET_FILE:VulkanSandbox>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestRunnerMenu.cmake")
+    set_tests_properties(TestRunnerMenu PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        TIMEOUT 60 RUN_SERIAL TRUE)
+endif()

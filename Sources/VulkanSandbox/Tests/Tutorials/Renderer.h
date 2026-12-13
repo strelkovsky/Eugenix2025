@@ -1,0 +1,398 @@
+#pragma once
+#include <array>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <compare>
+#include <string>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <imgui.h>
+#include <backends/imgui_impl_glfw.h>
+#include <backends/imgui_impl_vulkan.h>
+#include "App/SandboxApp.h"
+#include "Render/Vulkan/Synchroniztion.h"
+#include "Texture.h"
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    using namespace glm;
+    namespace fs = std::filesystem;
+    struct Vertex
+    {
+        vec4 position, normal, uv, weights{};
+        ivec4 joints{};
+
+        Vertex(vec3 p, vec3 n, vec2 tex) : position(p, 1), normal(n, 0), uv(tex, 0, 0) {}
+    };
+
+    static_assert(sizeof(Vertex) == 80);
+
+    struct Scene
+    {
+        mat4 vp{1}, inverseVP{1};
+        vec4 eye{};
+        ivec4 options{};
+    };
+
+    struct Push
+    {
+        mat4 model{1};
+        vec4 color{1}, params{};
+        ivec4 mode{};
+    };
+
+    enum class Blend
+    {
+        Opaque,
+        Alpha,
+        AlphaAdd,
+        Add,
+        Weighted
+    };
+    enum class Stencil
+    {
+        None,
+        Mark,
+        Outline,
+        Volume,
+        Inside
+    };
+
+    struct VertexLayout
+    {
+        struct Attribute
+        {
+            uint32_t location, components, offset, binding;
+            auto operator<=>(const Attribute&) const = default;
+        };
+        std::array<uint32_t, 4> strides{};
+        std::array<bool, 4> instanced{};
+        std::vector<Attribute> attributes;
+        auto operator<=>(const VertexLayout&) const = default;
+    };
+
+    struct Program
+    {
+        std::string vertex = "mesh.vert", fragment = "lit.frag", geometry, patch;
+        VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        Blend blend{};
+        Stencil stencil{};
+        VkCullModeFlags cull{};
+        bool depthWrite = true, wire = false;
+        std::array<VkFormat, 4> formats{};
+        VkFormat depth{};
+        VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+        VertexLayout vertexLayout;
+        bool useDepth = true, clockwise = false;
+        VkCompareOp compare = VK_COMPARE_OP_LESS;
+        uint32_t patchVertices = 3;
+        float lineWidth = 1;
+        bool bias{};
+        auto operator<=>(const Program&) const = default;
+    };
+
+    struct Inputs
+    {
+        Buffer* vertices{};
+        Buffer* instances{};
+        Buffer* extra{};
+        Buffer* auxiliary{};
+        Buffer* camera{};
+        uint32_t compareMask{};
+        std::array<Texture*, 6> textures{};
+        Texture* cube{};
+        Texture* output{};
+        uint32_t outputLevel{};
+        std::array<Texture*, 4> table{};
+        VkDescriptorBufferInfo constants{};
+    };
+
+    class Renderer : public SandboxApp
+    {
+      public:
+        explicit Renderer(AppConfig config) : SandboxApp(config) {}
+
+      protected:
+        VkCommandBuffer cmd{};
+        Scene scene;
+        VkExtent2D extent{};
+        Texture screen;
+        std::deque<Texture> images;
+        std::deque<Buffer> buffers, targetBuffers;
+        Buffer* targetBuffer(size_t bytes)
+        {
+            return &targetBuffers.emplace_back(_device, _deviceMemoryProperties, bytes,
+                                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT);
+        }
+        std::deque<Buffer> staging;
+        std::map<Program, VkPipeline> pipelines;
+        std::map<std::string, VkPipeline> kernels;
+        VkPipelineLayout layout{};
+        VkDescriptorSetLayout bindings{};
+        VkDescriptorPool descriptors{};
+        uint32_t maxDraws = 512;
+        VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
+            nearestRepeatSampler{};
+        VkCommandPool pool{};
+        VkFence fence{};
+        VkSemaphore available{};
+        std::vector<VkSemaphore> finished;
+        Buffer* uniforms{};
+        Program pass;
+        VkClearColorValue background{{.025f, .04f, .075f, 1}};
+        bool glfwUI{}, vulkanUI{};
+
+        Buffer* storage(size_t bytes, const void* initial = nullptr)
+        {
+            constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                   VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                   VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            return &buffers.emplace_back(_device, _deviceMemoryProperties, bytes, usage, initial);
+        }
+
+        Texture* texture(VkExtent2D size, VkFormat format = hdr, uint32_t layers = 1,
+                         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1)
+        {
+            return &images.emplace_back(_device, _deviceMemoryProperties, size, format, layers, samples,
+                                        levels);
+        }
+
+        void sample(Texture* t)
+        {
+            t->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
+        void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
+                   Texture* resolve = nullptr, int face = 0, bool preserveDepth = false)
+        {
+            pass = {};
+            auto target = colors.size() ? *colors.begin() : depth;
+            auto size = target->extent;
+            pass.samples = target->samples;
+            VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            info.renderArea.extent = size;
+            info.layerCount = colors.size() ? 1u : depth->layers;
+            VkRenderingAttachmentInfo color[4]{};
+            for (auto t : colors)
+            {
+                t->transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                pass.formats[info.colorAttachmentCount] = t->format;
+                auto& out = color[info.colorAttachmentCount++];
+                out.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+                out.imageView = t->layers == 6 ? t->faces[face] : t->view;
+                out.imageLayout = t->layout;
+                out.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+                out.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                if (colors.size() == 1)
+                    out.clearValue.color = background;
+            }
+            if (resolve)
+            {
+                resolve->transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                color[0].resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+                color[0].resolveImageView = resolve->view;
+                color[0].resolveImageLayout = resolve->layout;
+            }
+            info.pColorAttachments = color;
+            VkRenderingAttachmentInfo z{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+            if (depth)
+            {
+                pass.depth = depth->format;
+                depth->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+                z.imageView = depth->view;
+                z.imageLayout = depth->layout;
+                z.loadOp = (load || preserveDepth) ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
+                z.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+                z.clearValue.depthStencil = {1, 0};
+                info.pDepthAttachment = &z;
+                if (depth->format == depthFormat)
+                    info.pStencilAttachment = &z;
+            }
+            vkCmdBeginRendering(cmd, &info);
+            VkViewport vp{0, 0, float(size.width), float(size.height), 0, 1};
+            vkCmdSetViewport(cmd, 0, 1, &vp);
+            vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
+        }
+
+        void end()
+        {
+            vkCmdEndRendering(cmd);
+        }
+
+        VkShaderModule shader(const std::string& name)
+        {
+            std::ifstream file(fs::path(TUTORIAL_SPV) / (name + ".spv"), std::ios::binary | std::ios::ate);
+            if (!file)
+                throw std::runtime_error("Missing SPIR-V: " + name);
+            std::vector<uint32_t> words(size_t(file.tellg()) / 4);
+            file.seekg(0);
+            if (!file.read(reinterpret_cast<char*>(words.data()), words.size() * 4))
+                throw std::runtime_error(name);
+            VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+            ci.codeSize = words.size() * 4;
+            ci.pCode = words.data();
+            VkShaderModule module{};
+            check(vkCreateShaderModule(_device, &ci, nullptr, &module));
+            return module;
+        }
+
+        VkPipeline graphics(Program p)
+        {
+            p.formats = pass.formats;
+            p.depth = pass.depth;
+            p.samples = pass.samples;
+            auto& result = pipelines[p];
+            if (result)
+                return result;
+            std::vector<VkPipelineShaderStageCreateInfo> stages;
+            stages.reserve(5);
+            auto add = [&](VkShaderStageFlagBits type, const std::string& name)
+            {
+                VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+                stage.stage = type;
+                stage.pName = "main";
+                stage.module = shader(name);
+                stages.push_back(stage);
+            };
+            try
+            {
+                add(VK_SHADER_STAGE_VERTEX_BIT, p.vertex);
+                if (!p.patch.empty())
+                {
+                    add(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, p.patch + ".tesc");
+                    add(VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT, p.patch + ".tese");
+                }
+                if (!p.geometry.empty())
+                    add(VK_SHADER_STAGE_GEOMETRY_BIT, p.geometry);
+                add(VK_SHADER_STAGE_FRAGMENT_BIT, p.fragment);
+            }
+            catch (...)
+            {
+                for (auto& stage : stages)
+                    vkDestroyShaderModule(_device, stage.module, nullptr);
+                throw;
+            }
+            VkPipelineVertexInputStateCreateInfo vi{
+                VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+            std::vector<VkVertexInputAttributeDescription> layoutAttributes;
+            std::vector<VkVertexInputBindingDescription> layoutBindings;
+            if (!p.vertexLayout.attributes.empty())
+            {
+                constexpr VkFormat formats[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
+                                                VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT};
+                for (auto a : p.vertexLayout.attributes)
+                    layoutAttributes.push_back({a.location, a.binding, formats[a.components - 1], a.offset});
+                for (uint32_t i = 0; i < p.vertexLayout.strides.size(); ++i)
+                    if (auto stride = p.vertexLayout.strides[i])
+                        layoutBindings.push_back({i, stride,
+                                                  p.vertexLayout.instanced[i] ? VK_VERTEX_INPUT_RATE_INSTANCE
+                                                                              : VK_VERTEX_INPUT_RATE_VERTEX});
+                vi.vertexBindingDescriptionCount = uint32_t(layoutBindings.size());
+                vi.pVertexBindingDescriptions = layoutBindings.data();
+                vi.vertexAttributeDescriptionCount = uint32_t(layoutAttributes.size());
+                vi.pVertexAttributeDescriptions = layoutAttributes.data();
+            }
+            VkPipelineInputAssemblyStateCreateInfo ia{
+                VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
+            ia.topology = p.patch.empty() ? p.topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+            VkPipelineTessellationStateCreateInfo tess{
+                VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO};
+            tess.patchControlPoints = p.patchVertices;
+            VkPipelineViewportStateCreateInfo vp{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
+            vp.viewportCount = vp.scissorCount = 1;
+            VkPipelineRasterizationStateCreateInfo raster{
+                VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
+            raster.depthClampEnable = p.stencil == Stencil::Volume || p.stencil == Stencil::Inside;
+            raster.lineWidth = p.lineWidth;
+            raster.depthBiasEnable = p.bias;
+            raster.depthBiasConstantFactor = raster.depthBiasSlopeFactor = 1.f;
+            raster.frontFace = p.clockwise ? VK_FRONT_FACE_CLOCKWISE : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+            raster.polygonMode = p.wire ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL;
+            raster.cullMode = p.cull;
+            VkPipelineMultisampleStateCreateInfo ms{VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO};
+            ms.rasterizationSamples = p.samples;
+            VkPipelineDepthStencilStateCreateInfo ds{
+                VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
+            ds.depthTestEnable = p.useDepth && p.depth != VK_FORMAT_UNDEFINED &&
+                                 p.stencil != Stencil::Inside && p.stencil != Stencil::Outline;
+            ds.depthWriteEnable = ds.depthTestEnable && p.depthWrite;
+            ds.depthCompareOp = p.wire ? VK_COMPARE_OP_LESS_OR_EQUAL : p.compare;
+            if (p.stencil != Stencil::None)
+            {
+                ds.stencilTestEnable = true;
+                ds.front.compareMask = ds.front.writeMask = 255;
+                ds.front.reference = p.stencil == Stencil::Inside ? 0 : 1;
+                ds.front.compareOp = (p.stencil == Stencil::Outline || p.stencil == Stencil::Inside)
+                                         ? VK_COMPARE_OP_NOT_EQUAL
+                                         : VK_COMPARE_OP_ALWAYS;
+                if (p.stencil == Stencil::Mark)
+                    ds.front.passOp = VK_STENCIL_OP_REPLACE;
+                ds.back = ds.front;
+                if (p.stencil == Stencil::Volume)
+                {
+                    ds.front.depthFailOp = VK_STENCIL_OP_DECREMENT_AND_WRAP;
+                    ds.back.depthFailOp = VK_STENCIL_OP_INCREMENT_AND_WRAP;
+                }
+            }
+            VkPipelineColorBlendAttachmentState blends[4]{};
+            uint32_t count = 0;
+            for (auto f : p.formats)
+                if (f != VK_FORMAT_UNDEFINED)
+                {
+                    auto& b = blends[count++];
+                    b.colorWriteMask = p.stencil == Stencil::Volume ? 0 : 15;
+                    b.blendEnable = p.blend != Blend::Opaque;
+                    b.srcColorBlendFactor = b.srcAlphaBlendFactor =
+                        (p.blend == Blend::Alpha || p.blend == Blend::AlphaAdd) ? VK_BLEND_FACTOR_SRC_ALPHA
+                                                                                : VK_BLEND_FACTOR_ONE;
+                    b.dstColorBlendFactor = b.dstAlphaBlendFactor =
+                        p.blend == Blend::Alpha ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+                    if (p.blend == Blend::Weighted && count == 2)
+                    {
+                        b.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;
+                        b.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_COLOR;
+                    }
+                }
+            VkPipelineColorBlendStateCreateInfo blend{
+                VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
+            blend.attachmentCount = count;
+            blend.pAttachments = blends;
+            VkDynamicState states[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+            VkPipelineDynamicStateCreateInfo dyn{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
+            dyn.dynamicStateCount = 2;
+            dyn.pDynamicStates = states;
+            VkPipelineRenderingCreateInfo rendering{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
+            rendering.colorAttachmentCount = count;
+            rendering.pColorAttachmentFormats = p.formats.data();
+            rendering.depthAttachmentFormat = p.depth;
+            if (p.depth == depthFormat)
+                rendering.stencilAttachmentFormat = p.depth;
+            VkGraphicsPipelineCreateInfo ci{VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO};
+            ci.pNext = &rendering;
+            ci.stageCount = uint32_t(stages.size());
+            ci.pStages = stages.data();
+            ci.pVertexInputState = &vi;
+            ci.pInputAssemblyState = &ia;
+            ci.pTessellationState = &tess;
+            ci.pViewportState = &vp;
+            ci.pRasterizationState = &raster;
+            ci.pMultisampleState = &ms;
+            ci.pDepthStencilState = &ds;
+            ci.pColorBlendState = &blend;
+            ci.pDynamicState = &dyn;
+            ci.layout = layout;
+            auto status = vkCreateGraphicsPipelines(_device, {}, 1, &ci, nullptr, &result);
+            for (auto& stage : stages)
+                vkDestroyShaderModule(_device, stage.module, nullptr);
+            check(status);
+            return result;
+        }
+
+#include "Commands.inl"
+#include "Frame.inl"
+    };
+} // namespace Eugenix::Vulkan::Tutorial

@@ -1,0 +1,48 @@
+#pragma once
+#include "LearnOpenGLApp-Base.h"
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    class LearnOpenGLStencilApp final : public LearnOpenGLAppBase
+    {
+      public:
+        LearnOpenGLStencilApp(const char* title, int frames) : LearnOpenGLAppBase(title, LearnStencil, frames)
+        {
+        }
+
+      private:
+        void prepareSample() override
+        {
+            prepareScene();
+            enabled = false;
+        }
+
+        void drawSample() override
+        {
+            begin({color}, depth);
+            Program p;
+            p.stencil = Stencil::Mark;
+            drawScene(p);
+            if (enabled)
+            {
+                p.stencil = Stencil::Outline;
+                p.depthWrite = false;
+                for (const auto& part : suit)
+                    object(part.shape, scale(mat4(1), vec3(.105f)), {.05f, .8f, .55f, 1}, 2, p);
+                if (suit.empty())
+                    object(cube, world({}, vec3(.53f), radians(elapsed * 25.f)), {.05f, .8f, .55f, 1}, 2, p);
+            }
+            end();
+        }
+
+        void drawGui() override
+        {
+            editLights();
+        }
+        void sceneControls() override
+        {
+
+            toggle("Stencil outline");
+        }
+    };
+} // namespace Eugenix::Vulkan::Tutorial

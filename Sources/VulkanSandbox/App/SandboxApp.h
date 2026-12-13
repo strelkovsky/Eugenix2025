@@ -21,7 +21,7 @@
 
 namespace
 {
-#ifdef EUGENIX_DEBUG
+#if EUGENIX_DEBUG
 	const bool enableValidationLayers = true;
 #else
 	const bool enableValidationLayers = false;
@@ -115,6 +115,13 @@ namespace Eugenix::Vulkan
 		bool enableSamplerAnisotropy{ false };
 		bool useTimelineSemaphore{ false };
 		bool enableDynamicRendering{ false };
+		bool synchronization2{};
+		bool drawParameters{};
+		bool demoteToHelper{};
+		bool waitIdlePerFrame{ true };
+		bool cleanupPartialInit{};
+		bool descriptorIndexing{};
+		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
 		std::optional<VkImageUsageFlags> forcedImageUsage = std::nullopt;
@@ -145,18 +152,31 @@ namespace Eugenix::Vulkan
 		{
 			currentTime = previousTime = std::chrono::high_resolution_clock::now();
 
-			if (!initRuntime())
+			bool clientStarted = false;
+			try
 			{
-				LogError("Failed to init Vulkan runtime");
-				return -1;
-			}
+				if (!initRuntime())
+					throw std::runtime_error("Failed to init Vulkan runtime");
+				clientStarted = _config.vulkan.cleanupPartialInit;
+				if (!onInit())
+					throw std::runtime_error("Failed to init client app");
+				clientStarted = true;
 
-			if (!onInit())
+				runLoop();
+			}
+			catch (const std::exception& error)
 			{
-				LogError("Failed to init client app");
-				return -1;
+				LogError("{}", error.what());
+				shutdown(clientStarted);
+				return EXIT_FAILURE;
 			}
+			shutdown(clientStarted);
+			return EXIT_SUCCESS;
+		}
 
+	private:
+		void runLoop()
+		{
 			while (!_window.ShouldClose())
 			{
 				_window.Update();
@@ -184,25 +204,25 @@ namespace Eugenix::Vulkan
 					//printf("FPS: %f\n", framesPerSecond);
 				}
 
-				vkDeviceWaitIdle(_device);
+				if (_config.vulkan.waitIdlePerFrame)
+					vkDeviceWaitIdle(_device);
 			}
-
-			onCleanup();
-
-			_swapchain.Destroy(_device, _allocator);
-
-			vkDestroyDevice(_device, _allocator);
-
-			vkDestroySurfaceKHR(_instance, _surface, _allocator);
-
-			DestroyDebugMessenger(_instance, _debugMessenger, _allocator);
-			vkDestroyInstance(_instance, _allocator);
-
-			_window.Shutdown();
-
-			return 0;
 		}
 
+		void shutdown(bool clientStarted)
+		{
+			if (_device)
+			{
+				vkDeviceWaitIdle(_device);
+				if (clientStarted) onCleanup();
+				_swapchain.Destroy(_device, _allocator);
+				vkDestroyDevice(_device, _allocator);
+			}
+			if (_surface) vkDestroySurfaceKHR(_instance, _surface, _allocator);
+			if (_debugMessenger) DestroyDebugMessenger(_instance, _debugMessenger, _allocator);
+			if (_instance) vkDestroyInstance(_instance, _allocator);
+			if (_window.GetGLFWWindow()) _window.Shutdown();
+		}
 
 	protected:
 		virtual bool onInit() { return false; }
@@ -408,7 +428,15 @@ namespace Eugenix::Vulkan
 
 			std::vector<const char*> instanceLayers;
 			if (enableValidationLayers)
-				instanceLayers.push_back("VK_LAYER_KHRONOS_validation");
+			{
+				constexpr auto validation = "VK_LAYER_KHRONOS_validation";
+				if (std::ranges::any_of(layerProperties, [](const auto& layer) {
+					return std::string_view(layer.layerName) == "VK_LAYER_KHRONOS_validation";
+				}))
+					instanceLayers.push_back(validation);
+				else
+					LogWarn("Vulkan validation layer is unavailable");
+			}
 
 			auto instanceInfo = VkInstanceCreateInfo
 			{
@@ -445,8 +473,7 @@ namespace Eugenix::Vulkan
 			}
 
 			auto result = vkCreateInstance(&instanceInfo, _allocator, &_instance);
-			result = vkCreateInstance(&instanceInfo, _allocator, &_instance);
-			assert(result == VK_SUCCESS);
+			if (result != VK_SUCCESS) return false;
 
 			if (enableValidationLayers && hasDebugUtils)
 			{
@@ -534,7 +561,7 @@ namespace Eugenix::Vulkan
 			return true;
 		}
 
-		bool createDevice(const VulkanConfig& config)
+		bool createDevice(VulkanConfig& config)
 		{
 			std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
 			std::set<uint32_t> uniqueQueueFamilies = { _queueFamilyIndices.graphics.value(), _queueFamilyIndices.present.value() };
@@ -553,6 +580,7 @@ namespace Eugenix::Vulkan
 
 			VkPhysicalDeviceFeatures2 deviceFeatures{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 			deviceFeatures.pNext = nullptr;
+			deviceFeatures.features = config.features;
 			deviceFeatures.features.samplerAnisotropy = config.enableSamplerAnisotropy;
 
 			VkPhysicalDeviceDynamicRenderingFeatures dynamicRenderingFeat = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DYNAMIC_RENDERING_FEATURES };
@@ -565,6 +593,38 @@ namespace Eugenix::Vulkan
 				deviceFeatures.pNext = node;
 			};
 
+			VkPhysicalDeviceSynchronization2Features sync{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES };
+			VkPhysicalDeviceDescriptorIndexingFeatures indexing{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES };
+			VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures demote{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES };
+			VkPhysicalDeviceShaderDrawParametersFeatures drawParameters{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES };
+			if (config.drawParameters)
+			{
+				drawParameters.shaderDrawParameters = VK_TRUE;
+				chain(&drawParameters);
+			}
+			if (config.demoteToHelper)
+			{
+				demote.shaderDemoteToHelperInvocation = VK_TRUE;
+				chain(&demote);
+			}
+			if (config.synchronization2)
+			{
+				sync.synchronization2 = VK_TRUE;
+				chain(&sync);
+			}
+			if (config.descriptorIndexing)
+			{
+				VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+				available.pNext = &indexing;
+				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
+				config.descriptorIndexing = indexing.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
+				if (config.descriptorIndexing)
+				{
+					indexing = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES };
+					indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+					chain(&indexing);
+				}
+			}
 			if (config.enableDynamicRendering)
 			{
 				dynamicRenderingFeat.dynamicRendering = VK_TRUE;
