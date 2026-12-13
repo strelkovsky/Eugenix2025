@@ -1,13 +1,20 @@
 #pragma once
-#include "Render/Vulkan/Buffer.h"
+#include "Buffer.h"
+#include <vector>
 #include <array>
 
-namespace Eugenix::Vulkan::Tutorial
+namespace Eugenix::Vulkan
 {
     constexpr auto hdr = VK_FORMAT_R16G16B16A16_SFLOAT;
     constexpr auto depthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
     constexpr auto depthBits = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     constexpr auto allStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+
+    enum class BarrierMode
+    {
+        Core,
+        Synchronization2
+    };
 
     class Texture
     {
@@ -15,10 +22,15 @@ namespace Eugenix::Vulkan::Tutorial
         // The swapchain owns both handles of the presentation target.
         Texture() = default;
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
-                      VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels)
+                      VkFormat format, uint32_t layers = 1,
+                      VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
+                      BarrierMode mode = BarrierMode::Synchronization2)
         {
             if (this->device || image)
                 return fail(ErrorKind::InvalidState, "Texture already initialized");
+            if (mode == BarrierMode::Core && levels > 1)
+                return fail(ErrorKind::Unsupported, "Mip generation requires synchronization2");
+            this->mode = mode;
             this->device = device;
             this->extent = size;
             this->format = format;
@@ -104,10 +116,12 @@ namespace Eugenix::Vulkan::Tutorial
             vkFreeMemory(device, memory, nullptr);
         }
 
-        Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView)
+        Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView,
+                                      BarrierMode mode = BarrierMode::Synchronization2)
         {
             if (device)
                 return fail(ErrorKind::InvalidState, "Cannot replace an owned texture");
+            this->mode = mode;
             image = borrowedImage;
             view = borrowedView;
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
@@ -116,6 +130,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         void transition(VkCommandBuffer cmd, VkImageLayout next)
         {
+            if (mode == BarrierMode::Core)
+            {
+                transitionCore(cmd, next);
+                layout = next;
+                return;
+            }
             // Each offscreen pass consumes complete images, including all six cube faces.
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             b.srcStageMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : allStages;
@@ -157,6 +177,37 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<VkImageView, 6> faces{};
 
       private:
+        BarrierMode mode = BarrierMode::Synchronization2;
+
+        // The original samples do not request the synchronization2 device feature.
+        void transitionCore(VkCommandBuffer cmd, VkImageLayout next)
+        {
+            VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            barrier.image = image;
+            barrier.subresourceRange = {aspect, 0, levels, 0, layers};
+            barrier.oldLayout = layout;
+            barrier.newLayout = next;
+
+            VkPipelineStageFlags src = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            VkPipelineStageFlags dst = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            barrier.srcAccessMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_MEMORY_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+            if (next == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            {
+                src = dst = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+            }
+            else if (next == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+            {
+                src = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+                dst = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+                barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+                barrier.dstAccessMask = 0;
+            }
+            vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 0, nullptr, 1, &barrier);
+        }
+
         // Blit each level from the previous one, respecting sRGB decoding and re-encoding.
         void buildMipChain(VkCommandBuffer cmd)
         {
@@ -199,4 +250,4 @@ namespace Eugenix::Vulkan::Tutorial
         VkDeviceMemory memory{};
         VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     };
-} // namespace Eugenix::Vulkan::Tutorial
+} // namespace Eugenix::Vulkan

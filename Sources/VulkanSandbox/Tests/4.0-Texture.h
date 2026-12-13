@@ -6,10 +6,12 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <memory>
+#include <optional>
 #include <stb_image.h>
 
 
 #include "LegacySampleApp.h"
+#include "Render/Vulkan/Texture.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
 
@@ -40,7 +42,6 @@ namespace Eugenix::Vulkan
 			EX_ASSIGN(_indexBuffer, uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
 
 			EX_TRY(createTextureImage());
-			EX_TRY(createTextureImageView());
 			EX_TRY(createTextureSampler());
 
 			EX_TRY(createUniformBuffers());
@@ -55,9 +56,7 @@ namespace Eugenix::Vulkan
 
 			_uniformBuffers.clear();
 			vkDestroyDescriptorSetLayout(_device, _descriptorSetLayout, _allocator);
-			vkDestroyImageView(_device, m_textureImageView, _allocator);
-			vkDestroyImage(_device, m_textureImage, _allocator);
-			vkFreeMemory(_device, m_textureImageMemory, _allocator);
+			_texture.reset();
 			vkDestroySampler(_device, _textureSampler, _allocator);
 		}
 
@@ -187,45 +186,6 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> transitionImageLayout(VkCommandBuffer commandBuffer, VkImageLayout oldLayout, VkImageLayout newLayout)
-		{
-			VkImageMemoryBarrier barrier{};
-			barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			barrier.oldLayout = oldLayout;
-			barrier.newLayout = newLayout;
-			barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrier.image = m_textureImage;
-			barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			barrier.subresourceRange.baseMipLevel = 0;
-			barrier.subresourceRange.levelCount = 1;
-			barrier.subresourceRange.baseArrayLayer = 0;
-			barrier.subresourceRange.layerCount = 1;
-
-			VkPipelineStageFlags sourceStage;
-			VkPipelineStageFlags destinationStage;
-
-			if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED && newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-			{
-				barrier.srcAccessMask = 0;
-				barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-				destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-			}
-			else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL && newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-			{
-				barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-				sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
-				destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-			}
-			else
-				return fail(ErrorKind::Asset, "Unsupported layout transition");
-
-			vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage, 0, 0, nullptr, 0, nullptr, 1, &barrier);
-			return {};
-		}
-
 		Result<> createTextureImage()
 		{
 			int texWidth{}, texHeight{};
@@ -240,36 +200,15 @@ namespace Eugenix::Vulkan
 				VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.get()));
 			pixels.reset();
 
-			EX_TRY(CreateImage(_device, _allocator, _deviceMemoryProperties, texWidth, texHeight,
-				VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_TILING_OPTIMAL,
-				VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-				VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, m_textureImage, m_textureImageMemory));
+			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties,
+				{ uint32_t(texWidth), uint32_t(texHeight) }, VK_FORMAT_R8G8B8A8_SRGB,
+				1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
 
-			EX_TRY(submitUpload([&](VkCommandBuffer cmd) -> Result<>
+			return submitUpload([&](VkCommandBuffer cmd) -> Result<>
 			{
-				EX_TRY(transitionImageLayout(cmd, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL));
-
-				VkBufferImageCopy region{};
-				region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-				region.imageSubresource.layerCount = 1;
-				region.imageExtent = { uint32_t(texWidth), uint32_t(texHeight), 1 };
-				vkCmdCopyBufferToImage(cmd, staging.handle(), m_textureImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
-
-				EX_TRY(transitionImageLayout(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+				_texture->upload(cmd, staging);
 				return {};
-			}));
-			return {};
-		}
-
-		Result<> createTextureImageView()
-		{
-			EX_ASSIGN(m_textureImageView, CreateImageView(
-				_device, 
-				_allocator, 
-				m_textureImage, 
-				VK_FORMAT_R8G8B8A8_SRGB, 
-				Render::ImageAspect::Color));
-			return {};
+			});
 		}
 
 		Result<> createTextureSampler()
@@ -324,7 +263,7 @@ namespace Eugenix::Vulkan
 
 				VkDescriptorImageInfo imageInfo{};
 				imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				imageInfo.imageView = m_textureImageView;
+				imageInfo.imageView = _texture->view;
 				imageInfo.sampler = _textureSampler;
 
 				std::array<VkWriteDescriptorSet, 2> descriptorWrites{};
@@ -362,9 +301,7 @@ namespace Eugenix::Vulkan
 		VkDescriptorPool _descriptorPool{};
 		std::vector<VkDescriptorSet> m_descriptorSets;
 
-		VkImage m_textureImage{};
-		VkDeviceMemory m_textureImageMemory{};
-		VkImageView m_textureImageView{};
+		std::optional<Texture> _texture;
 		VkSampler _textureSampler{};
 	};
 } // namespace Eugenix::Vulkan

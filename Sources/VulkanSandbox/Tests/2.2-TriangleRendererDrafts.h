@@ -4,6 +4,7 @@
 
 
 #include "LegacySampleApp.h"
+#include "Render/Vulkan/Texture.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
 
@@ -52,35 +53,10 @@ namespace Eugenix::Vulkan
 
 			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &beginInfo), "vkBeginCommandBuffer"));
 
-			VkImage image = _swapchain.Images()[imageIndex];
-
-			// TODO ImageBarrier
-			VkImageMemoryBarrier barrierToColor{};
-			barrierToColor.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			barrierToColor.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; // ок, т.к. ты делаешь CLEAR и тебе не важны старые данные
-			barrierToColor.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			barrierToColor.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrierToColor.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrierToColor.image = image;
-			barrierToColor.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			barrierToColor.subresourceRange.baseMipLevel = 0;
-			barrierToColor.subresourceRange.levelCount = 1;
-			barrierToColor.subresourceRange.baseArrayLayer = 0;
-			barrierToColor.subresourceRange.layerCount = 1;
-
-			// Раз ты говоришь "oldLayout=UNDEFINED", доступов "до" нет
-			barrierToColor.srcAccessMask = 0;
-			barrierToColor.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-
-			vkCmdPipelineBarrier(
-				cmdBuffer,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				0,
-				0, nullptr,
-				0, nullptr,
-				1, &barrierToColor
-			);
+			Texture target;
+			EX_TRY(target.attachSwapchainImage(_swapchain.Images()[imageIndex],
+				_swapchain.ImageViews()[imageIndex], BarrierMode::Core));
+			target.transition(cmdBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
 			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
 
@@ -97,7 +73,7 @@ namespace Eugenix::Vulkan
 			passInfo.layerCount = 1;
 
 			VkRenderingAttachmentInfo colorAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-			colorAttachment.imageView = _swapchain.ImageViews()[imageIndex];
+			colorAttachment.imageView = target.view;
 			colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 			colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
 			colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -134,28 +110,7 @@ namespace Eugenix::Vulkan
 			vkCmdBindVertexBuffers(cmdBuffer, 0, 1, vertexBuffers, offsets);
 			vkCmdDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
 			vkCmdEndRendering(cmdBuffer);
-
-			// TODO : ImageBarrier
-			VkImageMemoryBarrier barrierToPresent{};
-			barrierToPresent.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-			barrierToPresent.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			barrierToPresent.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-			barrierToPresent.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrierToPresent.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-			barrierToPresent.image = image;
-			barrierToPresent.subresourceRange = barrierToColor.subresourceRange;
-			barrierToPresent.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-			barrierToPresent.dstAccessMask = 0;
-
-			vkCmdPipelineBarrier(
-				cmdBuffer,
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-				VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
-				0,
-				0, nullptr,
-				0, nullptr,
-				1, &barrierToPresent
-			);
+			target.transition(cmdBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
 			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
 			return {};

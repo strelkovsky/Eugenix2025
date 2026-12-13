@@ -14,7 +14,7 @@
 #include <backends/imgui_impl_vulkan.h>
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
-#include "Texture.h"
+#include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
 
 namespace Eugenix::Vulkan::Tutorial

@@ -6,14 +6,6 @@
 
 namespace Eugenix::Vulkan
 {
-	struct Image
-	{
-		VkImage image;
-		VkDeviceMemory memory;
-		// нужно ли это в Image?
-		VkImageView imageView;
-	};
-
 	[[nodiscard]] inline Result<VkSampler> CreateSampler(VkDevice device,
 		const VkAllocationCallbacks* allocator, 
 		Render::Filter magFilter, 
@@ -48,43 +40,6 @@ namespace Eugenix::Vulkan
 		return sampler;
 	}
 
-	[[nodiscard]] inline Result<void> CreateImage(VkDevice device, const VkAllocationCallbacks* allocator, VkPhysicalDeviceMemoryProperties deviceMemoryProperties, uint32_t width, uint32_t height, VkFormat format, VkImageTiling tiling, VkImageUsageFlags usage, VkMemoryPropertyFlags properties, VkImage& image, VkDeviceMemory& imageMemory)
-	{
-		VkImageCreateInfo imageInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
-		imageInfo.imageType = VK_IMAGE_TYPE_2D;
-		imageInfo.extent.width = width;
-		imageInfo.extent.height = height;
-		imageInfo.extent.depth = 1;
-		imageInfo.mipLevels = 1;
-		imageInfo.arrayLayers = 1;
-		imageInfo.format = format;
-		imageInfo.tiling = tiling;
-		imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-		imageInfo.usage = usage;
-		imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
-		imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-
-		VkImage createdImage{};
-		EX_TRY(checkResult(vkCreateImage(device, &imageInfo, allocator, &createdImage), "vkCreateImage"));
-		image = createdImage;
-
-		VkMemoryRequirements memRqmts;
-		vkGetImageMemoryRequirements(device, image, &memRqmts);
-
-		VkMemoryAllocateInfo allocInfo{};
-		allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-		allocInfo.allocationSize = memRqmts.size;
-		EX_ASSIGN(allocInfo.memoryTypeIndex, findMemoryType(deviceMemoryProperties, memRqmts.memoryTypeBits, properties));
-
-		VkDeviceMemory memory{};
-		EX_TRY(checkResult(vkAllocateMemory(device, &allocInfo, allocator, &memory), "vkAllocateMemory"));
-		imageMemory = memory;
-
-		EX_TRY(checkResult(vkBindImageMemory(device, image, imageMemory, 0), "vkBindImageMemory"));
-		return {};
-	}
-
-	// TODO : move to Device?..
 	[[nodiscard]] inline Result<VkImageView> CreateImageView(
 		VkDevice device, 
 		const VkAllocationCallbacks* allocator,

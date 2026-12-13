@@ -6,7 +6,7 @@
 
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Resources.h"
-#include "Render/Vulkan/Buffer.h"
+#include "Render/Vulkan/Texture.h"
 
 namespace
 {
@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan
 		Buffer vertexBuffer;
 		Buffer indexBuffer;
 		uint64_t numIndices;
-		Image albedoTexture;
+		Texture albedoTexture;
 	};
 
 	Model createModel(const char* filename);
