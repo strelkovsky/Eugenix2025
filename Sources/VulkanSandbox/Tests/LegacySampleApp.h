@@ -19,6 +19,7 @@ namespace Eugenix::Vulkan
 			: SandboxApp(config)
 		{
 			_config.vulkan.cleanupPartialInit = true;
+			_config.vulkan.waitIdlePerFrame = false;
 		}
 
 		virtual void prepareSample() {}

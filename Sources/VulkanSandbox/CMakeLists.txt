@@ -114,6 +114,19 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    if(WIN32)
+        find_package(Python3 QUIET COMPONENTS Interpreter)
+        get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
+        if(Python3_Interpreter_FOUND AND EXISTS "${sdkBin}/VkLayer_screenshot.json")
+            foreach(id RANGE 1 5)
+                add_test(NAME LegacyWindow${id} COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/LegacyWindowTest.py" "$<TARGET_FILE:VulkanSandbox>" ${id})
+                set_tests_properties(LegacyWindow${id} PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE
+                    FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+            endforeach()
+        endif()
+    endif()
+
     add_test(NAME TestRunnerMenu COMMAND "${CMAKE_COMMAND}"
         "-DAPP=$<TARGET_FILE:VulkanSandbox>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestRunnerMenu.cmake")
     set_tests_properties(TestRunnerMenu PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
