@@ -24,54 +24,14 @@ namespace Eugenix::Vulkan
 		virtual Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
 		virtual void destroySample() {}
 
-		// Transfer commands only run during preparation. The staging data must outlive the submission.
-		template <typename Record>
-		Result<> submitUpload(Record record)
-		{
-			VkCommandBufferAllocateInfo alloc{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-			alloc.commandPool = _commandPool;
-			alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-			alloc.commandBufferCount = 1;
-
-			VkCommandBuffer cmd{};
-			EX_TRY(checkResult(vkAllocateCommandBuffers(_device, &alloc, &cmd), "vkAllocateCommandBuffers"));
-			VkCommandBufferBeginInfo begin{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-			begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-			EX_TRY(checkResult(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer"));
-			EX_TRY(record(cmd));
-			EX_TRY(checkResult(vkEndCommandBuffer(cmd), "vkEndCommandBuffer"));
-
-			VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-			submit.commandBufferCount = 1;
-			submit.pCommandBuffers = &cmd;
-			EX_TRY(checkResult(vkQueueSubmit(_graphicsQueue, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit"));
-			EX_TRY(checkResult(vkQueueWaitIdle(_graphicsQueue), "vkQueueWaitIdle"));
-			vkFreeCommandBuffers(_device, _commandPool, 1, &cmd);
-			return {};
-		}
-
 		template <typename T>
 		Result<VkBuffer> uploadGeometry(const std::vector<T>& data, VkBufferUsageFlagBits usage)
 		{
 			const auto size = sizeof(T) * data.size();
-			Buffer staging;
-			EX_TRY(staging.init(_device, _deviceMemoryProperties, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data.data()));
-
 			auto& geometry = _geometry.emplace_back();
 			EX_TRY(geometry.init(_device, _deviceMemoryProperties, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 				nullptr, BufferMemory::DeviceLocal));
-			EX_TRY(submitUpload([&](VkCommandBuffer cmd) -> Result<>
-			{
-				EX_TRY(staging.copyTo(cmd, geometry));
-
-				VkMemoryBarrier barrier{ VK_STRUCTURE_TYPE_MEMORY_BARRIER };
-				barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-				barrier.dstAccessMask = usage == VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-					? VK_ACCESS_INDEX_READ_BIT : VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT;
-				vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT,
-					0, 1, &barrier, 0, nullptr, 0, nullptr);
-				return {};
-			}));
+			EX_TRY(queueGeometry(geometry, data.data()));
 			return geometry.handle();
 		}
 

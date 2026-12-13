@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include "Render/Vulkan/UploadBatch.h"
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
 
@@ -12,6 +13,7 @@ namespace Eugenix::Vulkan
         VkCommandBuffer commands{};
         VkSemaphore imageAvailable{};
         VkFence completed{};
+        UploadBatch uploads;
     };
 
     class VulkanSampleApp : public SandboxApp
@@ -34,7 +36,15 @@ namespace Eugenix::Vulkan
             return static_cast<uint32_t>(_frames.size());
         }
         uint32_t _frameIndex{};
-        VkCommandPool _commandPool{};
+        Result<> queueUpload(Texture* target, const void* data, size_t bytes)
+        {
+            return _uploads.add(_device, _deviceMemoryProperties, *target, data, bytes);
+        }
+
+        Result<> queueGeometry(Buffer& target, const void* data)
+        {
+            return _uploads.add(_device, _deviceMemoryProperties, target, data);
+        }
 
       private:
         virtual Result<> initializeResources() = 0;
@@ -43,6 +53,8 @@ namespace Eugenix::Vulkan
         virtual Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) = 0;
         virtual void releaseResources() = 0;
 
+        VkCommandPool _commandPool{};
+        UploadBatch _uploads;
         int _frameLimit{};
         std::vector<FrameContext> _frames;
         // Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
@@ -131,9 +143,11 @@ namespace Eugenix::Vulkan
                 return {};
             }
 
-            const auto& frame = _frames[_frameIndex];
+            auto& frame = _frames[_frameIndex];
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
+
+            frame.uploads.clear();
 
             uint32_t imageIndex{};
             const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.NativeHandle(), UINT64_MAX,
@@ -150,6 +164,8 @@ namespace Eugenix::Vulkan
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
+            frame.uploads.swap(_uploads);
+            EX_TRY(frame.uploads.record(frame.commands));
             EX_TRY(recordFrame(frame, imageIndex));
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
 
@@ -208,12 +224,14 @@ namespace Eugenix::Vulkan
         void onCleanup() final
         {
             vkDestroyCommandPool(_device, _commandPool, _allocator);
-            for (const auto& frame : _frames)
+            for (auto& frame : _frames)
             {
+                frame.uploads.clear();
                 vkDestroySemaphore(_device, frame.imageAvailable, _allocator);
                 vkDestroyFence(_device, frame.completed, _allocator);
             }
 
+            _uploads.clear();
             destroyPresentation();
             releaseResources();
         }

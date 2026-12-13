@@ -7,7 +7,7 @@
 
 #include <memory>
 #include <optional>
-#include <stb_image.h>
+#include "Render/Vulkan/ImageData.h"
 
 
 #include "LegacySampleApp.h"
@@ -180,27 +180,11 @@ namespace Eugenix::Vulkan
 
 		Result<> createTextureImage()
 		{
-			int texWidth{}, texHeight{};
-			std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> pixels(
-				stbi_load("Textures/wood.jpg", &texWidth, &texHeight, nullptr, STBI_rgb_alpha), stbi_image_free);
-			if (!pixels)
-				return fail(ErrorKind::Asset, "Failed to load Textures/wood.jpg");
-
-			const VkDeviceSize imageSize = VkDeviceSize(texWidth) * texHeight * STBI_rgb_alpha;
-			Buffer staging;
-			EX_TRY(staging.init(_device, _deviceMemoryProperties, imageSize,
-				VK_BUFFER_USAGE_TRANSFER_SRC_BIT, pixels.get()));
-			pixels.reset();
-
-			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties,
-				{ uint32_t(texWidth), uint32_t(texHeight) }, VK_FORMAT_R8G8B8A8_SRGB,
-				1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
-
-			return submitUpload([&](VkCommandBuffer cmd) -> Result<>
-			{
-				_texture->upload(cmd, staging);
-				return {};
-			});
+			ImageData image;
+			EX_ASSIGN(image, loadRgba("Textures/wood.jpg"));
+			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties, image.extent,
+				VK_FORMAT_R8G8B8A8_SRGB, 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
+			return queueUpload(&*_texture, image.pixels.get(), image.size());
 		}
 
 		Result<> createTextureSampler()

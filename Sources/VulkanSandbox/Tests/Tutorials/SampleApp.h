@@ -1,6 +1,7 @@
 #pragma once
 #include "Geometry.h"
 #include <bit>
+#include "Render/Vulkan/ImageData.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -67,14 +68,6 @@ namespace Eugenix::Vulkan::Tutorial
             return uint32_t(v->size() / sizeof(Vertex));
         }
 
-        Result<> queueUpload(Texture* t, const void* bytes, size_t length)
-        {
-            auto& source = staging.emplace_back();
-            EX_TRY(source.init(_device, _deviceMemoryProperties, length, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                               bytes));
-            uploads.emplace_back(t, &source);
-            return {};
-        }
         Result<Texture*> pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
                                 bool mipmaps = false)
         {
@@ -95,13 +88,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<Texture*> loadMap(const fs::path& path, bool srgb, bool mipmaps = false)
         {
-            int w, h, n;
-            std::unique_ptr<stbi_uc, decltype(&stbi_image_free)> data(
-                stbi_load(path.string().c_str(), &w, &h, &n, 4), stbi_image_free);
-            if (!data)
-                return fail(ErrorKind::Asset, "Missing image: " + path.string());
-            return pixels(w, h, srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, data.get(),
-                          size_t(w) * h * 4, mipmaps);
+            ImageData image;
+            EX_ASSIGN(image, loadRgba(path));
+            return pixels(image.extent.width, image.extent.height,
+                          srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, image.pixels.get(),
+                          image.size(), mipmaps);
         }
 
         Result<> object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})
@@ -143,7 +134,6 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         const int shaderVariant;
-        std::vector<std::pair<Texture*, Buffer*>> uploads;
         size_t permanentImages{};
 
         Result<> prepare() final
@@ -187,9 +177,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> render() final
         {
-            for (auto [target, source] : uploads)
-                target->upload(cmd, *source);
-            uploads.clear();
             result = color;
 
             EX_TRY(drawSample());

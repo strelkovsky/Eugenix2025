@@ -126,7 +126,6 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             return &item;
         }
-        std::deque<Buffer> staging;
         std::map<Program, VkPipeline> pipelines;
         std::map<std::string, VkPipeline> kernels;
         VkPipelineLayout layout{};
@@ -135,7 +134,6 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t maxDraws = 512;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
             nearestRepeatSampler{};
-        bool submitted{};
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};

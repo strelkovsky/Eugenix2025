@@ -31,8 +31,6 @@ Result<> initializeResources() final
 Result<> recordFrame(const FrameContext& frame, uint32_t index) final
 {
     cmd = frame.commands;
-    if (submitted)
-        staging.clear();
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
     EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptors, 0), "vkResetDescriptorPool"));
     EX_TRY(ui.update([this] { return controls(); }));
@@ -42,7 +40,6 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     ui.draw(cmd);
     end();
     screen.transition(cmd, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-    submitted = true;
     return {};
 }
 
@@ -62,7 +59,6 @@ void releaseResources() final
     vkDestroySampler(_device, nearestSampler, nullptr);
     vkDestroySampler(_device, nearestRepeatSampler, nullptr);
     vkDestroySampler(_device, compareSampler, nullptr);
-    staging.clear();
     images.clear();
     targetBuffers.clear();
     buffers.clear();
