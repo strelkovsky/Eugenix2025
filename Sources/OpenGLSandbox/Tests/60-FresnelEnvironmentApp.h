@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Geometry/Primitives.h"
 
 #include <algorithm>
 #include <array>
@@ -132,7 +133,8 @@ namespace Eugenix
             _backgroundProgram = MakeShaderProgram(FresnelTutorial::backgroundVertex, FresnelTutorial::backgroundFragment);
             _objectProgram = MakeShaderProgram(FresnelTutorial::objectVertex, FresnelTutorial::objectFragment);
             _screenArray.Create();
-            createSphere();
+            if (!createSphere())
+                return false;
             createEnvironment();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -218,37 +220,15 @@ namespace Eugenix
         }
 
     private:
-        void createSphere()
+        bool createSphere()
         {
             using namespace Render;
-            constexpr int rings = 48;
-            constexpr int segments = 64;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<FresnelTutorial::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-            {
-                for (int x = 0; x <= segments; ++x)
-                {
-                    const float theta = pi * float(y) / rings;
-                    const float phi = 2.0f * pi * float(x) / segments;
-                    const glm::vec3 normal(
-                        std::sin(theta) * std::cos(phi),
-                        std::cos(theta),
-                        std::sin(theta) * std::sin(phi)
-                    );
-                    vertices.push_back({ normal * 1.6f, normal });
-                }
-            }
-            for (int y = 0; y < rings; ++y)
-            {
-                for (int x = 0; x < segments; ++x)
-                {
-                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
-                    const uint32_t b = a + segments + 1;
-                    indices.insert(indices.end(), { a, a + 1, b, a + 1, b + 1, b });
-                }
-            }
+            const auto sphere = Geometry::CreateSphere(64, 48, 1.6f);
+            if (!sphere)
+                return false;
+
+            const auto vertices = sphere->PositionNormals<FresnelTutorial::Vertex>();
+            const auto& indices = sphere->indices;
             _indexCount = static_cast<uint32_t>(indices.size());
             _vertices.Create();
             _vertices.Storage(Core::MakeData(vertices));
@@ -259,6 +239,7 @@ namespace Eugenix
             _sphereArray.AttachIndices(_indices);
             _sphereArray.Attribute({ 0, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, position) });
             _sphereArray.Attribute({ 1, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, normal) });
+            return true;
         }
 
         void createEnvironment()

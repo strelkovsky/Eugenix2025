@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -171,32 +172,12 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         Result<> createSphere()
         {
+            const auto sphere = Geometry::CreateSphere(48, 32, 1.f);
+            if (!sphere)
+                return fail(ErrorKind::Initialization, sphere.error());
 
-            constexpr int rings = 32;
-            constexpr int segments = 48;
-            constexpr float pi = 3.14159265359f;
-            std::vector<LearnPBRIBLData::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-            {
-                for (int x = 0; x <= segments; ++x)
-                {
-                    const float theta = pi * float(y) / rings;
-                    const float phi = 2.0f * pi * float(x) / segments;
-                    const glm::vec3 normal(std::sin(theta) * std::cos(phi), std::cos(theta),
-                                           std::sin(theta) * std::sin(phi));
-                    vertices.push_back({normal, normal});
-                }
-            }
-            for (int y = 0; y < rings; ++y)
-            {
-                for (int x = 0; x < segments; ++x)
-                {
-                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
-                    const uint32_t b = a + segments + 1;
-                    indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
-                }
-            }
+            const auto vertices = sphere->PositionNormals<LearnPBRIBLData::Vertex>();
+            const auto& indices = sphere->indices;
             _indexCount = static_cast<uint32_t>(indices.size());
 
             EX_ASSIGN(_vertices, upload(vertices));

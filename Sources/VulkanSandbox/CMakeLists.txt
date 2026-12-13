@@ -134,6 +134,11 @@ if(BUILD_TESTING)
             TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
+    add_executable(GeometryChecks ../Engine/Geometry/Tests/PrimitivesChecks.cpp)
+    target_compile_features(GeometryChecks PRIVATE cxx_std_23)
+    target_include_directories(GeometryChecks PRIVATE .. ${deps}/glm)
+    add_test(NAME GeometryPrimitives COMMAND GeometryChecks)
+
     add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
     target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)
     target_include_directories(DebugDrawChecks PRIVATE . ${deps}/glm)

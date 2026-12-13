@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Geometry/Primitives.h"
 
 #include "36-DeferredLightingApp.h"
 
@@ -103,7 +104,10 @@ namespace Eugenix
             _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
             _stencilProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred37::stencilFragment);
             _presentProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred37::presentFragment);
-            createGeometry(); createCheckerTexture(); createSphere();
+            createGeometry();
+            createCheckerTexture();
+            if (!createSphere())
+                return false;
             _screenVao.Create(); _gBuffer.Resize(width(), height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -217,29 +221,21 @@ namespace Eugenix
             program.SetUniform("screenSize", glm::vec2(float(width()), float(height())));
             program.SetUniform("eyePosition", _camera.getCameraPosition());
         }
-        void createSphere()
+        bool createSphere()
         {
             using namespace Render;
-            constexpr int rings = 24, segments = 32;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<glm::vec3> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y) {
-                const float theta = pi * float(y) / float(rings);
-                for (int x = 0; x <= segments; ++x) {
-                    const float phi = 2.0f * pi * float(x) / float(segments);
-                    vertices.emplace_back(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
-                }
-            }
-            for (int y = 0; y < rings; ++y) for (int x = 0; x < segments; ++x) {
-                const uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
-                indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
-            }
+            const auto sphere = Geometry::CreateSphere(32, 24, 1.f);
+            if (!sphere)
+                return false;
+
+            const auto vertices = sphere->Positions();
+            const auto& indices = sphere->indices;
             _sphereIndexCount = static_cast<uint32_t>(indices.size());
             _sphereVertices.Create(); _sphereVertices.Storage(Core::MakeData(vertices));
             _sphereIndices.Create(); _sphereIndices.Storage(Core::MakeData(indices));
             _sphereVao.Create(); _sphereVao.AttachVertices(0, _sphereVertices, sizeof(glm::vec3));
             _sphereVao.AttachIndices(_sphereIndices); _sphereVao.Attribute({0, 3, DataType::Float, false, 0});
+            return true;
         }
         void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
         {

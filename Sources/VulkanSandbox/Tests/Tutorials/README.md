@@ -2,6 +2,10 @@
 
 В VulkanSandbox доступны все 79 активных примеров из [OpenGLSandbox](../../../OpenGLSandbox/main.cpp) плюс пять исходных тестов Vulkan и демо DebugDraw. Для первых пяти переносов используй `gl1`–`gl5`, так как ключи `1`–`5` заняты исходными тестами Vulkan. Для остальных переносов номера совпадают с меню OpenGL. Номер теста может отличаться от номера урока. Например, тест **66** запускает симуляцию ткани из видео OGLDev **61**.
 
+## 55 — Общая геометрия
+
+В уроке OGLDev 48 выбери Mesh или используй клавиши **1–6** для переключения между кубом, сферой, пирамидой, капсулой, плоскостью и спрайтом. Оба сандбокса используют один [генератор Geometry](../../../Engine/Geometry/README.md). Общая сфера также используется в тестах 20, 35, 36, 44, 45 и 65. Тест `GeometryPrimitives` проверяет геометрию на CPU.
+
 ## 80 — DebugDraw
 
 Запусти `VulkanSandbox.exe 80` или выбери `80` в меню. В [демо](../DebugDrawApp.h) голубая рамка поворачивается вместе с кубом (OBB), жёлтая сохраняет ориентацию мировых осей (AABB). Голубые отрезки на гранях показывают нормали, красные — тангенсы. На панели можно отключать группы, менять длину векторов и останавливать анимацию.
@@ -107,7 +111,7 @@ msbuild Build/VS2022/Eugenix.sln /t:VulkanSandbox /p:Configuration=Debug /p:Plat
 
 ```powershell
 cmake -S Sources/VulkanSandbox -B Build/Vulkan -G "Visual Studio 17 2022" -A x64
-cmake --build Build/Vulkan --config Debug --target VulkanSandbox DebugDrawChecks --parallel 5
+cmake --build Build/Vulkan --config Debug --target VulkanSandbox DebugDrawChecks GeometryChecks --parallel 5
 ```
 
 По умолчанию каталог ресурсов — `Bin/x64`. Если ресурсы хранятся в другом месте, добавь к первой команде аргумент вида `-DassetRoot="D:/Path/To/Eugenix2025/Bin/x64"` и укажи каталог с уже имеющимися ресурсами. После изменения пути пересобери проект.

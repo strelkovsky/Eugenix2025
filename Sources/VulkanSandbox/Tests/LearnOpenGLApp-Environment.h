@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -117,24 +118,12 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> createSphere()
         {
             using LearnEnvironmentData::Vertex;
-            constexpr int rings = 32, segments = 48;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-                for (int x = 0; x <= segments; ++x)
-                {
-                    float theta = pi * float(y) / rings, phi = 2 * pi * float(x) / segments;
-                    glm::vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta),
-                                std::sin(theta) * std::sin(phi));
-                    vertices.push_back({n * 1.35f, n});
-                }
-            for (int y = 0; y < rings; ++y)
-                for (int x = 0; x < segments; ++x)
-                {
-                    uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
-                    indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
-                }
+            const auto sphere = Geometry::CreateSphere(48, 32, 1.35f);
+            if (!sphere)
+                return fail(ErrorKind::Initialization, sphere.error());
+
+            const auto vertices = sphere->PositionNormals<Vertex>();
+            const auto& indices = sphere->indices;
             _count = static_cast<uint32_t>(indices.size());
             EX_ASSIGN(_vertices, upload(vertices));
             EX_ASSIGN(_indices, upload(indices));

@@ -1,20 +1,16 @@
 #pragma once
+#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace TweakUI48
-    {
-        struct Vertex
-        {
-            glm::vec3 position, normal;
-        };
-    } // namespace TweakUI48
-
     class OGLDevTweakUI48App final : public RasterLesson
     {
       public:
-        OGLDevTweakUI48App(const char* title, int frames) : RasterLesson(title, frames) {}
+        OGLDevTweakUI48App(const char* title, int frames) : RasterLesson(title, frames)
+        {
+            _config.window = {title, 1440, 810};
+        }
 
       private:
         struct alignas(16) ProgramParams
@@ -35,9 +31,9 @@ namespace Eugenix::Vulkan::Tutorial
             Mesh vao;
             uint32_t count{};
         };
-        Result<> create(Shape& shape, const std::vector<TweakUI48::Vertex>& v, const std::vector<uint32_t>& i)
+        Result<> create(Shape& shape, const std::vector<Geometry::Vertex>& v, const std::vector<uint32_t>& i)
         {
-            using TweakUI48::Vertex;
+            using Geometry::Vertex;
             shape.count = uint32_t(i.size());
             Buffer* verts{};
             EX_ASSIGN(verts, upload(v));
@@ -51,10 +47,21 @@ namespace Eugenix::Vulkan::Tutorial
       protected:
         Result<> prepareSample() override
         {
-
-            EX_TRY(createCube());
-            EX_TRY(createSphere());
-            EX_TRY(createPyramid());
+            const std::array shapes = {
+                Geometry::CreateBox(2, 2, 2),
+                Geometry::CreateSphere(32, 24, 1.25f),
+                Geometry::CreatePyramid(2, 2.4f),
+                Geometry::CreateCapsule(32, 12, .72f, 1.55f),
+                Geometry::CreatePlane(3, 3, 8, 8),
+                Geometry::CreateSprite({-1.5f, -1}, {1.5f, 1}),
+            };
+            static_assert(std::tuple_size_v<decltype(shapes)> == std::tuple_size_v<decltype(_meshes)>);
+            for (size_t i = 0; i < shapes.size(); ++i)
+            {
+                if (!shapes[i])
+                    return fail(ErrorKind::Initialization, shapes[i].error());
+                EX_TRY(create(_meshes[i], shapes[i]->vertices, shapes[i]->indices));
+            }
             return {};
         }
         void update(float dt) override
@@ -66,7 +73,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawSample() override
         {
-
             clearColor(0.045f, 0.065f, 0.095f, 1.0f);
             start();
             const auto viewProjection =
@@ -75,6 +81,8 @@ namespace Eugenix::Vulkan::Tutorial
             auto model = glm::rotate(glm::mat4(1), glm::radians(_rotation.x), glm::vec3(1, 0, 0));
             model = glm::rotate(model, glm::radians(_rotation.y + _autoAngle), glm::vec3(0, 1, 0));
             model = glm::rotate(model, glm::radians(_rotation.z), glm::vec3(0, 0, 1));
+            if (_selectedMesh == 4)
+                model = glm::rotate(model, glm::radians(55.0f), glm::vec3(1, 0, 0));
             use(_program);
             _program.params.model = model;
             _program.params.viewProjection = viewProjection;
@@ -97,8 +105,13 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
             ImGui::SetNextWindowSize(ImVec2(400, 575), ImGuiCond_Appearing);
             ImGui::Begin("OGLDev 48: scene controls");
-            const char* meshes[] = {"Cube", "Sphere", "Pyramid"};
+            const char* meshes[] = {"Cube", "Sphere", "Pyramid", "Capsule", "Plane", "Sprite"};
+            static_assert(IM_ARRAYSIZE(meshes) == std::tuple_size_v<decltype(_meshes)>);
             ImGui::Combo("Mesh", &_selectedMesh, meshes, IM_ARRAYSIZE(meshes));
+            for (int i = 0; i < IM_ARRAYSIZE(meshes); ++i)
+                if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + i), false))
+                    _selectedMesh = i;
+            ImGui::Text("Keys 1-6   %u triangles", _meshes[_selectedMesh].count / 3);
             ImGui::Separator();
             ImGui::TextUnformatted("Object");
             ImGui::ColorEdit3("Object color", &_objectColor.x);
@@ -137,74 +150,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createCube()
-        {
-            using TweakUI48::Vertex;
-            const std::array<glm::vec3, 6> normals = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> tangents = {
-                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : std::array<glm::vec3, 4>{n - u - v, n + u - v, n + u + v, n - u + v})
-                    vertices.push_back({p, n});
-                indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            }
-            EX_TRY(create(_meshes[0], vertices, indices));
-            return {};
-        }
-        Result<> createSphere()
-        {
-            using TweakUI48::Vertex;
-            constexpr int rings = 24, segments = 32;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-                for (int x = 0; x <= segments; ++x)
-                {
-                    float theta = pi * float(y) / rings, phi = 2 * pi * float(x) / segments;
-                    glm::vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta),
-                                std::sin(theta) * std::sin(phi));
-                    vertices.push_back({n * 1.25f, n});
-                }
-            for (int y = 0; y < rings; ++y)
-                for (int x = 0; x < segments; ++x)
-                {
-                    uint32_t a = uint32_t(y * (segments + 1) + x), b = a + segments + 1;
-                    indices.insert(indices.end(), {a, a + 1, b, a + 1, b + 1, b});
-                }
-            EX_TRY(create(_meshes[1], vertices, indices));
-            return {};
-        }
-        Result<> createPyramid()
-        {
-            using TweakUI48::Vertex;
-            const glm::vec3 top(0, 1.4f, 0);
-            const std::array<glm::vec3, 4> base = {{{-1, -1, -1}, {1, -1, -1}, {1, -1, 1}, {-1, -1, 1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t i = 0; i < base.size(); ++i)
-            {
-                const auto a = base[i], b = base[(i + 1) % base.size()];
-                const auto n = glm::normalize(glm::cross(top - a, b - a));
-                const uint32_t first = static_cast<uint32_t>(vertices.size());
-                vertices.insert(vertices.end(), {{a, n}, {top, n}, {b, n}});
-                indices.insert(indices.end(), {first, first + 1, first + 2});
-            }
-            const uint32_t first = static_cast<uint32_t>(vertices.size());
-            for (const auto& p : base)
-                vertices.push_back({p, {0, -1, 0}});
-            indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            EX_TRY(create(_meshes[2], vertices, indices));
-            return {};
-        }
         Camera _camera{glm::vec3(0, 0, 7), glm::vec3(0, 1, 0), -90, 0, 3.0f, 0.12f};
-        std::array<Shape, 3> _meshes;
+        std::array<Shape, 6> _meshes;
 
         glm::vec3 _rotation{10, 25, 0}, _objectColor{0.20f, 0.58f, 0.85f};
         glm::vec3 _lightColor{1, 1, 1}, _lightPosition{3, 4, 5};
