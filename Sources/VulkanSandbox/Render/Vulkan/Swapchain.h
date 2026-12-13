@@ -11,10 +11,13 @@ namespace
 {
 	VkSurfaceFormatKHR chooseFormat(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
-		uint32_t formatCount;
-		vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr);
+		uint32_t formatCount{};
+		if (vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr) != VK_SUCCESS || !formatCount)
+			throw std::runtime_error("Failed to query surface formats.");
 		std::vector<VkSurfaceFormatKHR> availableFormats{ formatCount };
-		vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, availableFormats.data());
+		if (vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, availableFormats.data()) != VK_SUCCESS || !formatCount)
+			throw std::runtime_error("Failed to query surface formats.");
+		availableFormats.resize(formatCount);
 
 		for (const auto& availableFormat : availableFormats)
 		{
@@ -27,10 +30,13 @@ namespace
 
 	VkPresentModeKHR choosePresentMode(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
-		uint32_t presentModeCount;
-		vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr);
+		uint32_t presentModeCount{};
+		if (vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr) != VK_SUCCESS || !presentModeCount)
+			throw std::runtime_error("Failed to query surface presentmodes.");
 		std::vector<VkPresentModeKHR> availablePresentModes{ presentModeCount };
-		vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, availablePresentModes.data());
+		if (vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, availablePresentModes.data()) != VK_SUCCESS || !presentModeCount)
+			throw std::runtime_error("Failed to query surface presentmodes.");
+		availablePresentModes.resize(presentModeCount);
 
 		for (const auto& availablePresentMode : availablePresentModes)
 		{
@@ -62,19 +68,20 @@ namespace Eugenix::Vulkan
 			std::optional<VkImageUsageFlags> forcedImageUsage = std::nullopt, // VK_IMAGE_USAGE_TRANSFER_DST_BIT to render images to a separate image first; e.g. post-processing;
 			std::optional<VkPresentModeKHR> forcedPresentMode = std::nullopt)
 		{
-			VkSurfaceCapabilitiesKHR surfaseCaps;
-			vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &surfaseCaps);
+			VkSurfaceCapabilitiesKHR surfaceCaps;
+			if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &surfaceCaps) != VK_SUCCESS)
+				return false;
 
-			uint32_t imageCount = surfaseCaps.minImageCount + 1;
-			if (surfaseCaps.maxImageCount > 0 && imageCount > surfaseCaps.maxImageCount)
-				imageCount = surfaseCaps.maxImageCount;
+			uint32_t imageCount = surfaceCaps.minImageCount + 1;
+			if (surfaceCaps.maxImageCount > 0 && imageCount > surfaceCaps.maxImageCount)
+				imageCount = surfaceCaps.maxImageCount;
 
 			auto format = chooseFormat(physicalDevice, surface);
 			auto presentMode = choosePresentMode(physicalDevice, surface);
 			
-			if (surfaseCaps.currentExtent.width != std::numeric_limits<uint32_t>::max())
+			if (surfaceCaps.currentExtent.width != std::numeric_limits<uint32_t>::max())
 			{
-				_extent = surfaseCaps.currentExtent;
+				_extent = surfaceCaps.currentExtent;
 			}
 			else
 			{
@@ -84,8 +91,8 @@ namespace Eugenix::Vulkan
 					static_cast<uint32_t>(window.GetHeight()),
 				};
 
-				actualExtent.width = std::clamp(actualExtent.width, surfaseCaps.minImageExtent.width, surfaseCaps.maxImageExtent.width);
-				actualExtent.height = std::clamp(actualExtent.height, surfaseCaps.minImageExtent.height, surfaseCaps.maxImageExtent.height);
+				actualExtent.width = std::clamp(actualExtent.width, surfaceCaps.minImageExtent.width, surfaceCaps.maxImageExtent.width);
+				actualExtent.height = std::clamp(actualExtent.height, surfaceCaps.minImageExtent.height, surfaceCaps.maxImageExtent.height);
 
 				_extent = actualExtent;
 			}
@@ -102,7 +109,7 @@ namespace Eugenix::Vulkan
 				.imageExtent = _extent,
 				.imageArrayLayers = 1,
 				.imageUsage = forcedImageUsage.has_value() ? forcedImageUsage.value() : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT,
-				.preTransform = surfaseCaps.currentTransform,
+				.preTransform = surfaceCaps.currentTransform,
 				.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
 				.presentMode = forcedPresentMode.has_value() ? forcedPresentMode.value() : presentMode,
 				.clipped = VK_TRUE
@@ -125,16 +132,22 @@ namespace Eugenix::Vulkan
 				swapchainInfo.pQueueFamilyIndices = nullptr;
 			}
 
-			if (vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &_swapchain) != VK_SUCCESS)
+			VkSwapchainKHR swapchain{};
+			if (vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &swapchain) != VK_SUCCESS)
 			{
 				LogError("Failed to create swapchain.");
 				return false;
 			}
 
-			vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, nullptr);
-			_images.resize(imageCount);
-			vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, _images.data());
+			_swapchain = swapchain;
+			if (vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, nullptr) != VK_SUCCESS || !imageCount)
+				return false;
 
+			_images.resize(imageCount);
+			if (vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, _images.data()) != VK_SUCCESS || !imageCount)
+				return false;
+
+			_images.resize(imageCount);
 			_imageViews.resize(imageCount);
 			for (uint32_t i = 0; i < imageCount; i++)
 			{

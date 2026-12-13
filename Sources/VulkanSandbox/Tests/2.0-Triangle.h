@@ -4,151 +4,29 @@
 
 #include "Engine/IO/IO.h"
 
-#include "App/SandboxApp.h"
+#include "LegacySampleApp.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
-#include "Render/Vulkan/RenderPass.h"
-#include "Render/Vulkan/Synchroniztion.h"
 
 namespace Eugenix::Vulkan
 {
-	class TriangleApp final : public SandboxApp
+	class TriangleApp final : public LegacySampleApp
 	{
 	protected:
-		bool onInit() override
+		void prepareSample() override
 		{
-			createRenderPass();
 			createPipelineLayout();
-			createPipeline();
-			createFramebuffers();
-			createCommandPool();
 			createVertexBuffer();
-			createCommandBuffers();
-			createSyncObjects(); // TODO : store in Swapchain?..
-
-			m_currentFrame = 0;
-
-			return true;
 		}
 
-		void onCleanup() override
+		void destroySample() override
 		{
-			for (size_t i = 0; i < Swapchain::MAX_FRAMES_IN_FLIGHT; i++)
-			{
-				vkDestroySemaphore(_device, m_imageAvailableSemaphores[i], _allocator);
-				vkDestroyFence(_device, m_InFlightFences[i], _allocator);
-			}
-			;
-			for (size_t i = 0; i < _swapchain.ImageCount(); i++)
-			{
-				vkDestroySemaphore(_device, m_renderFinishedSemaphores[i], _allocator);
-			}
-
 			vkDestroyBuffer(_device, _vertexBuffer, nullptr);
 			vkFreeMemory(_device, _vertexBufferMemory, nullptr);
-
-			vkDestroyCommandPool(_device, _commandPool, _allocator);
-
-			for (auto framebuffer : _swapChainFramebuffers)
-			{
-				vkDestroyFramebuffer(_device, framebuffer, _allocator);
-			}
-
-			vkDestroyRenderPass(_device, _renderPass, _allocator);
-
-			vkDestroyPipelineLayout(_device, _pipelineLayout, _allocator);
-			vkDestroyPipeline(_device, _pipeline, _allocator);
-		}
-
-		void onUpdate(float deltaTime) override
-		{
-			//printf("DT : %f\n", deltaTime);
-		}
-
-		void onRender() override
-		{
-			vkWaitForFences(_device, 1, &m_InFlightFences[m_currentFrame], VK_TRUE, UINT64_MAX);
-
-			uint32_t imageIndex{};
-			VkResult res = vkAcquireNextImageKHR(_device, _swapchain.MativeHandle(), UINT64_MAX, m_imageAvailableSemaphores[m_currentFrame], VK_NULL_HANDLE, &imageIndex);
-			if (res == VK_ERROR_OUT_OF_DATE_KHR)
-			{
-				recreateSwapchain();
-				return;
-			}
-
-			vkResetFences(_device, 1, &m_InFlightFences[m_currentFrame]);
-			
-			vkResetCommandBuffer(_commandBuffers[m_currentFrame], 0);
-			recordCommandBuffers(_commandBuffers[m_currentFrame], imageIndex);
-
-			VkSemaphore waitSemaphores[] = { m_imageAvailableSemaphores[m_currentFrame] };
-			VkSemaphore signalSemaphores[] = { m_renderFinishedSemaphores[imageIndex] };
-			VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
-			VkSubmitInfo submitInfo{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
-			submitInfo.pNext = nullptr;
-			submitInfo.waitSemaphoreCount = 1;
-			submitInfo.pWaitSemaphores = waitSemaphores;
-			submitInfo.pWaitDstStageMask = waitStages;
-			submitInfo.commandBufferCount = 1;
-			submitInfo.pCommandBuffers = &_commandBuffers[m_currentFrame];
-			submitInfo.signalSemaphoreCount = 1;
-			submitInfo.pSignalSemaphores = signalSemaphores;
-
-			if (vkQueueSubmit(_graphicsQueue, 1, &submitInfo, m_InFlightFences[m_currentFrame]) != VK_SUCCESS)
-				throw std::runtime_error("Failed to subit draw command buffer.");
-
-			res = _swapchain.Present(_device, _presentQueue, { m_renderFinishedSemaphores[imageIndex] }, imageIndex);
-
-			if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_SUBOPTIMAL_KHR)
-			{
-				recreateSwapchain();
-			}
-			else if (res != VK_SUCCESS)
-				throw std::runtime_error("Failed to present swap chain image.");
-
-			m_currentFrame = (m_currentFrame + 1) % Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT;
 		}
 
 	private:
-		// Сейчас пересоздаются только свапчейн и фреймбуферы.
-		// RenderPass и Pipeline остаются прежними (завязан на старый RenderPass)
-		// Это ок, если
-		//  - не меняется формат изображения свапчейна (другой монитор, HDR, смена режима).
-		//  - размер вьюпорта задается динамически (это уже сделано, мы используем DynamicStates).
-		// Более правильный путь - отслеживать эти события и при необходимости пересоздавать и RenderPass с Pipeline.
-		void recreateSwapchain()
-		{
-			// FIXME : нужл в платформе быть подписанным на событие изменения фреймбуффера окна и брать здесь оттуда Platform::extent
-			int width = 0;
-			int height = 0;
-			glfwGetFramebufferSize(_window.GetGLFWWindow(), &width, &height);
-			while (width == 0 || height == 0)
-			{
-				glfwGetFramebufferSize(_window.GetGLFWWindow(), &width, &height);
-				glfwWaitEvents();
-			}
-
-			vkDeviceWaitIdle(_device);
-
-			_swapchain.Destroy(_device, _allocator);
-			for (auto framebuffer : _swapChainFramebuffers)
-			{
-				vkDestroyFramebuffer(_device, framebuffer, _allocator);
-			}
-
-			_swapchain.Create(
-				_physicalDevice,
-				_device,
-				_surface,
-				_window,
-				_queueFamilyIndices,
-				_allocator);
-
-			createFramebuffers();
-		}
-
-		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex)
+		void recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
 			beginInfo.pNext = nullptr;
@@ -194,17 +72,12 @@ namespace Eugenix::Vulkan
 				throw std::runtime_error("Failed to record command buffer.");
 		}
 
-		void createRenderPass()
-		{
-			_renderPass = DefaultRenderPass(_device, _allocator, _swapchain.ImageFormat());
-		}
-
 		void createPipelineLayout()
 		{
 			_pipelineLayout = CreatePipelineLayout(_device, _allocator);
 		}
 
-		void createPipeline()
+		void createPipeline() override
 		{
 			auto vertShaderCode = IO::File::ReadBinary("Shaders/Vulkan/TriangleApp/main.vert.spv");
 			auto fragShaderCode = IO::File::ReadBinary("Shaders/Vulkan/TriangleApp/main.frag.spv");
@@ -231,45 +104,6 @@ namespace Eugenix::Vulkan
 
 			vkDestroyShaderModule(_device, vertShaderModule, _allocator);
 			vkDestroyShaderModule(_device, fragShaderModule, _allocator);
-		}
-
-		void createFramebuffers()
-		{
-			const uint32_t imageCount = _swapchain.ImageCount();
-
-			_swapChainFramebuffers.resize(imageCount);
-			for (size_t i = 0; i < imageCount; i++)
-			{
-				const auto framebufferInfo = VkFramebufferCreateInfo
-				{
-					.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
-					.pNext = nullptr,
-					.flags = 0,
-					.renderPass = _renderPass,
-					.attachmentCount = 1,
-					.pAttachments = &_swapchain.ImageViews()[i],
-					.width = _swapchain.Extent().width,
-					.height = _swapchain.Extent().height,
-					.layers = 1
-				};
-				
-				if (vkCreateFramebuffer(_device, &framebufferInfo, _allocator, &_swapChainFramebuffers[i]) != VK_SUCCESS)
-					throw std::runtime_error("Failed to create framebuffer.");
-			}
-		}
-
-		void createCommandPool()
-		{
-			const auto poolInfo = VkCommandPoolCreateInfo
-			{
-				.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO,
-				.pNext = nullptr, 
-				.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
-				.queueFamilyIndex = _queueFamilyIndices.graphics.value()
-			};
-
-			if (vkCreateCommandPool(_device, &poolInfo, nullptr, &_commandPool) != VK_SUCCESS)
-				throw std::runtime_error("Failed to create command pool.");
 		}
 
 		//Следует отметить, что в реальных приложениях не предполагается использовать vkAllocateMemoryкаждый отдельный буфер. Максимальное количество одновременных выделений памяти ограничено maxMemoryAllocationCount физическим устройством, которое может быть даже 4096на высокопроизводительном оборудовании, таком как NVIDIA GTX 1080. Правильный способ выделения памяти для большого количества объектов одновременно — это создание пользовательского распределителя памяти, который разделяет одно выделение между множеством различных объектов, используя параметры, offsetкоторые мы рассматривали во многих функциях.
@@ -361,62 +195,7 @@ namespace Eugenix::Vulkan
 			vkFreeMemory(_device, stagingBufferMemory, nullptr);
 		}
 
-		void createCommandBuffers()
-		{
-			const uint32_t imageCount = _swapchain.ImageCount();
-
-			_commandBuffers.resize(imageCount);
-
-			VkCommandBufferAllocateInfo allocInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
-			allocInfo.pNext = nullptr;
-			allocInfo.commandPool = _commandPool;
-			allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-			allocInfo.commandBufferCount = imageCount;
-
-			if (vkAllocateCommandBuffers(_device, &allocInfo, _commandBuffers.data()) != VK_SUCCESS)
-				throw std::runtime_error("Failed to create command buffers.");
-		}
-
-#undef CreateSemaphore
-
-		void createSyncObjects()
-		{
-			const size_t framesInFlight = Swapchain::MAX_FRAMES_IN_FLIGHT;
-			const size_t imageCount = _swapchain.ImageCount();
-
-			m_renderFinishedSemaphores.resize(imageCount);
-
-			for (size_t i = 0; i < framesInFlight; i++)
-			{
-				m_imageAvailableSemaphores[i] = CreateSemaphore(_device, _allocator);
-				m_InFlightFences[i] = CreateFence(_device, _allocator, VK_FENCE_CREATE_SIGNALED_BIT);
-			}
-
-			for (size_t i = 0; i < imageCount; i++)
-			{
-				m_renderFinishedSemaphores[i] = CreateSemaphore(_device, _allocator);
-			}
-		}
-
-		VkRenderPass _renderPass{};
-		VkPipelineLayout _pipelineLayout{};
-		VkPipeline _pipeline{};
-
-		// Это нужно только для RenderPass?...
-		std::vector<VkFramebuffer> _swapChainFramebuffers;
-
-		// TODO : store it in Swapchain?..
-
-		VkCommandPool _commandPool{};
-		std::vector<VkCommandBuffer> _commandBuffers;
-
 		VkBuffer _vertexBuffer;
 		VkDeviceMemory _vertexBufferMemory;
-
-		std::array<VkSemaphore, Swapchain::MAX_FRAMES_IN_FLIGHT> m_imageAvailableSemaphores;
-		std::vector<VkSemaphore> m_renderFinishedSemaphores;
-		// фенсы предназначены для создания зависимостей между очередью и хостом.
-		std::array<VkFence, Swapchain::MAX_FRAMES_IN_FLIGHT> m_InFlightFences;
-		uint32_t m_currentFrame;
 	};
 } // namespace Eugenix::Vulkan
