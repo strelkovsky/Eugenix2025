@@ -1,4 +1,12 @@
 #define GLM_FORCE_DEPTH_ZERO_TO_ONE
+#include "Original/Isometric.h"
+#include "Original/Loaders.h"
+#include "Original/Match2.h"
+#include "Original/Primitives.h"
+#include "Original/SceneSystem.h"
+#include "Original/ShaderEnv.h"
+#include "Original/SpidexEngine.h"
+#include "Original/TicTacToe.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
 #include "2.1-TriangleDynamicRendering.h"
@@ -113,6 +121,18 @@ namespace
         REGISTER_TEST("4", "UBO", UBOApp),
         REGISTER_TEST("5", "Texture", TexturedApp),
 
+        REGISTER_TEST("gl1", "TriangleApp", Original::TriangleApp),
+        REGISTER_TEST("gl2", "SquareApp", Original::SquareApp<false>),
+        REGISTER_TEST("gl3", "SimpleCameraApp", Original::PrimitiveScene<Original::SceneKind::Camera>),
+        REGISTER_TEST("gl4", "TextureApp", Original::PrimitiveScene<Original::SceneKind::Texture>),
+        REGISTER_TEST("gl5", "TinyObjLoader", Original::LoaderApp<true>),
+        REGISTER_TEST("6", "AssimpLoader", Original::LoaderApp<false>),
+        REGISTER_TEST("7", "SceneSystem", Original::SceneSystemApp),
+        REGISTER_TEST("8", "Skybox", Original::PrimitiveScene<Original::SceneKind::Skybox>),
+        REGISTER_TEST("9", "BinaryShadersSquad", Original::SquareApp<true>),
+        REGISTER_TEST("10", "MainSandbox", Original::PrimitiveScene<Original::SceneKind::Sandbox>),
+        REGISTER_TEST("11", "ShaderEnv", Original::ShaderEnvApp),
+        REGISTER_TEST("12", "UBOTestApp", Original::PrimitiveScene<Original::SceneKind::Uniforms>),
         REGISTER_TEST("13", "LearnOpenGLCurrent", LearnOpenGLCurrentApp),
         REGISTER_TEST("14", "LearnOpenGLBlending", LearnOpenGLColorBlendingApp),
         REGISTER_TEST("15", "LearnOpenGLCullFace", LearnOpenGLCullFaceApp),
@@ -177,6 +197,10 @@ namespace
         REGISTER_TEST("70", "OGLDev video 65 - clearcoat", OGLDevClearcoat65App),
         REGISTER_TEST("72", "OGLDev video 66 - bloom", OGLDevBloom66App),
         REGISTER_TEST("73", "OGLDev video 67 - projected textures", OGLDevProjectedTexture67App),
+        REGISTER_TEST("50", "TicTacToe", Original::TicTacToeApp),
+        REGISTER_TEST("51", "Match2", Original::Match2App),
+        REGISTER_TEST("52", "Isometric", Original::IsometricApp),
+        REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp),
     };
 #undef REGISTER_TEST
 

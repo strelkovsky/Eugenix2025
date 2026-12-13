@@ -40,7 +40,7 @@ set(imgui "${deps}/imgui")
 file(GLOB_RECURSE headers CONFIGURE_DEPENDS App/*.h Render/*.h Tests/*.h Tests/*.inl)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
 add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp ${headers}
-    ${deps}/vendors.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
+    ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
 target_compile_features(VulkanSandbox PRIVATE cxx_std_23)
@@ -98,6 +98,14 @@ file(GLOB shaders RELATIVE "${shaderDir}" CONFIGURE_DEPENDS
 file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
 add_shader_target(TutorialShaders "${shaderDir}" "${CMAKE_CURRENT_BINARY_DIR}/spv" vulkan1.3 "${shaders}" ${includes})
 
+# ShaderEnv reads its JSON manifest at build time. The script skips unchanged stages.
+add_custom_target(OriginalShaders
+    COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assetRoot}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/OriginalShaders" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/spv"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Original/CompileShaders.cmake"
+    SOURCES Tests/Original/CompileShaders.cmake VERBATIM)
+add_dependencies(VulkanSandbox OriginalShaders)
+
 # Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
 include(CTest)
 if(BUILD_TESTING)
@@ -113,6 +121,14 @@ if(BUILD_TESTING)
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
                 TIMEOUT 45 RUN_SERIAL TRUE)
         endif()
+    endforeach()
+
+    foreach(id IN ITEMS gl1 gl2 gl3 gl4 gl5 6 7 8 9 10 11 12 50 51 52 71)
+        add_test(NAME Original${id} COMMAND VulkanSandbox "${id}" --frames 6)
+        set_tests_properties(Original${id} PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
     # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.
