@@ -220,6 +220,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkPipeline active{};
             EX_ASSIGN(active, graphics(pipeline));
             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
+            ++_stats.pipelineBinds;
             EX_TRY(bind(bindings));
             return {};
         }
@@ -227,12 +228,14 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_TRY(bindDraw());
             vkCmdDraw(cmd, n, instances, first, 0);
+            _stats.draw(n, instances, active->inputTopology());
             return {};
         }
         Result<> indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
         {
             EX_TRY(bindDraw());
             vkCmdDrawIndexed(cmd, n, instances, first, base, 0);
+            _stats.draw(n, instances, active->inputTopology());
             return {};
         }
         Result<> present() override

@@ -67,8 +67,10 @@ namespace Eugenix::Vulkan
 			renderPassInfo.pClearValues = &clearColor;
 
 			vkCmdBeginRenderPass(cmdBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
+			++_stats.passes;
 
 			vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline);
+			++_stats.pipelineBinds;
 
 			VkViewport viewport{};
 			viewport.x = 0.0f;
@@ -88,8 +90,11 @@ namespace Eugenix::Vulkan
 			vkCmdBindVertexBuffers(cmdBuffer, 0, 1, vertexBuffers, offsets);
 			vkCmdBindIndexBuffer(cmdBuffer, _indexBuffer, 0, VK_INDEX_TYPE_UINT16);
 			vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipelineLayout, 0, 1, &m_descriptorSets[_frameIndex], 0, nullptr);
+			_stats.bindSet(0, 1);
 
 			vkCmdDrawIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
+			_stats.draw(static_cast<uint32_t>(Render::quad_indices.size()));
+			_ui.draw(cmdBuffer);
 			vkCmdEndRenderPass(cmdBuffer);
 
 			return {};

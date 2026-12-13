@@ -1,6 +1,5 @@
 virtual Result<> prepare() = 0;
 virtual Result<> render() = 0;
-virtual Result<> controls() = 0;
 virtual Result<> resize() = 0;
 
 Result<> createPresentation(bool) final
@@ -8,14 +7,8 @@ Result<> createPresentation(bool) final
     extent = _swapchain.Extent();
     screen.format = _swapchain.ImageFormat();
     screen.extent = extent;
-    EX_TRY(ui.attach(_instance, _physicalDevice, _device, *_queueFamilyIndices.graphics, _graphicsQueue,
-                     screen.format, _swapchain.ImageCount()));
+    EX_TRY(attachUi(VK_NULL_HANDLE));
     return resize();
-}
-
-void releasePresentation() final
-{
-    ui.detach();
 }
 
 Result<> initializeResources() final
@@ -23,7 +16,6 @@ Result<> initializeResources() final
     extent = _swapchain.Extent();
     screen.format = _swapchain.ImageFormat();
     screen.extent = extent;
-    EX_TRY(ui.initialize(_window.GetGLFWWindow()));
     EX_TRY(createBindings());
     return prepare();
 }
@@ -35,11 +27,11 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
     EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
                        "vkResetDescriptorPool"));
-    EX_TRY(ui.update([this] { return controls(); }));
+    EX_TRY(updateUi());
     EX_TRY(render());
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
-    begin({&screen}, nullptr, true);
-    ui.draw(cmd);
+    beginRendering({&screen}, nullptr, true);
+    _ui.draw(cmd);
     end();
     screen.transition(cmd, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
     for (auto [current, next] : frameBuffers)
@@ -49,7 +41,6 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
 
 void releaseResources() final
 {
-    ui.shutdown();
     for (auto pool : descriptorPools)
         vkDestroyDescriptorPool(_device, pool, nullptr);
     for (auto& [key, p] : pipelines)

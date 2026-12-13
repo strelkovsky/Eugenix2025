@@ -26,13 +26,14 @@ namespace Eugenix::Vulkan
         }
 
         Result<> attach(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, uint32_t family,
-                        VkQueue queue, VkFormat format, uint32_t imageCount)
+                        VkQueue queue, VkFormat format, uint32_t imageCount, uint32_t apiVersion,
+                        VkRenderPass pass)
         {
             if (imageCount < 2)
                 return fail(ErrorKind::Unsupported, "ImGui requires at least two swapchain images");
             _format = format;
             ImGui_ImplVulkan_InitInfo info{};
-            info.ApiVersion = VK_API_VERSION_1_3;
+            info.ApiVersion = apiVersion;
             info.Instance = instance;
             info.PhysicalDevice = gpu;
             info.Device = device;
@@ -41,11 +42,15 @@ namespace Eugenix::Vulkan
             info.MinImageCount = 2;
             info.ImageCount = imageCount;
             info.DescriptorPoolSize = 32;
-            info.UseDynamicRendering = true;
-            auto& rendering = info.PipelineRenderingCreateInfo;
-            rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
-            rendering.colorAttachmentCount = 1;
-            rendering.pColorAttachmentFormats = &_format;
+            info.RenderPass = pass;
+            info.UseDynamicRendering = pass == VK_NULL_HANDLE;
+            if (info.UseDynamicRendering)
+            {
+                auto& rendering = info.PipelineRenderingCreateInfo;
+                rendering.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+                rendering.colorAttachmentCount = 1;
+                rendering.pColorAttachmentFormats = &_format;
+            }
             _vulkan = ImGui_ImplVulkan_Init(&info);
             if (!_vulkan)
                 return fail(ErrorKind::Initialization, "ImGui Vulkan initialization failed");

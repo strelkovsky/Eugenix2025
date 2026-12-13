@@ -9,7 +9,6 @@
 #include <string>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
-#include "../ImGuiLayer.h"
 #include "../VulkanSampleApp.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
@@ -89,6 +88,11 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t patchVertices = 3;
         float lineWidth = 1;
         bool bias{};
+        VkPrimitiveTopology inputTopology() const
+        {
+            return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+        }
+
         auto operator<=>(const Program&) const = default;
     };
 
@@ -139,7 +143,6 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
-        ImGuiLayer ui;
 
         Result<Buffer*> storage(size_t bytes, const void* initial = nullptr)
         {
@@ -183,6 +186,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
                    Texture* resolve = nullptr, int face = 0, bool preserveDepth = false)
+        {
+            ++_stats.passes;
+            beginRendering(colors, depth, load, resolve, face, preserveDepth);
+        }
+
+        void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
+                            Texture* resolve = nullptr, int face = 0, bool preserveDepth = false)
         {
             pass = {};
             auto target = colors.size() ? *colors.begin() : depth;
@@ -291,7 +301,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             VkPipelineInputAssemblyStateCreateInfo ia{
                 VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-            ia.topology = p.patch.empty() ? p.topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+            ia.topology = p.inputTopology();
             VkPipelineTessellationStateCreateInfo tess{
                 VK_STRUCTURE_TYPE_PIPELINE_TESSELLATION_STATE_CREATE_INFO};
             tess.patchControlPoints = p.patchVertices;

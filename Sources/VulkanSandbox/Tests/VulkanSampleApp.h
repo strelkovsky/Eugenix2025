@@ -1,10 +1,14 @@
 #pragma once
 
+#include <chrono>
 #include <deque>
 #include <vector>
 #include "Render/Vulkan/UploadBatch.h"
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
+#include "Render/Vulkan/GpuTimestamps.h"
+#include "ImGuiLayer.h"
+#include "RenderStatsPanel.h"
 
 namespace Eugenix::Vulkan
 {
@@ -15,6 +19,7 @@ namespace Eugenix::Vulkan
         VkSemaphore imageAvailable{};
         VkFence completed{};
         UploadBatch uploads;
+        std::optional<RenderStats> submitted;
     };
 
     class VulkanSampleApp : public SandboxApp
@@ -53,6 +58,26 @@ namespace Eugenix::Vulkan
         }
 
         uint32_t _frameIndex{};
+        RenderStats _stats;
+        ImGuiLayer _ui;
+
+        Result<> attachUi(VkRenderPass pass)
+        {
+            return _ui.attach(_instance, _physicalDevice, _device, *_queueFamilyIndices.graphics,
+                              _graphicsQueue, _swapchain.ImageFormat(), _swapchain.ImageCount(),
+                              _config.vulkan.apiVersion, pass);
+        }
+
+        Result<> updateUi()
+        {
+            return _ui.update(
+                [this]() -> Result<>
+                {
+                    EX_TRY(controls());
+                    _panel.draw(_timestamps.supported());
+                    return {};
+                });
+        }
 
         Result<> queueUpload(Texture* target, const void* data, size_t bytes)
         {
@@ -65,14 +90,21 @@ namespace Eugenix::Vulkan
         }
 
       private:
+        virtual Result<> controls()
+        {
+            return {};
+        }
+
         virtual Result<> initializeResources() = 0;
         virtual Result<> createPresentation(bool formatChanged) = 0;
-        virtual void releasePresentation() = 0;
+        virtual void releasePresentation() {}
         virtual Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) = 0;
         virtual void releaseResources() = 0;
 
         VkCommandPool _commandPool{};
         UploadBatch _uploads;
+        GpuTimestamps _timestamps;
+        RenderStatsPanel _panel;
         int _frameLimit{};
         std::deque<FrameContext> _frames;
         // Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
@@ -101,6 +133,10 @@ namespace Eugenix::Vulkan
                 EX_ASSIGN(frame.completed, CreateFence(_device, _allocator, VK_FENCE_CREATE_SIGNALED_BIT));
             }
 
+            EX_TRY(_timestamps.initialize(_physicalDevice, _device, *_queueFamilyIndices.graphics,
+                                          frameCount()));
+            _panel.visible = _config.debug.showRenderStats;
+            EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
             EX_TRY(initializeResources());
             return initPresentation(true);
         }
@@ -116,6 +152,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _ui.detach();
             releasePresentation();
             for (auto semaphore : _renderFinished)
                 vkDestroySemaphore(_device, semaphore, _allocator);
@@ -165,6 +202,12 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
+            if (frame.submitted)
+            {
+                EX_ASSIGN(frame.submitted->gpuMs, _timestamps.read(_device, _frameIndex));
+                _panel.publish(*frame.submitted);
+                frame.submitted.reset();
+            }
             frame.uploads.clear();
 
             uint32_t imageIndex{};
@@ -181,15 +224,22 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkResetCommandBuffer(frame.commands, 0), "vkResetCommandBuffer"));
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            _stats = {};
+            const auto start = std::chrono::steady_clock::now();
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
+            _timestamps.begin(frame.commands, _frameIndex);
             frame.uploads.swap(_uploads);
             EX_TRY(frame.uploads.record(frame.commands));
             EX_TRY(recordFrame(frame, imageIndex));
+            _timestamps.end(frame.commands, _frameIndex);
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
+            _stats.cpuMs =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
             // A skipped acquire must leave the fence signaled.
             EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
             EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
+            frame.submitted = _stats;
             const auto presented =
                 _swapchain.Present(_device, _presentQueue, {_renderFinished[imageIndex]}, imageIndex);
             if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
@@ -251,6 +301,8 @@ namespace Eugenix::Vulkan
 
             _uploads.clear();
             destroyPresentation();
+            _ui.shutdown();
+            _timestamps.shutdown(_device);
             releaseResources();
         }
     };

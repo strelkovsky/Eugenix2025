@@ -81,6 +81,10 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(bindDraw());
                 vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _drawCount,
                                          sizeof(VkDrawIndexedIndirectCommand));
+                ++_stats.drawCalls;
+                for (int i = 0; i < _drawCount; ++i)
+                    _stats.geometry(_commands[i].count, _commands[i].instanceCount,
+                                    _program.program.inputTopology());
             }
             else
             {

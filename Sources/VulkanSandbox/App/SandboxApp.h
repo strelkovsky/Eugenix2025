@@ -6,8 +6,6 @@
 #include <vector>
 #include <chrono>
 
-#include <imgui/imgui.h>
-
 #include "Render/Vulkan/Debug.h"
 #include "Render/Vulkan/Swapchain.h"
 #include "Render/Vulkan/Vulkan.h"
@@ -76,15 +74,6 @@ namespace
 		return indices;
 	}
 
-	// timer
-	std::chrono::high_resolution_clock::time_point previousTime;
-	std::chrono::high_resolution_clock::time_point currentTime;
-
-	// fps
-	constexpr const float avgInterval{ 0.5f };
-	unsigned              frameCounter{ 0 };
-	double                timeCounter{ 0.0 };
-	float                 framesPerSecond{ 0.0f };
 }
 
 namespace Eugenix::Vulkan
@@ -118,7 +107,7 @@ namespace Eugenix::Vulkan
 
 	struct DebugConfig
 	{
-		bool showFps{ true };
+		bool showRenderStats{ true };
 	};
 
 	struct AppConfig
@@ -138,8 +127,6 @@ namespace Eugenix::Vulkan
 
 		int Run()
 		{
-			currentTime = previousTime = std::chrono::high_resolution_clock::now();
-
 			auto status = initRuntime();
 			bool cleanup = false;
 			if (status)
@@ -166,33 +153,18 @@ namespace Eugenix::Vulkan
 	private:
 		Result<> runLoop()
 		{
+			auto previousTime = std::chrono::steady_clock::now();
 			while (!_window.ShouldClose())
 			{
 				_window.Update();
 
-				currentTime = std::chrono::high_resolution_clock::now();
+				const auto currentTime = std::chrono::steady_clock::now();
 				auto deltaTime = std::chrono::duration<float>(currentTime - previousTime).count();
 				previousTime = currentTime;
 
 				onUpdate(deltaTime);
 				EX_TRY(onRender());
 				
-				if (_config.debug.showFps)
-				{
-					drawFps();
-				}
-
-				frameCounter++;
-				timeCounter += deltaTime;
-				if (timeCounter > avgInterval)
-				{
-					framesPerSecond = static_cast<float>(frameCounter) / avgInterval;
-					frameCounter = 0;
-					timeCounter = 0.0;
-
-					//printf("FPS: %f\n", framesPerSecond);
-				}
-
 				if (_config.vulkan.waitIdlePerFrame)
 					EX_TRY(checkResult(vkDeviceWaitIdle(_device), "vkDeviceWaitIdle"));
 			}
@@ -647,26 +619,6 @@ namespace Eugenix::Vulkan
 			vkGetDeviceQueue(_device, *_queueFamilyIndices.present, 0, &_presentQueue);
 
 			return true;
-		}
-
-		void drawFps()
-		{
-			return;
-
-			if (const ImGuiViewport* v = ImGui::GetMainViewport())
-			{
-				ImGui::SetNextWindowPos({ v->WorkPos.x + v->WorkSize.x - 15.0f, v->WorkPos.y + 15.0f }, ImGuiCond_Always, { 1.0f, 0.0f });
-			}
-			ImGui::SetNextWindowBgAlpha(0.30f);
-			ImGui::SetNextWindowSize(ImVec2(ImGui::CalcTextSize("FPS : _______").x, 0));
-			if (ImGui::Begin("##FPS", nullptr,
-				ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-				ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove))
-			{
-				ImGui::Text("FPS : %i", (int)framesPerSecond);
-				ImGui::Text("Ms  : %.1f", framesPerSecond > 0 ? 1000.0 / framesPerSecond : 0);
-			}
-			ImGui::End();
 		}
 	};
 } // namespace Eugenix::Vulkan

@@ -74,6 +74,7 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     VkDescriptorImageInfo imageInfo[17]{};
     VkWriteDescriptorSet writes[15]{};
     uint32_t count = 0;
+    uint32_t sampledImages = 0;
     auto write = [&](uint32_t slot, VkDescriptorType type) -> VkWriteDescriptorSet&
     {
         auto& w = writes[count++];
@@ -97,6 +98,8 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
         auto t = i == 12 ? in.output : i == 11 ? in.cube : in.textures[i - 5];
         if (!t)
             continue;
+        if (i != 12)
+            ++sampledImages;
         auto filter = t->repeat ? repeatSampler : sampler;
         if (t->panorama)
             filter = panoramaSampler;
@@ -117,6 +120,7 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             imageInfo[13 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
         auto& w = write(13, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
         w.descriptorCount = 4;
+        sampledImages += w.descriptorCount;
         w.pImageInfo = &imageInfo[13];
     }
     VkDescriptorBufferInfo cameraInfo{};
@@ -127,6 +131,7 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     }
     vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
     vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 0, nullptr);
+    _stats.bindSet(sampledImages, in.camera ? 2 : 1);
     return {};
 }
 
@@ -141,9 +146,11 @@ Result<> draw(const Program& program, const Inputs& inputs, const Push& values, 
     VkPipeline active{};
     EX_ASSIGN(active, graphics(program));
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
+    ++_stats.pipelineBinds;
     EX_TRY(bind(inputs));
     push(values);
     vkCmdDraw(cmd, count, instances, 0, 0);
+    _stats.draw(count, instances, program.inputTopology());
     return {};
 }
 
@@ -179,6 +186,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
         EX_TRY(checkResult(result, "vkCreateComputePipelines"));
     }
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    ++_stats.pipelineBinds;
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     push(values);
     // A previous draw may still be reading persistent simulation buffers on this queue.
@@ -189,6 +197,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
         firstDispatch = false;
     }
     vkCmdDispatch(cmd, x, y, z);
+    ++_stats.dispatches;
     barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
     return {};

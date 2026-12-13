@@ -55,7 +55,8 @@ namespace Eugenix::Vulkan
 				destroyFormatResources();
 				EX_TRY(createFormatResources());
 			}
-			return createImageResources();
+			EX_TRY(createImageResources());
+			return attachUi(_renderPass);
 		}
 
 		Result<> createFormatResources()
@@ -107,6 +108,7 @@ namespace Eugenix::Vulkan
 
 		Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) final
 		{
+			EX_TRY(updateUi());
 			EX_TRY(updateFrame(_frameIndex));
 			return recordCommandBuffers(frame.commands, imageIndex);
 		}

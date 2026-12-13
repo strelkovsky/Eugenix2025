@@ -101,6 +101,7 @@ add_shader_target(TutorialShaders "${shaderDir}" "${CMAKE_CURRENT_BINARY_DIR}/sp
 # Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
 include(CTest)
 if(BUILD_TESTING)
+    target_sources(VulkanSandbox PRIVATE Tests/RenderStatsChecks.cpp)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shaderDir}/lessons.glsl")
     file(STRINGS "${shaderDir}/lessons.glsl" tests REGEX "^const int ")
     foreach(entry IN LISTS tests)

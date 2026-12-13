@@ -19,6 +19,8 @@ namespace Eugenix::Vulkan
 			pass.pClearValues = &clearColor;
 
 			vkCmdBeginRenderPass(cmdBuffer, &pass, VK_SUBPASS_CONTENTS_INLINE);
+			++_stats.passes;
+			_ui.draw(cmdBuffer);
 			vkCmdEndRenderPass(cmdBuffer);
 			return {};
 		}
