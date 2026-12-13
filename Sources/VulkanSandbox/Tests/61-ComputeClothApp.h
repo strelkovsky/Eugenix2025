@@ -135,6 +135,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SameLine();
             if (ImGui::Button("Reset"))
             {
+                EX_TRY(waitForFrames());
                 EX_TRY(resetCloth());
             }
             ImGui::Checkbox("Show triangles", &_wireframe);

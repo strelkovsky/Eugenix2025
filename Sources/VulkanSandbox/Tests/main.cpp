@@ -83,14 +83,14 @@ namespace
     {
         std::string_view key;
         const char* title;
-        std::shared_ptr<SandboxApp> (*make)(const char*, int);
+        std::shared_ptr<VulkanSampleApp> (*make)(const char*, int);
         bool tutorial;
     };
 
     template <class App> constexpr TestEntry RegisterTest(std::string_view key, const char* title)
     {
         return {key, title,
-                [](const char* name, int frames) -> std::shared_ptr<SandboxApp>
+                [](const char* name, int frames) -> std::shared_ptr<VulkanSampleApp>
                 {
                     if constexpr (std::is_base_of_v<SampleApp, App>)
                         return std::make_shared<App>(name, frames);
@@ -198,13 +198,16 @@ namespace
             return nullptr;
         }
 
-        static int Run(const TestEntry& test, int frames)
+        static int Run(const TestEntry& test, int frames, int inFlight)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
-            return test.make(test.title, frames)->Run();
+            auto app = test.make(test.title, frames);
+            if (inFlight == 1)
+                app->useSingleFrame();
+            return app->Run();
         }
 
-        static int Menu(int frames)
+        static int Menu(int frames, int inFlight)
         {
             const TestEntry* last = nullptr;
             for (;;)
@@ -234,7 +237,7 @@ namespace
                     continue;
 
                 last = chosen;
-                int result = Run(*chosen, frames);
+                int result = Run(*chosen, frames, inFlight);
                 std::cout << "\nApp exit with code - " << result << "\n\n";
             }
         }
@@ -250,9 +253,11 @@ int main(int argc, char** argv)
     }
 
     int frames = 0;
+    int inFlight = Swapchain::MAX_FRAMES_IN_FLIGHT;
     int next = 1;
     const TestEntry* test = nullptr;
-    if (next < argc && std::string_view(argv[next]) != "--frames")
+    if (next < argc && std::string_view(argv[next]) != "--frames" &&
+        std::string_view(argv[next]) != "--frames-in-flight")
     {
         if (std::string_view(argv[next]) == "--sample")
             ++next;
@@ -262,13 +267,16 @@ int main(int argc, char** argv)
             return 2;
         }
     }
-    if (next < argc)
+    while (next < argc)
     {
-        if (argc - next != 2 || std::string_view(argv[next]) != "--frames")
+        std::string_view key = argv[next++];
+        if (next == argc || (key != "--frames" && key != "--frames-in-flight"))
             return 2;
-        std::string_view value = argv[next + 1];
-        auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), frames);
-        if (error != std::errc{} || end != value.data() + value.size() || frames < 1)
+        std::string_view value = argv[next++];
+        int& count = key == "--frames" ? frames : inFlight;
+        auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
+        if (error != std::errc{} || end != value.data() + value.size() || count < 1 ||
+            (key == "--frames-in-flight" && count > Swapchain::MAX_FRAMES_IN_FLIGHT))
             return 2;
     }
 
@@ -279,5 +287,5 @@ int main(int argc, char** argv)
         std::cerr << "Cannot open assets directory " << SANDBOX_ASSETS << ": " << ec.message() << '\n';
         return EXIT_FAILURE;
     }
-    return test ? TestRunner::Run(*test, frames) : TestRunner::Menu(frames);
+    return test ? TestRunner::Run(*test, frames, inFlight) : TestRunner::Menu(frames, inFlight);
 }

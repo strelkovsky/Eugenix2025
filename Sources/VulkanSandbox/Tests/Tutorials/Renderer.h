@@ -111,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
     class Renderer : public VulkanSampleApp
     {
       public:
-        explicit Renderer(AppConfig config) : VulkanSampleApp(config, 1) {}
+        explicit Renderer(AppConfig config) : VulkanSampleApp(config, Swapchain::MAX_FRAMES_IN_FLIGHT) {}
 
       protected:
         VkCommandBuffer cmd{};
@@ -130,7 +130,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::map<std::string, VkPipeline> kernels;
         VkPipelineLayout layout{};
         VkDescriptorSetLayout bindings{};
-        VkDescriptorPool descriptors{};
+        std::vector<VkDescriptorPool> descriptorPools;
+        std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
+        bool firstDispatch{};
         uint32_t maxDraws = 512;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
             nearestRepeatSampler{};
@@ -148,6 +150,22 @@ namespace Eugenix::Vulkan::Tutorial
             auto& item = buffers.emplace_back();
             EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage, initial));
             return &item;
+        }
+
+        // Mesh and material bindings store stable Buffer pointers. Rotate only the backing handles,
+        // once per submitted frame, so the CPU never overwrites a previous frame's data.
+        Result<Buffer*> frameStorage(size_t bytes)
+        {
+            static_assert(Swapchain::MAX_FRAMES_IN_FLIGHT == 2);
+            Buffer* current{};
+            EX_ASSIGN(current, storage(bytes));
+            if (frameCount() > 1)
+            {
+                Buffer* next{};
+                EX_ASSIGN(next, storage(bytes));
+                frameBuffers.emplace_back(current, next);
+            }
+            return current;
         }
 
         Result<Texture*> texture(VkExtent2D size, VkFormat format = hdr, uint32_t layers = 1,

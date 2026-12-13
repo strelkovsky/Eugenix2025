@@ -118,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (actor.model.pose.empty())
                     return fail(ErrorKind::Asset, "Missing skeletal joints");
-                EX_ASSIGN(actor.joints, storage(actor.model.pose.size() * sizeof(mat4)));
+                EX_ASSIGN(actor.joints, frameStorage(actor.model.pose.size() * sizeof(mat4)));
             }
             if (!_white)
             {

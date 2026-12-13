@@ -170,7 +170,7 @@ namespace Eugenix::Vulkan
 
 		Result<> createUniformBuffers()
 		{
-			for (size_t i = 0; i < Swapchain::MAX_FRAMES_IN_FLIGHT; ++i)
+			for (size_t i = 0; i < frameCount(); ++i)
 			{
 				EX_TRY(_uniformBuffers.emplace_back().init(_device, _deviceMemoryProperties,
 					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
@@ -205,14 +205,14 @@ namespace Eugenix::Vulkan
 		{
 			std::vector<VkDescriptorPoolSize> poolSizes
 			{
-				{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT) },
-				{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, static_cast<uint32_t>(Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT) }
+				{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, frameCount() },
+				{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, frameCount() }
 			};
 
 			VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
 			poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
 			poolInfo.pPoolSizes = poolSizes.data();
-			poolInfo.maxSets = static_cast<uint32_t>(Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT);
+			poolInfo.maxSets = frameCount();
 			poolInfo.flags = 0;
 
 			VkDescriptorPool pool{};
@@ -223,17 +223,17 @@ namespace Eugenix::Vulkan
 
 		Result<> createDescriptorSets()
 		{
-			std::vector<VkDescriptorSetLayout> layouts(Swapchain::MAX_FRAMES_IN_FLIGHT, _descriptorSetLayout);
+			std::vector<VkDescriptorSetLayout> layouts(frameCount(), _descriptorSetLayout);
 			VkDescriptorSetAllocateInfo allocInfo{};
 			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
 			allocInfo.descriptorPool = _descriptorPool;
-			allocInfo.descriptorSetCount = static_cast<uint32_t>(Swapchain::MAX_FRAMES_IN_FLIGHT);
+			allocInfo.descriptorSetCount = frameCount();
 			allocInfo.pSetLayouts = layouts.data();
 
-			m_descriptorSets.resize(Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT);
+			m_descriptorSets.resize(frameCount());
 			EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
 
-			for (size_t i = 0; i < Vulkan::Swapchain::MAX_FRAMES_IN_FLIGHT; i++)
+			for (size_t i = 0; i < frameCount(); i++)
 			{
 				const auto bufferInfo = _uniformBuffers[i].descriptor();
 

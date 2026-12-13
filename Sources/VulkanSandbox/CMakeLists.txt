@@ -114,14 +114,28 @@ if(BUILD_TESTING)
         endif()
     endforeach()
 
+    # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.
+    foreach(id IN ITEMS 5 66)
+        add_test(NAME SingleFrame${id} COMMAND VulkanSandbox ${id} --frames-in-flight 1 --frames 6)
+        set_tests_properties(SingleFrame${id} PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 45 RUN_SERIAL TRUE)
+    endforeach()
+
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
         if(Python3_Interpreter_FOUND AND EXISTS "${sdkBin}/VkLayer_screenshot.json")
-            foreach(id RANGE 1 5)
-                add_test(NAME LegacyWindow${id} COMMAND Python3::Interpreter
+            foreach(id IN ITEMS 1 2 3 4 5 37)
+                if(id EQUAL 37)
+                    set(windowTest TutorialWindow)
+                else()
+                    set(windowTest LegacyWindow)
+                endif()
+                add_test(NAME ${windowTest}${id} COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/LegacyWindowTest.py" "$<TARGET_FILE:VulkanSandbox>" ${id})
-                set_tests_properties(LegacyWindow${id} PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE
+                set_tests_properties(${windowTest}${id} PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE
                     FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
             endforeach()
         endif()

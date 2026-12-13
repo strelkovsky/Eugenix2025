@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <vector>
 #include "Render/Vulkan/UploadBatch.h"
 #include "App/SandboxApp.h"
@@ -19,6 +20,13 @@ namespace Eugenix::Vulkan
     class VulkanSampleApp : public SandboxApp
     {
       public:
+        // Configure before Run(), while no Vulkan handles have been allocated.
+        void useSingleFrame()
+        {
+            if (!_commandPool)
+                _frames.resize(1);
+        }
+
         void setFrameLimit(int count)
         {
             _frameLimit = count;
@@ -35,7 +43,17 @@ namespace Eugenix::Vulkan
         {
             return static_cast<uint32_t>(_frames.size());
         }
+        // Called before resetting the current fence, only for edits to shared GPU state.
+        Result<> waitForFrames() const
+        {
+            for (const auto& frame : _frames)
+                EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
+                                   "vkWaitForFences"));
+            return {};
+        }
+
         uint32_t _frameIndex{};
+
         Result<> queueUpload(Texture* target, const void* data, size_t bytes)
         {
             return _uploads.add(_device, _deviceMemoryProperties, *target, data, bytes);
@@ -56,7 +74,7 @@ namespace Eugenix::Vulkan
         VkCommandPool _commandPool{};
         UploadBatch _uploads;
         int _frameLimit{};
-        std::vector<FrameContext> _frames;
+        std::deque<FrameContext> _frames;
         // Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
         std::vector<VkSemaphore> _renderFinished;
 

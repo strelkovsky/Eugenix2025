@@ -33,6 +33,9 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> drawSample() override
         {
 
+            // Both sides retain their last values until explicitly edited or copied.
+            if (_dirty || _copyPending)
+                EX_TRY(waitForFrames());
             if (_dirty)
             {
                 EX_TRY(updateColors());

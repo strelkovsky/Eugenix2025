@@ -116,19 +116,6 @@ namespace Eugenix::Vulkan::Tutorial
             glm::vec3 position, normal;
             glm::vec2 uv;
         };
-        void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStageFlags2 dstStage,
-                     VkAccessFlags2 dst)
-        {
-            VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-            memory.srcStageMask = srcStage;
-            memory.srcAccessMask = src;
-            memory.dstStageMask = dstStage;
-            memory.dstAccessMask = dst;
-            VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            info.memoryBarrierCount = 1;
-            info.pMemoryBarriers = &memory;
-            vkCmdPipelineBarrier2(cmd, &info);
-        }
         static glm::vec3 faceDirection(int face, float s, float t)
         {
             switch (face)
@@ -186,8 +173,9 @@ namespace Eugenix::Vulkan::Tutorial
                 VkPhysicalDeviceProperties props{};
                 vkGetPhysicalDeviceProperties(_physicalDevice, &props);
                 alignment = size_t(props.limits.minUniformBufferOffsetAlignment);
-                EX_ASSIGN(constants, storage(std::max(size_t(1024 * 1024),
-                                                      size_t(maxDraws) * std::max(alignment, size_t(256)))));
+                EX_ASSIGN(constants,
+                          frameStorage(std::max(size_t(1024 * 1024),
+                                                size_t(maxDraws) * std::max(alignment, size_t(256)))));
             }
             cursor = (cursor + alignment - 1) & ~(alignment - 1);
             if (cursor + parameterSize > constants->size())

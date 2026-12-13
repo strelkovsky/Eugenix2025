@@ -255,7 +255,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
             }
-            EX_ASSIGN(lightBuffer, storage(lights.size() * 6 * sizeof(vec4)));
+            EX_ASSIGN(lightBuffer, frameStorage(lights.size() * 6 * sizeof(vec4)));
             glfwSetInputMode(_window.GetGLFWWindow(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
             yaw = -glm::half_pi<float>();

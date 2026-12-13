@@ -142,6 +142,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SameLine();
             if (ImGui::Button("Reset"))
             {
+                EX_TRY(waitForFrames());
                 EX_TRY(resetParticles());
             }
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");

@@ -146,7 +146,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_vertexBuffer, upload(vertices));
             EX_ASSIGN(_indexBuffer, upload(indices));
 
-            EX_ASSIGN(_instanceBuffer, storage(sizeof(glm::mat4) * maxGridSide * maxGridSide, nullptr));
+            EX_ASSIGN(_instanceBuffer, frameStorage(sizeof(glm::mat4) * maxGridSide * maxGridSide));
 
             EX_TRY(_vao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             EX_TRY(_vao.vertices(1, _instanceBuffer, sizeof(glm::mat4)));

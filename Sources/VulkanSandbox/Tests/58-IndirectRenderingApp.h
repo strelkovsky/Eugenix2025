@@ -155,7 +155,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_ASSIGN(_drawCommands, storage(sizeof(_commands), _commands.data()));
 
-            EX_ASSIGN(_objects, storage(sizeof(_objectData), nullptr));
+            EX_ASSIGN(_objects, frameStorage(sizeof(_objectData)));
             return {};
         }
 

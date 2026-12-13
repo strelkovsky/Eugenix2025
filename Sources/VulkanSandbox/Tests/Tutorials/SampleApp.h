@@ -29,6 +29,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (targetsDirty)
             {
+                EX_TRY(waitForFrames());
                 EX_TRY(resize());
                 targetsDirty = false;
             }

@@ -33,8 +33,10 @@ Result<> createBindings()
     poolInfo.maxSets = sets;
     poolInfo.poolSizeCount = 4;
     poolInfo.pPoolSizes = sizes;
-    EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &descriptors),
-                       "vkCreateDescriptorPool"));
+    descriptorPools.resize(frameCount());
+    for (auto& pool : descriptorPools)
+        EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &pool),
+                           "vkCreateDescriptorPool"));
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.maxLod = VK_LOD_CLAMP_NONE;
@@ -56,14 +58,14 @@ Result<> createBindings()
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &compareSampler), "vkCreateSampler"));
-    EX_ASSIGN(uniforms, storage(sizeof(Scene)));
+    EX_ASSIGN(uniforms, frameStorage(sizeof(Scene)));
     return {};
 }
 
 Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
 {
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = descriptors;
+    alloc.descriptorPool = descriptorPools[_frameIndex];
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &bindings;
     VkDescriptorSet set{};
@@ -145,6 +147,20 @@ Result<> draw(const Program& program, const Inputs& inputs, const Push& values, 
     return {};
 }
 
+void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStageFlags2 dstStage,
+             VkAccessFlags2 dst)
+{
+    VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    memory.srcStageMask = srcStage;
+    memory.srcAccessMask = src;
+    memory.dstStageMask = dstStage;
+    memory.dstAccessMask = dst;
+    VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    info.memoryBarrierCount = 1;
+    info.pMemoryBarriers = &memory;
+    vkCmdPipelineBarrier2(cmd, &info);
+}
+
 Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1)
 {
@@ -165,15 +181,15 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     push(values);
+    // A previous draw may still be reading persistent simulation buffers on this queue.
+    if (firstDispatch)
+    {
+        barrier(allStages, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+        firstDispatch = false;
+    }
     vkCmdDispatch(cmd, x, y, z);
-    VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-    barrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    barrier.srcAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT;
-    barrier.dstStageMask = allStages;
-    barrier.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT;
-    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-    dep.memoryBarrierCount = 1;
-    dep.pMemoryBarriers = &barrier;
-    vkCmdPipelineBarrier2(cmd, &dep);
+    barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
+            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
     return {};
 }

@@ -115,7 +115,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> createCameraBuffer()
         {
 
-            EX_ASSIGN(_cameraBuffer, storage(sizeof(LearnAdvancedGLSLData::CameraMatrices), nullptr));
+            EX_ASSIGN(_cameraBuffer, frameStorage(sizeof(LearnAdvancedGLSLData::CameraMatrices)));
             return {};
         }
 

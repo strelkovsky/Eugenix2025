@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_ASSIGN(_vertices, storage(maxGlyphs * 6 * sizeof(glm::vec4), nullptr));
+            EX_ASSIGN(_vertices, frameStorage(maxGlyphs * 6 * sizeof(glm::vec4)));
 
             EX_TRY(_array.vertices(0, _vertices, sizeof(glm::vec4)));
             _array.attribute(0, 4, 0);

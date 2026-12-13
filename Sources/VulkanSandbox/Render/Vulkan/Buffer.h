@@ -59,6 +59,15 @@ namespace Eugenix::Vulkan
             vkFreeMemory(device, memory, nullptr);
         }
 
+        void swap(Buffer& other) noexcept
+        {
+            std::swap(device, other.device);
+            std::swap(bytes, other.bytes);
+            std::swap(buffer, other.buffer);
+            std::swap(memory, other.memory);
+            std::swap(data, other.data);
+        }
+
         VkBuffer handle() const
         {
             return buffer;

@@ -31,8 +31,10 @@ Result<> initializeResources() final
 Result<> recordFrame(const FrameContext& frame, uint32_t index) final
 {
     cmd = frame.commands;
+    firstDispatch = true;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
-    EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptors, 0), "vkResetDescriptorPool"));
+    EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
+                       "vkResetDescriptorPool"));
     EX_TRY(ui.update([this] { return controls(); }));
     EX_TRY(render());
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
@@ -40,13 +42,16 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     ui.draw(cmd);
     end();
     screen.transition(cmd, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    for (auto [current, next] : frameBuffers)
+        current->swap(*next);
     return {};
 }
 
 void releaseResources() final
 {
     ui.shutdown();
-    vkDestroyDescriptorPool(_device, descriptors, nullptr);
+    for (auto pool : descriptorPools)
+        vkDestroyDescriptorPool(_device, pool, nullptr);
     for (auto& [key, p] : pipelines)
         vkDestroyPipeline(_device, p, nullptr);
     for (auto& [key, p] : kernels)
