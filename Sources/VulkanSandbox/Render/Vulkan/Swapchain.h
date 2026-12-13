@@ -213,7 +213,7 @@ namespace Eugenix::Vulkan
 			return _imageFormat;
 		}
 
-		VkSwapchainKHR MativeHandle() const
+		VkSwapchainKHR NativeHandle() const
 		{
 			return _swapchain;
 		}

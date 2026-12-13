@@ -22,13 +22,6 @@ namespace Eugenix::Vulkan
 	private:
 		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
-			VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-			beginInfo.pNext = nullptr;
-			beginInfo.flags = 0;
-			beginInfo.pInheritanceInfo = nullptr;
-
-			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &beginInfo), "vkBeginCommandBuffer"));
-
 			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
 			VkRenderPassBeginInfo renderPassInfo{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
 			renderPassInfo.pNext = nullptr;
@@ -61,7 +54,6 @@ namespace Eugenix::Vulkan
 			vkCmdDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
 			vkCmdEndRenderPass(cmdBuffer);
 
-			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
 			return {};
 		}
 

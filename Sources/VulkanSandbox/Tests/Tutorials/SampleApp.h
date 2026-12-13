@@ -16,9 +16,7 @@ namespace Eugenix::Vulkan::Tutorial
             vk.apiVersion = VK_API_VERSION_1_3;
             vk.enableDynamicRendering = true;
             vk.synchronization2 = true;
-            vk.waitIdlePerFrame = false;
-            vk.cleanupPartialInit = true;
-            frameLimit = frames;
+            setFrameLimit(frames);
         }
 
         virtual Result<> prepareSample()

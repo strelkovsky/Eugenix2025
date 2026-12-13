@@ -95,7 +95,11 @@ namespace
                     if constexpr (std::is_base_of_v<SampleApp, App>)
                         return std::make_shared<App>(name, frames);
                     else
-                        return std::make_shared<App>();
+                    {
+                        auto app = std::make_shared<App>();
+                        app->setFrameLimit(frames);
+                        return app;
+                    }
                 },
                 std::is_base_of_v<SampleApp, App>};
     }
@@ -196,11 +200,6 @@ namespace
 
         static int Run(const TestEntry& test, int frames)
         {
-            if (!test.tutorial && frames)
-            {
-                std::cerr << "Frame limits are only supported by the tutorial samples.\n";
-                return 2;
-            }
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             return test.make(test.title, frames)->Run();
         }

@@ -136,7 +136,7 @@ namespace Eugenix::Vulkan
                                "vkWaitForFences"));
 
             uint32_t imageIndex{};
-            const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.MativeHandle(), UINT64_MAX,
+            const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.NativeHandle(), UINT64_MAX,
                                                         frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
             {
@@ -147,7 +147,11 @@ namespace Eugenix::Vulkan
                 EX_TRY(checkResult(acquired, "vkAcquireNextImageKHR"));
 
             EX_TRY(checkResult(vkResetCommandBuffer(frame.commands, 0), "vkResetCommandBuffer"));
+            VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+            begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+            EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
             EX_TRY(recordFrame(frame, imageIndex));
+            EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
 
             // A skipped acquire must leave the fence signaled.
             EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
@@ -168,6 +172,26 @@ namespace Eugenix::Vulkan
 
         Result<> submitFrame(const FrameContext& frame, VkSemaphore finished)
         {
+            if (_config.vulkan.synchronization2)
+            {
+                VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+                command.commandBuffer = frame.commands;
+                VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+                wait.semaphore = frame.imageAvailable;
+                wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+                signal.semaphore = finished;
+                signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+                submit.waitSemaphoreInfoCount = submit.commandBufferInfoCount =
+                    submit.signalSemaphoreInfoCount = 1;
+                submit.pWaitSemaphoreInfos = &wait;
+                submit.pCommandBufferInfos = &command;
+                submit.pSignalSemaphoreInfos = &signal;
+                return checkResult(vkQueueSubmit2(_graphicsQueue, 1, &submit, frame.completed),
+                                   "vkQueueSubmit2");
+            }
+
             const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
             VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
             submit.waitSemaphoreCount = 1;

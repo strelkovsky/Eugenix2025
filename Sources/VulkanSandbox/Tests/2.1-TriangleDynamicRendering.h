@@ -42,13 +42,6 @@ namespace Eugenix::Vulkan
 	private:
 		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
-			VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
-			beginInfo.pNext = nullptr;
-			beginInfo.flags = 0;
-			beginInfo.pInheritanceInfo = nullptr;
-
-			EX_TRY(checkResult(vkBeginCommandBuffer(cmdBuffer, &beginInfo), "vkBeginCommandBuffer"));
-			
 			Texture target;
 			EX_TRY(target.attachSwapchainImage(_swapchain.Images()[imageIndex],
 				_swapchain.ImageViews()[imageIndex], BarrierMode::Core));
@@ -108,7 +101,6 @@ namespace Eugenix::Vulkan
 			vkCmdEndRendering(cmdBuffer);
 			target.transition(cmdBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
 
-			EX_TRY(checkResult(vkEndCommandBuffer(cmdBuffer), "vkEndCommandBuffer"));
 			return {};
 		}
 

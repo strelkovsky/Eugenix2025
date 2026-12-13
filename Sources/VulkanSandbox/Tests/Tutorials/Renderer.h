@@ -12,8 +12,7 @@
 #include <imgui.h>
 #include <backends/imgui_impl_glfw.h>
 #include <backends/imgui_impl_vulkan.h>
-#include "App/SandboxApp.h"
-#include "Render/Vulkan/Synchroniztion.h"
+#include "../VulkanSampleApp.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
 
@@ -111,10 +110,10 @@ namespace Eugenix::Vulkan::Tutorial
         VkDescriptorBufferInfo constants{};
     };
 
-    class Renderer : public SandboxApp
+    class Renderer : public VulkanSampleApp
     {
       public:
-        explicit Renderer(AppConfig config) : SandboxApp(config) {}
+        explicit Renderer(AppConfig config) : VulkanSampleApp(config, 1) {}
 
       protected:
         VkCommandBuffer cmd{};
@@ -138,10 +137,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t maxDraws = 512;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
             nearestRepeatSampler{};
-        VkCommandPool pool{};
-        VkFence fence{};
-        VkSemaphore available{};
-        std::vector<VkSemaphore> finished;
+        bool submitted{};
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
