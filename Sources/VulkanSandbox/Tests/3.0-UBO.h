@@ -267,7 +267,7 @@ namespace Eugenix::Vulkan
 				},
 				bindings,
 				attributes,
-				VK_FRONT_FACE_CLOCKWISE,
+				VK_FRONT_FACE_COUNTER_CLOCKWISE,
 				_pipelineLayout,
 				_renderPass
 				);

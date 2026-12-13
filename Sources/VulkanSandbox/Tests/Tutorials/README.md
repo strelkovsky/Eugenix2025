@@ -4,7 +4,18 @@
 
 ## Исходники шейдеров
 
-Обе сборки используют `Bin/x64/Shaders/Vulkan/Tutorials` в корне репозитория. Git игнорирует весь каталог `Bin/x64`. Перед первой сборкой на другой машине скопируй туда исходники шейдеров и общие файлы `.glsl`. Сохрани их перед ручной очисткой `Bin`. Готовые `.spv` можно сгенерировать заново. Параметр CMake `assetRoot` меняет путь к ресурсам во время выполнения, расположение исходников шейдеров остаётся прежним.
+Visual Studio и CMake берут исходники из `Bin/x64/Shaders/Vulkan` в корне репозитория. При сборке `VulkanSandbox` обе системы автоматически запускают `glslc` из Vulkan SDK. Запускать `compiler.bat` вручную не требуется.
+
+| Тесты | Исходники относительно `Shaders/Vulkan` | Целевая версия |
+| --- | --- | --- |
+| 2 и 3 — Triangle и Dynamic rendering | `TriangleApp/main.vert`, `TriangleApp/main.frag` | Vulkan 1.0 |
+| 4 — UBO | `UBO/main_ubo.vert`, `UBO/main_ubo.frag` | Vulkan 1.0 |
+| 5 — Texture | `UBO/main_ubo_textured.vert`, `UBO/main_ubo_textured.frag` | Vulkan 1.0 |
+| LearnOpenGL и OGLDev | `Tutorials/` | Vulkan 1.3 |
+
+Тест 1 только очищает экран. Тест 3 использует dynamic rendering и загружает те же модули SPIR-V, что и тест 2.
+
+Git игнорирует весь каталог `Bin/x64`. Перед первой сборкой на другой машине скопируй каталоги `TriangleApp`, `UBO` и `Tutorials` вместе с исходниками и общими файлами `.glsl`. Сохрани их перед ручной очисткой `Bin`. Готовые `.spv` можно сгенерировать заново.
 
 ## Запуск из Visual Studio
 
@@ -20,11 +31,15 @@ msbuild Build/VS2022/Eugenix.sln /t:VulkanSandbox /p:Configuration=Debug /p:Plat
 
 Проект использует общие зависимости из `Deps/native`. Если локального решения нет, можно открыть `Build/VS2022/VulkanSandbox.vcxproj` напрямую или использовать отдельную сборку CMake.
 
-В проекте Visual Studio каждый шейдер имеет тип `CustomBuild`. MSBuild запускает `$(VULKAN_SDK)\Bin\glslc.exe --target-env=vulkan1.3` и записывает результат рядом с исходником, например `PBRIBL.vert.spv`. В `Outputs` указан путь к результату. В `AdditionalInputs` перечислены общие файлы `common.glsl`, `surface.glsl` и `lessons.glsl`. Изменение одного шейдера запускает его повторную компиляцию, изменение общего файла запускает компиляцию всех шейдеров уроков. При добавлении нового шейдера включи его в проект как `CustomBuild` и помести в фильтр `Assets → Shaders → Tutorials`.
+В проекте Visual Studio каждый шейдер имеет тип `CustomBuild`. MSBuild передаёт `glslc` параметр `--target-env=vulkan1.0` или `--target-env=vulkan1.3` согласно таблице. В `Outputs` указан путь `%(FullPath).spv`, поэтому результат компиляции находится рядом с исходником, например `main_ubo.vert.spv`. В `AdditionalInputs` только для уроков перечислены `common.glsl`, `surface.glsl` и `lessons.glsl`. Их изменение пересобирает уроки, тесты 2–5 от них не зависят. При добавлении нового шейдера урока включи его в проект как `CustomBuild` и помести в фильтр `Assets → Shaders → Tutorials`.
 
 ## Отдельная сборка CMake
 
-Команды выполняются из корня репозитория в PowerShell. Нужны Visual Studio 2022 с поддержкой C++23, CMake 3.24 или новее и Vulkan SDK с `glslc` и слоями валидации. При первой настройке CMake скачает GLFW 3.4 и, если Assimp не найден, Assimp 5.4.3. Цель `TutorialShaders` автоматически подбирает файлы `.vert`, `.frag`, `.geom`, `.tesc`, `.tese` и `.comp`. Для каждого файла задана команда `glslc` с зависимостями от общих `.glsl`. При сборке командами ниже результат попадает в `Build/Vulkan/spv`.
+Команды выполняются из корня репозитория в PowerShell. Нужны Visual Studio 2022 с поддержкой C++23, CMake 3.24 или новее и Vulkan SDK с `glslc` и слоями валидации. При первой настройке CMake скачает GLFW 3.4 и, если Assimp не найден, Assimp 5.4.3.
+
+Цель `LegacyShaders` записывает шесть модулей тестов 2–5 в `<assetRoot>/Shaders/Vulkan/TriangleApp` и `<assetRoot>/Shaders/Vulkan/UBO`. При стандартном значении `assetRoot` пути совпадают с путями Visual Studio. Для сборки только этих шейдеров после настройки CMake выполни `cmake --build Build/Vulkan --config Debug --target LegacyShaders`.
+
+Цель `TutorialShaders` автоматически подбирает файлы `.vert`, `.frag`, `.geom`, `.tesc`, `.tese` и `.comp`. Для каждого файла задана команда `glslc` с зависимостями от общих `.glsl`. При сборке командами ниже результат попадает в `Build/Vulkan/spv`.
 
 ```powershell
 cmake -S Sources/VulkanSandbox -B Build/Vulkan -G "Visual Studio 17 2022" -A x64

@@ -58,25 +58,45 @@ endif()
 if(MSVC)
     target_compile_options(VulkanSandbox PRIVATE /bigobj /MP /wd4819)
 endif()
-set(shaderDir "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64/Shaders/Vulkan/Tutorials")
+# Each source has its own output so editing one shader only rebuilds that stage.
+function(add_shader_target target sourceDir outputDir api sources)
+    set(outputs)
+    set(inputs)
+    foreach(name IN LISTS sources)
+        set(source "${sourceDir}/${name}")
+        set(output "${outputDir}/${name}.spv")
+        get_filename_component(directory "${output}" DIRECTORY)
+        add_custom_command(OUTPUT "${output}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
+            COMMAND Vulkan::glslc --target-env=${api} "${source}" -o "${output}"
+            DEPENDS "${source}" ${ARGN} VERBATIM)
+        list(APPEND outputs "${output}")
+        list(APPEND inputs "${source}")
+    endforeach()
+    add_custom_target(${target} DEPENDS ${outputs} SOURCES ${inputs} ${ARGN})
+    add_dependencies(VulkanSandbox ${target})
+endfunction()
+
+set(shaderRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64/Shaders/Vulkan")
+
+# The original samples open SPIR-V relative to the runtime asset directory.
+# TriangleApp is shared by the Vulkan 1.0 and dynamic rendering samples.
+set(legacyShaders
+    TriangleApp/main.vert TriangleApp/main.frag
+    UBO/main_ubo.vert UBO/main_ubo.frag
+    UBO/main_ubo_textured.vert UBO/main_ubo_textured.frag)
+add_shader_target(LegacyShaders "${shaderRoot}" "${assetRoot}/Shaders/Vulkan" vulkan1.0 "${legacyShaders}")
+
+set(shaderDir "${shaderRoot}/Tutorials")
 if(NOT EXISTS "${shaderDir}/lessons.glsl")
     message(FATAL_ERROR "Copy the local Vulkan tutorial shader sources to ${shaderDir} before configuring.")
 endif()
 target_include_directories(VulkanSandbox PRIVATE "${shaderDir}")
-file(GLOB shaders CONFIGURE_DEPENDS
+file(GLOB shaders RELATIVE "${shaderDir}" CONFIGURE_DEPENDS
     "${shaderDir}/*.vert" "${shaderDir}/*.frag" "${shaderDir}/*.geom"
     "${shaderDir}/*.tesc" "${shaderDir}/*.tese" "${shaderDir}/*.comp")
 file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
-file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/spv")
-foreach(shader IN LISTS shaders)
-    get_filename_component(name "${shader}" NAME)
-    set(output "${CMAKE_CURRENT_BINARY_DIR}/spv/${name}.spv")
-    add_custom_command(OUTPUT "${output}" COMMAND Vulkan::glslc --target-env=vulkan1.3
-        "${shader}" -o "${output}" DEPENDS "${shader}" ${includes} VERBATIM)
-    list(APPEND spirv "${output}")
-endforeach()
-add_custom_target(TutorialShaders DEPENDS ${spirv} SOURCES ${shaders} ${includes})
-add_dependencies(VulkanSandbox TutorialShaders)
+add_shader_target(TutorialShaders "${shaderDir}" "${CMAKE_CURRENT_BINARY_DIR}/spv" vulkan1.3 "${shaders}" ${includes})
 
 # Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
 include(CTest)
