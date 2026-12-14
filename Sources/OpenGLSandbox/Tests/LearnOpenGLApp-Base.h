@@ -3,6 +3,7 @@
 #include "LearnOpenGL-Shared.h"
 
 #include "Core/Data.h"
+#include "SandboxCommon/Camera/CameraInput.h"
 
 // Sandbox headers
 #include "App/SandboxApp.h"
@@ -46,6 +47,7 @@ namespace Eugenix
             if (key == GLFW_KEY_F1 && action == GLFW_PRESS)
             {
                 _lockCursor = !_lockCursor;
+                _mouse.Reset();
                 glfwSetInputMode(WindowHandle(), GLFW_CURSOR, _lockCursor ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             }
 
@@ -58,39 +60,15 @@ namespace Eugenix
 
         void onMouseHandle(double xPos, double yPos) override
         {
-            if (!_lockCursor)
-            {
-                _firstMouse = true;
-                return;
-            }
-
-            if (_firstMouse)
-            {
-                _lastX = xPos;
-                _lastY = yPos;
-                _firstMouse = false;
-            }
-
-            float xoffset = xPos - _lastX;
-            float yoffset = _lastY - yPos; // Обратный порядок вычитания потому что оконные Y-координаты возрастают с верху вниз 
-
-            _lastX = xPos;
-            _lastY = yPos;
-
-            _camera.ProcessMouseMovement(xoffset, yoffset);
+            if (_lockCursor)
+                _mouse.Update(_camera, _controller, xPos, yPos);
+            else
+                _mouse.Reset();
         }
 
         void proceedCamera(float deltaTime)
         {
-            // Camera controls
-            if (_keys[GLFW_KEY_W])
-                _camera.ProcessKeyboard(FORWARD, deltaTime);
-            if (_keys[GLFW_KEY_S])
-                _camera.ProcessKeyboard(BACKWARD, deltaTime);
-            if (_keys[GLFW_KEY_A])
-                _camera.ProcessKeyboard(LEFT, deltaTime);
-            if (_keys[GLFW_KEY_D])
-                _camera.ProcessKeyboard(RIGHT, deltaTime);
+            _controller.Move(_camera, Sandbox::ReadWASD(_keys), deltaTime);
         }
 
         void proceedLights(float deltaTime)
@@ -104,8 +82,8 @@ namespace Eugenix
                 }
                 else if (light.type == LightType::Spot)
                 {
-                    light.position = _camera.Position;
-                    light.direction = _camera.Front;
+                    light.position = _camera.Position();
+                    light.direction = _camera.Forward();
                 }
             }
         }
@@ -113,10 +91,9 @@ namespace Eugenix
 		Assets::ImageLoader _imageLoader{};
 		Assets::ObjModelLoader _modelLoader{};
 
-		Camera2 _camera{ glm::vec3(0.0f, 0.0f, 4.0f) };
-        float _lastX;
-        float _lastY;
-        bool _firstMouse{ true };
+        Scene::Camera _camera{{0, 0, 4}};
+        Scene::FirstPersonController _controller{.speed = 3.0f, .sensitivity = 0.25f};
+        Sandbox::MouseLook _mouse;
         bool _isLineMode{};
         bool _lockCursor{ true };
 
@@ -162,8 +139,8 @@ namespace Eugenix
             },
             {
                 .type = LightType::Spot,
-                .direction = _camera.Front,
-                .position = _camera.Position,
+                .direction = _camera.Forward(),
+                .position = _camera.Position(),
                 .ambient = { 0.0f, 0.0f, 0.0f },
                 .diffuse = { 1.0f, 1.0f, 1.0f },
                 .specular = { 1.0f, 1.0f, 1.0f },

@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/EnvironmentApp.h"
+#include "SandboxCommon/Camera/CameraInput.h"
+
 namespace Eugenix::Vulkan::Tutorial
 {
     class LearnOpenGLAppBase : public EnvironmentApp
@@ -146,7 +148,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::End();
         }
 
-        vec3 updateCamera(ImGuiIO& io) override
+        Eugenix::Scene::Camera updateCamera(ImGuiIO& io) override
         {
             auto window = _window.GetGLFWWindow();
             if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
@@ -156,26 +158,18 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
                 wireframe = !wireframe;
-            vec3 eye = cameraPosition;
             if (locked || (!io.WantCaptureMouse && ImGui::IsMouseDown(1)))
-            {
-                yaw += radians(io.MouseDelta.x * .1f);
-                pitch = clamp(pitch - radians(io.MouseDelta.y * .1f), -1.55f, 1.55f);
-            }
-            vec3 front(cos(yaw) * cos(pitch), sin(pitch), sin(yaw) * cos(pitch));
+                controller.Rotate(camera, io.MouseDelta.x, -io.MouseDelta.y);
+
             if (!io.WantCaptureKeyboard)
-            {
-                auto axis = [&](int a, int b)
-                { return float(glfwGetKey(window, a) - glfwGetKey(window, b)); };
-                eye += 2.5f * io.DeltaTime *
-                       (front * axis(GLFW_KEY_W, GLFW_KEY_S) +
-                        normalize(cross(front, vec3(0, 1, 0))) * axis(GLFW_KEY_D, GLFW_KEY_A));
-            }
-            cameraPosition = eye;
-            focus = eye + front;
-            return eye;
+                controller.Move(camera, Sandbox::ReadWASD(window), io.DeltaTime);
+
+            return camera;
         }
-        vec3 cameraPosition{0, 0, 4};
+
+        Eugenix::Scene::Camera camera{{0, 0, 4}};
+        Eugenix::Scene::FirstPersonController controller{.speed = 2.5f, .pitchLimit = glm::degrees(1.55f)};
+
         Result<> updateLights()
         {
             auto span = lightBuffer->mapped<vec4>();
@@ -193,7 +187,7 @@ namespace Eugenix::Vulkan::Tutorial
                 else if (lamp.type == LightType::Spot)
                 {
                     lamp.position = vec3(scene.eye);
-                    lamp.direction = normalize(focus - lamp.position);
+                    lamp.direction = camera.Forward();
                 }
                 data[i++] = vec4(lamp.position, float(lamp.type));
                 data[i++] = vec4(lamp.direction, lamp.cutOff);
@@ -258,9 +252,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(lightBuffer, frameStorage(lights.size() * 6 * sizeof(vec4)));
             glfwSetInputMode(_window.GetGLFWWindow(), GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
-            yaw = -glm::half_pi<float>();
-            pitch = 0;
-
+            camera.SetAngles(-90, 0);
             fov = 45;
             return {};
         }

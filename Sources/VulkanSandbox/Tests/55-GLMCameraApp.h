@@ -1,9 +1,9 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
-#include "Tutorials/Simulation.h"
+#include "SandboxCommon/Camera/InertialCamera.h"
+
 namespace Eugenix::Vulkan::Tutorial
 {
-
     class OGLDevGLMCamera55App final : public RasterLesson
     {
       public:
@@ -32,7 +32,6 @@ namespace Eugenix::Vulkan::Tutorial
       protected:
         Result<> prepareSample() override
         {
-
             _camera.Reset();
             return {};
         }
@@ -50,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             const auto projection =
                 perspectiveNO(glm::radians(_fieldOfView), float(width()) / float(height()), 0.1f, 300.0f);
-            const auto viewProjection = projection * _camera.ViewMatrix();
+            const auto viewProjection = projection * _camera.Pose().View();
 
             select(_vertexArray);
             use(_objectProgram);
@@ -63,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial
             _gridProgram.program.depthWrite = false;
             use(_gridProgram);
             _gridProgram.params.viewProjection = viewProjection;
-            _gridProgram.params.cameraPosition = _camera.Position();
+            _gridProgram.params.cameraPosition = _camera.Pose().Position();
             _gridProgram.params.gridRadius = 80.0f;
             _gridProgram.params.cellSize = 0.5f;
             _gridProgram.params.minPixels = 5.0f;
@@ -81,15 +80,16 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SetNextWindowSize(ImVec2(420.0f, 335.0f), ImGuiCond_Appearing);
             ImGui::Begin("OGLDev video 55: GLM Camera");
 
-            const auto position = _camera.Position();
-            const auto forward = _camera.Forward();
-            const auto right = _camera.Right();
-            const auto up = _camera.Up();
+            const auto& pose = _camera.Pose();
+            const auto position = pose.Position();
+            const auto forward = pose.Forward();
+            const auto right = pose.Right();
+            const auto up = pose.Up();
             ImGui::Text("Position: %.2f  %.2f  %.2f", position.x, position.y, position.z);
             ImGui::Text("Forward:  %.2f  %.2f  %.2f", forward.x, forward.y, forward.z);
             ImGui::Text("Right:    %.2f  %.2f  %.2f", right.x, right.y, right.z);
             ImGui::Text("Up:       %.2f  %.2f  %.2f", up.x, up.y, up.z);
-            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), _camera.Pitch(),
+            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), pose.Pitch(),
                         glm::length(_camera.Velocity()));
             ImGui::SetNextItemWidth(160.0f);
             ImGui::SliderFloat("Acceleration", &_camera.acceleration, 1.0f, 50.0f);
@@ -117,7 +117,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        GLMCameraTutorial::FirstPersonCamera _camera;
+        Sandbox::InertialCamera _camera;
         Mesh _vertexArray;
 
         float _fieldOfView{45.0f};

@@ -134,6 +134,13 @@ if(BUILD_TESTING)
             TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
+    add_executable(CameraChecks ../SandboxCommon/Camera/Tests/CameraChecks.cpp)
+    target_compile_features(CameraChecks PRIVATE cxx_std_23)
+    target_include_directories(CameraChecks PRIVATE .. ${deps}/glm)
+    target_compile_definitions(CameraChecks PRIVATE GLFW_INCLUDE_NONE)
+    target_link_libraries(CameraChecks PRIVATE glfw)
+    add_test(NAME CameraControls COMMAND CameraChecks)
+
     add_executable(GeometryChecks ../Engine/Geometry/Tests/PrimitivesChecks.cpp)
     target_compile_features(GeometryChecks PRIVATE cxx_std_23)
     target_include_directories(GeometryChecks PRIVATE .. ${deps}/glm)

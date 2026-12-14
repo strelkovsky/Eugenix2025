@@ -2,7 +2,7 @@
 
 #include "OGLDevAssimp.h"
 #include "OGLDevBaseMesh.h"
-#include "OGLDevCamera.h"
+#include "SandboxCommon/Camera/OGLDevController.h"
 #include "OGLDevCommon.h"
 #include "OGLDevMath.h"
 #include "OGLDevLighting.h"
@@ -108,8 +108,8 @@ namespace Eugenix
 
             _cameraController.ProcessKeyboard(WindowHandle(), _camera, deltaTime);
 
-            spotLights[0].worldPosition = _camera.GetPosition();
-            spotLights[0].worldDirection = _camera.GetForward();
+            spotLights[0].worldPosition = _camera.Position();
+            spotLights[0].worldDirection = _camera.Forward();
 
             spotLights[1].worldPosition = glm::vec3(0.0f, 1.0f, 0.0f);
             spotLights[1].worldDirection = glm::vec3(0.0f, -1.0f, 0.0f);
@@ -215,7 +215,7 @@ namespace Eugenix
             shaderProgram.SetUniform("gMVP", mvp);
             shaderProgram.SetUniform("gNormalMatrix", normalMatrix);
 
-            shaderProgram.SetUniform("gViewPos", _camera.GetPosition());
+            shaderProgram.SetUniform("gViewPos", _camera.Position());
 
             uploadDirectionalLight(shaderProgram, worldTransform);
             uploadMaterial(mesh.GetMaterial(), shaderProgram);
@@ -231,7 +231,7 @@ namespace Eugenix
             worldTransform.SetPosition(position);
             worldTransform.SetRotation(rotation.x, rotation.y, rotation.z);
 
-            const auto view = _camera.GetViewMatrix();
+            const auto view = _camera.View();
             const auto mvp = projection * view * worldTransform.GetMatrix();
 
             uploadPerObjectUniforms(mesh, _shaderProgram, worldTransform, mvp);
@@ -276,7 +276,7 @@ namespace Eugenix
             shaderProgram.SetUniform("gMVP", mvp);
             shaderProgram.SetUniform("gNormalMatrix", normalMatrix);
 
-            shaderProgram.SetUniform("gViewPos", _camera.GetPosition());
+            shaderProgram.SetUniform("gViewPos", _camera.Position());
             shaderProgram.SetUniform("gDebugNormals", _showNormals);
 
             uploadDirectionalLight(shaderProgram, worldTransform);
@@ -293,7 +293,7 @@ namespace Eugenix
             worldTransform.SetPosition(position);
             worldTransform.SetRotation(rotation.x, rotation.y, rotation.z);
 
-            const auto view = _camera.GetViewMatrix();
+            const auto view = _camera.View();
             const auto mvp = projection * view * worldTransform.GetMatrix();
 
             uploadPerObjectUniforms(mesh, _skinnedShaderProgram, worldTransform, mvp);
@@ -343,7 +343,7 @@ namespace Eugenix
                     break;
 
                 case GLFW_KEY_7:
-                    _camera = Camera3(glm::vec3(-1.0f, 0.6f, 3.0f));
+                    _camera = Scene::Camera(glm::vec3(-1.0f, 0.6f, 3.0f));
                     _cameraController.ResetMouseTracking();
                     break;
 
@@ -377,7 +377,6 @@ namespace Eugenix
 
         void onMouseHandle(double xPos, double yPos) override
         {
-            //_camera.ProceedMouse(xPos, yPos);
             // TODO : перенести в Update(?) после того, как будет выделен модуль Platform с инпутом.
             _cameraController.ProcessMouse(_camera, xPos, yPos);
         }
@@ -462,9 +461,8 @@ namespace Eugenix
         // чтобы камера находилась в начале координат и смотрела вдоль положительной оси Z.
         // камера также должна быть параллельна земле.
         //glm::mat4 view{ 1.0f };
-        Camera3 _camera;
-        CameraController _cameraController;
-        //FreeLookCameraController _cameraController;
+        Scene::Camera _camera{{0, 0, 1}};
+        Sandbox::OGLDevController _cameraController;
 
         DirectionalLight dirLight;
         PointLight pointLights[SKINNED_MAX_POINT_LIGHTS];

@@ -62,8 +62,6 @@ namespace Eugenix
 
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, _lockCursor ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
 
-            _lastX = (float)width() / 2.0f, _lastY = (float)height() / 2.0f;
-
             _model = _modelLoader.Load("Models/nanosuit/nanosuit.obj");
 
             return true;
@@ -137,13 +135,13 @@ namespace Eugenix
 
             _defaultShader.Bind();
 
-            glm::mat4 view = _camera.GetViewMatrix();
+            glm::mat4 view = _camera.View();
             projection = glm::perspective(glm::radians(45.0f), (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
 
             _defaultShader.SetUniform("view", view);
             _defaultShader.SetUniform("projection", projection);
 
-            _defaultShader.SetUniform("viewPos", _camera.Position);
+            _defaultShader.SetUniform("viewPos", _camera.Position());
 
             // TODO : UBO!!
             _defaultShader.SetUniform("material.diffuse", 0);
@@ -273,7 +271,7 @@ namespace Eugenix
                 std::multimap<float, glm::vec3> sorted;
                 for (unsigned int i = 0; i < vegetation.size(); i++)
                 {
-                    float distance = glm::length(_camera.Position - vegetation[i]);
+                    float distance = glm::length(_camera.Position() - vegetation[i]);
                     sorted.emplace(distance, vegetation[i]);
                 }
 

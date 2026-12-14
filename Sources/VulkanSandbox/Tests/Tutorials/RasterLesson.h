@@ -1,7 +1,7 @@
 #pragma once
 #include "SampleApp.h"
 #include "Engine/Geometry/VertexFormats.h"
-#include "LessonCamera.h"
+#include "SandboxCommon/Camera/LessonCamera.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/constants.hpp>
 #include <algorithm>
@@ -11,6 +11,8 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
+    using Camera = Sandbox::LessonCamera;
+
     struct Mesh
     {
         VertexLayout layout;

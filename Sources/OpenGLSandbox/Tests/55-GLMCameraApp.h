@@ -1,105 +1,15 @@
 #pragma once
 
-#include <algorithm>
-#include <cmath>
-
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/quaternion.hpp>
 
+#include "SandboxCommon/Camera/InertialCamera.h"
 #include "App/SandboxApp.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
 #include "54-EndlessGridApp.h"
 #include "TestUtils.h"
-
-namespace Eugenix::GLMCameraTutorial
-{
-    class FirstPersonCamera
-    {
-    public:
-        void Reset()
-        {
-            _position = glm::vec3(4.0f, 3.0f, 7.0f);
-            _velocity = glm::vec3(0.0f);
-            _yaw = 30.0f;
-            _pitch = -20.0f;
-            updateOrientation();
-        }
-
-        void Update(bool* keys, bool* buttons, float mouseX, float mouseY, float deltaTime)
-        {
-            if (buttons[GLFW_MOUSE_BUTTON_RIGHT])
-            {
-                _yaw -= mouseX * mouseSensitivity;
-                _pitch = std::clamp(_pitch + mouseY * mouseSensitivity, -89.0f, 89.0f);
-                updateOrientation();
-            }
-
-            const float dt = std::clamp(deltaTime, 0.0f, 0.1f);
-            glm::vec3 direction(0.0f);
-            if (keys[GLFW_KEY_W]) direction += Forward();
-            if (keys[GLFW_KEY_S]) direction -= Forward();
-            if (keys[GLFW_KEY_D]) direction += Right();
-            if (keys[GLFW_KEY_A]) direction -= Right();
-            if (keys[GLFW_KEY_E]) direction += Up();
-            if (keys[GLFW_KEY_Q]) direction -= Up();
-
-            if (glm::dot(direction, direction) > 0.0f)
-            {
-                direction = glm::normalize(direction);
-                _velocity += direction * acceleration * dt;
-            }
-            else
-            {
-                _velocity *= std::exp(-damping * dt);
-            }
-
-            const float speedLimit = maxSpeed * (keys[GLFW_KEY_LEFT_SHIFT] ? boost : 1.0f);
-            const float speed = glm::length(_velocity);
-            if (speed > speedLimit)
-            {
-                _velocity *= speedLimit / speed;
-            }
-            _position += _velocity * dt;
-        }
-
-        glm::vec3 Position() const { return _position; }
-        glm::vec3 Velocity() const { return _velocity; }
-        glm::vec3 Forward() const { return _orientation * glm::vec3(0.0f, 0.0f, -1.0f); }
-        glm::vec3 Right() const { return _orientation * glm::vec3(1.0f, 0.0f, 0.0f); }
-        glm::vec3 Up() const { return _orientation * glm::vec3(0.0f, 1.0f, 0.0f); }
-        float Yaw() const { return _yaw; }
-        float Pitch() const { return _pitch; }
-
-        glm::mat4 ViewMatrix() const
-        {
-            return glm::lookAt(_position, _position + Forward(), Up());
-        }
-
-        float acceleration{ 18.0f };
-        float damping{ 5.0f };
-        float maxSpeed{ 4.0f };
-        float boost{ 3.0f };
-        float mouseSensitivity{ 0.12f };
-
-    private:
-        void updateOrientation()
-        {
-            // Right-handed camera: local forward is -Z, with yaw around world Y.
-            const auto yaw = glm::angleAxis(glm::radians(_yaw), glm::vec3(0.0f, 1.0f, 0.0f));
-            const auto pitch = glm::angleAxis(glm::radians(_pitch), glm::vec3(1.0f, 0.0f, 0.0f));
-            _orientation = glm::normalize(yaw * pitch);
-        }
-
-        glm::vec3 _position{ 4.0f, 3.0f, 7.0f };
-        glm::vec3 _velocity{ 0.0f };
-        glm::quat _orientation{ 1.0f, 0.0f, 0.0f, 0.0f };
-        float _yaw{ 30.0f };
-        float _pitch{ -20.0f };
-    };
-}
 
 namespace Eugenix
 {
@@ -146,7 +56,7 @@ namespace Eugenix
                 0.1f,
                 300.0f
             );
-            const auto viewProjection = projection * _camera.ViewMatrix();
+            const auto viewProjection = projection * _camera.Pose().View();
 
             _vertexArray.Bind();
             _objectProgram.Bind();
@@ -157,7 +67,7 @@ namespace Eugenix
 
             _gridProgram.Bind();
             _gridProgram.SetUniform("viewProjection", viewProjection);
-            _gridProgram.SetUniform("cameraPosition", _camera.Position());
+            _gridProgram.SetUniform("cameraPosition", _camera.Pose().Position());
             _gridProgram.SetUniform("gridRadius", 80.0f);
             _gridProgram.SetUniform("cellSize", 0.5f);
             _gridProgram.SetUniform("minPixels", 5.0f);
@@ -177,15 +87,16 @@ namespace Eugenix
             ImGui::SetNextWindowSize(ImVec2(420.0f, 335.0f), ImGuiCond_Appearing);
             ImGui::Begin("OGLDev video 55: GLM Camera");
 
-            const auto position = _camera.Position();
-            const auto forward = _camera.Forward();
-            const auto right = _camera.Right();
-            const auto up = _camera.Up();
+            const auto& pose = _camera.Pose();
+            const auto position = pose.Position();
+            const auto forward = pose.Forward();
+            const auto right = pose.Right();
+            const auto up = pose.Up();
             ImGui::Text("Position: %.2f  %.2f  %.2f", position.x, position.y, position.z);
             ImGui::Text("Forward:  %.2f  %.2f  %.2f", forward.x, forward.y, forward.z);
             ImGui::Text("Right:    %.2f  %.2f  %.2f", right.x, right.y, right.z);
             ImGui::Text("Up:       %.2f  %.2f  %.2f", up.x, up.y, up.z);
-            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), _camera.Pitch(), glm::length(_camera.Velocity()));
+            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), pose.Pitch(), glm::length(_camera.Velocity()));
             ImGui::SetNextItemWidth(160.0f);
             ImGui::SliderFloat("Acceleration", &_camera.acceleration, 1.0f, 50.0f);
             ImGui::SetNextItemWidth(160.0f);
@@ -217,7 +128,7 @@ namespace Eugenix
             Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
         }
 
-        GLMCameraTutorial::FirstPersonCamera _camera;
+        Sandbox::InertialCamera _camera;
         Render::OpenGL::VertexArray _vertexArray;
         Render::OpenGL::ShaderProgram _gridProgram;
         Render::OpenGL::ShaderProgram _objectProgram;

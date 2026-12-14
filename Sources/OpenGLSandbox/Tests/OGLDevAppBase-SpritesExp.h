@@ -4,7 +4,7 @@
 
 #include "OGLDevAssimp.h"
 #include "OGLDevBaseMesh.h"
-#include "OGLDevCamera.h"
+#include "SandboxCommon/Camera/OGLDevController.h"
 #include "OGLDevCommon.h"
 #include "OGLDevMath.h"
 #include "OGLDevLighting.h"
@@ -535,9 +535,8 @@ namespace Eugenix
         // чтобы камера находилась в начале координат и смотрела вдоль положительной оси Z.
         // камера также должна быть параллельна земле.
         //glm::mat4 view{ 1.0f };
-        Camera3 _camera;
-        CameraController _cameraController;
-        //FreeLookCameraController _cameraController;
+        Scene::Camera _camera{{0, 0, 1}};
+        Sandbox::OGLDevController _cameraController;
 
         SpriteBatch* _spriteBatch{ NULL };
 

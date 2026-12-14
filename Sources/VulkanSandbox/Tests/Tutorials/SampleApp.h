@@ -1,5 +1,6 @@
 #pragma once
 #include "Geometry.h"
+#include "Engine/Scene/Camera.h"
 #include <bit>
 #include "Render/Vulkan/ImageData.h"
 
@@ -51,10 +52,9 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         float elapsed{}, delta{};
-        float yaw{}, pitch{}, fov = 45;
+        float fov = 45;
         int mode{};
         bool enabled = true;
-        vec3 focus{};
 
         Buffer *cube{}, *floorMesh{}, *plane{};
         Texture *color{}, *depth{}, *result{};
@@ -128,7 +128,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Combo(label, &mode, values);
         }
 
-        virtual vec3 updateCamera(ImGuiIO&)
+        virtual Eugenix::Scene::Camera updateCamera(ImGuiIO&)
         {
             return {};
         }
@@ -166,12 +166,12 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto& io = ImGui::GetIO();
             EX_TRY(drawGui());
-            vec3 eye = updateCamera(io);
+            const auto camera = updateCamera(io);
             mat4 projection = perspectiveRH(radians(fov), float(extent.width) / extent.height, .1f, 100.f);
             projection[1][1] *= -1;
-            scene.vp = projection * lookAtRH(eye, focus, vec3(0, 1, 0));
+            scene.vp = projection * camera.View();
             scene.inverseVP = inverse(scene.vp);
-            scene.eye = vec4(eye, 1);
+            scene.eye = vec4(camera.Position(), 1);
             scene.options = {shaderVariant, mode, 0, 0};
             return {};
         }

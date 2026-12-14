@@ -1,6 +1,6 @@
 #pragma once
 #include "RasterLesson.h"
-#include "../../OpenGLSandbox/Tests/OGLDevCamera.h"
+#include "SandboxCommon/Camera/OGLDevController.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -48,8 +48,8 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* joints{};
             std::vector<Part> parts;
         };
-        Camera3 _camera;
-        CameraController _controller;
+        Eugenix::Scene::Camera _camera;
+        Sandbox::OGLDevController _controller;
         bool _animateLights = true;
         int _lightMode{};
         bool _showNormals{};
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
                         _showNormals = !_showNormals;
                     if (pressed(ImGuiKey_7))
                     {
-                        _camera = Camera3(vec3(-1, .6f, 3));
+                        _camera = Eugenix::Scene::Camera(vec3(-1, .6f, 3));
                         _controller.ResetMouseTracking();
                     }
                     if (pressed(ImGuiKey_8))
@@ -96,10 +96,10 @@ namespace Eugenix::Vulkan::Tutorial
             start();
             use(_lighting);
             auto& p = _lighting.params;
-            p.eye = _camera.GetPosition();
-            p.forward = _camera.GetForward();
+            p.eye = _camera.Position();
+            p.forward = _camera.Forward();
             p.viewProjection =
-                perspectiveNO(radians(45.f), float(width()) / height(), .1f, 100.f) * _camera.GetViewMatrix();
+                perspectiveNO(radians(45.f), float(width()) / height(), .1f, 100.f) * _camera.View();
             p.lightMode = _lightMode;
             p.showNormals = _showNormals;
             const float y = 4.f + 4.f * std::sin(_time);

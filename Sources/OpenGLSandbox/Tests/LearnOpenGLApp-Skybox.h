@@ -128,8 +128,6 @@ namespace Eugenix
 
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, _lockCursor ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
 
-            _lastX = (float)width() / 2.0f, _lastY = (float)height() / 2.0f;
-
             _model = _modelLoader.Load("Models/nanosuit/nanosuit.obj");
 
             return true;
@@ -161,7 +159,7 @@ namespace Eugenix
             // draw skybox as last
             glDepthFunc(GL_LEQUAL);  // change depth function so depth test passes when values are equal to depth buffer's content
             _skyboxProgram.Bind();
-            glm::mat4 view = glm::mat4(glm::mat3(_camera.GetViewMatrix())); // remove translation from the view matrix
+            glm::mat4 view = glm::mat4(glm::mat3(_camera.View())); // remove translation from the view matrix
             auto projection = glm::perspective(glm::radians(45.0f), (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
             _skyboxProgram.SetUniform("view", view);
             _skyboxProgram.SetUniform("projection", projection);
@@ -186,13 +184,13 @@ namespace Eugenix
 
             _defaultShader.Bind();
 
-            glm::mat4 view = _camera.GetViewMatrix();
+            glm::mat4 view = _camera.View();
             projection = glm::perspective(glm::radians(45.0f), (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
 
             _defaultShader.SetUniform("view", view);
             _defaultShader.SetUniform("projection", projection);
 
-            _defaultShader.SetUniform("viewPos", _camera.Position);
+            _defaultShader.SetUniform("viewPos", _camera.Position());
 
             _defaultShader.SetUniform("material.diffuse", 0);
             _defaultShader.SetUniform("material.specular", 1);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "OGLDevBaseMesh.h"
-#include "OGLDevCamera.h"
+#include "SandboxCommon/Camera/OGLDevController.h"
 #include "OGLDevCommon.h"
 #include "OGLDevMath.h"
 #include "OGLDevLighting.h"
@@ -96,8 +96,8 @@ namespace Eugenix
 
             _cameraController.ProcessKeyboard(WindowHandle(), _camera, deltaTime);
 
-            spotLights[0].worldPosition = _camera.GetPosition();
-            spotLights[0].worldDirection = _camera.GetForward();
+            spotLights[0].worldPosition = _camera.Position();
+            spotLights[0].worldDirection = _camera.Forward();
 
             spotLights[1].worldPosition = glm::vec3(0.0f, 1.0f, 0.0f);
             spotLights[1].worldDirection = glm::vec3(0.0f, -1.0f, 0.0f);
@@ -123,7 +123,7 @@ namespace Eugenix
             //dirLight.CalcLocalDirection(World);
             dirLight.CalcLocalDirection(worldTransform);
 
-            auto finalMatrix = projection * _camera.GetViewMatrix() * worldTransform.GetMatrix();
+            auto finalMatrix = projection * _camera.View() * worldTransform.GetMatrix();
             _shaderProgram.SetUniform("gWorld", finalMatrix);
             _shaderProgram.SetUniform("gDirectionalLight.Base.Color", dirLight.color);
             _shaderProgram.SetUniform("gDirectionalLight.Base.AmbientIntensity", dirLight.ambientIntensity);
@@ -137,7 +137,7 @@ namespace Eugenix
             glm::mat4 CameraToLocalTranslation = worldTransform.GetReversedTranslationMatrix();
             glm::mat4 CameraToLocalRotation = worldTransform.GetReversedRotationMatrix();
             glm::mat4 CameraToLocalTransformation = CameraToLocalRotation * CameraToLocalTranslation;
-            glm::vec4 CameraWorldPos = glm::vec4(_camera.GetPosition(), 1.0f);
+            glm::vec4 CameraWorldPos = glm::vec4(_camera.Position(), 1.0f);
             glm::vec4 CameraLocalPos = CameraToLocalTransformation * CameraWorldPos;
             glm::vec3 CameraLocalPos3f(CameraLocalPos);
             _shaderProgram.SetUniform("Test", CameraLocalPos3f);
@@ -264,7 +264,6 @@ namespace Eugenix
 
         void onMouseHandle(double xPos, double yPos) override
         {
-            //_camera.ProceedMouse(xPos, yPos);
             // TODO : перенести в Update(?) после того, как будет выделен модуль Platform с инпутом.
             _cameraController.ProcessMouse(_camera, xPos, yPos);
         }
@@ -319,9 +318,8 @@ namespace Eugenix
         // чтобы камера находилась в начале координат и смотрела вдоль положительной оси Z.
         // камера также должна быть параллельна земле.
         //glm::mat4 view{ 1.0f };
-        Camera3 _camera;
-        CameraController _cameraController;
-        //FreeLookCameraController _cameraController;
+        Scene::Camera _camera{{0, 0, 1}};
+        Sandbox::OGLDevController _cameraController;
 
         DirectionalLight dirLight;
         PointLight pointLights[OGLDEV_MAX_POINT_LIGHTS];
