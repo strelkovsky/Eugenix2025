@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -39,18 +40,18 @@ namespace Eugenix::Vulkan::Tutorial
             if (!ImGui::GetIO().WantCaptureKeyboard)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_I, false))
-                    _instanced = !_instanced;
+                    _settings.instanced = !_settings.instanced;
             }
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _time += deltaTime;
-            const int count = _gridSide * _gridSide;
+            const int count = _settings.gridSide * _settings.gridSide;
             _matrices.resize(count);
             for (int i = 0; i < count; ++i)
             {
-                const int x = i % _gridSide, z = i / _gridSide;
-                const float center = float(_gridSide - 1) * 0.5f;
+                const int x = i % _settings.gridSide, z = i / _settings.gridSide;
+                const float center = float(_settings.gridSide - 1) * 0.5f;
                 const float phase = _time + float(i) * 0.16f;
                 const glm::vec3 position{(float(x) - center) * _spacing, 0.35f * std::sin(phase),
                                          (float(z) - center) * _spacing};
@@ -69,14 +70,14 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera.CalculateViewMatrix();
             use(_program);
             _program.params.viewProjection = viewProjection;
-            _program.params.instanced = _instanced ? 1 : 0;
+            _program.params.instanced = _settings.instanced ? 1 : 0;
             select(_vao);
 
-            if (_instanced)
+            if (_settings.instanced)
                 EX_TRY(_instanceBuffer->write(_matrices.data(), _matrices.size() * sizeof(glm::mat4)));
 
             const auto start = std::chrono::steady_clock::now();
-            if (_instanced)
+            if (_settings.instanced)
             {
                 EX_TRY(indexed(_indexCount, static_cast<uint32_t>(_matrices.size())));
                 _drawCalls = 1;
@@ -100,18 +101,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 225), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 33: Instanced Rendering");
-            ImGui::Checkbox("Use instanced draw", &_instanced);
-            ImGui::SliderInt("Grid side", &_gridSide, 1, maxGridSide);
-            ImGui::Checkbox("Animate objects", &_animate);
-            ImGui::Text("Instances: %zu   Draw calls: %u", _matrices.size(), _drawCalls);
-            ImGui::Text("CPU draw submission: %.3f ms", _submissionMs);
-            ImGui::TextWrapped(
-                "Submission timing excludes matrix generation, buffer upload and GPU execution.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. I: switch mode.");
-            ImGui::End();
+            Sandbox::UI::DrawInstancedGrid(_settings, maxGridSide, _matrices.size(), _drawCalls,
+                                           _submissionMs);
             return {};
         }
 
@@ -135,8 +126,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         std::vector<glm::mat4> _matrices;
         uint32_t _indexCount{}, _drawCalls{};
-        int _gridSide{12};
+        Sandbox::UI::InstancedGridSettings _settings;
         float _spacing{1.25f}, _time{}, _submissionMs{};
-        bool _instanced{true}, _animate{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -62,19 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 220), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: advanced buffer data");
-            ImGui::TextUnformatted("Left: source buffer | Right: GPU copy");
-            if (ImGui::ColorEdit3("Source color", &_color.x))
-                _dirty = true;
-            const char* methods[] = {"Buffer subdata", "Mapped range"};
-            ImGui::Combo("Update method", &_method, methods, IM_ARRAYSIZE(methods));
-            if (ImGui::Button("Copy source to right"))
-                _copyPending = true;
-            ImGui::Text("Positions: %zu bytes; colors: %zu bytes", positionsBytes, colorsBytes);
-            ImGui::TextUnformatted("Change source, then copy: right stays unchanged until copied.");
-            ImGui::End();
+            Sandbox::UI::DrawAdvancedData(_settings, positionsBytes, colorsBytes, _dirty, _copyPending);
             return {};
         }
 
@@ -94,10 +83,16 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> updateColors()
         {
 
-            const std::array<float, 9> colors = {
-                _color.x, _color.y, _color.z, _color.x * 0.35f, _color.y * 0.35f, _color.z * 0.35f,
-                0.95f,    0.95f,    0.95f};
-            if (_method == 0)
+            const std::array<float, 9> colors = {_settings.color.x,
+                                                 _settings.color.y,
+                                                 _settings.color.z,
+                                                 _settings.color.x * 0.35f,
+                                                 _settings.color.y * 0.35f,
+                                                 _settings.color.z * 0.35f,
+                                                 0.95f,
+                                                 0.95f,
+                                                 0.95f};
+            if (_settings.method == 0)
             {
                 vkCmdUpdateBuffer(cmd, _source->handle(), positionsBytes, colorsBytes, colors.data());
                 barrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
@@ -118,8 +113,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer *_source{}, *_copy{};
         Mesh _sourceVao, _copyVao;
 
-        glm::vec3 _color{0.12f, 0.6f, 0.95f};
-        int _method{};
+        Sandbox::UI::AdvancedDataSettings _settings;
         bool _dirty{}, _copyPending{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

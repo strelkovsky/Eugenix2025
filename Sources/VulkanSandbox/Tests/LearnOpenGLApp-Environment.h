@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "SandboxCommon/Imaging/Environment.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -58,8 +59,8 @@ namespace Eugenix::Vulkan::Tutorial
             use(_object);
             _object.params.viewProjection = proj * view;
             _object.params.cameraPosition = _camera.getCameraPosition();
-            _object.params.mode = _mode;
-            _object.params.ior = _ior;
+            _object.params.mode = _settings.mode;
+            _object.params.ior = _settings.ior;
             select(_vao);
             EX_TRY(indexed(_count));
 
@@ -68,14 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(340, 150), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: environment mapping");
-            const char* modes[] = {"Reflection", "Refraction"};
-            ImGui::Combo("Mode", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Refractive index", &_ior, 1.0f, 2.5f, "%.2f");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawEnvironment(_settings);
             return {};
         }
 
@@ -85,7 +79,6 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _vao, _screenVao;
 
         uint32_t _count{};
-        int _mode{};
-        float _ior{1.52f};
+        Sandbox::UI::EnvironmentSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

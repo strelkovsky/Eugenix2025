@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SandboxCommon/Lighting/Light.h"
 #include <glm/glm.hpp>
 
 #include <imgui/imgui.h>
@@ -91,33 +92,6 @@ namespace Eugenix
         glm::vec3(-1.3f,  1.0f, -1.5f)
     };
 
-    enum class LightType : int
-    {
-        Directional = 0,
-        Point = 1,
-        Spot = 2
-    };
-
-    struct Light
-    {
-        LightType type;
-
-        // directional
-        glm::vec3 direction;
-        // point & spot
-        glm::vec3 position;
-
-        glm::vec3 ambient;
-        glm::vec3 diffuse;
-        glm::vec3 specular;
-
-        // point 
-        float constant;
-        float linear;
-        float quadratic;
-
-        // Spot
-        float cutOff;
-        float outerCutOff;
-    };
+    using Sandbox::Light;
+    using Sandbox::LightType;
 }

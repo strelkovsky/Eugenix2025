@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/OGLDev/Camera.h"
 #include "SandboxCommon/Camera/InertialCamera.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -47,16 +49,19 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
             start();
 
-            const auto projection =
-                perspectiveNO(glm::radians(_fieldOfView), float(width()) / float(height()), 0.1f, 300.0f);
+            const auto projection = perspectiveNO(glm::radians(_settings.fieldOfView),
+                                                  float(width()) / float(height()), 0.1f, 300.0f);
             const auto viewProjection = projection * _camera.Pose().View();
 
             select(_vertexArray);
             use(_objectProgram);
             _objectProgram.params.viewProjection = viewProjection;
-            EX_TRY(drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f)));
-            EX_TRY(drawObject(glm::vec3(2.0f, 0.5f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f)));
-            EX_TRY(drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f)));
+            for (const auto& object : Sandbox::Scenes::GridLandmarks(0.5f))
+            {
+                _objectProgram.params.model = object.model;
+                _objectProgram.params.objectColor = object.color;
+                EX_TRY(vertices(36));
+            }
 
             _gridProgram.program.blend = Blend::Alpha;
             _gridProgram.program.depthWrite = false;
@@ -76,50 +81,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 335.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 55: GLM Camera");
-
-            const auto& pose = _camera.Pose();
-            const auto position = pose.Position();
-            const auto forward = pose.Forward();
-            const auto right = pose.Right();
-            const auto up = pose.Up();
-            ImGui::Text("Position: %.2f  %.2f  %.2f", position.x, position.y, position.z);
-            ImGui::Text("Forward:  %.2f  %.2f  %.2f", forward.x, forward.y, forward.z);
-            ImGui::Text("Right:    %.2f  %.2f  %.2f", right.x, right.y, right.z);
-            ImGui::Text("Up:       %.2f  %.2f  %.2f", up.x, up.y, up.z);
-            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), pose.Pitch(),
-                        glm::length(_camera.Velocity()));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Acceleration", &_camera.acceleration, 1.0f, 50.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Damping", &_camera.damping, 1.0f, 12.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Max speed", &_camera.maxSpeed, 1.0f, 12.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Field of view", &_fieldOfView, 30.0f, 90.0f);
-            if (ImGui::Button("Reset camera"))
-            {
-                _camera.Reset();
-            }
-            ImGui::TextUnformatted("WASD / Q,E: move; Shift: boost; RMB: look.");
-            ImGui::End();
+            Sandbox::UI::DrawInertialCamera(_settings, _camera);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& color)
-        {
-            _objectProgram.params.model = glm::translate(glm::mat4(1.0f), position);
-            _objectProgram.params.objectColor = color;
-            EX_TRY(vertices(36));
-            return {};
-        }
-
         Sandbox::InertialCamera _camera;
         Mesh _vertexArray;
 
-        float _fieldOfView{45.0f};
+        Sandbox::UI::InertialCameraSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

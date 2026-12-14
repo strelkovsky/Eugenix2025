@@ -6,10 +6,10 @@
 #include <string>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -164,15 +164,15 @@ namespace Eugenix
                 100.0f
             ) * _camera.CalculateViewMatrix();
 
-            auto& program = _programs[_spacing];
+            auto& program = _programs[_settings.spacing];
             program.Bind();
             program.SetUniform("viewProjection", viewProjection);
-            program.SetUniform("outerLeft", _outer[0]);
-            program.SetUniform("outerBottom", _outer[1]);
-            program.SetUniform("outerRight", _outer[2]);
-            program.SetUniform("outerTop", _outer[3]);
-            program.SetUniform("innerHorizontal", _inner[0]);
-            program.SetUniform("innerVertical", _inner[1]);
+            program.SetUniform("outerLeft", _settings.outer[0]);
+            program.SetUniform("outerBottom", _settings.outer[1]);
+            program.SetUniform("outerRight", _settings.outer[2]);
+            program.SetUniform("outerTop", _settings.outer[3]);
+            program.SetUniform("innerHorizontal", _settings.inner[0]);
+            program.SetUniform("innerVertical", _settings.inner[1]);
             _vertexArray.Bind();
             OpenGL::Commands::PatchVertices(4);
 
@@ -182,7 +182,7 @@ namespace Eugenix
             OpenGL::Commands::DrawVertices(PrimitiveType::Patches, 4);
             glDisable(GL_POLYGON_OFFSET_FILL);
 
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glDepthFunc(GL_LEQUAL);
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -195,27 +195,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(410.0f, 315.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 51: Quad Tessellation");
-
-            const char* spacingModes[] =
-            {
-                "Equal spacing",
-                "Fractional even",
-                "Fractional odd"
-            };
-            ImGui::Combo("Spacing", &_spacing, spacingModes, IM_ARRAYSIZE(spacingModes));
-            ImGui::SliderFloat("Outer left", &_outer[0], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer bottom", &_outer[1], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer right", &_outer[2], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer top", &_outer[3], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Inner horizontal", &_inner[0], 1.0f, _maxLevel);
-            ImGui::SliderFloat("Inner vertical", &_inner[1], 1.0f, _maxLevel);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::TextUnformatted("Outer level 0 discards the patch.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawQuadTessellation(_settings, _maxLevel);
         }
 
         void onCleanup() override
@@ -244,10 +224,7 @@ namespace Eugenix
         Render::OpenGL::Buffer _vertexBuffer;
         Render::OpenGL::VertexArray _vertexArray;
         std::array<Render::OpenGL::ShaderProgram, 3> _programs;
-        std::array<float, 4> _outer{ 6.0f, 6.0f, 6.0f, 6.0f };
-        std::array<float, 2> _inner{ 6.0f, 6.0f };
+        Sandbox::UI::QuadTessellationSettings _settings;
         float _maxLevel{ 32.0f };
-        int _spacing{};
-        bool _wireframe{ true };
     };
 }

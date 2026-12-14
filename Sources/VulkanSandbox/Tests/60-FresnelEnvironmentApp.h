@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Imaging/Environment.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -70,8 +71,8 @@ namespace Eugenix::Vulkan::Tutorial
             _objectProgram.params.model = glm::mat4(1.0f);
             _objectProgram.params.cameraPosition = _camera.getCameraPosition();
 
-            _objectProgram.params.ior = _ior;
-            _objectProgram.params.displayMode = _displayMode;
+            _objectProgram.params.ior = _settings.ior;
+            _objectProgram.params.displayMode = _settings.displayMode;
             select(_sphereArray);
             EX_TRY(indexed(_indexCount));
 
@@ -81,19 +82,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(405.0f, 190.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 60: Fresnel");
-            const char* modes[] = {"Fresnel mix", "Reflection", "Refraction", "Fresnel factor"};
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Material IOR", &_ior, 1.0f, 2.5f, "%.2f");
-            const float ratio = (1.0f - _ior) / (1.0f + _ior);
-            ImGui::Text("Normal-incidence reflectance F0: %.3f", ratio * ratio);
-            ImGui::TextUnformatted("White = reflection, black = refraction.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawFresnelEnvironment(_settings);
             return {};
         }
 
@@ -104,7 +93,6 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _environment{};
 
         uint32_t _indexCount{};
-        float _ior{1.52f};
-        int _displayMode{};
+        Sandbox::UI::FresnelEnvironmentSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

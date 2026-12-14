@@ -1,10 +1,10 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "SandboxCommon/Imaging/Environment.h"
 #include "TextureUpload.h"
 #include <cmath>
 #include <cstddef>
-#include <imgui.h>
 #include "35-DeferredShadingApp.h"
 #include "Render/OpenGL/TextureCubemap.h"
 
@@ -77,16 +77,14 @@ namespace Eugenix
             _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); _object.Bind();
             _object.SetUniform("viewProjection",proj*view); _object.SetUniform("cameraPosition",_camera.getCameraPosition());
-            _object.SetUniform("environment",0); _object.SetUniform("mode",_mode); _object.SetUniform("ior",_ior);
+            _object.SetUniform("environment", 0);
+            _object.SetUniform("mode", _settings.mode);
+            _object.SetUniform("ior", _settings.ior);
             _vao.Bind(); OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles,_count,DataType::UInt);
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(340,150),ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: environment mapping");
-            const char* modes[]={"Reflection","Refraction"}; ImGui::Combo("Mode",&_mode,modes,IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Refractive index",&_ior,1.0f,2.5f,"%.2f");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawEnvironment(_settings);
         }
         void onCleanup() override { _vao.Destroy(); _screenVao.Destroy(); _vertices.Destroy(); _indices.Destroy(); _environment.Destroy(); _object.Destroy(); _background.Destroy(); }
     private:
@@ -94,6 +92,7 @@ namespace Eugenix
         Render::OpenGL::TextureCubemap _environment;
         Render::OpenGL::Buffer _vertices,_indices; Render::OpenGL::VertexArray _vao,_screenVao;
         Render::OpenGL::ShaderProgram _object,_background;
-        uint32_t _count{}; int _mode{}; float _ior{1.52f};
+        Sandbox::UI::EnvironmentSettings _settings;
+        uint32_t _count{};
     };
 }

@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -39,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -53,7 +55,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
             const glm::vec3 lightPosition =
-                _lightPosition + glm::vec3(_animateLight ? 1.6f * std::sin(_time * 0.6f) : 0.0f, 0.0f, 0.0f);
+                _settings.lightPosition +
+                glm::vec3(_settings.animateLight ? 1.6f * std::sin(_time * 0.6f) : 0.0f, 0.0f, 0.0f);
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
@@ -64,17 +67,21 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.viewProjection = viewProjection;
             _program.params.cameraPosition = _camera.getCameraPosition();
             _program.params.lightPosition = lightPosition;
-            _program.params.phongExponent = _phongExponent;
-            _program.params.blinnMultiplier = _blinnMultiplier;
-            _program.params.specularStrength = _specularStrength;
+            _program.params.phongExponent = _settings.phongExponent;
+            _program.params.blinnMultiplier = _settings.blinnMultiplier;
+            _program.params.specularStrength = _settings.specularStrength;
             _program.params.screenWidth = float(width());
-            _program.params.viewMode = _viewMode;
-            _program.params.specularOnly = _specularOnly;
-            _program.params.showPattern = _showPattern;
+            _program.params.viewMode = _settings.viewMode;
+            _program.params.specularOnly = _settings.specularOnly;
+            _program.params.showPattern = _settings.showPattern;
             select(_meshArray);
 
-            EX_TRY(drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false));
-            EX_TRY(drawObject(lightPosition, {0.075f, 0.075f, 0.075f}, true));
+            for (const auto& object : Sandbox::Scenes::AdvancedLighting(lightPosition))
+            {
+                _program.params.model = object.model;
+                _program.params.unlit = object.surface == Sandbox::Scenes::Surface::Emissive;
+                EX_TRY(indexed(_indexCount));
+            }
 
             end();
             return {};
@@ -82,51 +89,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(455.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Advanced Lighting");
-            ImGui::PushItemWidth(200.0f);
-            const char* modes[] = {"Split: Phong | Blinn-Phong", "Phong", "Blinn-Phong",
-                                   "Specular difference", "Phong cutoff"};
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Phong exponent", &_phongExponent, 1.0f, 64.0f, "%.1f");
-            ImGui::SliderFloat("Blinn exponent multiplier", &_blinnMultiplier, 1.0f, 8.0f, "%.1f");
-            ImGui::SliderFloat("Specular strength", &_specularStrength, 0.0f, 3.0f, "%.2f");
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -5.0f, 5.0f);
-            _lightPosition.y = std::max(_lightPosition.y, 0.1f);
-            ImGui::Checkbox("Specular only", &_specularOnly);
-            ImGui::Checkbox("Floor pattern", &_showPattern);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::Text("Blinn exponent: %.1f", _phongExponent * _blinnMultiplier);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawAdvancedLighting(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.params.model = model;
-            _program.params.unlit = unlit;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 3.4f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -26.0f, 3.0f, 0.12f};
         Mesh _meshArray;
 
-        glm::vec3 _lightPosition{0.0f, 1.5f, 0.0f};
+        Sandbox::UI::AdvancedLightingSettings _settings;
         uint32_t _indexCount{};
-        float _phongExponent{4.0f};
-        float _blinnMultiplier{4.0f};
-        float _specularStrength{0.6f};
         float _time{};
-        int _viewMode{};
-        bool _specularOnly{};
-        bool _showPattern{true};
-        bool _animateLight{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

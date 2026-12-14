@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -68,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -85,13 +86,13 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0.04f, 0.055f, 0.085f, 1.0f);
             start();
 
-            if (_mode == 0)
+            if (_settings.mode == 0)
             {
 
                 _houseProgram.program.topology = VK_PRIMITIVE_TOPOLOGY_POINT_LIST;
                 _houseProgram.program.useDepth = false;
                 use(_houseProgram);
-                _houseProgram.params.houseSize = _houseSize;
+                _houseProgram.params.houseSize = _settings.houseSize;
                 _houseProgram.params.aspectCorrection = float(height()) / float(width());
                 select(_pointsArray);
                 EX_TRY(vertices(4));
@@ -106,7 +107,9 @@ namespace Eugenix::Vulkan::Tutorial
             auto model = glm::rotate(glm::mat4(1.0f), glm::radians(22.0f), glm::vec3(0, 1, 0));
             model = glm::rotate(model, glm::radians(-12.0f), glm::vec3(1, 0, 0));
             const float displacement =
-                _mode == 1 ? _explosion * (_animate ? 0.5f + 0.5f * std::sin(_time) : 1.0f) : 0.0f;
+                _settings.mode == 1
+                    ? _settings.explosion * (_settings.animate ? 0.5f + 0.5f * std::sin(_time) : 1.0f)
+                    : 0.0f;
             use(_meshProgram);
             _meshProgram.params.model = model;
             _meshProgram.params.viewProjection = viewProjection;
@@ -114,14 +117,14 @@ namespace Eugenix::Vulkan::Tutorial
             select(_meshArray);
             EX_TRY(vertices(_vertexCount));
 
-            if (_mode == 2)
+            if (_settings.mode == 2)
             {
 
                 _normalProgram.program.compare = VK_COMPARE_OP_LESS_OR_EQUAL;
                 use(_normalProgram);
                 _normalProgram.params.model = model;
                 _normalProgram.params.viewProjection = viewProjection;
-                _normalProgram.params.normalLength = _normalLength;
+                _normalProgram.params.normalLength = _settings.normalLength;
                 EX_TRY(vertices(_vertexCount));
             }
 
@@ -131,30 +134,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 205.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Geometry Shader");
-            const char* modes[] = {"Points to houses", "Exploding triangles", "Vertex normals"};
-            ImGui::Combo("Exercise", &_mode, modes, IM_ARRAYSIZE(modes));
-            if (_mode == 0)
-            {
-                ImGui::SliderFloat("House size", &_houseSize, 0.08f, 0.35f);
-                ImGui::TextUnformatted("4 points -> 4 triangle strips, 5 vertices each.");
-            }
-            else if (_mode == 1)
-            {
-                ImGui::SliderFloat("Displacement", &_explosion, 0.0f, 2.0f);
-                ImGui::Checkbox("Animate", &_animate);
-                ImGui::TextUnformatted("Each triangle moves along its face normal.");
-            }
-            else
-            {
-                ImGui::SliderFloat("Normal length", &_normalLength, 0.1f, 1.5f);
-                ImGui::TextUnformatted("Orange lines: normals at triangle vertices.");
-                ImGui::TextUnformatted("Shared corners are repeated for each face.");
-            }
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look (3D).");
-            ImGui::End();
+            Sandbox::UI::DrawGeometryShader(_settings);
             return {};
         }
 
@@ -227,11 +207,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _meshArray;
 
         uint32_t _vertexCount{};
-        float _houseSize{0.22f};
-        float _explosion{1.0f};
-        float _normalLength{0.6f};
+        Sandbox::UI::GeometryShaderSettings _settings;
         float _time{};
-        int _mode{};
-        bool _animate{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

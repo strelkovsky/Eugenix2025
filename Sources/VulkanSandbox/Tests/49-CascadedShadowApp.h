@@ -1,5 +1,7 @@
 #pragma once
 #include "SandboxCommon/Math/ShadowCascades.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -55,19 +57,21 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _angle += dt * 0.5f;
         }
         Result<> drawSample() override
         {
+            const auto objects = Sandbox::Scenes::CascadedShadowScene(_angle);
 
             const float aspect = float(width()) / float(height());
             const auto view = _camera.CalculateViewMatrix();
             const auto projection = perspectiveNO(glm::radians(fov), aspect, nearPlane, farPlane);
             const glm::vec3 toLight = glm::normalize(glm::vec3(-3, 7, 4));
             const auto lightView = glm::lookAt(toLight * 100.0f, glm::vec3(0), glm::vec3(0, 1, 0));
-            const auto cascades = Sandbox::FitShadowCascades(
-                view, lightView, glm::radians(fov), aspect, {nearPlane, _splitNear, _splitMiddle, farPlane});
+            const auto cascades =
+                Sandbox::FitShadowCascades(view, lightView, glm::radians(fov), aspect,
+                                           {nearPlane, _settings.splitNear, _settings.splitMiddle, farPlane});
             if (!cascades)
                 return fail(ErrorKind::InvalidState, "Invalid shadow frustum");
             const auto& lightVP = *cascades;
@@ -78,7 +82,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 begin({}, _shadows[i]);
                 _depthProgram.params.lightViewProjection = lightVP[i];
-                EX_TRY(drawScene(_depthProgram));
+                EX_TRY(drawTintedScene(_depthProgram, objects, _indexCount));
                 end();
                 sample(_shadows[i]);
             }
@@ -87,9 +91,9 @@ namespace Eugenix::Vulkan::Tutorial
             start();
             for (int i = 0; i < 4; ++i)
                 bindings.textures[i] = _shadows[i];
-            if (_viewMode >= 3)
+            if (_settings.viewMode >= 3)
             {
-                bindings.textures[4] = _shadows[_viewMode - 3];
+                bindings.textures[4] = _shadows[_settings.viewMode - 3];
                 use(_previewProgram);
                 select(_screenVao);
                 EX_TRY(vertices(3));
@@ -104,14 +108,14 @@ namespace Eugenix::Vulkan::Tutorial
                 for (int i = 0; i < 4; ++i)
                     _sceneProgram.params.lightVP[i] = lightVP[i];
                 _sceneProgram.params.lightDirection = toLight;
-                _sceneProgram.params.splitDistances = glm::vec2(_splitNear, _splitMiddle);
+                _sceneProgram.params.splitDistances = glm::vec2(_settings.splitNear, _settings.splitMiddle);
                 _sceneProgram.params.farDistance = farPlane;
-                _sceneProgram.params.bias = _bias;
-                _sceneProgram.params.pcf = _pcf;
-                _sceneProgram.params.singleMap = _viewMode == 1;
-                _sceneProgram.params.showCascades = _viewMode == 2;
+                _sceneProgram.params.bias = _settings.bias;
+                _sceneProgram.params.pcf = _settings.pcf;
+                _sceneProgram.params.singleMap = _settings.viewMode == 1;
+                _sceneProgram.params.showCascades = _settings.viewMode == 2;
                 select(_meshVao);
-                EX_TRY(drawScene(_sceneProgram));
+                EX_TRY(drawTintedScene(_sceneProgram, objects, _indexCount));
             }
 
             end();
@@ -119,52 +123,11 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(415, 240), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 49: cascaded shadows");
-            const char* modes[] = {"Cascades",     "Single map", "Cascade colors", "Near depth",
-                                   "Middle depth", "Far depth",  "Single depth"};
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Near split", &_splitNear, 5.0f, 15.0f, "%.1f");
-            ImGui::SliderFloat("Middle split", &_splitMiddle, 16.0f, 35.0f, "%.1f");
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.01f, "%.4f");
-            ImGui::Checkbox("PCF 3x3", &_pcf);
-            ImGui::SameLine();
-            ImGui::Checkbox("Animate object", &_animate);
-            ImGui::Text("Ranges: %.1f / %.1f / %.1f", _splitNear, _splitMiddle, farPlane);
-            ImGui::TextUnformatted("Cascade colors: near red, middle green, far blue.");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawCascadedShadow(_settings, farPlane);
             return {};
         }
 
       private:
-        Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale, float angle,
-                            const glm::vec3& tint)
-        {
-            auto m = glm::translate(glm::mat4(1), position);
-            m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
-            m = glm::scale(m, scale);
-            program.params.model = m;
-            if constexpr (requires { program.params.tint; })
-                program.params.tint = tint;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-        Result<> drawScene(auto& program)
-        {
-            EX_TRY(drawObject(program, {0, -1.15f, -18}, {10, 0.15f, 37}, 0, {0.57f, 0.62f, 0.68f}));
-            EX_TRY(
-                drawObject(program, {-2.0f, -0.05f, 6}, {0.6f, 0.95f, 0.6f}, _angle, {0.9f, 0.38f, 0.16f}));
-            EX_TRY(drawObject(program, {2.0f, -0.2f, 1}, {0.65f, 0.8f, 0.65f}, 0.3f, {0.25f, 0.57f, 0.87f}));
-            EX_TRY(drawObject(program, {-2.0f, -0.1f, -6}, {0.7f, 0.9f, 0.7f}, 0.2f, {0.38f, 0.78f, 0.25f}));
-            EX_TRY(
-                drawObject(program, {2.0f, -0.15f, -15}, {0.7f, 0.85f, 0.7f}, 0.6f, {0.85f, 0.47f, 0.18f}));
-            EX_TRY(drawObject(program, {-2.0f, 0.0f, -26}, {0.9f, 1.0f, 0.9f}, 0.2f, {0.28f, 0.62f, 0.85f}));
-            EX_TRY(drawObject(program, {2.0f, 0.2f, -38}, {1.0f, 1.2f, 1.0f}, 0.4f, {0.62f, 0.4f, 0.82f}));
-            return {};
-        }
-
         static constexpr int shadowSize = 512;
         static constexpr float fov = 45.0f, nearPlane = 0.1f, farPlane = 55.0f;
         Camera _camera{glm::vec3(0, 5.5f, 14), glm::vec3(0, 1, 0), -90.0f, -16.0f, 5.0f, 0.12f};
@@ -173,8 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _meshVao, _screenVao;
 
         uint32_t _indexCount{};
-        float _angle{}, _splitNear{10.0f}, _splitMiddle{24.0f}, _bias{0.0015f};
-        int _viewMode{};
-        bool _pcf{false}, _animate{true};
+        Sandbox::UI::CascadedShadowSettings _settings;
+        float _angle{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

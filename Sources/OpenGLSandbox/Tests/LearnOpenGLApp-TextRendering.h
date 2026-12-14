@@ -11,10 +11,10 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
-#include <imgui.h>
 #include <glm/glm.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -93,23 +93,20 @@ namespace Eugenix
             _program.SetUniform("glyph", 0);
             glBindSampler(0, 0);
             _array.Bind();
-            drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _scale, _color);
+            drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _settings.scale,
+                     _settings.color);
             drawText(
                 "FreeType glyphs + OpenGL alpha blending", 40.0f, float(height()) * 0.40f,
-                _scale * 0.65f, { 0.65f, 0.8f, 1.0f }
+                _settings.scale * 0.65f, { 0.65f, 0.8f, 1.0f }
             );
-            drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f, _scale * 0.65f, { 1.0f, 0.72f, 0.3f });
+            drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f, _settings.scale * 0.65f,
+                     {1.0f, 0.72f, 0.3f});
             glDisable(GL_BLEND);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Text Rendering");
-            ImGui::SliderFloat("Scale", &_scale, 0.4f, 2.0f);
-            ImGui::ColorEdit3("Text color", &_color.x);
-            ImGui::TextUnformatted("Rasterized once at 48 px; ASCII only.");
-            ImGui::End();
+            Sandbox::UI::DrawTextRendering(_settings);
         }
 
         void onCleanup() override
@@ -214,7 +211,6 @@ namespace Eugenix
         Render::OpenGL::Buffer _vertices;
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
-        glm::vec3 _color{ 0.9f, 0.9f, 0.8f };
-        float _scale{ 1.0f };
+        Sandbox::UI::TextRenderingSettings _settings;
     };
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Camera.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -54,8 +55,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_autoRotate)
-                _autoAngle = std::fmod(_autoAngle + dt * _speed * 360.0f, 360.0f);
+            if (_settings.autoRotate)
+                _autoAngle = std::fmod(_autoAngle + dt * _settings.speed * 360.0f, 360.0f);
         }
         Result<> drawSample() override
         {
@@ -64,22 +65,22 @@ namespace Eugenix::Vulkan::Tutorial
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
-            auto model = glm::rotate(glm::mat4(1), glm::radians(_rotation.x), glm::vec3(1, 0, 0));
-            model = glm::rotate(model, glm::radians(_rotation.y + _autoAngle), glm::vec3(0, 1, 0));
-            model = glm::rotate(model, glm::radians(_rotation.z), glm::vec3(0, 0, 1));
-            if (_selectedMesh == 4)
+            auto model = glm::rotate(glm::mat4(1), glm::radians(_settings.rotation.x), glm::vec3(1, 0, 0));
+            model = glm::rotate(model, glm::radians(_settings.rotation.y + _autoAngle), glm::vec3(0, 1, 0));
+            model = glm::rotate(model, glm::radians(_settings.rotation.z), glm::vec3(0, 0, 1));
+            if (_settings.selectedMesh == 4)
                 model = glm::rotate(model, glm::radians(55.0f), glm::vec3(1, 0, 0));
             use(_program);
             _program.params.model = model;
             _program.params.viewProjection = viewProjection;
-            _program.params.objectColor = _objectColor;
-            _program.params.lightColor = _lightColor;
-            _program.params.lightPosition = _lightPosition;
+            _program.params.objectColor = _settings.objectColor;
+            _program.params.lightColor = _settings.lightColor;
+            _program.params.lightPosition = _settings.lightPosition;
             _program.params.cameraPosition = _camera.getCameraPosition();
-            _program.params.ambient = _ambient;
-            _program.params.diffuseIntensity = _diffuse;
-            _program.params.attenuation = _attenuation;
-            auto& mesh = _meshes[static_cast<size_t>(_selectedMesh)];
+            _program.params.ambient = _settings.ambient;
+            _program.params.diffuseIntensity = _settings.diffuse;
+            _program.params.attenuation = _settings.attenuation;
+            auto& mesh = _meshes[static_cast<size_t>(_settings.selectedMesh)];
             select(mesh.vao);
             EX_TRY(indexed(mesh.count));
 
@@ -88,50 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400, 575), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 48: scene controls");
-            const char* meshes[] = {"Cube", "Sphere", "Pyramid", "Capsule", "Plane", "Sprite"};
-            static_assert(IM_ARRAYSIZE(meshes) == std::tuple_size_v<decltype(_meshes)>);
-            ImGui::Combo("Mesh", &_selectedMesh, meshes, IM_ARRAYSIZE(meshes));
-            for (int i = 0; i < IM_ARRAYSIZE(meshes); ++i)
-                if (ImGui::IsKeyPressed(static_cast<ImGuiKey>(ImGuiKey_1 + i), false))
-                    _selectedMesh = i;
-            ImGui::Text("Keys 1-6   %u triangles", _meshes[_selectedMesh].count / 3);
-            ImGui::Separator();
-            ImGui::TextUnformatted("Object");
-            ImGui::ColorEdit3("Object color", &_objectColor.x);
-            ImGui::SliderFloat3("Rotation (degrees)", &_rotation.x, -180.0f, 180.0f);
-            ImGui::Checkbox("Auto rotate", &_autoRotate);
-            ImGui::SliderFloat("Speed (turns/sec)", &_speed, 0.0f, 2.0f, "%.2f");
-            if (ImGui::Button("Reset object"))
-            {
-                _rotation = glm::vec3(0);
-                _autoAngle = 0;
-                _autoRotate = false;
-            }
-            ImGui::Separator();
-            ImGui::TextUnformatted("Point light");
-            ImGui::ColorEdit3("Light color", &_lightColor.x);
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -6.0f, 6.0f);
-            ImGui::SliderFloat("Ambient", &_ambient, 0.0f, 1.0f);
-            ImGui::SliderFloat("Diffuse intensity", &_diffuse, 0.0f, 3.0f);
-            ImGui::SliderFloat("Attenuation", &_attenuation, 0.0f, 0.3f);
-            ImGui::Separator();
-            ImGui::TextUnformatted("Camera");
-            auto position = _camera.getCameraPosition();
-            const auto direction = _camera.getCameraDirection();
-            if (ImGui::DragFloat3("Camera position", &position.x, 0.05f))
-            {
-                const float yaw = glm::degrees(std::atan2(direction.z, direction.x));
-                const float pitch = glm::degrees(std::asin(glm::clamp(direction.y, -1.0f, 1.0f)));
-                _camera = Camera(position, glm::vec3(0, 1, 0), yaw, pitch, 3.0f, 0.12f);
-            }
-            ImGui::Text("Direction: %.2f %.2f %.2f", direction.x, direction.y, direction.z);
-            if (ImGui::Button("Reset camera"))
-                _camera = Camera({0, 0, 7}, {0, 1, 0}, -90, 0, 3.0f, 0.12f);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawTweakUI(_settings, _camera, _autoAngle, _meshes);
             return {};
         }
 
@@ -139,10 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
         Camera _camera{glm::vec3(0, 0, 7), glm::vec3(0, 1, 0), -90, 0, 3.0f, 0.12f};
         std::array<Shape, 6> _meshes;
 
-        glm::vec3 _rotation{10, 25, 0}, _objectColor{0.20f, 0.58f, 0.85f};
-        glm::vec3 _lightColor{1, 1, 1}, _lightPosition{3, 4, 5};
-        float _autoAngle{}, _speed{0.2f}, _ambient{0.15f}, _diffuse{1.5f}, _attenuation{0.02f};
-        int _selectedMesh{};
-        bool _autoRotate{true};
+        Sandbox::UI::TweakUISettings _settings;
+        float _autoAngle{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

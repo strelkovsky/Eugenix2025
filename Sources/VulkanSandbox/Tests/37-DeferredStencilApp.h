@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Deferred.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -90,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _time += dt;
         }
 
@@ -108,11 +110,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _checkerTexture;
             select(_meshVao);
             const float angle = _time * 0.35f;
-            EX_TRY(drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f}));
-            EX_TRY(drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f}));
-            EX_TRY(drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f}));
-            EX_TRY(
-                drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f}));
+            const auto objects = Sandbox::Scenes::DeferredScene(angle, -angle);
+            EX_TRY(drawDeferredScene(_geometryProgram, objects, _indexCount));
 
             clearColor(0, 0, 0, 0);
             end();
@@ -123,33 +122,20 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures = {_position, _albedo, _normal, _uv};
             begin({_lighting}, depth, false, nullptr, 0, true);
 
-            if (_directional)
+            if (_settings.directional)
             {
                 use(_directionalProgram);
                 setCommon(_directionalProgram);
                 select(_screenVao);
                 EX_TRY(vertices(3));
             }
-            if (_points)
+            if (_settings.points)
             {
                 select(_sphereVao);
-                const std::array<glm::vec3, 3> positions = {
-                    {{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
-                const std::array<glm::vec3, 3> colors = {
-                    {{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
 
-                for (size_t i = 0; i < positions.size(); ++i)
+                for (const auto& light : Sandbox::Scenes::DeferredLights(_time))
                 {
-                    glm::vec3 p = positions[i];
-                    p.x += 0.4f * std::sin(_time + float(i) * 2.0f);
-                    constexpr float intensity = 1.5f, threshold = 0.06f, linear = 0.35f, quadratic = 0.44f;
-                    const float maxColor = std::max(colors[i].x, std::max(colors[i].y, colors[i].z));
-                    const float radius =
-                        (-linear + std::sqrt(linear * linear -
-                                             4.0f * quadratic * (1.0f - maxColor * intensity / threshold))) /
-                        (2.0f * quadratic);
-                    const auto model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(radius));
-                    const auto transform = viewProjection * model;
+                    const auto transform = viewProjection * light.volume;
 
                     clearAttachment(0, {}, extent, VK_IMAGE_ASPECT_STENCIL_BIT);
 
@@ -160,9 +146,9 @@ namespace Eugenix::Vulkan::Tutorial
                     use(_pointProgram);
                     setCommon(_pointProgram);
                     _pointProgram.params.transform = transform;
-                    _pointProgram.params.lightPosition = p;
-                    _pointProgram.params.lightColor = colors[i];
-                    _pointProgram.params.intensity = intensity;
+                    _pointProgram.params.lightPosition = light.position;
+                    _pointProgram.params.lightColor = light.color;
+                    _pointProgram.params.intensity = light.intensity;
                     EX_TRY(indexed(_sphereIndexCount));
                 }
             }
@@ -180,20 +166,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 37: stencil light volumes");
-            ImGui::Checkbox("Directional light", &_directional);
-            ImGui::Checkbox("Point lights", &_points);
-            ImGui::Checkbox("Animate", &_animate);
-            if (ImGui::Button("Camera inside red light"))
-                _camera =
-                    Camera(glm::vec3(-2.0f, 1.1f, 1.0f), glm::vec3(0, 1, 0), -90.0f, -10.0f, 4.0f, 0.12f);
-            ImGui::SameLine();
-            if (ImGui::Button("Reset camera"))
-                _camera = Camera(glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::TextUnformatted("Stencil restricts each point light to its volume.");
-            ImGui::End();
+            Sandbox::UI::DrawDeferredStencil(_settings, _camera);
             return {};
         }
 
@@ -204,17 +177,6 @@ namespace Eugenix::Vulkan::Tutorial
             program.params.screenSize = glm::vec2(float(width()), float(height()));
             program.params.eyePosition = _camera.getCameraPosition();
         }
-        Result<> drawCube(const glm::vec3& position, const glm::vec3& scale, float angle,
-                          const glm::vec3& tint)
-        {
-            auto world = glm::translate(glm::mat4(1.0f), position);
-            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
-            world = glm::scale(world, scale);
-            _geometryProgram.params.world = world;
-            _geometryProgram.params.tint = tint;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
 
@@ -223,6 +185,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
-        bool _animate{true}, _directional{true}, _points{true};
+        Sandbox::UI::DeferredLightingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

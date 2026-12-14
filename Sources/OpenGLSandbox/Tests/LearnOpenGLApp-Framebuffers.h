@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LearnOpenGL-Shared.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "LearnOpenGLApp-Base.h"
 
 namespace Eugenix
@@ -306,17 +307,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            //static float exposure = 1.0f;
-            //ImGui::SliderFloat("Exposure", &exposure, 0.1f, 5.0f);
-            //_tonemapPipeline.SetUniform("exposure", exposure);
-
-            ImGui::Begin("Select FB pipeline");
-
-            ImGui::Text("Selected - %d\n1 - Simple\n2 - ColorInverse\n3 - GrayScale\n4 - Kernel\n5 - Blur", _selectedPipeline + 1);
-
-            //ImGui::DragInt("Pipeline: ", &_selectedPipeline, 0.2f, 0, 5);
-
-            ImGui::End();
+            Sandbox::UI::DrawFramebufferPipeline(_selectedPipeline, false);
         }
 
         void onResize() override

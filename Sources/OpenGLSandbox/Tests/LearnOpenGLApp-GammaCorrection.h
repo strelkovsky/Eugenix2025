@@ -1,5 +1,7 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 
@@ -7,7 +9,6 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -170,17 +171,19 @@ namespace Eugenix
             _program.SetUniform("srgbAlbedo", 0);
             _program.SetUniform("rawAlbedo", 1);
             _program.SetUniform("screenWidth", float(width()));
-            _program.SetUniform("lightIntensity", _lightIntensity);
-            _program.SetUniform("attenuationMode", _attenuationMode);
-            _program.SetUniform("viewMode", _viewMode);
-            _program.SetUniform("errorMode", _errorMode);
+            _program.SetUniform("lightIntensity", _settings.lightIntensity);
+            _program.SetUniform("attenuationMode", _settings.attenuationMode);
+            _program.SetUniform("viewMode", _settings.viewMode);
+            _program.SetUniform("errorMode", _settings.errorMode);
             _srgbTexture.Bind(0);
             _rawTexture.Bind(1);
             _meshArray.Bind();
-            drawObject({ 0.0f, -0.05f, 0.0f }, { 6.0f, 0.05f, 6.0f }, false);
-            for (float x : { -3.0f, -1.0f, 1.0f, 3.0f })
+            for (const auto& object : Sandbox::Scenes::GammaCorrection())
             {
-                drawObject({ x, 0.7f, 0.0f }, { 0.07f, 0.07f, 0.07f }, true);
+                _program.SetUniform("model", object.model);
+                _program.SetUniform("unlit", object.surface == Sandbox::Scenes::Surface::Emissive);
+                Render::OpenGL::Commands::DrawIndexed(
+                    Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
             }
             if (framebufferSRGB)
             {
@@ -190,22 +193,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(485.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Gamma Correction");
-            ImGui::PushItemWidth(220.0f);
-            const char* views[] = { "Split: incorrect | correct", "Correct", "Incorrect", "Difference x3" };
-            const char* errors[] = { "No decode or output encode", "No texture decode", "No output encoding", "Double output encoding" };
-            const char* attenuation[] = { "1 / (1 + distance^2)", "1 / (1 + distance)" };
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::Combo("Incorrect pipeline", &_errorMode, errors, IM_ARRAYSIZE(errors));
-            ImGui::Combo("Attenuation", &_attenuationMode, attenuation, IM_ARRAYSIZE(attenuation));
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 3.0f, "%.2f");
-            ImGui::TextUnformatted("Correct: sRGB decode -> linear light -> sRGB output.");
-            ImGui::TextUnformatted("Linear 0.5 encodes to about 0.735 sRGB.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawGammaCorrection(_settings);
         }
 
         void onCleanup() override
@@ -227,19 +215,6 @@ namespace Eugenix
             Tutorial::UploadTexture(_rawTexture, floor, {.mipmaps = true});
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.SetUniform("model", model);
-            _program.SetUniform("unlit", unlit);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 4.5f, 8.0f),
@@ -256,9 +231,6 @@ namespace Eugenix
         Render::OpenGL::Texture2D _srgbTexture;
         Render::OpenGL::Texture2D _rawTexture;
         uint32_t _indexCount{};
-        float _lightIntensity{ 1.0f };
-        int _attenuationMode{};
-        int _viewMode{};
-        int _errorMode{};
+        Sandbox::UI::GammaCorrectionSettings _settings;
     };
 }

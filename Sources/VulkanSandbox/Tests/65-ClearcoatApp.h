@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Assets/PbrModel.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -51,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate)
+            if (_settings.rotate)
             {
                 _angle += deltaTime * 0.3f;
             }
@@ -78,15 +79,16 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.baseColorFactor = _factors.baseColor;
             _program.params.metallicFactor = _factors.metallic;
             _program.params.roughnessFactor = _factors.roughness;
-            _program.params.lightIntensity = _lightIntensity;
-            _program.params.environmentIntensity = _environmentIntensity;
-            _program.params.exposure = _exposure;
-            _program.params.displayMode = _displayMode;
-            _program.params.useNormalMap = _useNormalMap;
-            _program.params.clearcoatFactor = _coatEnabled ? _factors.clearcoat * _coatScale : 0.0f;
+            _program.params.lightIntensity = _settings.lightIntensity;
+            _program.params.environmentIntensity = _settings.environmentIntensity;
+            _program.params.exposure = _settings.exposure;
+            _program.params.displayMode = _settings.displayMode;
+            _program.params.useNormalMap = _settings.useNormalMap;
+            _program.params.clearcoatFactor =
+                _settings.coatEnabled ? _factors.clearcoat * _settings.coatScale : 0.0f;
             _program.params.clearcoatRoughness = _factors.coatRoughness;
-            _program.params.useClearcoatNormal = _useClearcoatNormal;
-            _program.params.splitView = _splitView;
+            _program.params.useClearcoatNormal = _settings.useClearcoatNormal;
+            _program.params.splitView = _settings.splitView;
             _program.params.screenWidth = float(width());
             bindings.textures[0] = _baseColor;
             bindings.textures[1] = _metallicRoughness;
@@ -103,24 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(425.0f, 340.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 65: Clearcoat");
-            const char* modes[] = {"Coated material", "Base normal",  "Coat normal",
-                                   "Coat weight",     "Coat Fresnel", "Coat light"};
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Enable clearcoat", &_coatEnabled);
-            ImGui::Checkbox("Split: no coat | coat", &_splitView);
-            ImGui::SliderFloat("Coat intensity", &_coatScale, 0.0f, 1.0f);
-            ImGui::SliderFloat("Coat roughness", &_factors.coatRoughness, 0.0f, 1.0f);
-            ImGui::SliderFloat("Direct light", &_lightIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Environment", &_environmentIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 4.0f);
-            ImGui::Checkbox("Base normal map", &_useNormalMap);
-            ImGui::Checkbox("Coat normal map", &_useClearcoatNormal);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawClearcoat(_settings, _factors.coatRoughness);
             return {};
         }
 
@@ -131,14 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_baseColor{}, *_metallicRoughness{}, *_normal{}, *_clearcoatNormal{};
         Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _lightIntensity{2.0f}, _environmentIntensity{1.0f}, _exposure{1.0f};
-        float _coatScale{1.0f};
+        Sandbox::UI::ClearcoatSettings _settings;
         float _angle{};
-        int _displayMode{};
-        bool _useNormalMap{true};
-        bool _useClearcoatNormal{true};
-        bool _coatEnabled{true};
-        bool _splitView{false};
-        bool _rotate{false};
     };
 } // namespace Eugenix::Vulkan::Tutorial

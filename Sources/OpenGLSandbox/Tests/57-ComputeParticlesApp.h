@@ -7,10 +7,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Simulation.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -178,7 +178,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_paused)
+            if (!_settings.paused)
             {
                 _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
             }
@@ -192,18 +192,19 @@ namespace Eugenix
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, _velocities.NativeHandle());
 
             int steps = 0;
-            while (!_paused && _accumulator >= fixedStep && steps < maxSteps)
+            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
             {
                 _angle += 0.45f * fixedStep;
                 const auto attractor = attractorPosition();
                 _computeProgram.Bind();
-                _computeProgram.SetUniform("particleCount", static_cast<uint32_t>(_particleCount));
+                _computeProgram.SetUniform("particleCount", static_cast<uint32_t>(_settings.particleCount));
                 _computeProgram.SetUniform("deltaTime", fixedStep);
-                _computeProgram.SetUniform("strength", _strength);
+                _computeProgram.SetUniform("strength", _settings.strength);
                 _computeProgram.SetUniform("maxDistance", 25.0f);
                 _computeProgram.SetUniform("attractorA", attractor);
                 _computeProgram.SetUniform("attractorB", -attractor);
-                const GLuint groups = (static_cast<GLuint>(_particleCount) + localSize - 1) / localSize;
+                const GLuint groups =
+                    (static_cast<GLuint>(_settings.particleCount) + localSize - 1) / localSize;
                 glDispatchCompute(groups, 1, 1);
                 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
                 _accumulator -= fixedStep;
@@ -231,10 +232,10 @@ namespace Eugenix
             glDepthMask(GL_FALSE);
             _particleProgram.Bind();
             _particleProgram.SetUniform("viewProjection", viewProjection);
-            _particleProgram.SetUniform("pointSize", _pointSize);
+            _particleProgram.SetUniform("pointSize", _settings.pointSize);
             _particleProgram.SetUniform("pointColor", glm::vec4(0.25f, 0.65f, 1.0f, 0.12f));
             _particleArray.Bind();
-            glDrawArrays(GL_POINTS, 0, _particleCount);
+            glDrawArrays(GL_POINTS, 0, _settings.particleCount);
 
             _markerProgram.Bind();
             _markerProgram.SetUniform("viewProjection", viewProjection);
@@ -251,27 +252,8 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 200.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 57: Compute particles");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderInt("Particles", &_particleCount, 1024, maxParticles);
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Attraction", &_strength, 1.0f, 60.0f);
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Point size", &_pointSize, 1.0f, 6.0f);
-            if (ImGui::Checkbox("Pause", &_paused))
-            {
-                _accumulator = 0.0f;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Reset"))
-            {
+            if (Sandbox::UI::DrawComputeParticles(_settings, maxParticles, _accumulator))
                 resetParticles();
-            }
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Particles are simulated on the GPU.");
-            ImGui::End();
         }
 
         void onCleanup() override
@@ -335,11 +317,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _computeProgram;
         Render::OpenGL::ShaderProgram _particleProgram;
         Render::OpenGL::ShaderProgram _markerProgram;
-        int _particleCount{ 32768 };
-        float _strength{ 24.0f };
-        float _pointSize{ 2.5f };
+        Sandbox::UI::ComputeParticlesSettings _settings;
         float _angle{};
         float _accumulator{};
-        bool _paused{};
     };
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 namespace Eugenix::Vulkan::Tutorial
@@ -60,11 +61,12 @@ namespace Eugenix::Vulkan::Tutorial
 
             _nextGlyph = 0;
             select(_array);
-            EX_TRY(drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _scale, _color));
+            EX_TRY(drawText("LearnOpenGL: Text Rendering", 40.0f, float(height()) * 0.52f, _settings.scale,
+                            _settings.color));
             EX_TRY(drawText("FreeType glyphs + Vulkan alpha blending", 40.0f, float(height()) * 0.40f,
-                            _scale * 0.65f, {0.65f, 0.8f, 1.0f}));
-            EX_TRY(drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f, _scale * 0.65f,
-                            {1.0f, 0.72f, 0.3f}));
+                            _settings.scale * 0.65f, {0.65f, 0.8f, 1.0f}));
+            EX_TRY(drawText("ASCII: 0123456789  Aa Bb Cc", 40.0f, float(height()) * 0.30f,
+                            _settings.scale * 0.65f, {1.0f, 0.72f, 0.3f}));
 
             end();
             return {};
@@ -72,12 +74,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Text Rendering");
-            ImGui::SliderFloat("Scale", &_scale, 0.4f, 2.0f);
-            ImGui::ColorEdit3("Text color", &_color.x);
-            ImGui::TextUnformatted("Rasterized once at 48 px; ASCII only.");
-            ImGui::End();
+            Sandbox::UI::DrawTextRendering(_settings);
             return {};
         }
 
@@ -160,7 +157,6 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* _vertices{};
         Mesh _array;
 
-        glm::vec3 _color{0.9f, 0.9f, 0.8f};
-        float _scale{1.0f};
+        Sandbox::UI::TextRenderingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

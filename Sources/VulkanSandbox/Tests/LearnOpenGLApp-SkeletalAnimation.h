@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -40,9 +41,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
-                _time = std::fmod(_time + std::min(deltaTime, 0.1f) * _speed, 4.0f);
+                _time = std::fmod(_time + std::min(deltaTime, 0.1f) * _settings.speed, 4.0f);
             }
         }
 
@@ -69,8 +70,8 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.viewProjection = viewProjection;
             _program.params.bones[0] = root;
             _program.params.bones[1] = child;
-            _program.params.bindPose = _bindPose;
-            _program.params.viewWeights = _viewWeights;
+            _program.params.bindPose = _settings.bindPose;
+            _program.params.viewWeights = _settings.viewWeights;
             select(_array);
             EX_TRY(indexed(_indexCount));
 
@@ -80,17 +81,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(425, 190), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Skeletal Animation");
-            ImGui::Checkbox("Animate", &_animate);
-            ImGui::Checkbox("Bind pose", &_bindPose);
-            ImGui::Checkbox("Show bone weights", &_viewWeights);
-            ImGui::SliderFloat("Animation speed", &_speed, 0.0f, 2.0f);
-            ImGui::SliderFloat("Clip time", &_time, 0.0f, 3.999f);
-            ImGui::TextUnformatted("Blue: root bone; orange: child bone.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawSkeletalAnimation(_settings, _time);
             return {};
         }
 
@@ -145,9 +136,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         uint32_t _indexCount{};
         float _time{};
-        float _speed{1.0f};
-        bool _animate{true};
-        bool _bindPose{};
-        bool _viewWeights{true};
+        Sandbox::UI::SkeletalAnimationSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,10 +1,10 @@
 #pragma once
 #include "SandboxCommon/Math/Heightmap.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -87,16 +87,16 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
-            _program.SetUniform("heightScale", _heightScale);
+            _program.SetUniform("heightScale", _settings.heightScale);
             _program.SetUniform("wireframePass", false);
             _array.Bind();
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glEnable(GL_POLYGON_OFFSET_FILL);
                 glPolygonOffset(1.0f, 1.0f);
             }
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glDisable(GL_POLYGON_OFFSET_FILL);
                 glDepthFunc(GL_LEQUAL);
@@ -110,15 +110,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390, 160), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: CPU Heightmap");
-            ImGui::SliderFloat("Height scale", &_heightScale, 0.0f, 3.0f);
-            ImGui::Checkbox("Wireframe", &_wireframe);
-            constexpr int gridSize = Sandbox::Heightmap::GridSize;
-            ImGui::Text("CPU grid: %d x %d; triangles: %u", gridSize, gridSize, _indexCount / 3);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawHeightmap(_settings, _indexCount);
         }
 
         void onCleanup() override
@@ -136,7 +128,6 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
         uint32_t _indexCount{};
-        float _heightScale{ 1.0f };
-        bool _wireframe{};
+        Sandbox::UI::HeightmapSettings _settings;
     };
 }

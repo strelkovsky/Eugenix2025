@@ -34,47 +34,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::Begin("Light Control");
-
-            int lightCount = std::max(1, (int)lights.size());
-            ImGui::SliderInt("Select Light", &_selectedLightIndex, 0, lightCount - 1);
-
-            static const char* light_types[] = { "Directional", "Point", "Spot" };
-
-            auto& selectedLight = lights[_selectedLightIndex];
-
-            int type = static_cast<int>(selectedLight.type);
-            if (ImGui::Combo("Light Type", &type, light_types, IM_ARRAYSIZE(light_types)))
-                selectedLight.type = static_cast<LightType>(type);
-
-            if (selectedLight.type == LightType::Directional || selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat3("Direction", glm::value_ptr(selectedLight.direction), -1.0f, 1.0f);
-                selectedLight.direction = glm::normalize(selectedLight.direction);
-            }
-
-            if (selectedLight.type == LightType::Point || selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat3("Position", glm::value_ptr(selectedLight.position), -10.0f, 10.0f);
-            }
-
-            ImGui::ColorEdit3("Ambient", glm::value_ptr(selectedLight.ambient));
-            ImGui::ColorEdit3("Diffuse", glm::value_ptr(selectedLight.diffuse));
-            ImGui::ColorEdit3("Specular", glm::value_ptr(selectedLight.specular));
-
-            if (selectedLight.type == LightType::Point)
-            {
-                ImGui::SliderFloat("Constant", &selectedLight.constant, 0.5f, 2.0f);
-                ImGui::SliderFloat("Linear", &selectedLight.linear, 0.001f, 0.2f);
-                ImGui::SliderFloat("Quadratic", &selectedLight.quadratic, 0.0001f, 0.1f);
-            }
-
-            if (selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat("CutOff", &selectedLight.cutOff, 0.0f, glm::pi<float>());
-            }
-
-            ImGui::End();
+            editLights();
         }
 
         void onRender() override

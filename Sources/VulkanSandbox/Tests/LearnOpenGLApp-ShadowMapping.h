@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -55,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _angle += deltaTime * 0.5f;
             }
@@ -63,18 +65,20 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            const auto objects = Sandbox::Scenes::ShadowMapping(_angle);
 
             if (width() <= 0 || height() <= 0)
             {
                 return {};
             }
-            const float azimuth = glm::radians(_lightAzimuth);
-            const float elevation = glm::radians(_lightElevation);
+            const float azimuth = glm::radians(_settings.lightAzimuth);
+            const float elevation = glm::radians(_settings.lightElevation);
             const glm::vec3 toLight =
                 glm::normalize(glm::vec3(std::cos(elevation) * std::cos(azimuth), std::sin(elevation),
                                          std::cos(elevation) * std::sin(azimuth)));
             const auto lightViewProjection =
-                orthoNO(-_extent, _extent, -_extent, _extent, 0.1f, 35.0f) *
+                orthoNO(-_settings.extent, _settings.extent, -_settings.extent, _settings.extent, 0.1f,
+                        35.0f) *
                 glm::lookAt(toLight * 15.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -85,31 +89,31 @@ namespace Eugenix::Vulkan::Tutorial
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightViewProjection;
             select(_meshArray);
-            EX_TRY(drawFloor(_depthProgram));
-            if (_frontFaceCulling)
+            EX_TRY(drawTintedScene(_depthProgram, objects.floor, _indexCount));
+            if (_settings.frontFaceCulling)
             {
 
                 _depthProgram.program.cull = VK_CULL_MODE_FRONT_BIT;
             }
-            EX_TRY(drawCubes(_depthProgram));
+            EX_TRY(drawTintedScene(_depthProgram, objects.cubes, _indexCount));
             end();
             sample(_shadowMap);
-            if (_frontFaceCulling)
+            if (_settings.frontFaceCulling)
             {
                 _depthProgram.program.cull = VK_CULL_MODE_NONE;
             }
 
             clearColor(0.035f, 0.050f, 0.075f, 1.0f);
             start();
-            if (_viewMode == 4)
+            if (_settings.viewMode == 4)
             {
 
                 bindings.textures[1] = _shadowMap;
 
                 use(_previewProgram);
 
-                _previewProgram.params.previewMin = _previewMin;
-                _previewProgram.params.previewMax = _previewMax;
+                _previewProgram.params.previewMin = _settings.previewMin;
+                _previewProgram.params.previewMax = _settings.previewMax;
                 select(_screenArray);
                 EX_TRY(vertices(3));
 
@@ -124,15 +128,15 @@ namespace Eugenix::Vulkan::Tutorial
             _sceneProgram.params.lightViewProjection = lightViewProjection;
             _sceneProgram.params.lightDirection = toLight;
 
-            _sceneProgram.params.depthBias = _bias;
-            _sceneProgram.params.slopeBias = _slopeBias;
-            _sceneProgram.params.pcfRadius = _pcfRadius;
+            _sceneProgram.params.depthBias = _settings.bias;
+            _sceneProgram.params.slopeBias = _settings.slopeBias;
+            _sceneProgram.params.pcfRadius = _settings.pcfRadius;
             _sceneProgram.params.screenWidth = float(width());
-            _sceneProgram.params.usePCF = _pcf;
-            _sceneProgram.params.viewMode = _viewMode;
+            _sceneProgram.params.usePCF = _settings.pcf;
+            _sceneProgram.params.viewMode = _settings.viewMode;
             select(_meshArray);
-            EX_TRY(drawFloor(_sceneProgram));
-            EX_TRY(drawCubes(_sceneProgram));
+            EX_TRY(drawTintedScene(_sceneProgram, objects.floor, _indexCount));
+            EX_TRY(drawTintedScene(_sceneProgram, objects.cubes, _indexCount));
 
             end();
             return {};
@@ -140,65 +144,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(460.0f, 350.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Shadow Mapping");
-            ImGui::PushItemWidth(200.0f);
-            const char* modes[] = {"Scene", "Shadow visibility", "Light frustum coverage",
-                                   "Split: hard | PCF", "Light depth map"};
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            if (_viewMode == 4)
-            {
-                ImGui::SliderFloat("Preview min", &_previewMin, 0.0f, 0.99f, "%.2f");
-                ImGui::SliderFloat("Preview max", &_previewMax, 0.01f, 1.0f, "%.2f");
-                _previewMax = std::max(_previewMax, _previewMin + 0.01f);
-            }
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.02f, "%.4f");
-            ImGui::Checkbox("Slope-scaled bias", &_slopeBias);
-            ImGui::Checkbox("PCF 3x3", &_pcf);
-            ImGui::SliderFloat("PCF radius (texels)", &_pcfRadius, 0.0f, 3.0f, "%.1f");
-            ImGui::Checkbox("Front-face cull (cubes)", &_frontFaceCulling);
-            ImGui::SliderFloat("Light frustum half-size", &_extent, 2.0f, 12.0f, "%.1f");
-            ImGui::SliderFloat("Light azimuth", &_lightAzimuth, -180.0f, 180.0f, "%.0f deg");
-            ImGui::SliderFloat("Light elevation", &_lightElevation, 10.0f, 85.0f, "%.0f deg");
-            ImGui::Checkbox("Animate cube", &_animate);
-            ImGui::Text("Shadow map: %d x %d", shadowSize, shadowSize);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawShadowMapping(_settings, shadowSize);
             return {};
         }
 
       private:
-        Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale,
-                            const glm::vec3& tint, float angle = 0.0f)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.params.model = model;
-            if constexpr (requires { program.params.tint; })
-                program.params.tint = tint;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
-        Result<> drawFloor(auto& program)
-        {
-            EX_TRY(drawObject(program, {0.0f, -1.1f, 0.0f}, {6.0f, 0.1f, 6.0f}, {0.62f, 0.59f, 0.52f}));
-            return {};
-        }
-
-        Result<> drawCubes(auto& program)
-        {
-            EX_TRY(drawObject(program, {-1.7f, -0.25f, 0.0f}, {0.65f, 0.75f, 0.65f}, {0.80f, 0.32f, 0.12f},
-                              _angle));
-            EX_TRY(
-                drawObject(program, {0.6f, -0.4f, -1.5f}, {0.6f, 0.6f, 0.6f}, {0.14f, 0.48f, 0.80f}, 0.4f));
-            EX_TRY(drawObject(program, {1.5f, -0.5f, 1.5f}, {0.5f, 0.5f, 0.5f}, {0.25f, 0.73f, 0.38f}, 0.2f));
-            return {};
-        }
-
         static constexpr int shadowSize = 512;
         Camera _camera{
             glm::vec3(6.0f, 5.0f, 9.0f), glm::vec3(0.0f, 1.0f, 0.0f), -123.0f, -24.0f, 4.0f, 0.12f};
@@ -208,18 +158,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _shadowMap{};
 
         uint32_t _indexCount{};
-        float _bias{0.0015f};
-        float _pcfRadius{1.0f};
-        float _extent{6.0f};
-        float _lightAzimuth{130.0f};
-        float _lightElevation{50.0f};
+        Sandbox::UI::ShadowMappingSettings _settings;
         float _angle{};
-        float _previewMin{0.2f};
-        float _previewMax{0.7f};
-        int _viewMode{};
-        bool _slopeBias{true};
-        bool _pcf{true};
-        bool _frontFaceCulling{};
-        bool _animate{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

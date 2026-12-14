@@ -5,10 +5,10 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -133,7 +133,7 @@ namespace Eugenix
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
 
-            if (_rotate)
+            if (_settings.rotate)
             {
                 _angle += deltaTime * 0.5f;
             }
@@ -165,16 +165,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 160.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 53: Vertex Pulling");
-            ImGui::TextUnformatted("Left: vertex attributes. Right: SSBO pulling.");
-            ImGui::TextUnformatted("Both use the same vertex and index buffers.");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderInt("Vertex ID (-1: none)", &_selectedVertex, -1, 3);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawVertexPulling(_settings);
         }
 
         void onCleanup() override
@@ -202,7 +193,7 @@ namespace Eugenix
                 glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0.0f, 1.0f, 0.0f));
             program.Bind();
             program.SetUniform("transform", viewProjection * model);
-            program.SetUniform("selectedVertex", _selectedVertex);
+            program.SetUniform("selectedVertex", _settings.selectedVertex);
             vertexArray.Bind();
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, 6, DataType::UInt);
         }
@@ -223,7 +214,6 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _attributeProgram;
         Render::OpenGL::ShaderProgram _pullingProgram;
         float _angle{};
-        int _selectedVertex{ -1 };
-        bool _rotate{};
+        Sandbox::UI::VertexPullingSettings _settings;
     };
 }

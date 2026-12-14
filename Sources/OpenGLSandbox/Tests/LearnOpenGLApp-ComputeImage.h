@@ -3,10 +3,10 @@
 #include <algorithm>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/glm.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
@@ -83,7 +83,7 @@ namespace Eugenix
 
         void onUpdate(float deltaTime) override
         {
-            if (!_paused) _time += std::min(deltaTime, 0.1f);
+            if (!_settings.paused) _time += std::min(deltaTime, 0.1f);
         }
 
         void onRender() override
@@ -91,7 +91,7 @@ namespace Eugenix
             if (width() <= 0 || height() <= 0) return;
             _compute.Bind();
             _compute.SetUniform("time", _time);
-            _compute.SetUniform("mode", _mode);
+            _compute.SetUniform("mode", _settings.mode);
             glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT);
             glBindImageTexture(0, _texture, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F);
             glDispatchCompute((imageWidth + 7) / 8, (imageHeight + 7) / 8, 1);
@@ -112,14 +112,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400, 150), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Compute Image");
-            const char* modes[] = { "Gradient", "Work groups", "Local invocations" };
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Pause", &_paused);
-            ImGui::Text("Image %d x %d; groups 8 x 8", imageWidth, imageHeight);
-            ImGui::End();
+            Sandbox::UI::DrawComputeImage(_settings, imageWidth, imageHeight);
         }
 
         void onCleanup() override
@@ -138,7 +131,6 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         GLuint _texture{};
         float _time{};
-        int _mode{};
-        bool _paused{};
+        Sandbox::UI::ComputeImageSettings _settings;
     };
 }

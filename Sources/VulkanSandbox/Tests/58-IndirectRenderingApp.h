@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -51,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -72,23 +73,23 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.vertices = _objects;
             use(_program);
             _program.params.viewProjection = viewProjection;
-            _program.params.useIndirect = _indirect ? 1 : 0;
+            _program.params.useIndirect = _settings.indirect ? 1 : 0;
             select(_vertexArray);
 
-            if (_indirect)
+            if (_settings.indirect)
             {
 
                 EX_TRY(bindDraw());
-                vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _drawCount,
+                vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _settings.drawCount,
                                          sizeof(VkDrawIndexedIndirectCommand));
                 ++_stats.drawCalls;
-                for (int i = 0; i < _drawCount; ++i)
+                for (int i = 0; i < _settings.drawCount; ++i)
                     _stats.geometry(_commands[i].count, _commands[i].instanceCount,
                                     _program.program.inputTopology());
             }
             else
             {
-                for (int i = 0; i < _drawCount; ++i)
+                for (int i = 0; i < _settings.drawCount; ++i)
                 {
                     const auto& command = _commands[i];
 
@@ -103,17 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(405.0f, 180.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 58: Indirect rendering");
-            ImGui::Checkbox("Multi-draw indirect", &_indirect);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderInt("Objects", &_drawCount, 1, maxDraws);
-            ImGui::Checkbox("Animate", &_animate);
-            ImGui::Text("Draw commands: %d", _drawCount);
-            ImGui::Text("Draw API calls: %d", _indirect ? 1 : _drawCount);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawIndirectRendering(_settings, maxDraws);
             return {};
         }
 
@@ -196,9 +187,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         std::array<IndirectRenderingTutorial::DrawCommand, maxDraws> _commands{};
         std::array<IndirectRenderingTutorial::ObjectData, maxDraws> _objectData{};
-        int _drawCount{maxDraws};
+        Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
-        bool _indirect{true};
-        bool _animate{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,5 +1,8 @@
 #pragma once
 #include "SandboxCommon/Math/ShadowCascades.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 #include "GeometryUpload.h"
 
 #include "42-ShadowPCFApp.h"
@@ -101,17 +104,20 @@ namespace Eugenix
         }
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
-            if (_animate) _angle+=dt*0.5f;
+            if (_settings.animate) _angle+=dt*0.5f;
         }
         void onRender() override {
+            const auto objects = Sandbox::Scenes::CascadedShadowScene(_angle);
+
             using namespace Render;
             const float aspect=float(width())/float(height());
             const auto view=_camera.CalculateViewMatrix();
             const auto projection=Math::PerspectiveNO(glm::radians(fov),aspect,nearPlane,farPlane);
             const glm::vec3 toLight=glm::normalize(glm::vec3(-3,7,4));
             const auto lightView=glm::lookAt(toLight*100.0f,glm::vec3(0),glm::vec3(0,1,0));
-            const auto cascades = Sandbox::FitShadowCascades(
-                view, lightView, glm::radians(fov), aspect, {nearPlane, _splitNear, _splitMiddle, farPlane});
+            const auto cascades =
+                Sandbox::FitShadowCascades(view, lightView, glm::radians(fov), aspect,
+                                           {nearPlane, _settings.splitNear, _settings.splitMiddle, farPlane});
             if (!cascades)
                 return;
             const auto& lightVP = *cascades;
@@ -121,13 +127,16 @@ namespace Eugenix
             _depthProgram.Bind(); _meshVao.Bind();
             for (size_t i=0;i<_shadows.size();++i) {
                 _shadows[i].Bind(); glClear(GL_DEPTH_BUFFER_BIT);
-                _depthProgram.SetUniform("lightViewProjection",lightVP[i]); drawScene(_depthProgram);
+                _depthProgram.SetUniform("lightViewProjection",lightVP[i]);
+                Tutorial::DrawTintedScene(_depthProgram, objects, _indexCount);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             for (int i=0;i<4;++i) glBindTextureUnit(i,_shadows[i].Texture());
-            if (_viewMode>=3) {
-                glDisable(GL_DEPTH_TEST); glBindTextureUnit(4,_shadows[_viewMode-3].Texture()); glBindSampler(4,_rawSampler);
+            if (_settings.viewMode>=3) {
+                glDisable(GL_DEPTH_TEST);
+                glBindTextureUnit(4, _shadows[_settings.viewMode - 3].Texture());
+                glBindSampler(4, _rawSampler);
                 _previewProgram.Bind(); _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
                 glEnable(GL_DEPTH_TEST);
             } else {
@@ -135,25 +144,21 @@ namespace Eugenix
                 _sceneProgram.SetUniform("shadow0",0); _sceneProgram.SetUniform("shadow1",1);
                 _sceneProgram.SetUniform("shadow2",2); _sceneProgram.SetUniform("shadowSingle",3);
                 for(int i=0;i<4;++i) _sceneProgram.SetUniform("lightVP["+std::to_string(i)+"]",lightVP[i]);
-                _sceneProgram.SetUniform("lightDirection",toLight); _sceneProgram.SetUniform("splitDistances",glm::vec2(_splitNear,_splitMiddle));
-                _sceneProgram.SetUniform("farDistance",farPlane); _sceneProgram.SetUniform("bias",_bias);
-                _sceneProgram.SetUniform("pcf",_pcf); _sceneProgram.SetUniform("singleMap",_viewMode==1);
-                _sceneProgram.SetUniform("showCascades",_viewMode==2); _meshVao.Bind(); drawScene(_sceneProgram);
+                _sceneProgram.SetUniform("lightDirection", toLight);
+                _sceneProgram.SetUniform("splitDistances",
+                                         glm::vec2(_settings.splitNear, _settings.splitMiddle));
+                _sceneProgram.SetUniform("farDistance", farPlane);
+                _sceneProgram.SetUniform("bias", _settings.bias);
+                _sceneProgram.SetUniform("pcf", _settings.pcf);
+                _sceneProgram.SetUniform("singleMap", _settings.viewMode == 1);
+                _sceneProgram.SetUniform("showCascades", _settings.viewMode == 2);
+                _meshVao.Bind();
+                Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
             }
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(415,240),ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 49: cascaded shadows");
-            const char* modes[]={"Cascades","Single map","Cascade colors","Near depth","Middle depth","Far depth","Single depth"};
-            ImGui::Combo("View",&_viewMode,modes,IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Near split",&_splitNear,5.0f,15.0f,"%.1f");
-            ImGui::SliderFloat("Middle split",&_splitMiddle,16.0f,35.0f,"%.1f");
-            ImGui::SliderFloat("Depth bias",&_bias,0.0f,0.01f,"%.4f");
-            ImGui::Checkbox("PCF 3x3",&_pcf); ImGui::SameLine(); ImGui::Checkbox("Animate object",&_animate);
-            ImGui::Text("Ranges: %.1f / %.1f / %.1f",_splitNear,_splitMiddle,farPlane);
-            ImGui::TextUnformatted("Cascade colors: near red, middle green, far blue.");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawCascadedShadow(_settings, farPlane);
         }
         void onCleanup() override {
             glUseProgram(0); glBindSampler(4,0); glBindTextureUnit(4,0);
@@ -163,21 +168,6 @@ namespace Eugenix
             _depthProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
         }
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
-            auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
-            program.SetUniform("model",m); program.SetUniform("tint",tint);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
-        }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            drawObject(program,{0,-1.15f,-18},{10,0.15f,37},0,{0.57f,0.62f,0.68f});
-            drawObject(program,{-2.0f,-0.05f,6},{0.6f,0.95f,0.6f},_angle,{0.9f,0.38f,0.16f});
-            drawObject(program,{2.0f,-0.2f,1},{0.65f,0.8f,0.65f},0.3f,{0.25f,0.57f,0.87f});
-            drawObject(program,{-2.0f,-0.1f,-6},{0.7f,0.9f,0.7f},0.2f,{0.38f,0.78f,0.25f});
-            drawObject(program,{2.0f,-0.15f,-15},{0.7f,0.85f,0.7f},0.6f,{0.85f,0.47f,0.18f});
-            drawObject(program,{-2.0f,0.0f,-26},{0.9f,1.0f,0.9f},0.2f,{0.28f,0.62f,0.85f});
-            drawObject(program,{2.0f,0.2f,-38},{1.0f,1.2f,1.0f},0.4f,{0.62f,0.4f,0.82f});
-        }
-
         static constexpr int shadowSize=512;
         static constexpr float fov=45.0f,nearPlane=0.1f,farPlane=55.0f;
         Camera _camera{glm::vec3(0,5.5f,14),glm::vec3(0,1,0),-90.0f,-16.0f,5.0f,0.12f};
@@ -187,9 +177,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram,_previewProgram;
         GLuint _rawSampler{};
         uint32_t _indexCount{};
-        float _angle{},_splitNear{10.0f},_splitMiddle{24.0f},_bias{0.0015f};
-        int _viewMode{};
-        bool _pcf{false},_animate{true};
+        Sandbox::UI::CascadedShadowSettings _settings;
+        float _angle{};
     };
 }
 

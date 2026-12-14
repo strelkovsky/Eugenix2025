@@ -4,10 +4,10 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/glm.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
@@ -126,7 +126,7 @@ namespace Eugenix
             _opaque.Bind();
             draw(_opaque, { -0.12f, -0.8f, 0.24f, 1.6f }, -0.2f, { 0.24f, 0.25f, 0.27f, 1.0f });
 
-            const bool weighted = _mode != 0;
+            const bool weighted = _settings.mode != 0;
             if (weighted)
             {
                 const std::array<GLenum, 2> targets = { GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2 };
@@ -162,8 +162,9 @@ namespace Eugenix
             }};
             for (int i = 0; i < 3; ++i)
             {
-                const int index = _reverse ? 2 - i : i;
-                draw(_transparent, rectangles[index], 0.6f - index * 0.5f, glm::vec4(colors[index], _alpha));
+                const int index = _settings.reverse ? 2 - i : i;
+                draw(_transparent, rectangles[index], 0.6f - index * 0.5f,
+                     glm::vec4(colors[index], _settings.alpha));
             }
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);
@@ -175,7 +176,7 @@ namespace Eugenix
             _screen.SetUniform("opaqueColor", 0);
             _screen.SetUniform("accumTexture", 1);
             _screen.SetUniform("revealTexture", 2);
-            _screen.SetUniform("mode", _mode);
+            _screen.SetUniform("mode", _settings.mode);
             glBindSampler(0, 0);
             glBindSampler(1, 0);
             glBindSampler(2, 0);
@@ -187,15 +188,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420, 170), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Weighted OIT");
-            const char* modes[] = { "Alpha blending", "Weighted OIT", "Revealage", "Weighted color" };
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Opacity", &_alpha, 0.05f, 0.95f);
-            ImGui::Checkbox("Reverse draw order", &_reverse);
-            ImGui::TextUnformatted("Opaque bar occludes the farther circles.");
-            ImGui::End();
+            Sandbox::UI::DrawWeightedOIT(_settings);
         }
 
         void onCleanup() override
@@ -259,8 +252,6 @@ namespace Eugenix
         GLuint _opaqueColor{};
         GLuint _accumulation{};
         GLuint _revealage{};
-        float _alpha{ 0.55f };
-        int _mode{ 1 };
-        bool _reverse{};
+        Sandbox::UI::WeightedOITSettings _settings;
     };
 }

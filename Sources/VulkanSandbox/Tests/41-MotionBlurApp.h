@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/PostProcessing.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -57,7 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
             _frameTime = dt;
-            if (_animate)
+            if (_settings.animate)
                 _time += dt;
         }
 
@@ -105,8 +106,8 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_velocity);
             start(false);
             use(_screen);
-            _screen.params.mode = _mode;
-            _screen.params.strength = _strength;
+            _screen.params.mode = _settings.mode;
+            _screen.params.strength = _settings.strength;
 
             _screen.params.frameScale =
                 _frameTime > 0.0001f ? std::min(4.0f, 1.0f / (60.0f * _frameTime)) : 0.0f;
@@ -120,16 +121,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400, 190), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 41: object motion blur");
-            const char* modes[] = {"Motion blur", "Original color", "Motion vectors"};
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Blur strength", &_strength, 0.0f, 4.0f);
-            ImGui::Checkbox("Animate object and bones", &_animate);
-            ImGui::TextUnformatted("Velocity: red = X, green = Y, gray = zero.");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look.");
-            ImGui::End();
+            Sandbox::UI::DrawMotionBlur(_settings);
             return {};
         }
 
@@ -169,8 +161,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         glm::mat4 _previousMVP{1}, _previousBone{1}, _previousViewProjection{1};
         uint32_t _indexCount{};
-        float _time{}, _frameTime{1.0f / 60.0f}, _strength{2.0f};
-        int _mode{};
-        bool _animate{true}, _historyValid{};
+        Sandbox::UI::MotionBlurSettings _settings;
+        float _time{}, _frameTime{1.0f / 60.0f};
+        bool _historyValid{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

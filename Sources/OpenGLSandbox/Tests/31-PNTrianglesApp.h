@@ -7,10 +7,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -123,7 +123,7 @@ namespace Eugenix
             if (patchVertices < 3 || maxLevel < 1)
                 throw std::runtime_error("This OpenGL context does not support tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
-            _tessLevel = std::min(_tessLevel, _maxTessLevel);
+            _settings.tessLevel = std::min(_settings.tessLevel, _maxTessLevel);
             TessellationTutorial::BuildProgram(_program, PNTrianglesTutorial::vertexShader,
                 PNTrianglesTutorial::controlShader, PNTrianglesTutorial::evaluationShader,
                 PNTrianglesTutorial::fragmentShader);
@@ -139,7 +139,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate) _angle += deltaTime * 0.35f;
+            if (_settings.rotate) _angle += deltaTime * 0.35f;
         }
 
         void onRender() override
@@ -155,27 +155,18 @@ namespace Eugenix
             OpenGL::Commands::PatchVertices(3);
 
             drawModel(glm::vec3(-1.5f, 0, 0), false, 1.0f, glm::vec3(0.35f, 0.55f, 0.78f));
-            drawModel(glm::vec3(1.5f, 0, 0), _pnEnabled, _tessLevel, glm::vec3(0.85f, 0.57f, 0.26f));
+            drawModel(glm::vec3(1.5f, 0, 0), _settings.pnEnabled, _settings.tessLevel,
+                      glm::vec3(0.85f, 0.57f, 0.26f));
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(385, 175), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 31: PN Triangles");
-            ImGui::TextUnformatted("Left: original mesh. Right: tessellated mesh.");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Tessellation level", &_tessLevel, 1.0f, _maxTessLevel, "%.0f");
-            ImGui::Checkbox("PN curved surface", &_pnEnabled);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::Checkbox("Rotate models", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. Z: wireframe.");
-            ImGui::End();
+            Sandbox::UI::DrawPNTriangles(_settings, _maxTessLevel);
         }
 
         void onKeyHandle(int key, int, int action, int) override
         {
-            if (key == GLFW_KEY_Z && action == GLFW_PRESS) _wireframe = !_wireframe;
+            if (key == GLFW_KEY_Z && action == GLFW_PRESS) _settings.wireframe = !_settings.wireframe;
         }
 
         void onCleanup() override
@@ -198,7 +189,7 @@ namespace Eugenix
             _program.SetUniform("wireframePass", 0);
             OpenGL::Commands::DrawIndexed(PrimitiveType::Patches, _indexCount, DataType::UInt);
             glDisable(GL_POLYGON_OFFSET_FILL);
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glDepthFunc(GL_LEQUAL);
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -240,7 +231,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _vao;
         Render::OpenGL::ShaderProgram _program;
         uint32_t _indexCount{};
-        float _tessLevel{8.0f}, _maxTessLevel{32.0f}, _angle{0.25f};
-        bool _pnEnabled{true}, _wireframe{true}, _rotate{true};
+        Sandbox::UI::PNTrianglesSettings _settings;
+        float _maxTessLevel{32.0f}, _angle{0.25f};
     };
 }

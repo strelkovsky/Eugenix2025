@@ -6,10 +6,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 #include "Core/Data.h"
@@ -155,7 +155,7 @@ namespace Eugenix
             if (patchVertices < 3 || maxLevel < 1)
                 throw std::runtime_error("This OpenGL context does not support three-point tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
-            _tessLevel = std::min(_tessLevel, _maxTessLevel);
+            _settings.tessLevel = std::min(_settings.tessLevel, _maxTessLevel);
             TessellationTutorial::BuildProgram(_program);
             createTerrain();
             glEnable(GL_DEPTH_TEST);
@@ -181,9 +181,9 @@ namespace Eugenix
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
-            _program.SetUniform("tessLevel", _tessLevel);
-            _program.SetUniform("adaptive", _adaptive ? 1 : 0);
-            _program.SetUniform("displacement", _displacement);
+            _program.SetUniform("tessLevel", _settings.tessLevel);
+            _program.SetUniform("adaptive", _settings.adaptive ? 1 : 0);
+            _program.SetUniform("displacement", _settings.displacement);
             _program.SetUniform("heightMap", 0);
             _heightMap.Bind(0);
             _vao.Bind();
@@ -194,7 +194,7 @@ namespace Eugenix
             _program.SetUniform("wireframePass", 0);
             OpenGL::Commands::DrawIndexed(PrimitiveType::Patches, 6, DataType::UInt);
             glDisable(GL_POLYGON_OFFSET_FILL);
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glDepthFunc(GL_LEQUAL);
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -207,26 +207,17 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(380, 185), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 30: Basic Tessellation");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Tessellation level", &_tessLevel, 1.0f, _maxTessLevel, "%.0f");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Displacement", &_displacement, 0.0f, 3.0f);
-            ImGui::Checkbox("Adaptive to camera distance", &_adaptive);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Z: toggle wireframe; +/-: displacement.");
-            ImGui::End();
+            Sandbox::UI::DrawTessellation(_settings, _maxTessLevel);
         }
 
         void onKeyHandle(int key, int, int action, int) override
         {
             if (action != GLFW_PRESS && action != GLFW_REPEAT) return;
-            if (key == GLFW_KEY_Z && action == GLFW_PRESS) _wireframe = !_wireframe;
-            if (key == GLFW_KEY_EQUAL || key == GLFW_KEY_KP_ADD) _displacement = std::min(3.0f, _displacement + 0.1f);
-            if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT) _displacement = std::max(0.0f, _displacement - 0.1f);
+            if (key == GLFW_KEY_Z && action == GLFW_PRESS) _settings.wireframe = !_settings.wireframe;
+            if (key == GLFW_KEY_EQUAL || key == GLFW_KEY_KP_ADD)
+                _settings.displacement = std::min(3.0f, _settings.displacement + 0.1f);
+            if (key == GLFW_KEY_MINUS || key == GLFW_KEY_KP_SUBTRACT)
+                _settings.displacement = std::max(0.0f, _settings.displacement - 0.1f);
         }
 
         void onCleanup() override
@@ -261,7 +252,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _vao;
         Render::OpenGL::Texture2D _heightMap;
         Render::OpenGL::ShaderProgram _program;
-        float _tessLevel{16.0f}, _maxTessLevel{32.0f}, _displacement{1.8f};
-        bool _adaptive{true}, _wireframe{true};
+        Sandbox::UI::TessellationSettings _settings;
+        float _maxTessLevel{32.0f};
     };
 }

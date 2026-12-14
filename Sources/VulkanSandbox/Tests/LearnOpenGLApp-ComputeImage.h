@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -33,7 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float deltaTime) override
         {
-            if (!_paused)
+            if (!_settings.paused)
                 _time += std::min(deltaTime, 0.1f);
         }
 
@@ -44,7 +45,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             _compute.params.time = _time;
-            _compute.params.mode = _mode;
+            _compute.params.mode = _settings.mode;
 
             _texture->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _texture;
@@ -65,14 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400, 150), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Compute Image");
-            const char* modes[] = {"Gradient", "Work groups", "Local invocations"};
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Pause", &_paused);
-            ImGui::Text("Image %d x %d; groups 8 x 8", imageWidth, imageHeight);
-            ImGui::End();
+            Sandbox::UI::DrawComputeImage(_settings, imageWidth, imageHeight);
             return {};
         }
 
@@ -83,7 +77,6 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _array;
         Texture* _texture{};
         float _time{};
-        int _mode{};
-        bool _paused{};
+        Sandbox::UI::ComputeImageSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

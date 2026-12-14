@@ -4,10 +4,10 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "GeometryUpload.h"
 #include "TextureUpload.h"
 #include "SandboxCommon/Assets/PbrModel.h"
@@ -262,7 +262,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate)
+            if (_settings.rotate)
             {
                 _angle += deltaTime * 0.3f;
             }
@@ -293,15 +293,16 @@ namespace Eugenix
             _program.SetUniform("baseColorFactor", _factors.baseColor);
             _program.SetUniform("metallicFactor", _factors.metallic);
             _program.SetUniform("roughnessFactor", _factors.roughness);
-            _program.SetUniform("lightIntensity", _lightIntensity);
-            _program.SetUniform("environmentIntensity", _environmentIntensity);
-            _program.SetUniform("exposure", _exposure);
-            _program.SetUniform("displayMode", _displayMode);
-            _program.SetUniform("useNormalMap", _useNormalMap);
-            _program.SetUniform("clearcoatFactor", _coatEnabled ? _factors.clearcoat * _coatScale : 0.0f);
+            _program.SetUniform("lightIntensity", _settings.lightIntensity);
+            _program.SetUniform("environmentIntensity", _settings.environmentIntensity);
+            _program.SetUniform("exposure", _settings.exposure);
+            _program.SetUniform("displayMode", _settings.displayMode);
+            _program.SetUniform("useNormalMap", _settings.useNormalMap);
+            _program.SetUniform("clearcoatFactor",
+                                _settings.coatEnabled ? _factors.clearcoat * _settings.coatScale : 0.0f);
             _program.SetUniform("clearcoatRoughness", _factors.coatRoughness);
-            _program.SetUniform("useClearcoatNormal", _useClearcoatNormal);
-            _program.SetUniform("splitView", _splitView);
+            _program.SetUniform("useClearcoatNormal", _settings.useClearcoatNormal);
+            _program.SetUniform("splitView", _settings.splitView);
             _program.SetUniform("screenWidth", float(width()));
             _baseColor.Bind(0);
             _metallicRoughness.Bind(1);
@@ -323,23 +324,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(425.0f, 340.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 65: Clearcoat");
-            const char* modes[] = { "Coated material", "Base normal", "Coat normal", "Coat weight", "Coat Fresnel", "Coat light" };
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Enable clearcoat", &_coatEnabled);
-            ImGui::Checkbox("Split: no coat | coat", &_splitView);
-            ImGui::SliderFloat("Coat intensity", &_coatScale, 0.0f, 1.0f);
-            ImGui::SliderFloat("Coat roughness", &_factors.coatRoughness, 0.0f, 1.0f);
-            ImGui::SliderFloat("Direct light", &_lightIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Environment", &_environmentIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 4.0f);
-            ImGui::Checkbox("Base normal map", &_useNormalMap);
-            ImGui::Checkbox("Coat normal map", &_useClearcoatNormal);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawClearcoat(_settings, _factors.coatRoughness);
         }
 
         void onCleanup() override
@@ -363,14 +348,7 @@ namespace Eugenix
         Render::OpenGL::Texture2D _baseColor, _metallicRoughness, _normal, _clearcoatNormal;
         Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _lightIntensity{ 2.0f }, _environmentIntensity{ 1.0f }, _exposure{ 1.0f };
-        float _coatScale{ 1.0f };
+        Sandbox::UI::ClearcoatSettings _settings;
         float _angle{};
-        int _displayMode{};
-        bool _useNormalMap{ true };
-        bool _useClearcoatNormal{ true };
-        bool _coatEnabled{ true };
-        bool _splitView{ false };
-        bool _rotate{ false };
     };
 }

@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Materials.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -83,7 +85,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -99,8 +101,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
-            const auto light =
-                _lightPosition + glm::vec3(_animateLight ? 3.0f * std::sin(_time * 0.7f) : 0.0f, 0.0f, 0.0f);
+            const auto light = Sandbox::Scenes::PBRLightPosition(
+                _settings.lightPosition, _settings.animateLight, _time);
 
             if (!_ready)
                 EX_TRY(precomputeEnvironment());
@@ -110,28 +112,22 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures = {_diffuse, _specular, _brdf};
             use(_program);
 
-            _program.params.environmentIntensity = _environmentIntensity;
-            _program.params.iblMode = _iblMode;
+            _program.params.environmentIntensity = _settings.environmentIntensity;
+            _program.params.iblMode = _settings.iblMode;
             _program.params.viewProjection = viewProjection;
             _program.params.cameraPosition = _camera.getCameraPosition();
             _program.params.lightPosition = light;
-            _program.params.lightIntensity = _lightIntensity;
-            _program.params.albedo = _albedo;
-            _program.params.exposure = _exposure;
-            _program.params.displayMode = _displayMode;
+            _program.params.lightIntensity = _settings.lightIntensity;
+            _program.params.albedo = _settings.albedo;
+            _program.params.exposure = _settings.exposure;
+            _program.params.displayMode = _settings.displayMode;
             select(_array);
-            for (int row = 0; row < 7; ++row)
+            for (const auto& sphere : Sandbox::Scenes::PBRGrid())
             {
-                for (int column = 0; column < 7; ++column)
-                {
-                    const glm::vec3 position((column - 3) * 2.0f, (row - 3) * 2.0f, 0.0f);
-                    auto model = glm::translate(glm::mat4(1.0f), position);
-                    model = glm::scale(model, glm::vec3(0.80f));
-                    _program.params.model = model;
-                    _program.params.metallic = float(row) / 6.0f;
-                    _program.params.roughness = std::max(float(column) / 6.0f, 0.05f);
-                    EX_TRY(indexed(_indexCount));
-                }
+                _program.params.model = sphere.model;
+                _program.params.metallic = sphere.metallic;
+                _program.params.roughness = sphere.roughness;
+                EX_TRY(indexed(_indexCount));
             }
 
             end();
@@ -140,23 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 270.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: PBR IBL");
-            const char* modes[] = {"Final",       "Direct diffuse", "Direct specular",
-                                   "IBL diffuse", "IBL specular",   "Metallic / roughness"};
-            ImGui::Combo("View", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            const char* iblModes[] = {"Off", "Diffuse", "Diffuse + specular"};
-            ImGui::Combo("Environment", &_iblMode, iblModes, IM_ARRAYSIZE(iblModes));
-            ImGui::SliderFloat("IBL intensity", &_environmentIntensity, 0.0f, 3.0f);
-            ImGui::ColorEdit3("Albedo (linear)", &_albedo.x);
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 1000.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 3.0f);
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -15.0f, 15.0f);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::TextUnformatted("Rows: metallic; columns: roughness.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawPBRIBL(_settings);
             return {};
         }
 
@@ -165,16 +145,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Mesh _array;
 
-        glm::vec3 _albedo{0.5f, 0.035f, 0.02f};
-        glm::vec3 _lightPosition{-5.0f, 6.0f, 10.0f};
+        Sandbox::UI::PBRIBLSettings _settings;
         uint32_t _indexCount{};
-        float _lightIntensity{100.0f};
-        float _environmentIntensity{1.0f};
-        int _iblMode{2};
 
-        float _exposure{1.0f};
         float _time{};
-        int _displayMode{};
-        bool _animateLight{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

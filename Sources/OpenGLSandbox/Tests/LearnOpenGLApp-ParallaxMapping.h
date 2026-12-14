@@ -1,5 +1,6 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 
@@ -8,7 +9,6 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -153,7 +153,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -166,13 +166,14 @@ namespace Eugenix
             {
                 return;
             }
-            auto model = glm::rotate(glm::mat4(1.0f), glm::radians(_rotation), glm::vec3(0.0f, 1.0f, 0.0f));
+            auto model =
+                glm::rotate(glm::mat4(1.0f), glm::radians(_settings.rotation), glm::vec3(0.0f, 1.0f, 0.0f));
             model = glm::scale(model, glm::vec3(1.3f, 1.0f, 1.0f));
             const auto viewProjection = glm::perspective(
                 glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f
             ) * _camera.CalculateViewMatrix();
-            const auto light = _lightPosition + glm::vec3(
-                _animateLight ? 1.5f * std::sin(_time) : 0.0f, 0.0f, 0.0f
+            const auto light = _settings.lightPosition + glm::vec3(
+                _settings.animateLight ? 1.5f * std::sin(_time) : 0.0f, 0.0f, 0.0f
             );
 
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -191,41 +192,20 @@ namespace Eugenix
             _program.SetUniform("normalMap", 0);
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
             _program.SetUniform("lightPosition", light);
-            _program.SetUniform("normalStrength", _normalStrength);
-            _program.SetUniform("heightScale", _heightScale);
-            _program.SetUniform("parallaxMode", _parallaxMode);
-            _program.SetUniform("layerCount", _layerCount);
+            _program.SetUniform("normalStrength", _settings.normalStrength);
+            _program.SetUniform("heightScale", _settings.heightScale);
+            _program.SetUniform("parallaxMode", _settings.parallaxMode);
+            _program.SetUniform("layerCount", _settings.layerCount);
             _program.SetUniform("screenWidth", float(width()));
-            _program.SetUniform("viewMode", _viewMode);
-            _program.SetUniform("showPattern", _showPattern);
+            _program.SetUniform("viewMode", _settings.viewMode);
+            _program.SetUniform("showPattern", _settings.showPattern);
             _array.Bind();
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 300.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Parallax Mapping");
-            ImGui::PushItemWidth(200.0f);
-            const char* modes[] =
-            {
-                "Split: no parallax | parallax", "Flat normal", "Normal map",
-                "Tangent-space normal", "World-space normal"
-            };
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            const char* parallaxModes[] = { "Off", "Basic", "Steep", "Occlusion" };
-            ImGui::Combo("Parallax", &_parallaxMode, parallaxModes, IM_ARRAYSIZE(parallaxModes));
-            ImGui::SliderFloat("Height scale", &_heightScale, 0.0f, 0.15f, "%.3f");
-            ImGui::SliderInt("Layers", &_layerCount, 8, 64);
-            ImGui::SliderFloat("Normal strength", &_normalStrength, 0.0f, 2.0f, "%.2f");
-            ImGui::SliderFloat("Surface rotation", &_rotation, -60.0f, 60.0f, "%.1f deg");
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -4.0f, 4.0f);
-            ImGui::Checkbox("Show color pattern", &_showPattern);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawParallaxMapping(_settings);
         }
 
         void onCleanup() override
@@ -252,15 +232,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _normalMap;
-        glm::vec3 _lightPosition{ -1.5f, 1.5f, 3.0f };
-        float _normalStrength{ 1.0f };
-        float _heightScale{ 0.06f };
-        int _parallaxMode{ 3 };
-        int _layerCount{ 32 };
-        float _rotation{ 15.0f };
+        Sandbox::UI::ParallaxMappingSettings _settings;
         float _time{};
-        int _viewMode{};
-        bool _showPattern{ true };
-        bool _animateLight{ true };
     };
 }

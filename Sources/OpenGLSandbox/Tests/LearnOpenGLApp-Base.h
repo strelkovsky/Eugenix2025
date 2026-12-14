@@ -1,6 +1,7 @@
 #pragma once
 
 #include "LearnOpenGL-Shared.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lights.h"
 
 #include "Core/Data.h"
 #include "SandboxCommon/Camera/CameraInput.h"
@@ -98,6 +99,13 @@ namespace Eugenix
         bool _lockCursor{ true };
 
         int _selectedLightIndex{};
+
+        void editLights()
+        {
+            ImGui::Begin("Light Control");
+            Sandbox::UI::DrawLightControls(lights, _selectedLightIndex);
+            ImGui::End();
+        }
 
         // Common input
         bool _keys[1024]{};

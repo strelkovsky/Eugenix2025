@@ -1,5 +1,6 @@
 #pragma once
 #include "LearnOpenGLApp-Base.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -46,11 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + i)))
                     mode = i;
             ImGui::SetNextWindowPos({60, 60}, ImGuiCond_FirstUseEver);
-            ImGui::Begin("Select FB pipeline");
-            options("Pipeline", "Simple\0Color inverse\0Grayscale\0Kernel\0Blur\0");
-            ImGui::Text("Selected - %d\n1 - Simple\n2 - ColorInverse\n3 - GrayScale\n4 - Kernel\n5 - Blur",
-                        mode + 1);
-            ImGui::End();
+            Sandbox::UI::DrawFramebufferPipeline(mode, true);
             return {};
         }
     };

@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -74,15 +75,15 @@ namespace Eugenix::Vulkan::Tutorial
             auto& program = _program;
             constexpr const char* patches[] = {"QuadTessellation", "QuadTessellationEven",
                                                "QuadTessellationOdd"};
-            program.program.patch = patches[_spacing];
+            program.program.patch = patches[_settings.spacing];
             use(program);
             program.params.viewProjection = viewProjection;
-            program.params.outerLeft = _outer[0];
-            program.params.outerBottom = _outer[1];
-            program.params.outerRight = _outer[2];
-            program.params.outerTop = _outer[3];
-            program.params.innerHorizontal = _inner[0];
-            program.params.innerVertical = _inner[1];
+            program.params.outerLeft = _settings.outer[0];
+            program.params.outerBottom = _settings.outer[1];
+            program.params.outerRight = _settings.outer[2];
+            program.params.outerTop = _settings.outer[3];
+            program.params.innerHorizontal = _settings.inner[0];
+            program.params.innerVertical = _settings.inner[1];
             select(_vertexArray);
 
             program.program.bias = true;
@@ -91,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(vertices(4));
             program.program.bias = false;
 
-            if (_wireframe)
+            if (_settings.wireframe)
             {
 
                 program.program.wire = true;
@@ -106,22 +107,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(410.0f, 315.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 51: Quad Tessellation");
-
-            const char* spacingModes[] = {"Equal spacing", "Fractional even", "Fractional odd"};
-            ImGui::Combo("Spacing", &_spacing, spacingModes, IM_ARRAYSIZE(spacingModes));
-            ImGui::SliderFloat("Outer left", &_outer[0], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer bottom", &_outer[1], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer right", &_outer[2], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Outer top", &_outer[3], 0.0f, _maxLevel);
-            ImGui::SliderFloat("Inner horizontal", &_inner[0], 1.0f, _maxLevel);
-            ImGui::SliderFloat("Inner vertical", &_inner[1], 1.0f, _maxLevel);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::TextUnformatted("Outer level 0 discards the patch.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawQuadTessellation(_settings, _maxLevel);
             return {};
         }
 
@@ -130,10 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* _vertexBuffer{};
         Mesh _vertexArray;
 
-        std::array<float, 4> _outer{6.0f, 6.0f, 6.0f, 6.0f};
-        std::array<float, 2> _inner{6.0f, 6.0f};
+        Sandbox::UI::QuadTessellationSettings _settings;
         float _maxLevel{32.0f};
-        int _spacing{};
-        bool _wireframe{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

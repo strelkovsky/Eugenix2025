@@ -6,10 +6,10 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
@@ -158,14 +158,14 @@ namespace Eugenix
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
-            _program.SetUniform("lightCenter", _lightCenter);
-            _program.SetUniform("lightSize", _lightSize);
+            _program.SetUniform("lightCenter", _settings.lightCenter);
+            _program.SetUniform("lightSize", _settings.lightSize);
             _program.SetUniform("lightColor", _lightColor);
             _program.SetUniform("albedo", _albedo);
-            _program.SetUniform("lightIntensity", _intensity);
-            _program.SetUniform("roughness", _roughness);
-            _program.SetUniform("exposure", _exposure);
-            _program.SetUniform("displayMode", _mode);
+            _program.SetUniform("lightIntensity", _settings.intensity);
+            _program.SetUniform("roughness", _settings.roughness);
+            _program.SetUniform("exposure", _settings.exposure);
+            _program.SetUniform("displayMode", _settings.mode);
             _program.SetUniform("ltcMatrix", 0);
             _program.SetUniform("ltcAmplitude", 1);
             glBindSampler(0, 0);
@@ -181,18 +181,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 250), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Area Lights (LTC)");
-            const char* modes[] = { "Diffuse + specular", "Diffuse", "Specular" };
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Roughness", &_roughness, 0.05f, 1.0f);
-            ImGui::SliderFloat2("Light size", &_lightSize.x, 0.2f, 6.0f);
-            ImGui::SliderFloat3("Light position", &_lightCenter.x, -5.0f, 5.0f);
-            ImGui::SliderFloat("Intensity", &_intensity, 0.0f, 20.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 3.0f);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawAreaLights(_settings);
         }
 
         void onCleanup() override
@@ -240,13 +229,8 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         GLuint _matrix{};
         GLuint _amplitude{};
-        glm::vec3 _lightCenter{ 0.0f, 3.0f, 0.0f };
-        glm::vec2 _lightSize{ 3.5f, 2.0f };
+        Sandbox::UI::AreaLightsSettings _settings;
         glm::vec3 _lightColor{ 1.0f, 0.8f, 0.6f };
         glm::vec3 _albedo{ 0.45f, 0.5f, 0.6f };
-        float _roughness{ 0.4f };
-        float _intensity{ 6.0f };
-        float _exposure{ 1.0f };
-        int _mode{};
     };
 }

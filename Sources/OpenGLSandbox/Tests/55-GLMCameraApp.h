@@ -1,9 +1,10 @@
 #pragma once
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
+#include "SandboxCommon/Scenes/Lighting.h"
 
 #include "SandboxCommon/Camera/InertialCamera.h"
+#include "SandboxCommon/UI/OGLDev/Camera.h"
 #include "App/SandboxApp.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -51,7 +52,7 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
             const auto projection = glm::perspective(
-                glm::radians(_fieldOfView),
+                glm::radians(_settings.fieldOfView),
                 float(width()) / float(height()),
                 0.1f,
                 300.0f
@@ -61,9 +62,12 @@ namespace Eugenix
             _vertexArray.Bind();
             _objectProgram.Bind();
             _objectProgram.SetUniform("viewProjection", viewProjection);
-            drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f));
-            drawObject(glm::vec3(2.0f, 0.5f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f));
-            drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f));
+            for (const auto& object : Sandbox::Scenes::GridLandmarks(0.5f))
+            {
+                _objectProgram.SetUniform("model", object.model);
+                _objectProgram.SetUniform("objectColor", object.color);
+                Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
+            }
 
             _gridProgram.Bind();
             _gridProgram.SetUniform("viewProjection", viewProjection);
@@ -83,34 +87,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 335.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 55: GLM Camera");
-
-            const auto& pose = _camera.Pose();
-            const auto position = pose.Position();
-            const auto forward = pose.Forward();
-            const auto right = pose.Right();
-            const auto up = pose.Up();
-            ImGui::Text("Position: %.2f  %.2f  %.2f", position.x, position.y, position.z);
-            ImGui::Text("Forward:  %.2f  %.2f  %.2f", forward.x, forward.y, forward.z);
-            ImGui::Text("Right:    %.2f  %.2f  %.2f", right.x, right.y, right.z);
-            ImGui::Text("Up:       %.2f  %.2f  %.2f", up.x, up.y, up.z);
-            ImGui::Text("Yaw: %.1f  Pitch: %.1f  Speed: %.2f", _camera.Yaw(), pose.Pitch(), glm::length(_camera.Velocity()));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Acceleration", &_camera.acceleration, 1.0f, 50.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Damping", &_camera.damping, 1.0f, 12.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Max speed", &_camera.maxSpeed, 1.0f, 12.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Field of view", &_fieldOfView, 30.0f, 90.0f);
-            if (ImGui::Button("Reset camera"))
-            {
-                _camera.Reset();
-            }
-            ImGui::TextUnformatted("WASD / Q,E: move; Shift: boost; RMB: look.");
-            ImGui::End();
+            Sandbox::UI::DrawInertialCamera(_settings, _camera);
         }
 
         void onCleanup() override
@@ -121,17 +98,10 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(const glm::vec3& position, const glm::vec3& color)
-        {
-            _objectProgram.SetUniform("model", glm::translate(glm::mat4(1.0f), position));
-            _objectProgram.SetUniform("objectColor", color);
-            Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
-        }
-
         Sandbox::InertialCamera _camera;
         Render::OpenGL::VertexArray _vertexArray;
         Render::OpenGL::ShaderProgram _gridProgram;
         Render::OpenGL::ShaderProgram _objectProgram;
-        float _fieldOfView{ 45.0f };
+        Sandbox::UI::InertialCameraSettings _settings;
     };
 }

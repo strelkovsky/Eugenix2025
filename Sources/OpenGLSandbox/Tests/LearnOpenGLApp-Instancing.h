@@ -9,10 +9,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -136,7 +136,7 @@ namespace Eugenix
 
         void onUpdate(float deltaTime) override
         {
-            if (_exercise == 1)
+            if (_settings.exercise == 1)
             {
                 _camera.keyControl(getKeys(), deltaTime);
                 _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
@@ -156,11 +156,11 @@ namespace Eugenix
             glDepthMask(GL_TRUE);
             glClearColor(0.015f, 0.025f, 0.055f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            if (_exercise == 0)
+            if (_settings.exercise == 0)
             {
                 glDisable(GL_DEPTH_TEST);
                 _quadProgram.Bind();
-                _quadProgram.SetUniform("useInstanceAttribute", _useOffsets);
+                _quadProgram.SetUniform("useInstanceAttribute", _settings.useOffsets);
                 _quadProgram.SetUniform("aspectCorrection", float(height()) / float(width()));
                 _quadArray.Bind();
                 glDrawArraysInstanced(GL_TRIANGLES, 0, 6, 100);
@@ -188,28 +188,28 @@ namespace Eugenix
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
 
             _asteroidProgram.SetUniform("planet", false);
-            _asteroidProgram.SetUniform("useInstancing", _instanced);
+            _asteroidProgram.SetUniform("useInstancing", _settings.instanced);
             _rockArray.Bind();
             const auto start = std::chrono::steady_clock::now();
-            if (_instanced)
+            if (_settings.instanced)
             {
                 OpenGL::Commands::DrawIndexedInstanced(
                     PrimitiveType::Triangles,
                     _indexCount,
                     DataType::UInt,
-                    static_cast<uint32_t>(_count)
+                    static_cast<uint32_t>(_settings.count)
                 );
                 _drawCalls = 1;
             }
             else
             {
-                for (int i = 0; i < _count; ++i)
+                for (int i = 0; i < _settings.count; ++i)
                 {
                     _asteroidProgram.SetUniform("singleWorld", _matrices[i]);
                     _asteroidProgram.SetUniform("singleIndex", i);
                     OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
                 }
-                _drawCalls = static_cast<uint32_t>(_count);
+                _drawCalls = static_cast<uint32_t>(_settings.count);
             }
             _submissionMs = std::chrono::duration<float, std::milli>(
                 std::chrono::steady_clock::now() - start
@@ -218,28 +218,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 240.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Instancing");
-            const char* exercises[] = { "100 quads", "Asteroid field" };
-            ImGui::Combo("Exercise", &_exercise, exercises, IM_ARRAYSIZE(exercises));
-            if (_exercise == 0)
-            {
-                ImGui::Checkbox("Use instanced offset attribute", &_useOffsets);
-                ImGui::TextUnformatted("Off: gl_InstanceID computes grid coordinates.");
-                ImGui::TextUnformatted("On: offsets come from a buffer with divisor 1.");
-                ImGui::TextUnformatted("100 quads, 1 draw call.");
-            }
-            else
-            {
-                ImGui::Checkbox("Use instanced draw", &_instanced);
-                ImGui::SliderInt("Asteroids", &_count, 1, maxInstances);
-                ImGui::Text("Asteroid draw calls: %u", _drawCalls);
-                ImGui::Text("CPU submission: %.3f ms", _submissionMs);
-                ImGui::TextWrapped("Timing excludes setup, GPU execution and the planet draw.");
-                ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            }
-            ImGui::End();
+            Sandbox::UI::DrawInstancing(_settings, maxInstances, _drawCalls, _submissionMs);
         }
 
         void onCleanup() override
@@ -391,9 +370,6 @@ namespace Eugenix
         uint32_t _indexCount{};
         uint32_t _drawCalls{};
         float _submissionMs{};
-        int _exercise{};
-        int _count{ 2000 };
-        bool _useOffsets{ true };
-        bool _instanced{ true };
+        Sandbox::UI::InstancingSettings _settings;
     };
 }

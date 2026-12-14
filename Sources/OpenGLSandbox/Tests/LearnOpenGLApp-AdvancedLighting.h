@@ -1,12 +1,13 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -130,7 +131,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -143,8 +144,8 @@ namespace Eugenix
             {
                 return;
             }
-            const glm::vec3 lightPosition = _lightPosition + glm::vec3(
-                _animateLight ? 1.6f * std::sin(_time * 0.6f) : 0.0f,
+            const glm::vec3 lightPosition = _settings.lightPosition + glm::vec3(
+                _settings.animateLight ? 1.6f * std::sin(_time * 0.6f) : 0.0f,
                 0.0f,
                 0.0f
             );
@@ -167,39 +168,27 @@ namespace Eugenix
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
             _program.SetUniform("lightPosition", lightPosition);
-            _program.SetUniform("phongExponent", _phongExponent);
-            _program.SetUniform("blinnMultiplier", _blinnMultiplier);
-            _program.SetUniform("specularStrength", _specularStrength);
+            _program.SetUniform("phongExponent", _settings.phongExponent);
+            _program.SetUniform("blinnMultiplier", _settings.blinnMultiplier);
+            _program.SetUniform("specularStrength", _settings.specularStrength);
             _program.SetUniform("screenWidth", float(width()));
-            _program.SetUniform("viewMode", _viewMode);
-            _program.SetUniform("specularOnly", _specularOnly);
-            _program.SetUniform("showPattern", _showPattern);
+            _program.SetUniform("viewMode", _settings.viewMode);
+            _program.SetUniform("specularOnly", _settings.specularOnly);
+            _program.SetUniform("showPattern", _settings.showPattern);
             _meshArray.Bind();
 
-            drawObject({ 0.0f, -0.05f, 0.0f }, { 6.0f, 0.05f, 6.0f }, false);
-            drawObject(lightPosition, { 0.075f, 0.075f, 0.075f }, true);
+            for (const auto& object : Sandbox::Scenes::AdvancedLighting(lightPosition))
+            {
+                _program.SetUniform("model", object.model);
+                _program.SetUniform("unlit", object.surface == Sandbox::Scenes::Surface::Emissive);
+                Render::OpenGL::Commands::DrawIndexed(
+                    Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
+            }
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(455.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Advanced Lighting");
-            ImGui::PushItemWidth(200.0f);
-            const char* modes[] = { "Split: Phong | Blinn-Phong", "Phong", "Blinn-Phong", "Specular difference", "Phong cutoff" };
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Phong exponent", &_phongExponent, 1.0f, 64.0f, "%.1f");
-            ImGui::SliderFloat("Blinn exponent multiplier", &_blinnMultiplier, 1.0f, 8.0f, "%.1f");
-            ImGui::SliderFloat("Specular strength", &_specularStrength, 0.0f, 3.0f, "%.2f");
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -5.0f, 5.0f);
-            _lightPosition.y = std::max(_lightPosition.y, 0.1f);
-            ImGui::Checkbox("Specular only", &_specularOnly);
-            ImGui::Checkbox("Floor pattern", &_showPattern);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::Text("Blinn exponent: %.1f", _phongExponent * _blinnMultiplier);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawAdvancedLighting(_settings);
         }
 
         void onCleanup() override
@@ -211,19 +200,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.SetUniform("model", model);
-            _program.SetUniform("unlit", unlit);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 3.4f, 7.0f),
@@ -237,15 +213,8 @@ namespace Eugenix
         Render::OpenGL::Buffer _indices;
         Render::OpenGL::VertexArray _meshArray;
         Render::OpenGL::ShaderProgram _program;
-        glm::vec3 _lightPosition{ 0.0f, 1.5f, 0.0f };
+        Sandbox::UI::AdvancedLightingSettings _settings;
         uint32_t _indexCount{};
-        float _phongExponent{ 4.0f };
-        float _blinnMultiplier{ 4.0f };
-        float _specularStrength{ 0.6f };
         float _time{};
-        int _viewMode{};
-        bool _specularOnly{};
-        bool _showPattern{ true };
-        bool _animateLight{};
     };
 }

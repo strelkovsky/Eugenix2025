@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SSAOUpload.h"
 
 #include "35-DeferredShadingApp.h"
@@ -199,7 +202,7 @@ namespace Eugenix
         }
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
-            if (_animate) _time+=dt;
+            if (_settings.animate) _time+=dt;
         }
         void onResize() override { _resizePending=true; }
         void onRender() override {
@@ -211,61 +214,46 @@ namespace Eugenix
             _targets.Geometry(); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             glClearColor(0,0,0,0); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
             _geometry.Bind(); _geometry.SetUniform("view",view); _geometry.SetUniform("projection",projection);
-            _meshVao.Bind(); drawScene();
+            _meshVao.Bind();
+            Tutorial::DrawTintedScene(_geometry, Sandbox::Scenes::SSAORoom(_time), _indexCount);
             glDisable(GL_DEPTH_TEST); _screenVao.Bind();
             glBindTextureUnit(0,_targets.Position()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("positions",0); _ao.SetUniform("normals",1);
-            _ao.SetUniform("projection",projection); _ao.SetUniform("radius",_radius); _ao.SetUniform("bias",_bias);
+            _ao.SetUniform("projection", projection);
+            _ao.SetUniform("radius", _settings.radius);
+            _ao.SetUniform("bias", _settings.bias);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             _targets.Blur(); _blur.Bind(); _blur.SetUniform("positions",0); _blur.SetUniform("normals",1);
-            glBindTextureUnit(2,_targets.Raw()); _blur.SetUniform("aoTexture",2); _blur.SetUniform("radius",_radius);
+            glBindTextureUnit(2, _targets.Raw());
+            _blur.SetUniform("aoTexture", 2);
+            _blur.SetUniform("radius", _settings.radius);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             glBindFramebuffer(GL_FRAMEBUFFER,0); _final.Bind();
             glBindTextureUnit(2,_targets.Color()); glBindTextureUnit(3,_targets.Raw()); glBindTextureUnit(4,_targets.Blurred());
             _final.SetUniform("positions",0); _final.SetUniform("normals",1); _final.SetUniform("albedo",2);
             _final.SetUniform("rawAO",3); _final.SetUniform("blurredAO",4); _final.SetUniform("view",view);
-            _final.SetUniform("mode",_mode); _final.SetUniform("intensity",_intensity); _final.SetUniform("screenWidth",float(width()));
+            _final.SetUniform("mode", _settings.mode);
+            _final.SetUniform("intensity", _settings.intensity);
+            _final.SetUniform("screenWidth", float(width()));
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3); glEnable(GL_DEPTH_TEST);
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390,210),ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 45: SSAO");
-            const char* views[]={"SSAO on","SSAO off","Raw AO","Blurred AO","Split: off | on"};
-            ImGui::Combo("View",&_mode,views,IM_ARRAYSIZE(views));
-            ImGui::SliderFloat("Radius",&_radius,0.1f,2.0f);
-            ImGui::SliderFloat("Bias",&_bias,0.0f,0.15f);
-            ImGui::SliderFloat("Intensity",&_intensity,0.0f,1.0f);
-            ImGui::Checkbox("Animate object",&_animate);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look"); ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawSSAO(_settings);
         }
         void onCleanup() override {
             _targets.Destroy(); _meshVao.Destroy(); _screenVao.Destroy(); _vertexBuffer.Destroy(); _indexBuffer.Destroy();
             _geometry.Destroy(); _ao.Destroy(); _blur.Destroy(); _final.Destroy();
         }
     private:
-        void drawObject(const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
-            auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
-            _geometry.SetUniform("model",m); _geometry.SetUniform("tint",tint);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
-        }
-        void drawScene() {
-            drawObject({0,-1.15f,0},{5,0.15f,5},0,{0.64f,0.67f,0.70f});
-            drawObject({0,1.2f,-4.8f},{5,2.2f,0.15f},0,{0.48f,0.53f,0.61f});
-            drawObject({-4.8f,1.2f,0},{0.15f,2.2f,5},0,{0.46f,0.52f,0.58f});
-            drawObject({-1.3f,-0.25f,-1.0f},{0.7f,0.75f,0.7f},_time*0.4f,{0.85f,0.43f,0.17f});
-            drawObject({1.2f,-0.45f,0.2f},{0.55f,0.55f,0.55f},0.3f,{0.20f,0.53f,0.82f});
-            drawObject({0.0f,-0.7f,1.8f},{0.3f,0.3f,0.3f},0.2f,{0.40f,0.75f,0.30f});
-        }
-
         Camera _camera{glm::vec3(6,5,9),glm::vec3(0,1,0),-123.0f,-24.0f,4.0f,0.12f};
         SSAO45::Targets _targets;
         Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
         Render::OpenGL::VertexArray _meshVao,_screenVao;
         Render::OpenGL::ShaderProgram _geometry,_ao,_blur,_final;
         uint32_t _indexCount{};
-        float _time{},_radius{0.8f},_bias{0.025f},_intensity{1.0f};
-        int _mode{4};
-        bool _animate{true},_resizePending{};
+        Sandbox::UI::SSAOSettings _settings;
+        float _time{};
+        bool _resizePending{};
     };
 }

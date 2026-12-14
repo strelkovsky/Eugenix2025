@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -55,19 +57,22 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vertexArray);
             use(_objectProgram);
             _objectProgram.params.viewProjection = viewProjection;
-            EX_TRY(drawObject(glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.90f, 0.50f, 0.22f)));
-            EX_TRY(drawObject(glm::vec3(2.0f, 0.0f, -2.0f), glm::vec3(0.25f, 0.65f, 0.85f)));
-            EX_TRY(drawObject(glm::vec3(-2.0f, 0.5f, -3.0f), glm::vec3(0.48f, 0.75f, 0.34f)));
+            for (const auto& object : Sandbox::Scenes::GridLandmarks(0.0f))
+            {
+                _objectProgram.params.model = object.model;
+                _objectProgram.params.objectColor = object.color;
+                EX_TRY(vertices(36));
+            }
 
             _gridProgram.program.blend = Blend::Alpha;
             _gridProgram.program.depthWrite = false;
             use(_gridProgram);
             _gridProgram.params.viewProjection = viewProjection;
             _gridProgram.params.cameraPosition = _camera.getCameraPosition();
-            _gridProgram.params.gridRadius = _gridRadius;
-            _gridProgram.params.cellSize = _cellSize;
-            _gridProgram.params.minPixels = _minPixels;
-            _gridProgram.params.showAxes = _showAxes;
+            _gridProgram.params.gridRadius = _settings.gridRadius;
+            _gridProgram.params.cellSize = _settings.cellSize;
+            _gridProgram.params.minPixels = _settings.minPixels;
+            _gridProgram.params.showAxes = _settings.showAxes;
 
             EX_TRY(vertices(6));
 
@@ -77,38 +82,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(370.0f, 175.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 54: Endless Grid");
-            ImGui::SetNextItemWidth(170.0f);
-            ImGui::SliderFloat("Cell size", &_cellSize, 0.05f, 2.0f, "%.2f");
-            ImGui::SetNextItemWidth(170.0f);
-            ImGui::SliderFloat("Grid radius", &_gridRadius, 20.0f, 150.0f, "%.0f");
-            ImGui::SetNextItemWidth(170.0f);
-            ImGui::SliderFloat("Minimum pixels", &_minPixels, 2.0f, 20.0f, "%.1f");
-            ImGui::Checkbox("Show world axes", &_showAxes);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawEndlessGrid(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& color)
-        {
-            const auto model = glm::translate(glm::mat4(1.0f), position);
-            _objectProgram.params.model = model;
-            _objectProgram.params.objectColor = color;
-            EX_TRY(vertices(36));
-            return {};
-        }
-
         Camera _camera{
             glm::vec3(5.0f, 4.0f, 8.0f), glm::vec3(0.0f, 1.0f, 0.0f), -122.0f, -22.0f, 4.0f, 0.12f};
         Mesh _vertexArray;
 
-        float _cellSize{0.25f};
-        float _gridRadius{80.0f};
-        float _minPixels{5.0f};
-        bool _showAxes{true};
+        Sandbox::UI::EndlessGridSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

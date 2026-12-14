@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -60,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
             use(_opaque);
             EX_TRY(draw(_opaque, {-0.12f, -0.8f, 0.24f, 1.6f}, -0.2f, {0.24f, 0.25f, 0.27f, 1.0f}));
 
-            const bool weighted = _mode != 0;
+            const bool weighted = _settings.mode != 0;
             end();
             begin({_accumulation, _revealage}, _depth, false, nullptr, 0, true);
             clearAttachment(1, {{1, 1, 1, 1}}, {targetWidth, targetHeight});
@@ -79,9 +80,9 @@ namespace Eugenix::Vulkan::Tutorial
                 {{1.0f, 0.12f, 0.1f}, {0.15f, 0.85f, 0.2f}, {0.12f, 0.35f, 1.0f}}};
             for (int i = 0; i < 3; ++i)
             {
-                const int index = _reverse ? 2 - i : i;
+                const int index = _settings.reverse ? 2 - i : i;
                 EX_TRY(draw(_transparent, rectangles[index], 0.6f - index * 0.5f,
-                            glm::vec4(colors[index], _alpha)));
+                            glm::vec4(colors[index], _settings.alpha)));
             }
 
             end();
@@ -92,7 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             use(_screen);
 
-            _screen.params.mode = _mode;
+            _screen.params.mode = _settings.mode;
 
             bindings.textures[0] = _opaqueColor;
             bindings.textures[1] = _accumulation;
@@ -105,15 +106,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420, 170), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Weighted OIT");
-            const char* modes[] = {"Alpha blending", "Weighted OIT", "Revealage", "Weighted color"};
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Opacity", &_alpha, 0.05f, 0.95f);
-            ImGui::Checkbox("Reverse draw order", &_reverse);
-            ImGui::TextUnformatted("Opaque bar occludes the farther circles.");
-            ImGui::End();
+            Sandbox::UI::DrawWeightedOIT(_settings);
             return {};
         }
 
@@ -136,8 +129,6 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _opaqueColor{};
         Texture* _accumulation{};
         Texture* _revealage{};
-        float _alpha{0.55f};
-        int _mode{1};
-        bool _reverse{};
+        Sandbox::UI::WeightedOITSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

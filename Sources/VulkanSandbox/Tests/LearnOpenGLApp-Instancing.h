@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -54,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float deltaTime) override
         {
-            if (_exercise == 1)
+            if (_settings.exercise == 1)
             {
                 _camera.keyControl(getKeys(), deltaTime);
                 _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
@@ -71,11 +72,11 @@ namespace Eugenix::Vulkan::Tutorial
 
             clearColor(0.015f, 0.025f, 0.055f, 1.0f);
             start();
-            if (_exercise == 0)
+            if (_settings.exercise == 0)
             {
                 _quadProgram.program.useDepth = false;
                 use(_quadProgram);
-                _quadProgram.params.useInstanceAttribute = _useOffsets;
+                _quadProgram.params.useInstanceAttribute = _settings.useOffsets;
                 _quadProgram.params.aspectCorrection = float(height()) / float(width());
                 select(_quadArray);
                 EX_TRY(vertices(6, 100));
@@ -99,23 +100,23 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(indexed(_indexCount));
 
             _asteroidProgram.params.planet = false;
-            _asteroidProgram.params.useInstancing = _instanced;
+            _asteroidProgram.params.useInstancing = _settings.instanced;
             select(_rockArray);
             const auto start = std::chrono::steady_clock::now();
-            if (_instanced)
+            if (_settings.instanced)
             {
-                EX_TRY(indexed(_indexCount, static_cast<uint32_t>(_count)));
+                EX_TRY(indexed(_indexCount, static_cast<uint32_t>(_settings.count)));
                 _drawCalls = 1;
             }
             else
             {
-                for (int i = 0; i < _count; ++i)
+                for (int i = 0; i < _settings.count; ++i)
                 {
                     _asteroidProgram.params.singleWorld = _matrices[i];
                     _asteroidProgram.params.singleIndex = i;
                     EX_TRY(indexed(_indexCount));
                 }
-                _drawCalls = static_cast<uint32_t>(_count);
+                _drawCalls = static_cast<uint32_t>(_settings.count);
             }
             _submissionMs =
                 std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -126,28 +127,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 240.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Instancing");
-            const char* exercises[] = {"100 quads", "Asteroid field"};
-            ImGui::Combo("Exercise", &_exercise, exercises, IM_ARRAYSIZE(exercises));
-            if (_exercise == 0)
-            {
-                ImGui::Checkbox("Use instanced offset attribute", &_useOffsets);
-                ImGui::TextUnformatted("Off: gl_InstanceID computes grid coordinates.");
-                ImGui::TextUnformatted("On: offsets come from a buffer with divisor 1.");
-                ImGui::TextUnformatted("100 quads, 1 draw call.");
-            }
-            else
-            {
-                ImGui::Checkbox("Use instanced draw", &_instanced);
-                ImGui::SliderInt("Asteroids", &_count, 1, maxInstances);
-                ImGui::Text("Asteroid draw calls: %u", _drawCalls);
-                ImGui::Text("CPU submission: %.3f ms", _submissionMs);
-                ImGui::TextWrapped("Timing excludes setup, GPU execution and the planet draw.");
-                ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            }
-            ImGui::End();
+            Sandbox::UI::DrawInstancing(_settings, maxInstances, _drawCalls, _submissionMs);
             return {};
         }
 
@@ -283,9 +263,6 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _indexCount{};
         uint32_t _drawCalls{};
         float _submissionMs{};
-        int _exercise{};
-        int _count{2000};
-        bool _useOffsets{true};
-        bool _instanced{true};
+        Sandbox::UI::InstancingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SandboxCommon/Imaging/SSAO.h"
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -65,7 +67,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _time += dt;
         }
 
@@ -82,7 +84,7 @@ namespace Eugenix::Vulkan::Tutorial
             _geometry.params.view = view;
             _geometry.params.projection = projection;
             select(_meshVao);
-            EX_TRY(drawScene());
+            EX_TRY(drawTintedScene(_geometry, Sandbox::Scenes::SSAORoom(_time), _indexCount));
             end();
             sample(_position);
             sample(_normal);
@@ -93,15 +95,15 @@ namespace Eugenix::Vulkan::Tutorial
             begin({_raw});
             use(_ao);
             _ao.params.projection = projection;
-            _ao.params.radius = _radius;
-            _ao.params.bias = _bias;
+            _ao.params.radius = _settings.radius;
+            _ao.params.bias = _settings.bias;
             EX_TRY(vertices(3));
             end();
             sample(_raw);
             begin({_filtered});
             use(_blur);
             bindings.textures[2] = _raw;
-            _blur.params.radius = _radius;
+            _blur.params.radius = _settings.radius;
             EX_TRY(vertices(3));
             end();
             sample(_filtered);
@@ -112,8 +114,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[4] = _filtered;
 
             _final.params.view = view;
-            _final.params.mode = _mode;
-            _final.params.intensity = _intensity;
+            _final.params.mode = _settings.mode;
+            _final.params.intensity = _settings.intensity;
             _final.params.screenWidth = float(width());
             EX_TRY(vertices(3));
 
@@ -122,51 +124,17 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390, 210), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 45: SSAO");
-            const char* views[] = {"SSAO on", "SSAO off", "Raw AO", "Blurred AO", "Split: off | on"};
-            ImGui::Combo("View", &_mode, views, IM_ARRAYSIZE(views));
-            ImGui::SliderFloat("Radius", &_radius, 0.1f, 2.0f);
-            ImGui::SliderFloat("Bias", &_bias, 0.0f, 0.15f);
-            ImGui::SliderFloat("Intensity", &_intensity, 0.0f, 1.0f);
-            ImGui::Checkbox("Animate object", &_animate);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawSSAO(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, float angle,
-                            const glm::vec3& tint)
-        {
-            auto m = glm::translate(glm::mat4(1), position);
-            m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
-            m = glm::scale(m, scale);
-            _geometry.params.model = m;
-            _geometry.params.tint = tint;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-        Result<> drawScene()
-        {
-            EX_TRY(drawObject({0, -1.15f, 0}, {5, 0.15f, 5}, 0, {0.64f, 0.67f, 0.70f}));
-            EX_TRY(drawObject({0, 1.2f, -4.8f}, {5, 2.2f, 0.15f}, 0, {0.48f, 0.53f, 0.61f}));
-            EX_TRY(drawObject({-4.8f, 1.2f, 0}, {0.15f, 2.2f, 5}, 0, {0.46f, 0.52f, 0.58f}));
-            EX_TRY(
-                drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, _time * 0.4f, {0.85f, 0.43f, 0.17f}));
-            EX_TRY(drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, 0.3f, {0.20f, 0.53f, 0.82f}));
-            EX_TRY(drawObject({0.0f, -0.7f, 1.8f}, {0.3f, 0.3f, 0.3f}, 0.2f, {0.40f, 0.75f, 0.30f}));
-            return {};
-        }
-
         Camera _camera{glm::vec3(6, 5, 9), glm::vec3(0, 1, 0), -123.0f, -24.0f, 4.0f, 0.12f};
 
         Mesh _meshVao, _screenVao;
 
         uint32_t _indexCount{};
-        float _time{}, _radius{0.8f}, _bias{0.025f}, _intensity{1.0f};
-        int _mode{4};
-        bool _animate{true};
+        Sandbox::UI::SSAOSettings _settings;
+        float _time{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

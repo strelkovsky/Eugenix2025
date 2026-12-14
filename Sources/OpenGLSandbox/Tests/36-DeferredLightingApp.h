@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Deferred.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 
@@ -86,7 +89,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate) _time += dt;
+            if (_settings.animate) _time += dt;
         }
         void onResize() override { _resizePending = true; }
         void onRender() override
@@ -101,35 +104,27 @@ namespace Eugenix
             _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
             const float angle = _time * 0.35f;
-            drawCube({0, -1.35f, 0}, {4.0f, 0.12f, 3.2f}, 0, {0.52f, 0.65f, 0.47f});
-            drawCube({-1.3f, -0.2f, 0}, {0.85f, 0.85f, 0.85f}, angle, {0.35f, 0.65f, 0.90f});
-            drawCube({1.25f, -0.4f, -1.0f}, {0.65f, 1.0f, 0.65f}, -angle, {0.95f, 0.52f, 0.25f});
-            drawCube({0.3f, -0.65f, 1.3f}, {0.55f, 0.55f, 0.55f}, angle * 0.5f, {0.72f, 0.40f, 0.78f});
+            const auto objects = Sandbox::Scenes::DeferredScene(angle, -angle);
+            Tutorial::DrawDeferredScene(_geometryProgram, objects, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);
             glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
             for (int i = 0; i < 3; ++i) glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
-            if (_directional) {
+            if (_settings.directional) {
                 _directionalProgram.Bind(); setCommon(_directionalProgram);
                 _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             }
-            if (_points) {
+            if (_settings.points) {
                 _pointProgram.Bind(); setCommon(_pointProgram); _sphereVao.Bind();
                 glEnable(GL_CULL_FACE); glCullFace(GL_BACK); glFrontFace(GL_CCW);
-                const std::array<glm::vec3, 3> positions = {{{-2.0f, 1.1f, 1.0f}, {2.1f, 1.0f, 0.4f}, {0.0f, 1.6f, -2.0f}}};
-                const std::array<glm::vec3, 3> colors = {{{1.0f, 0.14f, 0.08f}, {0.08f, 0.35f, 1.0f}, {0.15f, 1.0f, 0.25f}}};
-                for (size_t i = 0; i < positions.size(); ++i) {
-                    glm::vec3 p = positions[i];
-                    p.x += 0.4f * std::sin(_time + float(i) * 2.0f);
-                    // Solve 1 + linear*r + quadratic*r*r = max(color)*intensity/threshold.
-                    constexpr float intensity = 1.5f, threshold = 0.06f, linear = 0.35f, quadratic = 0.44f;
-                    const float maxColor = std::max(colors[i].x, std::max(colors[i].y, colors[i].z));
-                    const float radius = (-linear + std::sqrt(linear * linear - 4.0f * quadratic * (1.0f - maxColor * intensity / threshold))) / (2.0f * quadratic);
-                    auto model = glm::scale(glm::translate(glm::mat4(1), p), glm::vec3(radius));
-                    _pointProgram.SetUniform("transform", viewProjection * model);
-                    _pointProgram.SetUniform("lightPosition", p); _pointProgram.SetUniform("lightColor", colors[i]);
-                    _pointProgram.SetUniform("intensity", intensity);
+
+                for (const auto& light : Sandbox::Scenes::DeferredLights(_time))
+                {
+                    _pointProgram.SetUniform("transform", viewProjection * light.volume);
+                    _pointProgram.SetUniform("lightPosition", light.position);
+                    _pointProgram.SetUniform("lightColor", light.color);
+                    _pointProgram.SetUniform("intensity", light.intensity);
                     OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _sphereIndexCount, DataType::UInt);
                 }
             }
@@ -137,14 +132,7 @@ namespace Eugenix
         }
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 36: deferred lighting");
-            ImGui::Checkbox("Directional light", &_directional);
-            ImGui::Checkbox("Point lights", &_points);
-            ImGui::Checkbox("Animate", &_animate);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::TextUnformatted("Light volumes demonstrate tutorial 36 limitations.");
-            ImGui::End();
+            Sandbox::UI::DrawDeferredLighting(_settings);
         }
         void onCleanup() override
         {
@@ -159,15 +147,6 @@ namespace Eugenix
             program.SetUniform("screenSize", glm::vec2(float(width()), float(height())));
             program.SetUniform("eyePosition", _camera.getCameraPosition());
         }
-        void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
-        {
-            auto world = glm::translate(glm::mat4(1.0f), position);
-            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
-            world = glm::scale(world, scale);
-            _geometryProgram.SetUniform("world", world);
-            _geometryProgram.SetUniform("tint", tint);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
-        }
 
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
         Render::OpenGL::GBuffer _gBuffer;
@@ -177,7 +156,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _geometryProgram, _directionalProgram, _pointProgram;
         uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
-        bool _animate{true}, _directional{true}, _points{true}, _resizePending{};
+        Sandbox::UI::DeferredLightingSettings _settings;
+        bool _resizePending{};
     };
 }
 

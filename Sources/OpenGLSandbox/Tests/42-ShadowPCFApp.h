@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 
 #include "35-DeferredShadingApp.h"
 
@@ -115,9 +118,11 @@ namespace Eugenix
         }
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
-            if (_animate) _time += dt;
+            if (_settings.animate) _time += dt;
         }
         void onRender() override {
+            const auto objects = Sandbox::Scenes::PCFScene(_time);
+
             using namespace Render;
             const glm::vec3 toLight = glm::normalize(glm::vec3(-3.0f,7.0f,4.0f));
             const auto lightViewProjection = glm::ortho(-6.5f,6.5f,-6.5f,6.5f,0.1f,25.0f)
@@ -126,46 +131,28 @@ namespace Eugenix
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             _shadowMap.Bind(); OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             glClear(GL_DEPTH_BUFFER_BIT); _depthProgram.Bind(); _depthProgram.SetUniform("lightViewProjection",lightViewProjection);
-            _meshVao.Bind(); drawScene(_depthProgram);
+            _meshVao.Bind();
+            Tutorial::DrawTintedScene(_depthProgram, objects, _indexCount);
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",viewProjection);
             _sceneProgram.SetUniform("lightViewProjection",lightViewProjection); _sceneProgram.SetUniform("lightDirection",toLight);
             _sceneProgram.SetUniform("shadowMap",0); _sceneProgram.SetUniform("screenWidth",float(width()));
-            _sceneProgram.SetUniform("mode",_mode); _sceneProgram.SetUniform("bias",_bias); _sceneProgram.SetUniform("radius",_radius);
-            glBindTextureUnit(0,_shadowMap.Texture()); _meshVao.Bind(); drawScene(_sceneProgram);
+            _sceneProgram.SetUniform("mode", _settings.mode);
+            _sceneProgram.SetUniform("bias", _settings.bias);
+            _sceneProgram.SetUniform("radius", _settings.radius);
+            glBindTextureUnit(0,_shadowMap.Texture()); _meshVao.Bind();
+            Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(360,190),ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 42: shadow PCF");
-            const char* modes[] = {"Split: hard | PCF", "Hard shadow", "PCF 3x3"};
-            ImGui::Combo("View",&_mode,modes,IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("PCF radius (texels)",&_radius,0.0f,4.0f);
-            ImGui::SliderFloat("Depth bias",&_bias,0.0f,0.01f,"%.4f");
-            ImGui::Checkbox("Animate object",&_animate);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawShadowPCF(_settings);
         }
         void onCleanup() override {
             _shadowMap.Destroy(); _meshVao.Destroy(); _vertexBuffer.Destroy(); _indexBuffer.Destroy();
             _depthProgram.Destroy(); _sceneProgram.Destroy();
         }
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program,const glm::mat4& model,const glm::vec3& color) {
-            program.SetUniform("model",model); program.SetUniform("tint",color);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,_indexCount,Render::DataType::UInt);
-        }
-        void drawScene(Render::OpenGL::ShaderProgram& program) {
-            const auto transform = [](glm::vec3 position,glm::vec3 scale,float angle) {
-                auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); return glm::scale(m,scale);
-            };
-            drawObject(program,transform({0,-1.15f,0},{5.0f,0.15f,5.0f},0),{0.56f,0.61f,0.68f});
-            drawObject(program,transform({-0.8f,0.1f,0},{0.7f,1.1f,0.7f},_time*0.5f),{0.82f,0.38f,0.15f});
-            drawObject(program,transform({1.6f,-0.45f,-1.5f},{0.48f,0.55f,0.48f},0.35f),{0.16f,0.50f,0.78f});
-            drawObject(program,transform({0.8f,-0.65f,1.8f},{0.32f,0.35f,0.32f},0.1f),{0.44f,0.72f,0.32f});
-        }
-
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(5,5,9),glm::vec3(0,1,0),-119.0f,-25.0f,4.0f,0.12f};
         PCF42::ShadowMap _shadowMap;
@@ -173,8 +160,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _meshVao;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram;
         uint32_t _indexCount{};
-        float _time{},_bias{0.0040f},_radius{1.0f};
-        int _mode{};
-        bool _animate{true};
+        Sandbox::UI::ShadowPCFSettings _settings;
+        float _time{};
     };
 }

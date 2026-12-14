@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SSAOUpload.h"
 #include "TextureUpload.h"
 
@@ -8,7 +11,6 @@
 #include <string>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -158,7 +160,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -199,7 +201,7 @@ namespace Eugenix
             _geometry.SetUniform("view", view);
             _geometry.SetUniform("projection", projection);
             _meshArray.Bind();
-            drawScene();
+            Tutorial::DrawTintedScene(_geometry, Sandbox::Scenes::SSAORoom(_time), _indexCount);
 
             glDisable(GL_DEPTH_TEST);
             _screenArray.Bind();
@@ -213,10 +215,10 @@ namespace Eugenix
             _ao.SetUniform("noiseMap", 2);
             _ao.SetUniform("projection", projection);
             _ao.SetUniform("inverseProjection", inverseProjection);
-            _ao.SetUniform("radius", _radius);
-            _ao.SetUniform("bias", _bias);
-            _ao.SetUniform("distanceScale", _distanceScale);
-            _ao.SetUniform("occlusionScale", _occlusionScale);
+            _ao.SetUniform("radius", _settings.radius);
+            _ao.SetUniform("bias", _settings.bias);
+            _ao.SetUniform("distanceScale", _settings.distanceScale);
+            _ao.SetUniform("occlusionScale", _settings.occlusionScale);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
 
             _targets.Blur();
@@ -224,7 +226,7 @@ namespace Eugenix
             _blur.SetUniform("depthMap", 0);
             _blur.SetUniform("normals", 1);
             _blur.SetUniform("inverseProjection", inverseProjection);
-            _blur.SetUniform("radius", _radius);
+            _blur.SetUniform("radius", _settings.radius);
             glBindTextureUnit(2, _targets.Raw());
             _blur.SetUniform("aoTexture", 2);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
@@ -240,8 +242,8 @@ namespace Eugenix
             _final.SetUniform("rawAO", 3);
             _final.SetUniform("filteredAO", 4);
             _final.SetUniform("view", view);
-            _final.SetUniform("displayMode", _displayMode);
-            _final.SetUniform("intensity", _intensity);
+            _final.SetUniform("displayMode", _settings.displayMode);
+            _final.SetUniform("intensity", _settings.intensity);
             _final.SetUniform("screenWidth", float(width()));
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             glEnable(GL_DEPTH_TEST);
@@ -249,25 +251,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(410.0f, 245.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 62: SSAO");
-            const char* modes[] = { "SSAO on", "SSAO off", "Raw AO", "Filtered AO", "Split: off | on" };
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("View", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Radius", &_radius, 0.1f, 3.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.25f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Distance scale", &_distanceScale, 0.1f, 3.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Occlusion scale", &_occlusionScale, 0.1f, 8.0f);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Intensity", &_intensity, 0.0f, 1.0f);
-            ImGui::Checkbox("Animate object", &_animate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawSSAOVideo(_settings);
         }
 
         void onCleanup() override
@@ -292,30 +276,6 @@ namespace Eugenix
             Tutorial::UploadTexture(_noise, samples.noise, {.filter = GL_NEAREST});
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            _geometry.SetUniform("model", model);
-            _geometry.SetUniform("tint", tint);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawScene()
-        {
-            drawObject({ 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, 0.0f, { 0.64f, 0.67f, 0.70f });
-            drawObject({ 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, 0.0f, { 0.48f, 0.53f, 0.61f });
-            drawObject({ -4.8f, 1.2f, 0.0f }, { 0.15f, 2.2f, 5.0f }, 0.0f, { 0.46f, 0.52f, 0.58f });
-            drawObject({ -1.3f, -0.25f, -1.0f }, { 0.7f, 0.75f, 0.7f }, _time * 0.4f, { 0.85f, 0.43f, 0.17f });
-            drawObject({ 1.2f, -0.45f, 0.2f }, { 0.55f, 0.55f, 0.55f }, 0.3f, { 0.20f, 0.53f, 0.82f });
-            drawObject({ 0.0f, -0.7f, 1.8f }, { 0.3f, 0.3f, 0.3f }, 0.2f, { 0.40f, 0.75f, 0.30f });
-        }
-
         Camera _camera
         {
             glm::vec3(6.0f, 5.0f, 9.0f),
@@ -337,13 +297,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _final;
         uint32_t _indexCount{};
         float _time{};
-        float _radius{ 1.5f };
-        float _bias{ 0.025f };
-        float _distanceScale{ 0.8f };
-        float _occlusionScale{ 4.0f };
-        float _intensity{ 1.0f };
-        int _displayMode{ 4 };
-        bool _animate{ true };
+        Sandbox::UI::SSAOVideoSettings _settings;
         bool _resizePending{};
     };
 }

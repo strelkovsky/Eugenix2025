@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Imaging/Environment.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -45,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.inverseProjection = glm::inverse(projection);
             _program.params.inverseView = glm::inverse(_camera.CalculateViewMatrix());
 
-            _program.params.displayMode = _displayMode;
+            _program.params.displayMode = _settings.displayMode;
             bindings.textures[0] = _panorama;
             bindings.textures[1] = _cubemap;
             select(_vertexArray);
@@ -57,16 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 130.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 56: Cubemap conversion");
-            const char* modes[] = {"Split comparison", "Panorama", "Cubemap"};
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::TextUnformatted("Left: panorama. Right: generated cubemap.");
-            ImGui::TextUnformatted("Hold RMB to look around; WASD / Q,E: move.");
-            ImGui::TextUnformatted("The background responds to rotation only.");
-            ImGui::End();
+            Sandbox::UI::DrawCubemapConversion(_settings);
             return {};
         }
 
@@ -85,6 +77,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         Texture* _panorama{};
         Texture* _cubemap{};
-        int _displayMode{};
+        Sandbox::UI::CubemapConversionSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

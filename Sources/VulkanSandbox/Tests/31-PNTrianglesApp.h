@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -45,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (patchVertices < 3 || maxLevel < 1)
                 return fail(ErrorKind::Unsupported, "This device does not support tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
-            _tessLevel = std::min(_tessLevel, _maxTessLevel);
+            _settings.tessLevel = std::min(_settings.tessLevel, _maxTessLevel);
 
             EX_TRY(createIcosahedron());
 
@@ -58,11 +59,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!ImGui::GetIO().WantCaptureKeyboard)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
-                    _wireframe = !_wireframe;
+                    _settings.wireframe = !_settings.wireframe;
             }
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate)
+            if (_settings.rotate)
                 _angle += deltaTime * 0.35f;
         }
 
@@ -78,7 +79,8 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vao);
 
             EX_TRY(drawModel(glm::vec3(-1.5f, 0, 0), false, 1.0f, glm::vec3(0.35f, 0.55f, 0.78f)));
-            EX_TRY(drawModel(glm::vec3(1.5f, 0, 0), _pnEnabled, _tessLevel, glm::vec3(0.85f, 0.57f, 0.26f)));
+            EX_TRY(drawModel(glm::vec3(1.5f, 0, 0), _settings.pnEnabled, _settings.tessLevel,
+                             glm::vec3(0.85f, 0.57f, 0.26f)));
 
             end();
             return {};
@@ -86,17 +88,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(385, 175), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 31: PN Triangles");
-            ImGui::TextUnformatted("Left: original mesh. Right: tessellated mesh.");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Tessellation level", &_tessLevel, 1.0f, _maxTessLevel, "%.0f");
-            ImGui::Checkbox("PN curved surface", &_pnEnabled);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::Checkbox("Rotate models", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. Z: wireframe.");
-            ImGui::End();
+            Sandbox::UI::DrawPNTriangles(_settings, _maxTessLevel);
             return {};
         }
 
@@ -115,7 +107,7 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.wireframePass = 0;
             EX_TRY(indexed(_indexCount));
             _program.program.bias = false;
-            if (_wireframe)
+            if (_settings.wireframe)
             {
 
                 _program.program.wire = true;
@@ -169,7 +161,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _vao;
 
         uint32_t _indexCount{};
-        float _tessLevel{8.0f}, _maxTessLevel{32.0f}, _angle{0.25f};
-        bool _pnEnabled{true}, _wireframe{true}, _rotate{true};
+        Sandbox::UI::PNTrianglesSettings _settings;
+        float _maxTessLevel{32.0f}, _angle{0.25f};
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -7,10 +7,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Simulation.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -199,7 +199,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_paused)
+            if (!_settings.paused)
             {
                 _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
             }
@@ -210,7 +210,7 @@ namespace Eugenix
             using namespace Render;
 
             int steps = 0;
-            while (!_paused && _accumulator >= fixedStep && steps < maxSteps)
+            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
             {
                 const int next = 1 - _current;
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _positions[_current].NativeHandle());
@@ -221,9 +221,9 @@ namespace Eugenix
                 _simulationProgram.SetUniform("gridSize", gridSize);
                 _simulationProgram.SetUniform("restLength", spacing);
                 _simulationProgram.SetUniform("deltaTime", fixedStep);
-                _simulationProgram.SetUniform("stiffness", _stiffness);
-                _simulationProgram.SetUniform("damping", _damping);
-                _simulationProgram.SetUniform("wind", _wind * (0.65f + 0.35f * std::sin(_time)));
+                _simulationProgram.SetUniform("stiffness", _settings.stiffness);
+                _simulationProgram.SetUniform("damping", _settings.damping);
+                _simulationProgram.SetUniform("wind", _settings.wind * (0.65f + 0.35f * std::sin(_time)));
                 glDispatchCompute(groups, groups, 1);
                 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
                 _current = next;
@@ -264,7 +264,7 @@ namespace Eugenix
             _renderProgram.SetUniform("wireframePass", 0);
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
             glDisable(GL_POLYGON_OFFSET_FILL);
-            if (_wireframe)
+            if (_settings.wireframe)
             {
                 glDepthFunc(GL_LEQUAL);
                 glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
@@ -277,28 +277,8 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400.0f, 220.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 61: Compute cloth");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Spring stiffness", &_stiffness, 500.0f, 2000.0f, "%.0f");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Damping", &_damping, 0.2f, 1.5f, "%.2f");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Wind force", &_wind, 0.0f, 1.0f, "%.2f");
-            if (ImGui::Checkbox("Pause", &_paused))
-            {
-                _accumulator = 0.0f;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Reset"))
-            {
+            if (Sandbox::UI::DrawComputeCloth(_settings, _accumulator))
                 resetCloth();
-            }
-            ImGui::Checkbox("Show triangles", &_wireframe);
-            ImGui::TextUnformatted("Five points on the top edge are pinned.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
         }
 
         void onCleanup() override
@@ -419,10 +399,6 @@ namespace Eugenix
         int _current{};
         float _time{};
         float _accumulator{};
-        float _stiffness{ 1000.0f };
-        float _damping{ 0.6f };
-        float _wind{ 0.35f };
-        bool _paused{};
-        bool _wireframe{};
+        Sandbox::UI::ComputeClothSettings _settings;
     };
 }

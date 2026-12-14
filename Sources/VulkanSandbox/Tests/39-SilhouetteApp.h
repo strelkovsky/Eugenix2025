@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "../../OpenGLSandbox/Render/Utils/TriangleAdjacency.h"
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -52,12 +53,12 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotateObject)
+            if (_settings.rotateObject)
                 _angle += deltaTime * 0.35f;
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _lightAngle += deltaTime * 0.7f;
-                _lightPosition = {3.0f * std::cos(_lightAngle), 2.5f, 3.0f * std::sin(_lightAngle)};
+                _settings.lightPosition = {3.0f * std::cos(_lightAngle), 2.5f, 3.0f * std::sin(_lightAngle)};
             }
         }
 
@@ -75,27 +76,27 @@ namespace Eugenix::Vulkan::Tutorial
             use(_surfaceProgram);
             _surfaceProgram.params.viewProjection = viewProjection;
             _surfaceProgram.params.world = world;
-            _surfaceProgram.params.lightPosition = _lightPosition;
+            _surfaceProgram.params.lightPosition = _settings.lightPosition;
             _surfaceProgram.params.objectColor = glm::vec3(0.38f, 0.58f, 0.78f);
             _surfaceProgram.params.unlit = 0;
             select(_surfaceVao);
             EX_TRY(indexed(_triangleIndexCount));
             _surfaceProgram.program.bias = false;
 
-            if (_showSilhouette)
+            if (_settings.showSilhouette)
             {
 
                 use(_silhouetteProgram);
                 _silhouetteProgram.params.viewProjection = viewProjection;
                 _silhouetteProgram.params.world = world;
-                _silhouetteProgram.params.lightPosition = _lightPosition;
+                _silhouetteProgram.params.lightPosition = _settings.lightPosition;
                 select(_adjacencyVao);
                 EX_TRY(indexed(_adjacencyIndexCount));
             }
 
             use(_surfaceProgram);
             _surfaceProgram.params.world =
-                glm::scale(glm::translate(glm::mat4(1.0f), _lightPosition), glm::vec3(0.10f));
+                glm::scale(glm::translate(glm::mat4(1.0f), _settings.lightPosition), glm::vec3(0.10f));
             _surfaceProgram.params.objectColor = glm::vec3(1.0f, 0.83f, 0.3f);
             _surfaceProgram.params.unlit = 1;
             select(_surfaceVao);
@@ -107,22 +108,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(385.0f, 195.0f), ImGuiCond_Appearing);
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
-                _showSilhouette = !_showSilhouette;
+                _settings.showSilhouette = !_settings.showSilhouette;
             if (ImGui::IsKeyPressed(ImGuiKey_P, false))
-                _animateLight = !_animateLight;
-            ImGui::Begin("OGLDev 39: Silhouette Detection");
-            ImGui::TextWrapped("Red edges separate faces oriented toward and away from the point light.");
-            ImGui::Checkbox("Show silhouette", &_showSilhouette);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            if (ImGui::SliderFloat3("Light position", &_lightPosition.x, -5.0f, 5.0f))
-                _animateLight = false;
-            ImGui::Checkbox("Rotate object", &_rotateObject);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Tab: toggle silhouette. P: pause light.");
-            ImGui::End();
+                _settings.animateLight = !_settings.animateLight;
+
+            Sandbox::UI::DrawSilhouette(_settings);
             return {};
         }
 
@@ -161,8 +152,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _surfaceVao, _adjacencyVao;
 
         uint32_t _triangleIndexCount{}, _adjacencyIndexCount{};
-        glm::vec3 _lightPosition{3.0f, 2.5f, 0.0f};
+        Sandbox::UI::SilhouetteSettings _settings;
         float _angle{0.5f}, _lightAngle{}, _lineWidth{1.0f};
-        bool _animateLight{true}, _rotateObject{true}, _showSilhouette{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

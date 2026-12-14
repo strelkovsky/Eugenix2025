@@ -2,8 +2,8 @@
 #include <array>
 #include <cstring>
 #include <stdexcept>
-#include <imgui.h>
 #include "35-DeferredShadingApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::LearnAdvancedData
 {
@@ -48,17 +48,9 @@ namespace Eugenix
             _program.SetUniform("xOffset",0.48f); _copyVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             glEnable(GL_DEPTH_TEST);
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430,220),ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: advanced buffer data");
-            ImGui::TextUnformatted("Left: source buffer | Right: GPU copy");
-            if (ImGui::ColorEdit3("Source color",&_color.x)) _dirty=true;
-            const char* methods[]={"Buffer subdata","Mapped range"}; ImGui::Combo("Update method",&_method,methods,IM_ARRAYSIZE(methods));
-            if (ImGui::Button("Copy source to right")) _copyPending=true;
-            ImGui::Text("Positions: %zu bytes; colors: %zu bytes",positionsBytes,colorsBytes);
-            ImGui::TextUnformatted("Change source, then copy: right stays unchanged until copied.");
-            ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawAdvancedData(_settings, positionsBytes, colorsBytes, _dirty, _copyPending);
         }
         void onCleanup() override { _sourceVao.Destroy(); _copyVao.Destroy(); _source.Destroy(); _copy.Destroy(); _program.Destroy(); }
     private:
@@ -71,8 +63,17 @@ namespace Eugenix
             vao.Attribute({0,3,DataType::Float,false,0,0}); vao.Attribute({1,3,DataType::Float,false,0,1});
         }
         void updateColors() {
-            const std::array<float,9> colors={_color.x,_color.y,_color.z, _color.x*0.35f,_color.y*0.35f,_color.z*0.35f, 0.95f,0.95f,0.95f};
-            if (_method==0) _source.Update({colors.data(),colorsBytes},static_cast<uint32_t>(positionsBytes));
+            const std::array<float, 9> colors = {_settings.color.x,
+                                                 _settings.color.y,
+                                                 _settings.color.z,
+                                                 _settings.color.x * 0.35f,
+                                                 _settings.color.y * 0.35f,
+                                                 _settings.color.z * 0.35f,
+                                                 0.95f,
+                                                 0.95f,
+                                                 0.95f};
+            if (_settings.method == 0)
+                _source.Update({colors.data(), colorsBytes}, static_cast<uint32_t>(positionsBytes));
             else {
                 void* mapped=glMapNamedBufferRange(_source.NativeHandle(),positionsBytes,colorsBytes,GL_MAP_WRITE_BIT|GL_MAP_INVALIDATE_RANGE_BIT);
                 if (!mapped) throw std::runtime_error("Failed to map source buffer");
@@ -84,6 +85,7 @@ namespace Eugenix
         Render::OpenGL::Buffer _source,_copy;
         Render::OpenGL::VertexArray _sourceVao,_copyVao;
         Render::OpenGL::ShaderProgram _program;
-        glm::vec3 _color{0.12f,0.6f,0.95f}; int _method{}; bool _dirty{},_copyPending{};
+        Sandbox::UI::AdvancedDataSettings _settings;
+        bool _dirty{}, _copyPending{};
     };
 }

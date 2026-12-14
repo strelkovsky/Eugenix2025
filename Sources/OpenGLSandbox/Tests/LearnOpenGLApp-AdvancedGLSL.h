@@ -5,10 +5,10 @@
 #include <string>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -117,7 +117,7 @@ namespace Eugenix
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
 
-            if (_animate)
+            if (_settings.animate)
             {
                 _angle += deltaTime * 0.7f;
             }
@@ -138,7 +138,7 @@ namespace Eugenix
 
             LearnAdvancedGLSL::CameraMatrices matrices;
             matrices.projection = glm::perspective(
-                glm::radians(_fieldOfView),
+                glm::radians(_settings.fieldOfView),
                 float(width()) / float(height()),
                 0.1f,
                 100.0f
@@ -158,26 +158,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 205.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Advanced GLSL");
-
-            const char* modes[] =
-            {
-                "Program colors",
-                "Front / back faces",
-                "Fragment coordinates",
-                "Fragment depth",
-                "Vertex ID colors"
-            };
-
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Field of view", &_fieldOfView, 30.0f, 75.0f);
-            ImGui::Checkbox("Animate rotation", &_animate);
-            ImGui::TextUnformatted("Front = green; back = red.");
-            ImGui::TextUnformatted("Both programs use the same camera UBO.");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look.");
-            ImGui::End();
+            Sandbox::UI::DrawAdvancedGLSL(_settings);
         }
 
         void onCleanup() override
@@ -247,7 +228,7 @@ namespace Eugenix
 
             program.Bind();
             program.SetUniform("model", model);
-            program.SetUniform("viewMode", _viewMode);
+            program.SetUniform("viewMode", _settings.viewMode);
             program.SetUniform("viewportSize", glm::vec2(float(width()), float(height())));
 
             Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 6);
@@ -267,9 +248,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _vertexArray;
         Render::OpenGL::ShaderProgram _programA;
         Render::OpenGL::ShaderProgram _programB;
-        float _fieldOfView{ 45.0f };
+        Sandbox::UI::AdvancedGLSLSettings _settings;
         float _angle{};
-        int _viewMode{};
-        bool _animate{};
     };
 }

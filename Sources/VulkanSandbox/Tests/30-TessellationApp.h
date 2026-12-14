@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -47,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Unsupported,
                             "This device does not support three-point tessellation patches");
             _maxTessLevel = static_cast<float>(std::min(maxLevel, 32));
-            _tessLevel = std::min(_tessLevel, _maxTessLevel);
+            _settings.tessLevel = std::min(_settings.tessLevel, _maxTessLevel);
 
             EX_TRY(createTerrain());
 
@@ -60,11 +61,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!ImGui::GetIO().WantCaptureKeyboard)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
-                    _wireframe = !_wireframe;
+                    _settings.wireframe = !_settings.wireframe;
                 if (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))
-                    _displacement = std::min(3.f, _displacement + .1f);
+                    _settings.displacement = std::min(3.f, _settings.displacement + .1f);
                 if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))
-                    _displacement = std::max(0.f, _displacement - .1f);
+                    _settings.displacement = std::max(0.f, _settings.displacement - .1f);
             }
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
@@ -80,9 +81,9 @@ namespace Eugenix::Vulkan::Tutorial
             use(_program);
             _program.params.viewProjection = viewProjection;
             _program.params.cameraPosition = _camera.getCameraPosition();
-            _program.params.tessLevel = _tessLevel;
-            _program.params.adaptive = _adaptive ? 1 : 0;
-            _program.params.displacement = _displacement;
+            _program.params.tessLevel = _settings.tessLevel;
+            _program.params.adaptive = _settings.adaptive ? 1 : 0;
+            _program.params.displacement = _settings.displacement;
 
             bindings.textures[0] = _heightMap;
             select(_vao);
@@ -92,7 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.wireframePass = 0;
             EX_TRY(indexed(6));
             _program.program.bias = false;
-            if (_wireframe)
+            if (_settings.wireframe)
             {
 
                 _program.program.wire = true;
@@ -107,18 +108,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(380, 185), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 30: Basic Tessellation");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Tessellation level", &_tessLevel, 1.0f, _maxTessLevel, "%.0f");
-            ImGui::SetNextItemWidth(200.0f);
-            ImGui::SliderFloat("Displacement", &_displacement, 0.0f, 3.0f);
-            ImGui::Checkbox("Adaptive to camera distance", &_adaptive);
-            ImGui::Checkbox("Show generated triangles", &_wireframe);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Z: toggle wireframe; +/-: displacement.");
-            ImGui::End();
+            Sandbox::UI::DrawTessellation(_settings, _maxTessLevel);
             return {};
         }
 
@@ -146,7 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _vao;
         Texture* _heightMap{};
 
-        float _tessLevel{16.0f}, _maxTessLevel{32.0f}, _displacement{1.8f};
-        bool _adaptive{true}, _wireframe{true};
+        Sandbox::UI::TessellationSettings _settings;
+        float _maxTessLevel{32.0f};
     };
 } // namespace Eugenix::Vulkan::Tutorial

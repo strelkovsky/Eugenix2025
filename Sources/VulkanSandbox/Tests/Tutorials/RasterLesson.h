@@ -1,6 +1,8 @@
 #pragma once
 #include "Engine/Math/Projection.h"
 #include "SampleApp.h"
+#include "SandboxCommon/Scenes/Object.h"
+#include <span>
 #include "Engine/Geometry/VertexFormats.h"
 #include "SandboxCommon/Camera/LessonCamera.h"
 #include <glm/gtc/type_ptr.hpp>
@@ -235,6 +237,42 @@ namespace Eugenix::Vulkan::Tutorial
             _stats.draw(n, instances, active->inputTopology());
             return {};
         }
+        Result<> drawTintedScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        {
+            for (const auto& object : objects)
+            {
+                pass.params.model = object.model;
+                // The depth-only variant has no material uniforms.
+                if constexpr (requires { pass.params.tint; })
+                    pass.params.tint = object.color;
+                EX_TRY(indexed(indexCount));
+            }
+            return {};
+        }
+
+        Result<> drawDeferredScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        {
+            for (const auto& object : objects)
+            {
+                pass.params.world = object.model;
+                pass.params.tint = object.color;
+                EX_TRY(indexed(indexCount));
+            }
+            return {};
+        }
+
+        Result<> drawHDRScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        {
+            for (const auto& object : objects)
+            {
+                pass.params.model = object.model;
+                pass.params.albedo = object.color;
+                pass.params.emissive = object.surface == Sandbox::Scenes::Surface::Emissive;
+                EX_TRY(indexed(indexCount));
+            }
+            return {};
+        }
+
         Result<> indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
         {
             EX_TRY(bindDraw());

@@ -11,10 +11,10 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/glm.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 #include "Render/OpenGL/Commands.h"
@@ -239,7 +239,7 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _screen.Bind();
             _screen.SetUniform("scene", 0);
-            _screen.SetUniform("effect", _effect);
+            _screen.SetUniform("effect", _settings.effect);
             _screen.SetUniform("time", _time);
             glBindTextureUnit(0, _sceneTexture);
             Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 3);
@@ -247,24 +247,8 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(480, 230), ImGuiCond_Appearing);
-            ImGui::SetNextWindowBgAlpha(0.85f);
-            ImGui::Begin("LearnOpenGL: Breakout");
-            ImGui::Text("Lives: %d | Bricks: %d", _lives, remainingBricks());
-            const char* status = _won ? "Victory! Press R to restart." :
-                (_gameOver ? "Game over. Press R to restart." : "A/D or arrows: move; Space: launch; R: restart");
-            ImGui::TextUnformatted(status);
-            const char* levels[] = { "Level 1", "Level 2", "Level 3" };
-            if (ImGui::Combo("Level", &_level, levels, IM_ARRAYSIZE(levels))) resetGame();
-            const char* effects[] = { "None", "Wave", "Invert" };
-            ImGui::Combo("Postprocess", &_effect, effects, IM_ARRAYSIZE(effects));
-            ImGui::Checkbox("Particles", &_showParticles);
-#if defined(_WIN32)
-            ImGui::Checkbox("Sound effects", &_sound);
-#endif
-            ImGui::Text("Wide paddle: %.1f s", _wideTime);
-            ImGui::End();
+            if (Sandbox::UI::DrawBreakout(_settings, _lives, remainingBricks(), _won, _gameOver, _wideTime))
+                resetGame();
         }
 
         void onKeyHandle(int key, int, int action, int) override
@@ -330,7 +314,7 @@ namespace Eugenix
             _gameOver = false;
             _won = false;
             _destroyed = 0;
-            const auto path = findLevel(_level);
+            const auto path = findLevel(_settings.level);
             std::ifstream input(path);
             if (!input) throw std::runtime_error("Failed to open Breakout level");
             for (int row = 0; row < 5; ++row)
@@ -410,7 +394,7 @@ namespace Eugenix
                 }
                 collidePaddle();
                 collideBricks();
-                if (_showParticles)
+                if (_settings.showParticles)
                 {
                     _particleClock += dt;
                     if (_particleClock >= 0.025f)
@@ -436,7 +420,7 @@ namespace Eugenix
                 {
                     _wideTime = 10.0f;
                     powerup.active = false;
-                    if (_sound) playTone(true);
+                    if (_settings.sound) playTone(true);
                 }
             }
             _won = remainingBricks() == 0;
@@ -455,7 +439,7 @@ namespace Eugenix
                 const float speed = glm::length(_velocity);
                 _velocity = glm::normalize(glm::vec2(relative * 1.4f, 1.0f)) * speed;
                 _ball.y = top + ballRadius;
-                if (_sound) LearnBreakout::playTone(false);
+                if (_settings.sound) LearnBreakout::playTone(false);
             }
         }
 
@@ -473,7 +457,7 @@ namespace Eugenix
                     brick.alive = false;
                     if (++_destroyed % 6 == 0) _powerups.push_back({ brick.position, true });
                 }
-                if (_sound) LearnBreakout::playTone(!brick.solid);
+                if (_settings.sound) LearnBreakout::playTone(!brick.solid);
                 if (std::abs(delta.x) > std::abs(delta.y))
                 {
                     _velocity.x = delta.x < 0.0f ? -std::abs(_velocity.x) : std::abs(_velocity.x);
@@ -510,12 +494,9 @@ namespace Eugenix
         float _wideTime{};
         int _lives{};
         int _destroyed{};
-        int _effect{};
-        int _level{};
+        Sandbox::UI::BreakoutSettings _settings;
         bool _stuck{};
         bool _gameOver{};
         bool _won{};
-        bool _showParticles{ true };
-        bool _sound{};
     };
 }

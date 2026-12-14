@@ -4,10 +4,10 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Imaging/Environment.h"
 #include "TextureUpload.h"
 #include "Render/OpenGL/Commands.h"
@@ -117,7 +117,7 @@ namespace Eugenix
             _program.SetUniform("inverseView", glm::inverse(_camera.CalculateViewMatrix()));
             _program.SetUniform("panorama", 0);
             _program.SetUniform("environment", 1);
-            _program.SetUniform("displayMode", _displayMode);
+            _program.SetUniform("displayMode", _settings.displayMode);
             _panorama.Bind(0);
             _cubemap.Bind(1);
             _vertexArray.Bind();
@@ -126,16 +126,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 130.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 56: Cubemap conversion");
-            const char* modes[] = { "Split comparison", "Panorama", "Cubemap" };
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::TextUnformatted("Left: panorama. Right: generated cubemap.");
-            ImGui::TextUnformatted("Hold RMB to look around; WASD / Q,E: move.");
-            ImGui::TextUnformatted("The background responds to rotation only.");
-            ImGui::End();
+            Sandbox::UI::DrawCubemapConversion(_settings);
         }
 
         void onCleanup() override
@@ -172,7 +163,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _panorama;
         Render::OpenGL::TextureCubemap _cubemap;
-        int _displayMode{};
+        Sandbox::UI::CubemapConversionSettings _settings;
         bool _wasSeamless{};
     };
 }

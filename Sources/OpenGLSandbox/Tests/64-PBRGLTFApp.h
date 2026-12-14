@@ -4,10 +4,10 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "GeometryUpload.h"
 #include "TextureUpload.h"
 #include "SandboxCommon/Assets/PbrModel.h"
@@ -209,7 +209,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate) _angle += deltaTime * 0.3f;
+            if (_settings.rotate) _angle += deltaTime * 0.3f;
         }
 
         void onRender() override
@@ -232,13 +232,13 @@ namespace Eugenix
             _program.SetUniform("model", glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0)));
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
             _program.SetUniform("baseColorFactor", _factors.baseColor);
-            _program.SetUniform("metallicFactor", _factors.metallic * _metallicScale);
-            _program.SetUniform("roughnessFactor", _factors.roughness * _roughnessScale);
-            _program.SetUniform("lightIntensity", _lightIntensity);
-            _program.SetUniform("environmentIntensity", _environmentIntensity);
-            _program.SetUniform("exposure", _exposure);
-            _program.SetUniform("displayMode", _displayMode);
-            _program.SetUniform("useNormalMap", _useNormalMap);
+            _program.SetUniform("metallicFactor", _factors.metallic * _settings.metallicScale);
+            _program.SetUniform("roughnessFactor", _factors.roughness * _settings.roughnessScale);
+            _program.SetUniform("lightIntensity", _settings.lightIntensity);
+            _program.SetUniform("environmentIntensity", _settings.environmentIntensity);
+            _program.SetUniform("exposure", _settings.exposure);
+            _program.SetUniform("displayMode", _settings.displayMode);
+            _program.SetUniform("useNormalMap", _settings.useNormalMap);
             _baseColor.Bind(0);
             _metallicRoughness.Bind(1);
             _normal.Bind(2);
@@ -256,20 +256,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(410.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 64: PBR and glTF");
-            const char* modes[] = { "PBR", "Base color", "Metallic", "Roughness", "Occlusion", "World normal" };
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Metallic scale", &_metallicScale, 0.0f, 2.0f);
-            ImGui::SliderFloat("Roughness scale", &_roughnessScale, 0.0f, 2.0f);
-            ImGui::SliderFloat("Direct light", &_lightIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Environment", &_environmentIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 4.0f);
-            ImGui::Checkbox("Normal map", &_useNormalMap);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawPBRGLTF(_settings);
         }
 
         void onCleanup() override
@@ -294,10 +281,7 @@ namespace Eugenix
         Render::OpenGL::Texture2D _baseColor, _metallicRoughness, _normal, _occlusion, _emissive;
         Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _metallicScale{ 1.0f }, _roughnessScale{ 1.0f };
-        float _lightIntensity{ 2.0f }, _environmentIntensity{ 1.0f }, _exposure{ 1.0f };
+        Sandbox::UI::PBRGLTFSettings _settings;
         float _angle{};
-        int _displayMode{};
-        bool _useNormalMap{ true }, _rotate{ false };
     };
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "SandboxCommon/Math/Heightmap.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -49,12 +50,12 @@ namespace Eugenix::Vulkan::Tutorial
             start();
             use(_program);
             _program.params.viewProjection = viewProjection;
-            _program.params.heightScale = _heightScale;
+            _program.params.heightScale = _settings.heightScale;
             _program.params.wireframePass = false;
             select(_array);
-            _program.program.bias = _wireframe;
+            _program.program.bias = _settings.wireframe;
             EX_TRY(indexed(_indexCount));
-            if (_wireframe)
+            if (_settings.wireframe)
             {
 
                 _program.program.bias = false;
@@ -70,15 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390, 160), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: CPU Heightmap");
-            ImGui::SliderFloat("Height scale", &_heightScale, 0.0f, 3.0f);
-            ImGui::Checkbox("Wireframe", &_wireframe);
-            constexpr int gridSize = Sandbox::Heightmap::GridSize;
-            ImGui::Text("CPU grid: %d x %d; triangles: %u", gridSize, gridSize, _indexCount / 3);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawHeightmap(_settings, _indexCount);
             return {};
         }
 
@@ -87,7 +80,6 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _array;
 
         uint32_t _indexCount{};
-        float _heightScale{1.0f};
-        bool _wireframe{};
+        Sandbox::UI::HeightmapSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

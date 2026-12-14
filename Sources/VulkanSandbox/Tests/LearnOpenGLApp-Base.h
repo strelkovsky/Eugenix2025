@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/EnvironmentApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lights.h"
 #include "SandboxCommon/Camera/CameraInput.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -12,35 +13,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _config.vulkan.features.fillModeNonSolid = true;
         }
-        enum class LightType : int
-        {
-            Directional = 0,
-            Point = 1,
-            Spot = 2
-        };
+        using Light = Sandbox::Light;
+        using LightType = Sandbox::LightType;
 
-        struct Light
-        {
-            LightType type;
-
-            // directional
-            glm::vec3 direction;
-            // point & spot
-            glm::vec3 position;
-
-            glm::vec3 ambient;
-            glm::vec3 diffuse;
-            glm::vec3 specular;
-
-            // point
-            float constant;
-            float linear;
-            float quadratic;
-
-            // Spot
-            float cutOff;
-            float outerCutOff;
-        };
         std::vector<Light> lights = {
             {
                 .type = LightType::Directional,
@@ -105,45 +80,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::SetNextWindowSize({350, 315}, ImGuiCond_FirstUseEver);
             ImGui::Begin("Light Control");
 
-            int lightCount = std::max(1, (int)lights.size());
-            ImGui::SliderInt("Select Light", &_selectedLightIndex, 0, lightCount - 1);
-
-            static const char* light_types[] = {"Directional", "Point", "Spot"};
-
-            auto& selectedLight = lights[_selectedLightIndex];
-
-            int type = static_cast<int>(selectedLight.type);
-            if (ImGui::Combo("Light Type", &type, light_types, IM_ARRAYSIZE(light_types)))
-                selectedLight.type = static_cast<LightType>(type);
-
-            if (selectedLight.type == LightType::Directional || selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat3("Direction", &selectedLight.direction.x, -1.0f, 1.0f);
-                if (length(selectedLight.direction) > .0001f)
-                    selectedLight.direction = normalize(selectedLight.direction);
-            }
-
-            if (selectedLight.type == LightType::Point || selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat3("Position", &selectedLight.position.x, -10.0f, 10.0f);
-            }
-
-            ImGui::ColorEdit3("Ambient", &selectedLight.ambient.x);
-            ImGui::ColorEdit3("Diffuse", &selectedLight.diffuse.x);
-            ImGui::ColorEdit3("Specular", &selectedLight.specular.x);
-
-            if (selectedLight.type == LightType::Point)
-            {
-                ImGui::SliderFloat("Constant", &selectedLight.constant, 0.5f, 2.0f);
-                ImGui::SliderFloat("Linear", &selectedLight.linear, 0.001f, 0.2f);
-                ImGui::SliderFloat("Quadratic", &selectedLight.quadratic, 0.0001f, 0.1f);
-            }
-
-            if (selectedLight.type == LightType::Spot)
-            {
-                ImGui::SliderFloat("CutOff", &selectedLight.cutOff, 0.0f, glm::pi<float>());
-            }
-
+            Sandbox::UI::DrawLightControls(lights, _selectedLightIndex);
             sceneControls();
             ImGui::End();
         }

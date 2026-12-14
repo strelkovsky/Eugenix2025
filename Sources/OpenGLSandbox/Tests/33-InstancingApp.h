@@ -1,5 +1,6 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 #include <chrono>
 #include <cmath>
@@ -7,7 +8,6 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -84,13 +84,13 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate) _time += deltaTime;
-            const int count = _gridSide * _gridSide;
+            if (_settings.animate) _time += deltaTime;
+            const int count = _settings.gridSide * _settings.gridSide;
             _matrices.resize(count);
             for (int i = 0; i < count; ++i)
             {
-                const int x = i % _gridSide, z = i / _gridSide;
-                const float center = float(_gridSide - 1) * 0.5f;
+                const int x = i % _settings.gridSide, z = i / _settings.gridSide;
+                const float center = float(_settings.gridSide - 1) * 0.5f;
                 const float phase = _time + float(i) * 0.16f;
                 const glm::vec3 position{(float(x) - center) * _spacing,
                                          0.35f * std::sin(phase),
@@ -110,16 +110,16 @@ namespace Eugenix
                 float(width()) / float(height()), 0.1f, 100.0f) * _camera.CalculateViewMatrix();
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
-            _program.SetUniform("instanced", _instanced ? 1 : 0);
+            _program.SetUniform("instanced", _settings.instanced ? 1 : 0);
             _vao.Bind();
 
             // Both paths use the same matrices. Upload cost is intentionally
             // outside the measured draw-submission interval.
-            if (_instanced)
+            if (_settings.instanced)
                 _instanceBuffer.Update(Core::Data{_matrices.data(), _matrices.size() * sizeof(glm::mat4)});
 
             const auto start = std::chrono::steady_clock::now();
-            if (_instanced)
+            if (_settings.instanced)
             {
                 OpenGL::Commands::DrawIndexedInstanced(PrimitiveType::Triangles, _indexCount,
                     DataType::UInt, static_cast<uint32_t>(_matrices.size()));
@@ -140,22 +140,13 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 225), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 33: Instanced Rendering");
-            ImGui::Checkbox("Use instanced draw", &_instanced);
-            ImGui::SliderInt("Grid side", &_gridSide, 1, maxGridSide);
-            ImGui::Checkbox("Animate objects", &_animate);
-            ImGui::Text("Instances: %zu   Draw calls: %u", _matrices.size(), _drawCalls);
-            ImGui::Text("CPU draw submission: %.3f ms", _submissionMs);
-            ImGui::TextWrapped("Submission timing excludes matrix generation, buffer upload and GPU execution.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look. I: switch mode.");
-            ImGui::End();
+            Sandbox::UI::DrawInstancedGrid(_settings, maxGridSide, _matrices.size(), _drawCalls,
+                                           _submissionMs);
         }
 
         void onKeyHandle(int key, int, int action, int) override
         {
-            if (key == GLFW_KEY_I && action == GLFW_PRESS) _instanced = !_instanced;
+            if (key == GLFW_KEY_I && action == GLFW_PRESS) _settings.instanced = !_settings.instanced;
         }
 
         void onCleanup() override
@@ -184,8 +175,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _program;
         std::vector<glm::mat4> _matrices;
         uint32_t _indexCount{}, _drawCalls{};
-        int _gridSide{12};
+        Sandbox::UI::InstancedGridSettings _settings;
         float _spacing{1.25f}, _time{}, _submissionMs{};
-        bool _instanced{true}, _animate{true};
     };
 }

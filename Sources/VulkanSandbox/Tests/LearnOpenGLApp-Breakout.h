@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "Tutorials/Simulation.h"
 namespace Eugenix::Vulkan::Tutorial
@@ -91,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
             start(false);
             use(_screen);
 
-            _screen.params.effect = _effect;
+            _screen.params.effect = _settings.effect;
             _screen.params.time = _time;
             bindings.textures[0] = _sceneTexture;
             EX_TRY(vertices(3));
@@ -108,26 +109,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsKeyPressed(ImGuiKey_Space, false) && !_gameOver && !_won)
                     _stuck = false;
             }
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(480, 230), ImGuiCond_Appearing);
-            ImGui::SetNextWindowBgAlpha(0.85f);
-            ImGui::Begin("LearnOpenGL: Breakout");
-            ImGui::Text("Lives: %d | Bricks: %d", _lives, remainingBricks());
-            const char* status = _won ? "Victory! Press R to restart."
-                                      : (_gameOver ? "Game over. Press R to restart."
-                                                   : "A/D or arrows: move; Space: launch; R: restart");
-            ImGui::TextUnformatted(status);
-            const char* levels[] = {"Level 1", "Level 2", "Level 3"};
-            if (ImGui::Combo("Level", &_level, levels, IM_ARRAYSIZE(levels)))
+
+            if (Sandbox::UI::DrawBreakout(_settings, _lives, remainingBricks(), _won, _gameOver, _wideTime))
                 EX_TRY(resetGame());
-            const char* effects[] = {"None", "Wave", "Invert"};
-            ImGui::Combo("Postprocess", &_effect, effects, IM_ARRAYSIZE(effects));
-            ImGui::Checkbox("Particles", &_showParticles);
-#if defined(_WIN32)
-            ImGui::Checkbox("Sound effects", &_sound);
-#endif
-            ImGui::Text("Wide paddle: %.1f s", _wideTime);
-            ImGui::End();
             return {};
         }
 
@@ -168,8 +152,8 @@ namespace Eugenix::Vulkan::Tutorial
             _gameOver = false;
             _won = false;
             _destroyed = 0;
-            const auto path =
-                fs::path(TUTORIAL_ASSETS) / "LearnBreakout" / ("level" + std::to_string(_level + 1) + ".txt");
+            const auto path = fs::path(TUTORIAL_ASSETS) / "LearnBreakout" /
+                              ("level" + std::to_string(_settings.level + 1) + ".txt");
             std::ifstream input(path);
             if (!input)
                 return fail(ErrorKind::Asset, "Failed to open Breakout level");
@@ -247,7 +231,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 collidePaddle();
                 collideBricks();
-                if (_showParticles)
+                if (_settings.showParticles)
                 {
                     _particleClock += dt;
                     if (_particleClock >= 0.025f)
@@ -276,7 +260,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _wideTime = 10.0f;
                     powerup.active = false;
-                    if (_sound)
+                    if (_settings.sound)
                         playTone(true);
                 }
             }
@@ -296,7 +280,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const float speed = glm::length(_velocity);
                 _velocity = glm::normalize(glm::vec2(relative * 1.4f, 1.0f)) * speed;
                 _ball.y = top + ballRadius;
-                if (_sound)
+                if (_settings.sound)
                     BrickGame::playTone(false);
             }
         }
@@ -318,7 +302,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (++_destroyed % 6 == 0)
                         _powerups.push_back({brick.position, true});
                 }
-                if (_sound)
+                if (_settings.sound)
                     BrickGame::playTone(!brick.solid);
                 if (std::abs(delta.x) > std::abs(delta.y))
                 {
@@ -355,12 +339,9 @@ namespace Eugenix::Vulkan::Tutorial
         float _wideTime{};
         int _lives{};
         int _destroyed{};
-        int _effect{};
-        int _level{};
+        Sandbox::UI::BreakoutSettings _settings;
         bool _stuck{};
         bool _gameOver{};
         bool _won{};
-        bool _showParticles{true};
-        bool _sound{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

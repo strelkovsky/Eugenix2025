@@ -1,10 +1,10 @@
 #pragma once
 #include "Engine/Geometry/VertexFormats.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 #include <algorithm>
 #include <cstddef>
 #include <string_view>
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -138,11 +138,11 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotateObject) _angle += deltaTime * 0.35f;
-            if (_animateLight)
+            if (_settings.rotateObject) _angle += deltaTime * 0.35f;
+            if (_settings.animateLight)
             {
                 _lightAngle += deltaTime * 0.7f;
-                _lightPosition = {3.0f * std::cos(_lightAngle), 2.5f, 3.0f * std::sin(_lightAngle)};
+                _settings.lightPosition = {3.0f * std::cos(_lightAngle), 2.5f, 3.0f * std::sin(_lightAngle)};
             }
         }
 
@@ -161,21 +161,21 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
             _surfaceProgram.Bind();
             _surfaceProgram.SetUniform("viewProjection", viewProjection);
             _surfaceProgram.SetUniform("world", world);
-            _surfaceProgram.SetUniform("lightPosition", _lightPosition);
+            _surfaceProgram.SetUniform("lightPosition", _settings.lightPosition);
             _surfaceProgram.SetUniform("objectColor", glm::vec3(0.38f, 0.58f, 0.78f));
             _surfaceProgram.SetUniform("unlit", 0);
             _surfaceVao.Bind();
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _triangleIndexCount, DataType::UInt);
             glDisable(GL_POLYGON_OFFSET_FILL);
 
-            if (_showSilhouette)
+            if (_settings.showSilhouette)
             {
                 glDepthFunc(GL_LEQUAL);
                 glLineWidth(_lineWidth);
                 _silhouetteProgram.Bind();
                 _silhouetteProgram.SetUniform("viewProjection", viewProjection);
                 _silhouetteProgram.SetUniform("world", world);
-                _silhouetteProgram.SetUniform("lightPosition", _lightPosition);
+                _silhouetteProgram.SetUniform("lightPosition", _settings.lightPosition);
                 _adjacencyVao.Bind();
                 OpenGL::Commands::DrawIndexed(PrimitiveType::TrianglesAdjacency, _adjacencyIndexCount, DataType::UInt);
                 glLineWidth(1.0f);
@@ -184,7 +184,9 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
 
             // A small unlit cube makes the moving light's position visible.
             _surfaceProgram.Bind();
-            _surfaceProgram.SetUniform("world", glm::scale(glm::translate(glm::mat4(1.0f), _lightPosition), glm::vec3(0.10f)));
+            _surfaceProgram.SetUniform(
+                "world",
+                glm::scale(glm::translate(glm::mat4(1.0f), _settings.lightPosition), glm::vec3(0.10f)));
             _surfaceProgram.SetUniform("objectColor", glm::vec3(1.0f, 0.83f, 0.3f));
             _surfaceProgram.SetUniform("unlit", 1);
             _surfaceVao.Bind();
@@ -193,24 +195,14 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(385.0f, 195.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 39: Silhouette Detection");
-            ImGui::TextWrapped("Red edges separate faces oriented toward and away from the point light.");
-            ImGui::Checkbox("Show silhouette", &_showSilhouette);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            if (ImGui::SliderFloat3("Light position", &_lightPosition.x, -5.0f, 5.0f)) _animateLight = false;
-            ImGui::Checkbox("Rotate object", &_rotateObject);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Tab: toggle silhouette. P: pause light.");
-            ImGui::End();
+            Sandbox::UI::DrawSilhouette(_settings);
         }
 
         void onKeyHandle(int key, int, int action, int) override
         {
             if (action != GLFW_PRESS) return;
-            if (key == GLFW_KEY_TAB) _showSilhouette = !_showSilhouette;
-            if (key == GLFW_KEY_P) _animateLight = !_animateLight;
+            if (key == GLFW_KEY_TAB) _settings.showSilhouette = !_settings.showSilhouette;
+            if (key == GLFW_KEY_P) _settings.animateLight = !_settings.animateLight;
         }
 
         void onCleanup() override
@@ -256,8 +248,7 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
         Render::OpenGL::VertexArray _surfaceVao, _adjacencyVao;
         Render::OpenGL::ShaderProgram _surfaceProgram, _silhouetteProgram;
         uint32_t _triangleIndexCount{}, _adjacencyIndexCount{};
-        glm::vec3 _lightPosition{3.0f, 2.5f, 0.0f};
+        Sandbox::UI::SilhouetteSettings _settings;
         float _angle{0.5f}, _lightAngle{}, _lineWidth{1.0f};
-        bool _animateLight{true}, _rotateObject{true}, _showSilhouette{true};
     };
 }

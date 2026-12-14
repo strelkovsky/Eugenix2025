@@ -1,5 +1,7 @@
 #pragma once
 #include "Engine/Math/Cubemap.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -62,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -70,14 +72,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            const auto& objects = Sandbox::Scenes::PointShadowRoom();
 
             if (width() <= 0 || height() <= 0)
             {
                 return {};
             }
             const glm::vec3 lightPosition =
-                _lightPosition + glm::vec3(_animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f, 0.0f,
-                                           _animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f);
+                _settings.lightPosition +
+                glm::vec3(_settings.animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f, 0.0f,
+                          _settings.animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f);
             begin({}, _depthCube);
 
             use(_depthProgram);
@@ -86,7 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
             _depthProgram.params.shadowMatrices =
                 Math::Cubemap::ViewProjectionsNO(lightPosition, nearPlane, farPlane);
             select(_meshArray);
-            EX_TRY(drawScene(_depthProgram));
+            EX_TRY(drawTintedScene(_depthProgram, objects, _indexCount));
             end();
             sample(_depthCube);
 
@@ -94,12 +98,12 @@ namespace Eugenix::Vulkan::Tutorial
             start();
 
             bindings.textures[0] = _depthCube;
-            if (_viewMode >= 3)
+            if (_settings.viewMode >= 3)
             {
 
                 use(_previewProgram);
 
-                _previewProgram.params.face = _viewMode - 3;
+                _previewProgram.params.face = _settings.viewMode - 3;
                 select(_screenArray);
                 EX_TRY(vertices(3));
 
@@ -115,17 +119,19 @@ namespace Eugenix::Vulkan::Tutorial
             _sceneProgram.params.lightPosition = lightPosition;
 
             _sceneProgram.params.farPlane = farPlane;
-            _sceneProgram.params.bias = _bias;
-            _sceneProgram.params.pcfRadius = _pcfRadius;
+            _sceneProgram.params.bias = _settings.bias;
+            _sceneProgram.params.pcfRadius = _settings.pcfRadius;
             _sceneProgram.params.screenWidth = float(width());
-            _sceneProgram.params.shadowsEnabled = _shadows;
-            _sceneProgram.params.usePCF = _pcf;
-            _sceneProgram.params.viewMode = _viewMode;
+            _sceneProgram.params.shadowsEnabled = _settings.shadows;
+            _sceneProgram.params.usePCF = _settings.pcf;
+            _sceneProgram.params.viewMode = _settings.viewMode;
             _sceneProgram.params.marker = false;
             select(_meshArray);
-            EX_TRY(drawScene(_sceneProgram));
-            EX_TRY(drawObject(_sceneProgram, lightPosition, {0.10f, 0.10f, 0.10f}, {1.0f, 0.8f, 0.3f}, 0.0f,
-                              true));
+            EX_TRY(drawTintedScene(_sceneProgram, objects, _indexCount));
+
+            const auto marker = Sandbox::Scenes::PointShadowMarker(lightPosition);
+            _sceneProgram.params.marker = true;
+            EX_TRY(drawTintedScene(_sceneProgram, marker, _indexCount));
 
             end();
             return {};
@@ -133,59 +139,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 265.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Point Shadows");
-            ImGui::PushItemWidth(200.0f);
-            const char* views[] = {"Scene",    "Shadow visibility", "Split: hard | PCF",
-                                   "Depth +X", "Depth -X",          "Depth +Y",
-                                   "Depth -Y", "Depth +Z",          "Depth -Z"};
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::Checkbox("Enable shadows", &_shadows);
-            ImGui::Checkbox("PCF 20 samples", &_pcf);
-            ImGui::SliderFloat("PCF radius", &_pcfRadius, 0.0f, 0.6f, "%.3f");
-            ImGui::SliderFloat("Distance bias", &_bias, 0.0f, 0.20f, "%.3f");
-            if (ImGui::SliderFloat3("Light position", &_lightPosition.x, -4.0f, 4.0f))
-            {
-                _animateLight = false;
-            }
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::Text("Depth cubemap: %d x %d per face", shadowSize, shadowSize);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawPointShadows(_settings, shadowSize);
             return {};
         }
 
       private:
-        Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale,
-                            const glm::vec3& tint, float angle = 0.0f, bool marker = false)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.params.model = model;
-            if constexpr (requires { program.params.tint; })
-                program.params.tint = tint;
-            if constexpr (requires { program.params.marker; })
-                program.params.marker = marker;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
-        Result<> drawScene(auto& program)
-        {
-            EX_TRY(drawObject(program, {0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, {0.56f, 0.61f, 0.66f}));
-            EX_TRY(drawObject(program, {0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, {0.48f, 0.55f, 0.63f}));
-            EX_TRY(drawObject(program, {-1.9f, -0.15f, -1.1f}, {0.6f, 0.85f, 0.6f}, {0.84f, 0.35f, 0.12f},
-                              0.3f));
-            EX_TRY(
-                drawObject(program, {1.8f, -0.35f, -1.3f}, {0.6f, 0.65f, 0.6f}, {0.15f, 0.48f, 0.8f}, -0.2f));
-            EX_TRY(drawObject(program, {0.0f, -0.55f, 2.3f}, {0.45f, 0.45f, 0.45f}, {0.35f, 0.72f, 0.25f},
-                              0.4f));
-            return {};
-        }
-
         static constexpr int shadowSize = 512;
         static constexpr float nearPlane = 0.1f;
         static constexpr float farPlane = 18.0f;
@@ -195,14 +153,8 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _screenArray;
 
         Texture* _depthCube{};
-        glm::vec3 _lightPosition{1.8f, 2.4f, 0.0f};
+        Sandbox::UI::PointShadowsSettings _settings;
         uint32_t _indexCount{};
-        float _bias{0.045f};
-        float _pcfRadius{0.12f};
         float _time{};
-        int _viewMode{};
-        bool _shadows{true};
-        bool _pcf{true};
-        bool _animateLight{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

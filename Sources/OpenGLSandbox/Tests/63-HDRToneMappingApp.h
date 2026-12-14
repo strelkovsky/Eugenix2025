@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/PostProcessing.h"
 
 #include <algorithm>
 #include <cmath>
@@ -7,7 +10,6 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -290,9 +292,9 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind();
             _sceneProgram.SetUniform("viewProjection", viewProjection);
-            _sceneProgram.SetUniform("lightIntensity", _lightIntensity);
+            _sceneProgram.SetUniform("lightIntensity", _settings.lightIntensity);
             _meshArray.Bind();
-            drawScene();
+            Tutorial::DrawHDRScene(_sceneProgram, Sandbox::Scenes::HDRRoom(), _indexCount);
 
             // Framebuffer writes are available to later texture fetches in this context.
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -314,10 +316,10 @@ namespace Eugenix
             glDisable(GL_FRAMEBUFFER_SRGB);
             _toneProgram.Bind();
             _toneProgram.SetUniform("hdrImage", 0);
-            _toneProgram.SetUniform("method", _method);
-            _toneProgram.SetUniform("exposure", _exposure);
-            _toneProgram.SetUniform("splitView", _splitView);
-            _toneProgram.SetUniform("encodeSRGB", _encodeSRGB);
+            _toneProgram.SetUniform("method", _settings.method);
+            _toneProgram.SetUniform("exposure", _settings.exposure);
+            _toneProgram.SetUniform("splitView", _settings.splitView);
+            _toneProgram.SetUniform("encodeSRGB", _settings.encodeSRGB);
             _toneProgram.SetUniform("screenWidth", float(width()));
             _screenArray.Bind();
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
@@ -330,21 +332,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430.0f, 205.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 63: HDR and tone mapping");
-            const char* methods[] = { "Clamp", "Reinhard", "Exposure", "Auto exposure" };
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("Method", &_method, methods, IM_ARRAYSIZE(methods));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 4.0f, "%.2f");
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 60.0f, "%.1f");
-            ImGui::Checkbox("Split: clamp | selected", &_splitView);
-            ImGui::Checkbox("Encode sRGB output", &_encodeSRGB);
-            ImGui::TextUnformatted("Auto exposure uses GPU log-average luminance.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawHDRToneMapping(_settings);
         }
 
         void onCleanup() override
@@ -432,32 +420,6 @@ namespace Eugenix
             _tileSums = 0;
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color, bool emissive)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _sceneProgram.SetUniform("model", model);
-            _sceneProgram.SetUniform("albedo", color);
-            _sceneProgram.SetUniform("emissive", emissive);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawScene()
-        {
-            drawObject({ 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.65f, 0.65f, 0.65f }, false);
-            drawObject({ 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, { 0.55f, 0.55f, 0.55f }, false);
-            drawObject({ -4.8f, 1.2f, 0.0f }, { 0.15f, 2.2f, 5.0f }, { 0.55f, 0.55f, 0.55f }, false);
-            drawObject({ -1.3f, -0.25f, -1.0f }, { 0.7f, 0.75f, 0.7f }, { 0.60f, 0.26f, 0.10f }, false);
-            drawObject({ 1.2f, -0.45f, 0.2f }, { 0.55f, 0.55f, 0.55f }, { 0.12f, 0.32f, 0.65f }, false);
-            drawObject({ -2.2f, 1.5f, 1.4f }, { 0.12f, 0.12f, 0.12f }, { 1.0f, 0.35f, 0.18f }, true);
-            drawObject({ 2.2f, 1.7f, -1.5f }, { 0.12f, 0.12f, 0.12f }, { 0.18f, 0.40f, 1.0f }, true);
-            drawObject({ 0.0f, 3.2f, 0.0f }, { 0.12f, 0.12f, 0.12f }, { 1.0f, 0.90f, 0.68f }, true);
-        }
-
         Camera _camera
         {
             glm::vec3(6.0f, 5.0f, 9.0f),
@@ -483,11 +445,7 @@ namespace Eugenix
         GLuint _groupsX{};
         GLuint _groupsY{};
         uint32_t _indexCount{};
-        float _exposure{ 1.0f };
-        float _lightIntensity{ 18.0f };
-        int _method{ 1 };
-        bool _splitView{ true };
-        bool _encodeSRGB{ true };
+        Sandbox::UI::HDRToneMappingSettings _settings;
         bool _resizePending{};
     };
 }

@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SandboxCommon/UI/OGLDev/PostProcessing.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -82,9 +84,9 @@ namespace Eugenix::Vulkan::Tutorial
             begin({_hdrColor}, depth);
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;
-            _sceneProgram.params.lightIntensity = _lightIntensity;
+            _sceneProgram.params.lightIntensity = _settings.lightIntensity;
             select(_meshArray);
-            EX_TRY(drawScene());
+            EX_TRY(drawHDRScene(_sceneProgram, Sandbox::Scenes::HDRRoom(), _indexCount));
 
             end();
             sample(_hdrColor);
@@ -103,10 +105,10 @@ namespace Eugenix::Vulkan::Tutorial
             start(false);
             use(_toneProgram);
 
-            _toneProgram.params.method = _method;
-            _toneProgram.params.exposure = _exposure;
-            _toneProgram.params.splitView = _splitView;
-            _toneProgram.params.encodeSRGB = _encodeSRGB;
+            _toneProgram.params.method = _settings.method;
+            _toneProgram.params.exposure = _settings.exposure;
+            _toneProgram.params.splitView = _settings.splitView;
+            _toneProgram.params.encodeSRGB = _settings.encodeSRGB;
             _toneProgram.params.screenWidth = float(width());
             select(_screenArray);
             EX_TRY(vertices(3));
@@ -117,50 +119,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430.0f, 205.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 63: HDR and tone mapping");
-            const char* methods[] = {"Clamp", "Reinhard", "Exposure", "Auto exposure"};
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::Combo("Method", &_method, methods, IM_ARRAYSIZE(methods));
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 4.0f, "%.2f");
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 60.0f, "%.1f");
-            ImGui::Checkbox("Split: clamp | selected", &_splitView);
-            ImGui::Checkbox("Encode sRGB output", &_encodeSRGB);
-            ImGui::TextUnformatted("Auto exposure uses GPU log-average luminance.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawHDRToneMapping(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color,
-                            bool emissive)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _sceneProgram.params.model = model;
-            _sceneProgram.params.albedo = color;
-            _sceneProgram.params.emissive = emissive;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
-        Result<> drawScene()
-        {
-            EX_TRY(drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, {0.65f, 0.65f, 0.65f}, false));
-            EX_TRY(drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, {0.55f, 0.55f, 0.55f}, false));
-            EX_TRY(drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, {0.55f, 0.55f, 0.55f}, false));
-            EX_TRY(drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, {0.60f, 0.26f, 0.10f}, false));
-            EX_TRY(drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, {0.12f, 0.32f, 0.65f}, false));
-            EX_TRY(drawObject({-2.2f, 1.5f, 1.4f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.35f, 0.18f}, true));
-            EX_TRY(drawObject({2.2f, 1.7f, -1.5f}, {0.12f, 0.12f, 0.12f}, {0.18f, 0.40f, 1.0f}, true));
-            EX_TRY(drawObject({0.0f, 3.2f, 0.0f}, {0.12f, 0.12f, 0.12f}, {1.0f, 0.90f, 0.68f}, true));
-            return {};
-        }
-
         Camera _camera{
             glm::vec3(6.0f, 5.0f, 9.0f), glm::vec3(0.0f, 1.0f, 0.0f), -123.0f, -24.0f, 4.0f, 0.12f};
         Buffer* _average{};
@@ -170,10 +133,6 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _groupsX{};
         uint32_t _groupsY{};
         uint32_t _indexCount{};
-        float _exposure{1.0f};
-        float _lightIntensity{18.0f};
-        int _method{1};
-        bool _splitView{true};
-        bool _encodeSRGB{true};
+        Sandbox::UI::HDRToneMappingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

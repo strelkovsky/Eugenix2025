@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SandboxCommon/UI/LearnOpenGL/Materials.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -92,9 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             begin({_hdrColor}, depth);
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;
-            _sceneProgram.params.lightIntensity = _lightIntensity;
+            _sceneProgram.params.lightIntensity = _settings.lightIntensity;
             select(_meshArray);
-            EX_TRY(drawScene());
+            EX_TRY(drawHDRScene(_sceneProgram, Sandbox::Scenes::BloomRoom(), _indexCount));
             end();
             sample(_hdrColor);
 
@@ -115,7 +117,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             use(_blurProgram);
 
-            _blurProgram.params.filterRadius = _filterRadius;
+            _blurProgram.params.filterRadius = _settings.filterRadius;
             for (int i = int(_mipColor.size()) - 2; i >= 0; --i)
             {
                 begin({_mipColor[i]}, nullptr, true);
@@ -134,11 +136,11 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[1] = _mipColor[0];
             use(_compositeProgram);
 
-            _compositeProgram.params.exposure = _exposure;
-            _compositeProgram.params.strength = _strength;
-            _compositeProgram.params.enabled = _enabled;
-            _compositeProgram.params.splitView = _splitView;
-            _compositeProgram.params.displayMode = _displayMode;
+            _compositeProgram.params.exposure = _settings.exposure;
+            _compositeProgram.params.strength = _settings.strength;
+            _compositeProgram.params.enabled = _settings.enabled;
+            _compositeProgram.params.splitView = _settings.splitView;
+            _compositeProgram.params.displayMode = _settings.displayMode;
             _compositeProgram.params.screenWidth = float(width());
             EX_TRY(vertices(3));
 
@@ -148,48 +150,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 265.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Physically Based Bloom");
-            const char* modes[] = {"Composite", "HDR scene", "Bloom pyramid"};
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Enable bloom", &_enabled);
-            ImGui::Checkbox("Split: no bloom | bloom", &_splitView);
-            ImGui::SliderFloat("Bloom strength", &_strength, 0.0f, 1.0f, "%.2f");
-            ImGui::SliderFloat("Filter radius", &_filterRadius, 0.25f, 3.0f, "%.2f");
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 3.0f, "%.2f");
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 60.0f, "%.1f");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawPhysBloom(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color,
-                            bool emissive)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _sceneProgram.params.model = model;
-            _sceneProgram.params.albedo = color;
-            _sceneProgram.params.emissive = emissive;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
-        Result<> drawScene()
-        {
-            EX_TRY(drawObject({0.0f, -1.15f, 0.0f}, {5.0f, 0.15f, 5.0f}, {0.35f, 0.35f, 0.35f}, false));
-            EX_TRY(drawObject({0.0f, 1.2f, -4.8f}, {5.0f, 2.2f, 0.15f}, {0.32f, 0.32f, 0.32f}, false));
-            EX_TRY(drawObject({-4.8f, 1.2f, 0.0f}, {0.15f, 2.2f, 5.0f}, {0.32f, 0.32f, 0.32f}, false));
-            EX_TRY(drawObject({-1.3f, -0.25f, -1.0f}, {0.7f, 0.75f, 0.7f}, {0.60f, 0.26f, 0.10f}, false));
-            EX_TRY(drawObject({1.2f, -0.45f, 0.2f}, {0.55f, 0.55f, 0.55f}, {0.12f, 0.32f, 0.65f}, false));
-            EX_TRY(drawObject({-2.2f, 1.5f, 1.4f}, {0.22f, 0.22f, 0.22f}, {1.0f, 0.35f, 0.18f}, true));
-            EX_TRY(drawObject({2.2f, 1.7f, -1.5f}, {0.22f, 0.22f, 0.22f}, {0.18f, 0.40f, 1.0f}, true));
-            EX_TRY(drawObject({0.0f, 3.2f, 0.0f}, {0.22f, 0.22f, 0.22f}, {1.0f, 0.90f, 0.68f}, true));
-            return {};
-        }
-
         Camera _camera{
             glm::vec3(6.0f, 5.0f, 9.0f), glm::vec3(0.0f, 1.0f, 0.0f), -123.0f, -24.0f, 4.0f, 0.12f};
         Mesh _meshArray;
@@ -198,12 +163,6 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<int, 5> _mipWidths{};
         std::array<int, 5> _mipHeights{};
         uint32_t _indexCount{};
-        float _exposure{0.65f};
-        float _lightIntensity{18.0f};
-        float _filterRadius{1.0f};
-        float _strength{0.18f};
-        int _displayMode{};
-        bool _enabled{true};
-        bool _splitView{};
+        Sandbox::UI::PhysBloomSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

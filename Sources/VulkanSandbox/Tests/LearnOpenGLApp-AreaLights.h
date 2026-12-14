@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -55,14 +56,14 @@ namespace Eugenix::Vulkan::Tutorial
             use(_program);
             _program.params.viewProjection = viewProjection;
             _program.params.cameraPosition = _camera.getCameraPosition();
-            _program.params.lightCenter = _lightCenter;
-            _program.params.lightSize = _lightSize;
+            _program.params.lightCenter = _settings.lightCenter;
+            _program.params.lightSize = _settings.lightSize;
             _program.params.lightColor = _lightColor;
             _program.params.albedo = _albedo;
-            _program.params.lightIntensity = _intensity;
-            _program.params.roughness = _roughness;
-            _program.params.exposure = _exposure;
-            _program.params.displayMode = _mode;
+            _program.params.lightIntensity = _settings.intensity;
+            _program.params.roughness = _settings.roughness;
+            _program.params.exposure = _settings.exposure;
+            _program.params.displayMode = _settings.mode;
 
             bindings.textures[0] = _matrix;
             bindings.textures[1] = _amplitude;
@@ -78,18 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 250), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Area Lights (LTC)");
-            const char* modes[] = {"Diffuse + specular", "Diffuse", "Specular"};
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Roughness", &_roughness, 0.05f, 1.0f);
-            ImGui::SliderFloat2("Light size", &_lightSize.x, 0.2f, 6.0f);
-            ImGui::SliderFloat3("Light position", &_lightCenter.x, -5.0f, 5.0f);
-            ImGui::SliderFloat("Intensity", &_intensity, 0.0f, 20.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 3.0f);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawAreaLights(_settings);
             return {};
         }
 
@@ -112,13 +102,8 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _array;
         Texture* _matrix{};
         Texture* _amplitude{};
-        glm::vec3 _lightCenter{0.0f, 3.0f, 0.0f};
-        glm::vec2 _lightSize{3.5f, 2.0f};
+        Sandbox::UI::AreaLightsSettings _settings;
         glm::vec3 _lightColor{1.0f, 0.8f, 0.6f};
         glm::vec3 _albedo{0.45f, 0.5f, 0.6f};
-        float _roughness{0.4f};
-        float _intensity{6.0f};
-        float _exposure{1.0f};
-        int _mode{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

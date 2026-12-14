@@ -7,12 +7,12 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtx/quaternion.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -82,9 +82,9 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
-                _time = std::fmod(_time + std::min(deltaTime, 0.1f) * _speed, 4.0f);
+                _time = std::fmod(_time + std::min(deltaTime, 0.1f) * _settings.speed, 4.0f);
             }
         }
 
@@ -115,25 +115,15 @@ namespace Eugenix
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("bones[0]", root);
             _program.SetUniform("bones[1]", child);
-            _program.SetUniform("bindPose", _bindPose);
-            _program.SetUniform("viewWeights", _viewWeights);
+            _program.SetUniform("bindPose", _settings.bindPose);
+            _program.SetUniform("viewWeights", _settings.viewWeights);
             _array.Bind();
             OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(425, 190), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Skeletal Animation");
-            ImGui::Checkbox("Animate", &_animate);
-            ImGui::Checkbox("Bind pose", &_bindPose);
-            ImGui::Checkbox("Show bone weights", &_viewWeights);
-            ImGui::SliderFloat("Animation speed", &_speed, 0.0f, 2.0f);
-            ImGui::SliderFloat("Clip time", &_time, 0.0f, 3.999f);
-            ImGui::TextUnformatted("Blue: root bone; orange: child bone.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawSkeletalAnimation(_settings, _time);
         }
 
         void onCleanup() override
@@ -194,9 +184,6 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _program;
         uint32_t _indexCount{};
         float _time{};
-        float _speed{ 1.0f };
-        bool _animate{ true };
-        bool _bindPose{};
-        bool _viewWeights{ true };
+        Sandbox::UI::SkeletalAnimationSettings _settings;
     };
 }

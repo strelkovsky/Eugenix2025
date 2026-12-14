@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -44,11 +46,12 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _time += dt;
         }
         Result<> drawSample() override
         {
+            const auto objects = Sandbox::Scenes::PCFScene(_time);
 
             const glm::vec3 toLight = glm::normalize(glm::vec3(-3.0f, 7.0f, 4.0f));
             const auto lightViewProjection =
@@ -62,7 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightViewProjection;
             select(_meshVao);
-            EX_TRY(drawScene(_depthProgram));
+            EX_TRY(drawTintedScene(_depthProgram, objects, _indexCount));
             end();
             sample(_shadowMap);
 
@@ -74,59 +77,23 @@ namespace Eugenix::Vulkan::Tutorial
             _sceneProgram.params.lightViewProjection = lightViewProjection;
             _sceneProgram.params.lightDirection = toLight;
             _sceneProgram.params.screenWidth = float(width());
-            _sceneProgram.params.mode = _mode;
-            _sceneProgram.params.bias = _bias;
-            _sceneProgram.params.radius = _radius;
+            _sceneProgram.params.mode = _settings.mode;
+            _sceneProgram.params.bias = _settings.bias;
+            _sceneProgram.params.radius = _settings.radius;
             bindings.textures[0] = _shadowMap;
             select(_meshVao);
-            EX_TRY(drawScene(_sceneProgram));
+            EX_TRY(drawTintedScene(_sceneProgram, objects, _indexCount));
 
             end();
             return {};
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(360, 190), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 42: shadow PCF");
-            const char* modes[] = {"Split: hard | PCF", "Hard shadow", "PCF 3x3"};
-            ImGui::Combo("View", &_mode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("PCF radius (texels)", &_radius, 0.0f, 4.0f);
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.01f, "%.4f");
-            ImGui::Checkbox("Animate object", &_animate);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawShadowPCF(_settings);
             return {};
         }
 
       private:
-        Result<> drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
-        {
-            program.params.model = model;
-            if constexpr (requires { program.params.tint; })
-                program.params.tint = color;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-        Result<> drawScene(auto& program)
-        {
-            const auto transform = [](glm::vec3 position, glm::vec3 scale, float angle)
-            {
-                auto m = glm::translate(glm::mat4(1), position);
-                m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
-                return glm::scale(m, scale);
-            };
-            EX_TRY(drawObject(program, transform({0, -1.15f, 0}, {5.0f, 0.15f, 5.0f}, 0),
-                              {0.56f, 0.61f, 0.68f}));
-            EX_TRY(drawObject(program, transform({-0.8f, 0.1f, 0}, {0.7f, 1.1f, 0.7f}, _time * 0.5f),
-                              {0.82f, 0.38f, 0.15f}));
-            EX_TRY(drawObject(program, transform({1.6f, -0.45f, -1.5f}, {0.48f, 0.55f, 0.48f}, 0.35f),
-                              {0.16f, 0.50f, 0.78f}));
-            EX_TRY(drawObject(program, transform({0.8f, -0.65f, 1.8f}, {0.32f, 0.35f, 0.32f}, 0.1f),
-                              {0.44f, 0.72f, 0.32f}));
-            return {};
-        }
-
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(5, 5, 9), glm::vec3(0, 1, 0), -119.0f, -25.0f, 4.0f, 0.12f};
         Texture* _shadowMap{};
@@ -134,8 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _meshVao;
 
         uint32_t _indexCount{};
-        float _time{}, _bias{0.0040f}, _radius{1.0f};
-        int _mode{};
-        bool _animate{true};
+        Sandbox::UI::ShadowPCFSettings _settings;
+        float _time{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

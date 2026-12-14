@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -28,8 +30,8 @@ namespace Eugenix::Vulkan::Tutorial
             {"AntiAliasing_screenProgram.vert", "AntiAliasing_screenProgram.frag"}};
         Result<> resizeSample() override
         {
-            _targetWidth = std::max(1, width() >> _resolutionIndex);
-            _targetHeight = std::max(1, height() >> _resolutionIndex);
+            _targetWidth = std::max(1, width() >> _settings.resolutionIndex);
+            _targetHeight = std::max(1, height() >> _settings.resolutionIndex);
             VkExtent2D size{uint32_t(_targetWidth), uint32_t(_targetHeight)};
             EX_ASSIGN(_single, texture(size, VK_FORMAT_R8G8B8A8_UNORM));
             _single->nearest = true;
@@ -37,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
             _resolved = _single;
             if (!_supportedSamples.empty())
             {
-                auto samples = VkSampleCountFlagBits(_supportedSamples[_sampleIndex]);
+                auto samples = VkSampleCountFlagBits(_supportedSamples[_settings.sampleIndex]);
                 EX_ASSIGN(_multi, texture(size, VK_FORMAT_R8G8B8A8_UNORM, 1, samples));
                 EX_ASSIGN(_multiZ, texture(size, depthFormat, 1, samples));
                 EX_ASSIGN(_resolved, texture(size, VK_FORMAT_R8G8B8A8_UNORM));
@@ -63,7 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (_supportedSamples[i] == 4)
                 {
-                    _sampleIndex = static_cast<int>(i);
+                    _settings.sampleIndex = static_cast<int>(i);
                 }
             }
 
@@ -76,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _angle += deltaTime * 0.4f;
             }
@@ -107,7 +109,7 @@ namespace Eugenix::Vulkan::Tutorial
             begin({color});
             bindings.textures = {_single, _resolved};
             use(_screenProgram);
-            _screenProgram.params.viewMode = _viewMode;
+            _screenProgram.params.viewMode = _settings.viewMode;
             _screenProgram.params.hasMSAA = !_supportedSamples.empty();
             _screenProgram.params.screenWidth = float(width());
             select(_screenArray);
@@ -118,71 +120,23 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 280.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Anti Aliasing");
-            const char* views[] = {"Split: 1x | MSAA", "No AA", "MSAA", "Difference x5"};
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            if (_supportedSamples.empty())
-            {
-                ImGui::TextUnformatted("No common multisample format; showing 1x only.");
-            }
-            else
-            {
-                const std::string current = std::to_string(_supportedSamples[_sampleIndex]) + "x";
-                if (ImGui::BeginCombo("MSAA samples", current.c_str()))
-                {
-                    for (int i = 0; i < static_cast<int>(_supportedSamples.size()); ++i)
-                    {
-                        const std::string label = std::to_string(_supportedSamples[i]) + "x";
-                        if (ImGui::Selectable(label.c_str(), i == _sampleIndex))
-                        {
-                            _sampleIndex = i;
-                            targetsDirty = true;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-            }
-            const char* scales[] = {"Full resolution", "Half resolution", "Quarter resolution"};
-            if (ImGui::Combo("Scene resolution", &_resolutionIndex, scales, IM_ARRAYSIZE(scales)))
-            {
+            if (Sandbox::UI::DrawAntiAliasing(_settings, _supportedSamples, _targetWidth, _targetHeight))
                 targetsDirty = true;
-            }
-            ImGui::Checkbox("Shader checker pattern", &_checker);
-            ImGui::Checkbox("Animate rotation", &_animate);
-            ImGui::Text("Scene target: %d x %d pixels", _targetWidth, _targetHeight);
-            ImGui::TextUnformatted("Nearest scaling exposes individual scene pixels.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
             return {};
         }
 
       private:
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint,
-                            float angle, bool checker)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::rotate(model, 0.22f, glm::vec3(0.0f, 0.0f, 1.0f));
-            model = glm::scale(model, scale);
-            _sceneProgram.params.model = model;
-            _sceneProgram.params.tint = tint;
-            _sceneProgram.params.checker = checker;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
         Result<> drawScene()
         {
             clearColor(0.015f, 0.025f, 0.05f, 1.0f);
 
-            EX_TRY(
-                drawObject({0.0f, 0.0f, 0.0f}, {1.1f, 1.1f, 1.1f}, {0.95f, 0.70f, 0.20f}, _angle, _checker));
-            EX_TRY(
-                drawObject({-2.0f, 0.0f, -0.5f}, {0.08f, 2.0f, 0.10f}, {0.30f, 0.85f, 0.98f}, -0.5f, false));
-            EX_TRY(drawObject({2.0f, 0.0f, -0.5f}, {0.08f, 2.0f, 0.10f}, {0.95f, 0.35f, 0.20f}, 0.4f, false));
-            EX_TRY(drawObject({0.0f, -1.6f, -0.3f}, {2.4f, 0.05f, 0.10f}, {0.80f, 0.90f, 1.0f}, 0.3f, false));
+            for (const auto& object : Sandbox::Scenes::AntiAliasing(_angle, _settings.checker))
+            {
+                _sceneProgram.params.model = object.model;
+                _sceneProgram.params.tint = object.color;
+                _sceneProgram.params.checker = object.surface == Sandbox::Scenes::Surface::Checker;
+                EX_TRY(indexed(_indexCount));
+            }
             return {};
         }
 
@@ -194,13 +148,9 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_single{}, *_multi{}, *_resolved{}, *_singleZ{}, *_multiZ{};
         std::vector<int> _supportedSamples;
         uint32_t _indexCount{};
-        int _sampleIndex{};
-        int _viewMode{};
-        int _resolutionIndex{2};
+        Sandbox::UI::AntiAliasingSettings _settings;
         int _targetWidth{};
         int _targetHeight{};
         float _angle{0.4f};
-        bool _checker{};
-        bool _animate{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

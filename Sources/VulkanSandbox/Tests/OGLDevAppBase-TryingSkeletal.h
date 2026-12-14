@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/PhongScene.h"
+#include "SandboxCommon/UI/OGLDev/Camera.h"
 namespace Eugenix::Vulkan::Tutorial
 {
     class OGLDevSkeletalApp final : public PhongScene
@@ -36,15 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 145.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev: Skeletal Lighting");
-            const char* modes[] = {"All lights", "Directional", "Point", "Spot"};
-            ImGui::Text("5: light mode: %s", modes[_lightMode]);
-            ImGui::Text("6: world normals: %s", _showNormals ? "on" : "off");
-            ImGui::Text("7: focus model | 8: light motion: %s", _animateLights ? "on" : "paused");
-            ImGui::TextUnformatted("WASD / Q,E: move; mouse: look.");
-            ImGui::End();
+            Sandbox::UI::DrawSkeletalLighting(_lightMode, _showNormals, _animateLights);
             return {};
         }
     };

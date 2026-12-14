@@ -5,10 +5,10 @@
 #include <cstddef>
 #include <cstdint>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -111,7 +111,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -142,18 +142,18 @@ namespace Eugenix
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _objects.NativeHandle());
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
-            _program.SetUniform("useIndirect", _indirect ? 1 : 0);
+            _program.SetUniform("useIndirect", _settings.indirect ? 1 : 0);
             _vertexArray.Bind();
 
-            if (_indirect)
+            if (_settings.indirect)
             {
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _drawCommands.NativeHandle());
-                glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _drawCount, 0);
+                glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _settings.drawCount, 0);
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
             }
             else
             {
-                for (int i = 0; i < _drawCount; ++i)
+                for (int i = 0; i < _settings.drawCount; ++i)
                 {
                     const auto& command = _commands[i];
                     const auto offset = static_cast<uintptr_t>(command.firstIndex) * sizeof(uint32_t);
@@ -171,17 +171,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(405.0f, 180.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 58: Indirect rendering");
-            ImGui::Checkbox("Multi-draw indirect", &_indirect);
-            ImGui::SetNextItemWidth(160.0f);
-            ImGui::SliderInt("Objects", &_drawCount, 1, maxDraws);
-            ImGui::Checkbox("Animate", &_animate);
-            ImGui::Text("Draw commands: %d", _drawCount);
-            ImGui::Text("Draw API calls: %d", _indirect ? 1 : _drawCount);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawIndirectRendering(_settings, maxDraws);
         }
 
         void onCleanup() override
@@ -291,9 +281,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _program;
         std::array<IndirectRenderingTutorial::DrawCommand, maxDraws> _commands{};
         std::array<IndirectRenderingTutorial::ObjectData, maxDraws> _objectData{};
-        int _drawCount{ maxDraws };
+        Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
-        bool _indirect{ true };
-        bool _animate{ true };
     };
 }

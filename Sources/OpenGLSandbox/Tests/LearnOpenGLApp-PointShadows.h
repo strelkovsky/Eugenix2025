@@ -1,5 +1,8 @@
 #pragma once
 #include "Engine/Math/Cubemap.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "GeometryUpload.h"
 
 #include <array>
@@ -10,7 +13,6 @@
 #include <string>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -248,7 +250,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -256,15 +258,17 @@ namespace Eugenix
 
         void onRender() override
         {
+            const auto& objects = Sandbox::Scenes::PointShadowRoom();
+
             using namespace Render;
             if (width() <= 0 || height() <= 0)
             {
                 return;
             }
-            const glm::vec3 lightPosition = _lightPosition + glm::vec3(
-                _animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f,
+            const glm::vec3 lightPosition = _settings.lightPosition + glm::vec3(
+                _settings.animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f,
                 0.0f,
-                _animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f
+                _settings.animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f
             );
             const auto shadowMatrices = Math::Cubemap::ViewProjectionsNO(lightPosition, nearPlane, farPlane);
 
@@ -284,7 +288,7 @@ namespace Eugenix
                 _depthProgram.SetUniform("shadowMatrices[" + std::to_string(face) + "]", shadowMatrices[face]);
 
             _meshArray.Bind();
-            drawScene(_depthProgram);
+            Tutorial::DrawTintedScene(_depthProgram, objects, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -292,12 +296,12 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glBindSampler(0, 0);
             glBindTextureUnit(0, _depthCube.Texture());
-            if (_viewMode >= 3)
+            if (_settings.viewMode >= 3)
             {
                 glDisable(GL_DEPTH_TEST);
                 _previewProgram.Bind();
                 _previewProgram.SetUniform("depthCube", 0);
-                _previewProgram.SetUniform("face", _viewMode - 3);
+                _previewProgram.SetUniform("face", _settings.viewMode - 3);
                 _screenArray.Bind();
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
                 glEnable(GL_DEPTH_TEST);
@@ -315,43 +319,24 @@ namespace Eugenix
             _sceneProgram.SetUniform("lightPosition", lightPosition);
             _sceneProgram.SetUniform("depthCube", 0);
             _sceneProgram.SetUniform("farPlane", farPlane);
-            _sceneProgram.SetUniform("bias", _bias);
-            _sceneProgram.SetUniform("pcfRadius", _pcfRadius);
+            _sceneProgram.SetUniform("bias", _settings.bias);
+            _sceneProgram.SetUniform("pcfRadius", _settings.pcfRadius);
             _sceneProgram.SetUniform("screenWidth", float(width()));
-            _sceneProgram.SetUniform("shadowsEnabled", _shadows);
-            _sceneProgram.SetUniform("usePCF", _pcf);
-            _sceneProgram.SetUniform("viewMode", _viewMode);
+            _sceneProgram.SetUniform("shadowsEnabled", _settings.shadows);
+            _sceneProgram.SetUniform("usePCF", _settings.pcf);
+            _sceneProgram.SetUniform("viewMode", _settings.viewMode);
             _sceneProgram.SetUniform("marker", false);
             _meshArray.Bind();
-            drawScene(_sceneProgram);
-            drawObject(_sceneProgram, lightPosition, { 0.10f, 0.10f, 0.10f }, { 1.0f, 0.8f, 0.3f }, 0.0f, true);
+            Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
+
+            const auto marker = Sandbox::Scenes::PointShadowMarker(lightPosition);
+            _sceneProgram.SetUniform("marker", true);
+            Tutorial::DrawTintedScene(_sceneProgram, marker, _indexCount);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 265.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Point Shadows");
-            ImGui::PushItemWidth(200.0f);
-            const char* views[] =
-            {
-                "Scene", "Shadow visibility", "Split: hard | PCF",
-                "Depth +X", "Depth -X", "Depth +Y", "Depth -Y", "Depth +Z", "Depth -Z"
-            };
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::Checkbox("Enable shadows", &_shadows);
-            ImGui::Checkbox("PCF 20 samples", &_pcf);
-            ImGui::SliderFloat("PCF radius", &_pcfRadius, 0.0f, 0.6f, "%.3f");
-            ImGui::SliderFloat("Distance bias", &_bias, 0.0f, 0.20f, "%.3f");
-            if (ImGui::SliderFloat3("Light position", &_lightPosition.x, -4.0f, 4.0f))
-            {
-                _animateLight = false;
-            }
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::Text("Depth cubemap: %d x %d per face", shadowSize, shadowSize);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawPointShadows(_settings, shadowSize);
         }
 
         void onCleanup() override
@@ -371,30 +356,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle = 0.0f, bool marker = false)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            program.SetUniform("marker", marker);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawScene(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.56f, 0.61f, 0.66f });
-            drawObject(program, { 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, { 0.48f, 0.55f, 0.63f });
-            drawObject(program, { -1.9f, -0.15f, -1.1f }, { 0.6f, 0.85f, 0.6f }, { 0.84f, 0.35f, 0.12f }, 0.3f);
-            drawObject(program, { 1.8f, -0.35f, -1.3f }, { 0.6f, 0.65f, 0.6f }, { 0.15f, 0.48f, 0.8f }, -0.2f);
-            drawObject(program, { 0.0f, -0.55f, 2.3f }, { 0.45f, 0.45f, 0.45f }, { 0.35f, 0.72f, 0.25f }, 0.4f);
-        }
-
         static constexpr int shadowSize = 512;
         static constexpr float nearPlane = 0.1f;
         static constexpr float farPlane = 18.0f;
@@ -415,15 +376,9 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::ShaderProgram _previewProgram;
         LearnPointShadows::DepthCube _depthCube;
-        glm::vec3 _lightPosition{ 1.8f, 2.4f, 0.0f };
+        Sandbox::UI::PointShadowsSettings _settings;
         uint32_t _indexCount{};
-        float _bias{ 0.045f };
-        float _pcfRadius{ 0.12f };
         float _time{};
-        int _viewMode{};
-        bool _shadows{ true };
-        bool _pcf{ true };
-        bool _animateLight{};
         bool _wasSeamless{};
     };
 }

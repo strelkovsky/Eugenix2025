@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -58,17 +60,18 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.viewProjection = viewProjection;
 
             _program.params.screenWidth = float(width());
-            _program.params.lightIntensity = _lightIntensity;
-            _program.params.attenuationMode = _attenuationMode;
-            _program.params.viewMode = _viewMode;
-            _program.params.errorMode = _errorMode;
+            _program.params.lightIntensity = _settings.lightIntensity;
+            _program.params.attenuationMode = _settings.attenuationMode;
+            _program.params.viewMode = _settings.viewMode;
+            _program.params.errorMode = _settings.errorMode;
             bindings.textures[0] = _srgbTexture;
             bindings.textures[1] = _rawTexture;
             select(_meshArray);
-            EX_TRY(drawObject({0.0f, -0.05f, 0.0f}, {6.0f, 0.05f, 6.0f}, false));
-            for (float x : {-3.0f, -1.0f, 1.0f, 3.0f})
+            for (const auto& object : Sandbox::Scenes::GammaCorrection())
             {
-                EX_TRY(drawObject({x, 0.7f, 0.0f}, {0.07f, 0.07f, 0.07f}, true));
+                _program.params.model = object.model;
+                _program.params.unlit = object.surface == Sandbox::Scenes::Surface::Emissive;
+                EX_TRY(indexed(_indexCount));
             }
 
             end();
@@ -77,23 +80,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(485.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Gamma Correction");
-            ImGui::PushItemWidth(220.0f);
-            const char* views[] = {"Split: incorrect | correct", "Correct", "Incorrect", "Difference x3"};
-            const char* errors[] = {"No decode or output encode", "No texture decode", "No output encoding",
-                                    "Double output encoding"};
-            const char* attenuation[] = {"1 / (1 + distance^2)", "1 / (1 + distance)"};
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::Combo("Incorrect pipeline", &_errorMode, errors, IM_ARRAYSIZE(errors));
-            ImGui::Combo("Attenuation", &_attenuationMode, attenuation, IM_ARRAYSIZE(attenuation));
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 3.0f, "%.2f");
-            ImGui::TextUnformatted("Correct: sRGB decode -> linear light -> sRGB output.");
-            ImGui::TextUnformatted("Linear 0.5 encodes to about 0.735 sRGB.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawGammaCorrection(_settings);
             return {};
         }
 
@@ -107,25 +94,12 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _program.params.model = model;
-            _program.params.unlit = unlit;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 4.5f, 8.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -28.0f, 4.0f, 0.12f};
         Mesh _meshArray;
 
         Texture* _srgbTexture{};
         Texture* _rawTexture{};
         uint32_t _indexCount{};
-        float _lightIntensity{1.0f};
-        int _attenuationMode{};
-        int _viewMode{};
-        int _errorMode{};
+        Sandbox::UI::GammaCorrectionSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

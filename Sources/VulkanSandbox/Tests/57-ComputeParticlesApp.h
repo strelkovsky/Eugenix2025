@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Simulation.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -65,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_paused)
+            if (!_settings.paused)
             {
                 _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
             }
@@ -78,18 +79,19 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.instances = _velocities;
 
             int steps = 0;
-            while (!_paused && _accumulator >= fixedStep && steps < maxSteps)
+            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
             {
                 _angle += 0.45f * fixedStep;
                 const auto attractor = attractorPosition();
 
-                _computeProgram.params.particleCount = static_cast<uint32_t>(_particleCount);
+                _computeProgram.params.particleCount = static_cast<uint32_t>(_settings.particleCount);
                 _computeProgram.params.deltaTime = fixedStep;
-                _computeProgram.params.strength = _strength;
+                _computeProgram.params.strength = _settings.strength;
                 _computeProgram.params.maxDistance = 25.0f;
                 _computeProgram.params.attractorA = attractor;
                 _computeProgram.params.attractorB = -attractor;
-                const uint32_t groups = (static_cast<uint32_t>(_particleCount) + localSize - 1) / localSize;
+                const uint32_t groups =
+                    (static_cast<uint32_t>(_settings.particleCount) + localSize - 1) / localSize;
                 EX_TRY(run(_computeProgram, groups, 1));
 
                 _accumulator -= fixedStep;
@@ -106,10 +108,10 @@ namespace Eugenix::Vulkan::Tutorial
 
             use(_particleProgram);
             _particleProgram.params.viewProjection = viewProjection;
-            _particleProgram.params.pointSize = _pointSize;
+            _particleProgram.params.pointSize = _settings.pointSize;
             _particleProgram.params.pointColor = glm::vec4(0.25f, 0.65f, 1.0f, 0.12f);
             select(_particleArray);
-            EX_TRY(vertices(_particleCount));
+            EX_TRY(vertices(_settings.particleCount));
 
             use(_markerProgram);
             _markerProgram.params.viewProjection = viewProjection;
@@ -126,28 +128,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 200.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 57: Compute particles");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderInt("Particles", &_particleCount, 1024, maxParticles);
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Attraction", &_strength, 1.0f, 60.0f);
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Point size", &_pointSize, 1.0f, 6.0f);
-            if (ImGui::Checkbox("Pause", &_paused))
-            {
-                _accumulator = 0.0f;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Reset"))
+            if (Sandbox::UI::DrawComputeParticles(_settings, maxParticles, _accumulator))
             {
                 EX_TRY(waitForFrames());
                 EX_TRY(resetParticles());
             }
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::TextUnformatted("Particles are simulated on the GPU.");
-            ImGui::End();
             return {};
         }
 
@@ -188,11 +173,8 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _particleArray;
         Mesh _markerArray;
 
-        int _particleCount{32768};
-        float _strength{24.0f};
-        float _pointSize{2.5f};
+        Sandbox::UI::ComputeParticlesSettings _settings;
         float _angle{};
         float _accumulator{};
-        bool _paused{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

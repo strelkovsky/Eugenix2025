@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 
@@ -7,7 +10,6 @@
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -134,7 +136,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -142,6 +144,8 @@ namespace Eugenix
 
         void onRender() override
         {
+            const auto& objects = Sandbox::Scenes::ProjectorScene();
+
             using namespace Render;
             if (width() <= 0 || height() <= 0)
             {
@@ -149,12 +153,12 @@ namespace Eugenix
             }
 
             const glm::vec3 projectorPosition(
-                _projectorPosition.x + (_animate ? std::sin(_time * 0.5f) * 1.5f : 0.0f),
-                _projectorPosition.y,
-                _projectorPosition.z
+                _settings.projectorPosition.x + (_settings.animate ? std::sin(_time * 0.5f) * 1.5f : 0.0f),
+                _settings.projectorPosition.y,
+                _settings.projectorPosition.z
             );
             const auto projectorViewProjection = glm::perspective(
-                glm::radians(_fov),
+                glm::radians(_settings.fov),
                 1.0f,
                 0.2f,
                 25.0f
@@ -177,7 +181,7 @@ namespace Eugenix
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", projectorViewProjection);
             _meshArray.Bind();
-            drawScene(_depthProgram);
+            Tutorial::DrawTintedScene(_depthProgram, objects, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -189,38 +193,22 @@ namespace Eugenix
             _sceneProgram.SetUniform("projectorPosition", projectorPosition);
             _sceneProgram.SetUniform("projectedTexture", 0);
             _sceneProgram.SetUniform("projectorDepth", 1);
-            _sceneProgram.SetUniform("intensity", _intensity);
-            _sceneProgram.SetUniform("depthBias", _bias);
-            _sceneProgram.SetUniform("projectionEnabled", _enabled);
-            _sceneProgram.SetUniform("useOcclusion", _occlusion);
-            _sceneProgram.SetUniform("displayMode", _displayMode);
-            _sceneProgram.SetUniform("splitView", _splitView);
+            _sceneProgram.SetUniform("intensity", _settings.intensity);
+            _sceneProgram.SetUniform("depthBias", _settings.bias);
+            _sceneProgram.SetUniform("projectionEnabled", _settings.enabled);
+            _sceneProgram.SetUniform("useOcclusion", _settings.occlusion);
+            _sceneProgram.SetUniform("displayMode", _settings.displayMode);
+            _sceneProgram.SetUniform("splitView", _settings.splitView);
             _sceneProgram.SetUniform("screenWidth", float(width()));
             _pattern.Bind(0);
             glBindTextureUnit(1, _depthMap.Texture());
             _meshArray.Bind();
-            drawScene(_sceneProgram);
+            Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 330.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 67: Projected textures");
-            const char* modes[] = { "Projection", "Projected UV", "Projector frustum", "Depth visibility" };
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Enable projector", &_enabled);
-            ImGui::Checkbox("Depth occlusion", &_occlusion);
-            ImGui::Checkbox("Split: no projection | projection", &_splitView);
-            ImGui::Checkbox("Animate projector", &_animate);
-            ImGui::SliderFloat("Projector X", &_projectorPosition.x, -5.0f, 5.0f);
-            ImGui::SliderFloat("Projector height", &_projectorPosition.y, 1.0f, 8.0f);
-            ImGui::SliderFloat("Projector distance", &_projectorPosition.z, 1.0f, 9.0f);
-            ImGui::SliderFloat("Field of view", &_fov, 20.0f, 90.0f, "%.0f deg");
-            ImGui::SliderFloat("Intensity", &_intensity, 0.0f, 3.0f);
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.01f, "%.4f");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawProjectedTexture(_settings);
         }
 
         void onCleanup() override
@@ -235,27 +223,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawScene(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.70f, 0.70f, 0.70f });
-            drawObject(program, { 0.0f, 1.4f, -4.1f }, { 5.0f, 2.6f, 0.15f }, { 0.78f, 0.78f, 0.78f });
-            drawObject(program, { -0.8f, -0.15f, -1.25f }, { 0.8f, 0.85f, 0.65f }, { 0.82f, 0.68f, 0.55f });
-            drawObject(program, { 1.4f, -0.45f, -2.35f }, { 0.55f, 0.55f, 0.55f }, { 0.50f, 0.72f, 0.85f });
-        }
-
         static constexpr int shadowSize = 1024;
         Camera _camera
         {
@@ -273,16 +240,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _sceneProgram;
         Render::OpenGL::Texture2D _pattern;
         PCF42::ShadowMap _depthMap;
-        glm::vec3 _projectorPosition{ 2.5f, 4.0f, 5.0f };
+        Sandbox::UI::ProjectedTextureSettings _settings;
         uint32_t _indexCount{};
-        float _fov{ 48.0f };
-        float _intensity{ 1.5f };
-        float _bias{ 0.0015f };
         float _time{};
-        int _displayMode{};
-        bool _enabled{ true };
-        bool _occlusion{ true };
-        bool _splitView{};
-        bool _animate{};
     };
 }

@@ -7,9 +7,9 @@
 #include <stdexcept>
 #include <string_view>
 #include <vector>
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/PostProcessing.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -154,7 +154,7 @@ namespace Eugenix
         void onUpdate(float dt) override {
             _camera.keyControl(getKeys(),dt); _camera.mouseControl(getMouseButtons(),getXChange(),getYChange());
             _frameTime = dt;
-            if (_animate) _time += dt;
+            if (_settings.animate) _time += dt;
         }
         void onResize() override { _resizePending=true; _historyValid=false; }
         void onRender() override {
@@ -184,24 +184,17 @@ namespace Eugenix
             _previousMVP=currentMVP; _previousBone=bone; _previousViewProjection=viewProjection; _historyValid=true;
             glBindFramebuffer(GL_FRAMEBUFFER,0); glDisable(GL_DEPTH_TEST);
             _screen.Bind(); _screen.SetUniform("sceneTexture",0); _screen.SetUniform("velocityTexture",1);
-            _screen.SetUniform("mode",_mode); _screen.SetUniform("strength",_strength);
+            _screen.SetUniform("mode", _settings.mode);
+            _screen.SetUniform("strength", _settings.strength);
             // Scale inter-frame displacement to a fixed 1/60 s shutter; avoid huge jumps after stalls.
             _screen.SetUniform("frameScale", _frameTime > 0.0001f ? std::min(4.0f,1.0f/(60.0f*_frameTime)) : 0.0f);
             glBindTextureUnit(0,_targets.Color()); glBindTextureUnit(1,_targets.Velocity());
             _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             glEnable(GL_DEPTH_TEST);
         }
-        void onDebugUI() override {
-            ImGui::SetNextWindowPos(ImVec2(12,12),ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400,190),ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 41: object motion blur");
-            const char* modes[] = {"Motion blur","Original color","Motion vectors"};
-            ImGui::Combo("View",&_mode,modes,IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Blur strength",&_strength,0.0f,4.0f);
-            ImGui::Checkbox("Animate object and bones",&_animate);
-            ImGui::TextUnformatted("Velocity: red = X, green = Y, gray = zero.");
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look.");
-            ImGui::End();
+        void onDebugUI() override
+        {
+            Sandbox::UI::DrawMotionBlur(_settings);
         }
         void onCleanup() override {
             _targets.Destroy(); _vao.Destroy(); _screenVao.Destroy(); _vertices.Destroy(); _indices.Destroy();
@@ -237,8 +230,8 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _scene,_screen;
         glm::mat4 _previousMVP{1},_previousBone{1},_previousViewProjection{1};
         uint32_t _indexCount{};
-        float _time{},_frameTime{1.0f/60.0f},_strength{2.0f};
-        int _mode{};
-        bool _animate{true},_resizePending{},_historyValid{};
+        Sandbox::UI::MotionBlurSettings _settings;
+        float _time{}, _frameTime{1.0f/60.0f};
+        bool _resizePending{}, _historyValid{};
     };
 }

@@ -1,12 +1,14 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/LearnOpenGL/Lighting.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -132,7 +134,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _angle += deltaTime * 0.5f;
             }
@@ -140,20 +142,24 @@ namespace Eugenix
 
         void onRender() override
         {
+            const auto objects = Sandbox::Scenes::ShadowMapping(_angle);
+
             using namespace Render;
             if (width() <= 0 || height() <= 0)
             {
                 return;
             }
-            const float azimuth = glm::radians(_lightAzimuth);
-            const float elevation = glm::radians(_lightElevation);
+            const float azimuth = glm::radians(_settings.lightAzimuth);
+            const float elevation = glm::radians(_settings.lightElevation);
             const glm::vec3 toLight = glm::normalize(glm::vec3(
                 std::cos(elevation) * std::cos(azimuth),
                 std::sin(elevation),
                 std::cos(elevation) * std::sin(azimuth)
             ));
-            const auto lightViewProjection = glm::ortho(-_extent, _extent, -_extent, _extent, 0.1f, 35.0f)
-                * glm::lookAt(toLight * 15.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+            const auto lightViewProjection =
+                glm::ortho(-_settings.extent, _settings.extent, -_settings.extent, _settings.extent, 0.1f,
+                           35.0f) *
+                glm::lookAt(toLight * 15.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
             const auto viewProjection = glm::perspective(
                 glm::radians(45.0f),
                 float(width()) / float(height()),
@@ -172,14 +178,14 @@ namespace Eugenix
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightViewProjection", lightViewProjection);
             _meshArray.Bind();
-            drawFloor(_depthProgram);
-            if (_frontFaceCulling)
+            Tutorial::DrawTintedScene(_depthProgram, objects.floor, _indexCount);
+            if (_settings.frontFaceCulling)
             {
                 glEnable(GL_CULL_FACE);
                 glCullFace(GL_FRONT);
             }
-            drawCubes(_depthProgram);
-            if (_frontFaceCulling)
+            Tutorial::DrawTintedScene(_depthProgram, objects.cubes, _indexCount);
+            if (_settings.frontFaceCulling)
             {
                 glCullFace(GL_BACK);
                 glDisable(GL_CULL_FACE);
@@ -189,15 +195,15 @@ namespace Eugenix
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glClearColor(0.035f, 0.050f, 0.075f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            if (_viewMode == 4)
+            if (_settings.viewMode == 4)
             {
                 glDisable(GL_DEPTH_TEST);
                 glBindTextureUnit(1, _shadowMap.Texture());
                 glBindSampler(1, _rawDepthSampler);
                 _previewProgram.Bind();
                 _previewProgram.SetUniform("depthMap", 1);
-                _previewProgram.SetUniform("previewMin", _previewMin);
-                _previewProgram.SetUniform("previewMax", _previewMax);
+                _previewProgram.SetUniform("previewMin", _settings.previewMin);
+                _previewProgram.SetUniform("previewMax", _settings.previewMax);
                 _screenArray.Bind();
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
                 glBindSampler(1, 0);
@@ -213,44 +219,20 @@ namespace Eugenix
             _sceneProgram.SetUniform("lightViewProjection", lightViewProjection);
             _sceneProgram.SetUniform("lightDirection", toLight);
             _sceneProgram.SetUniform("shadowMap", 0);
-            _sceneProgram.SetUniform("depthBias", _bias);
-            _sceneProgram.SetUniform("slopeBias", _slopeBias);
-            _sceneProgram.SetUniform("pcfRadius", _pcfRadius);
+            _sceneProgram.SetUniform("depthBias", _settings.bias);
+            _sceneProgram.SetUniform("slopeBias", _settings.slopeBias);
+            _sceneProgram.SetUniform("pcfRadius", _settings.pcfRadius);
             _sceneProgram.SetUniform("screenWidth", float(width()));
-            _sceneProgram.SetUniform("usePCF", _pcf);
-            _sceneProgram.SetUniform("viewMode", _viewMode);
+            _sceneProgram.SetUniform("usePCF", _settings.pcf);
+            _sceneProgram.SetUniform("viewMode", _settings.viewMode);
             _meshArray.Bind();
-            drawFloor(_sceneProgram);
-            drawCubes(_sceneProgram);
+            Tutorial::DrawTintedScene(_sceneProgram, objects.floor, _indexCount);
+            Tutorial::DrawTintedScene(_sceneProgram, objects.cubes, _indexCount);
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(460.0f, 350.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Shadow Mapping");
-            ImGui::PushItemWidth(200.0f);
-            const char* modes[] = { "Scene", "Shadow visibility", "Light frustum coverage", "Split: hard | PCF", "Light depth map" };
-            ImGui::Combo("View", &_viewMode, modes, IM_ARRAYSIZE(modes));
-            if (_viewMode == 4)
-            {
-                ImGui::SliderFloat("Preview min", &_previewMin, 0.0f, 0.99f, "%.2f");
-                ImGui::SliderFloat("Preview max", &_previewMax, 0.01f, 1.0f, "%.2f");
-                _previewMax = std::max(_previewMax, _previewMin + 0.01f);
-            }
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.02f, "%.4f");
-            ImGui::Checkbox("Slope-scaled bias", &_slopeBias);
-            ImGui::Checkbox("PCF 3x3", &_pcf);
-            ImGui::SliderFloat("PCF radius (texels)", &_pcfRadius, 0.0f, 3.0f, "%.1f");
-            ImGui::Checkbox("Front-face cull (cubes)", &_frontFaceCulling);
-            ImGui::SliderFloat("Light frustum half-size", &_extent, 2.0f, 12.0f, "%.1f");
-            ImGui::SliderFloat("Light azimuth", &_lightAzimuth, -180.0f, 180.0f, "%.0f deg");
-            ImGui::SliderFloat("Light elevation", &_lightElevation, 10.0f, 85.0f, "%.0f deg");
-            ImGui::Checkbox("Animate cube", &_animate);
-            ImGui::Text("Shadow map: %d x %d", shadowSize, shadowSize);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::PopItemWidth();
-            ImGui::End();
+            Sandbox::UI::DrawShadowMapping(_settings, shadowSize);
         }
 
         void onCleanup() override
@@ -273,32 +255,6 @@ namespace Eugenix
         }
 
     private:
-        void drawObject(Render::OpenGL::ShaderProgram& program, const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle = 0.0f)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::scale(model, scale);
-            program.SetUniform("model", model);
-            program.SetUniform("tint", tint);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawFloor(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { 0.0f, -1.1f, 0.0f }, { 6.0f, 0.1f, 6.0f }, { 0.62f, 0.59f, 0.52f });
-        }
-
-        void drawCubes(Render::OpenGL::ShaderProgram& program)
-        {
-            drawObject(program, { -1.7f, -0.25f, 0.0f }, { 0.65f, 0.75f, 0.65f }, { 0.80f, 0.32f, 0.12f }, _angle);
-            drawObject(program, { 0.6f, -0.4f, -1.5f }, { 0.6f, 0.6f, 0.6f }, { 0.14f, 0.48f, 0.80f }, 0.4f);
-            drawObject(program, { 1.5f, -0.5f, 1.5f }, { 0.5f, 0.5f, 0.5f }, { 0.25f, 0.73f, 0.38f }, 0.2f);
-        }
-
         static constexpr int shadowSize = 512;
         Camera _camera
         {
@@ -319,18 +275,7 @@ namespace Eugenix
         PCF42::ShadowMap _shadowMap;
         GLuint _rawDepthSampler{};
         uint32_t _indexCount{};
-        float _bias{ 0.0015f };
-        float _pcfRadius{ 1.0f };
-        float _extent{ 6.0f };
-        float _lightAzimuth{ 130.0f };
-        float _lightElevation{ 50.0f };
+        Sandbox::UI::ShadowMappingSettings _settings;
         float _angle{};
-        float _previewMin{ 0.2f };
-        float _previewMax{ 0.7f };
-        int _viewMode{};
-        bool _slopeBias{ true };
-        bool _pcf{ true };
-        bool _frontFaceCulling{};
-        bool _animate{};
     };
 }

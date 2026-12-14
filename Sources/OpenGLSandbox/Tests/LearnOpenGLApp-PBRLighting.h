@@ -1,12 +1,13 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Materials.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -117,7 +118,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animateLight)
+            if (_settings.animateLight)
             {
                 _time += deltaTime;
             }
@@ -133,9 +134,8 @@ namespace Eugenix
             const auto viewProjection = glm::perspective(
                 glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f
             ) * _camera.CalculateViewMatrix();
-            const auto light = _lightPosition + glm::vec3(
-                _animateLight ? 3.0f * std::sin(_time * 0.7f) : 0.0f, 0.0f, 0.0f
-            );
+            const auto light = Sandbox::Scenes::PBRLightPosition(
+                _settings.lightPosition, _settings.animateLight, _time);
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -148,41 +148,23 @@ namespace Eugenix
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
             _program.SetUniform("lightPosition", light);
-            _program.SetUniform("lightIntensity", _lightIntensity);
-            _program.SetUniform("albedo", _albedo);
-            _program.SetUniform("exposure", _exposure);
-            _program.SetUniform("displayMode", _displayMode);
+            _program.SetUniform("lightIntensity", _settings.lightIntensity);
+            _program.SetUniform("albedo", _settings.albedo);
+            _program.SetUniform("exposure", _settings.exposure);
+            _program.SetUniform("displayMode", _settings.displayMode);
             _array.Bind();
-            for (int row = 0; row < 7; ++row)
+            for (const auto& sphere : Sandbox::Scenes::PBRGrid())
             {
-                for (int column = 0; column < 7; ++column)
-                {
-                    const glm::vec3 position((column - 3) * 2.0f, (row - 3) * 2.0f, 0.0f);
-                    auto model = glm::translate(glm::mat4(1.0f), position);
-                    model = glm::scale(model, glm::vec3(0.80f));
-                    _program.SetUniform("model", model);
-                    _program.SetUniform("metallic", float(row) / 6.0f);
-                    _program.SetUniform("roughness", std::max(float(column) / 6.0f, 0.05f));
-                    OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
-                }
+                _program.SetUniform("model", sphere.model);
+                _program.SetUniform("metallic", sphere.metallic);
+                _program.SetUniform("roughness", sphere.roughness);
+                OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
             }
         }
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 220.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: PBR Lighting");
-            const char* modes[] = { "Final", "Diffuse", "Specular", "Metallic / roughness" };
-            ImGui::Combo("View", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::ColorEdit3("Albedo (linear)", &_albedo.x);
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 1000.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 3.0f);
-            ImGui::SliderFloat3("Light position", &_lightPosition.x, -15.0f, 15.0f);
-            ImGui::Checkbox("Animate light", &_animateLight);
-            ImGui::TextUnformatted("Rows: metallic; columns: roughness.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawPBRLighting(_settings);
         }
 
         void onCleanup() override
@@ -204,13 +186,8 @@ namespace Eugenix
         Render::OpenGL::Buffer _indices;
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
-        glm::vec3 _albedo{ 0.5f, 0.035f, 0.02f };
-        glm::vec3 _lightPosition{ -5.0f, 6.0f, 10.0f };
+        Sandbox::UI::PBRLightingSettings _settings;
         uint32_t _indexCount{};
-        float _lightIntensity{ 350.0f };
-        float _exposure{ 1.0f };
         float _time{};
-        int _displayMode{};
-        bool _animateLight{};
     };
 }

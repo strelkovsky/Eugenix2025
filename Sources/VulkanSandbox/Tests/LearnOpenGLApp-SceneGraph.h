@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Math/Frustum.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -42,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _angle += deltaTime * 0.45f;
         }
 
@@ -72,15 +73,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 180), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Scene Graph and Culling");
-            ImGui::Checkbox("Frustum culling", &_culling);
-            ImGui::Checkbox("Animate parent", &_animate);
-            ImGui::Text("Drawn: %d / %d", _visible, _tested);
-            ImGui::TextUnformatted("Orange and blue cubes inherit parent rotation.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawSceneGraph(_settings, _visible, _tested);
             return {};
         }
 
@@ -96,7 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
                     std::max({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
                               glm::length(glm::vec3(world[2]))});
                 const bool visible =
-                    !_culling || Math::Frustum::SphereVisible(_planes, center, 1.732051f * scale);
+                    !_settings.culling || Math::Frustum::SphereVisible(_planes, center, 1.732051f * scale);
                 if (visible)
                 {
                     ++_visible;
@@ -172,7 +165,6 @@ namespace Eugenix::Vulkan::Tutorial
         float _angle{};
         int _visible{};
         int _tested{};
-        bool _culling{true};
-        bool _animate{true};
+        Sandbox::UI::SceneGraphSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

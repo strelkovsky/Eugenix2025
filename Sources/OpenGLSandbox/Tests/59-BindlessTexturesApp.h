@@ -6,9 +6,9 @@
 #include <string>
 #include <string_view>
 
-#include <imgui.h>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 #include "TextureUpload.h"
 #include "Render/OpenGL/Buffer.h"
@@ -97,13 +97,13 @@ namespace Eugenix
 
         void onUpdate(float deltaTime) override
         {
-            if (_animate)
+            if (_settings.animate)
             {
                 _animationTime += deltaTime;
                 if (_animationTime >= 0.75f)
                 {
                     _animationTime = std::fmod(_animationTime, 0.75f);
-                    _firstTexture = (_firstTexture + 1) % textureCount;
+                    _settings.firstTexture = (_settings.firstTexture + 1) % textureCount;
                 }
             }
         }
@@ -117,7 +117,7 @@ namespace Eugenix
             glClearColor(0.06f, 0.08f, 0.12f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-            const bool bindless = _available && _useBindless;
+            const bool bindless = _available && _settings.useBindless;
             auto& program = bindless ? _bindlessProgram : _boundProgram;
             program.Bind();
             if (bindless)
@@ -135,7 +135,7 @@ namespace Eugenix
             _vertexArray.Bind();
             for (int i = 0; i < textureCount; ++i)
             {
-                const int index = (_firstTexture + i) % textureCount;
+                const int index = (_settings.firstTexture + i) % textureCount;
                 const glm::vec2 center(
                     i % 2 == 0 ? -0.30f : 0.30f,
                     i / 2 == 0 ? 0.36f : -0.36f
@@ -157,21 +157,8 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430.0f, 170.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 59: Bindless textures");
-            ImGui::Text("Bindless path: %s", _available ? "available" : "unavailable");
-            if (!_available)
-            {
-                ImGui::TextWrapped("%s", _unavailableReason.c_str());
-            }
-            ImGui::BeginDisabled(!_available);
-            ImGui::Checkbox("Use bindless handles", &_useBindless);
-            ImGui::EndDisabled();
-            ImGui::Checkbox("Animate texture selection", &_animate);
-            ImGui::SliderInt("First texture", &_firstTexture, 0, textureCount - 1);
-            ImGui::TextUnformatted("Four draws; texture index is uniform per draw.");
-            ImGui::End();
+            Sandbox::UI::DrawBindlessTextures(_settings, textureCount, _available, "Use bindless handles",
+                                              _unavailableReason.c_str());
         }
 
         void onCleanup() override
@@ -238,7 +225,7 @@ namespace Eugenix
                 _handlesBuffer.Create();
                 _handlesBuffer.Storage({ _handles.data(), sizeof(_handles) });
                 _available = true;
-                _useBindless = true;
+                _settings.useBindless = true;
             }
             catch (const std::exception& error)
             {
@@ -277,9 +264,7 @@ namespace Eugenix
         std::string _unavailableReason;
         float _animationTime{};
         int _residentCount{};
-        int _firstTexture{};
+        Sandbox::UI::BindlessTexturesSettings _settings;
         bool _available{};
-        bool _useBindless{};
-        bool _animate{ true };
     };
 }

@@ -1,5 +1,7 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -9,7 +11,6 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -150,7 +151,7 @@ namespace Eugenix
             {
                 if (_supportedSamples[i] == 4)
                 {
-                    _sampleIndex = static_cast<int>(i);
+                    _settings.sampleIndex = static_cast<int>(i);
                 }
             }
             _sceneProgram = MakeShaderProgram(LearnAntiAliasing::sceneVertex, LearnAntiAliasing::sceneFragment);
@@ -168,7 +169,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _angle += deltaTime * 0.4f;
             }
@@ -242,7 +243,7 @@ namespace Eugenix
             glBindTextureUnit(1, _supportedSamples.empty() ? _targets.singleColor : _targets.resolvedColor);
             _screenProgram.SetUniform("singleImage", 0);
             _screenProgram.SetUniform("resolvedImage", 1);
-            _screenProgram.SetUniform("viewMode", _viewMode);
+            _screenProgram.SetUniform("viewMode", _settings.viewMode);
             _screenProgram.SetUniform("hasMSAA", !_supportedSamples.empty());
             _screenProgram.SetUniform("screenWidth", float(width()));
             _screenArray.Bind();
@@ -264,43 +265,8 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 280.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Anti Aliasing");
-            const char* views[] = { "Split: 1x | MSAA", "No AA", "MSAA", "Difference x5" };
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            if (_supportedSamples.empty())
-            {
-                ImGui::TextUnformatted("No common multisample format; showing 1x only.");
-            }
-            else
-            {
-                const std::string current = std::to_string(_supportedSamples[_sampleIndex]) + "x";
-                if (ImGui::BeginCombo("MSAA samples", current.c_str()))
-                {
-                    for (int i = 0; i < static_cast<int>(_supportedSamples.size()); ++i)
-                    {
-                        const std::string label = std::to_string(_supportedSamples[i]) + "x";
-                        if (ImGui::Selectable(label.c_str(), i == _sampleIndex))
-                        {
-                            _sampleIndex = i;
-                            _resizePending = true;
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-            }
-            const char* scales[] = { "Full resolution", "Half resolution", "Quarter resolution" };
-            if (ImGui::Combo("Scene resolution", &_resolutionIndex, scales, IM_ARRAYSIZE(scales)))
-            {
+            if (Sandbox::UI::DrawAntiAliasing(_settings, _supportedSamples, _targetWidth, _targetHeight))
                 _resizePending = true;
-            }
-            ImGui::Checkbox("Shader checker pattern", &_checker);
-            ImGui::Checkbox("Animate rotation", &_animate);
-            ImGui::Text("Scene target: %d x %d pixels", _targetWidth, _targetHeight);
-            ImGui::TextUnformatted("Nearest scaling exposes individual scene pixels.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
         }
 
         void onCleanup() override
@@ -364,7 +330,7 @@ namespace Eugenix
             {
                 return;
             }
-            const int divisor = 1 << _resolutionIndex;
+            const int divisor = 1 << _settings.resolutionIndex;
             const int targetWidth = std::max(1, width() / divisor);
             const int targetHeight = std::max(1, height() / divisor);
             LearnAntiAliasing::Targets next;
@@ -375,7 +341,7 @@ namespace Eugenix
             bool complete = glCheckNamedFramebufferStatus(next.singleFramebuffer, GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
             if (!_supportedSamples.empty())
             {
-                const int samples = _supportedSamples[_sampleIndex];
+                const int samples = _supportedSamples[_settings.sampleIndex];
                 glCreateFramebuffers(1, &next.multisampleFramebuffer);
                 glCreateTextures(GL_TEXTURE_2D_MULTISAMPLE, 1, &next.multisampleColor);
                 glTextureStorage2DMultisample(next.multisampleColor, samples, GL_RGBA8, targetWidth, targetHeight, GL_TRUE);
@@ -401,30 +367,18 @@ namespace Eugenix
             _targetHeight = targetHeight;
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& tint, float angle, bool checker)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::rotate(model, angle, glm::vec3(0.0f, 1.0f, 0.0f));
-            model = glm::rotate(model, 0.22f, glm::vec3(0.0f, 0.0f, 1.0f));
-            model = glm::scale(model, scale);
-            _sceneProgram.SetUniform("model", model);
-            _sceneProgram.SetUniform("tint", tint);
-            _sceneProgram.SetUniform("checker", checker);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
         void drawScene()
         {
             glClearColor(0.015f, 0.025f, 0.05f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            drawObject({ 0.0f, 0.0f, 0.0f }, { 1.1f, 1.1f, 1.1f }, { 0.95f, 0.70f, 0.20f }, _angle, _checker);
-            drawObject({ -2.0f, 0.0f, -0.5f }, { 0.08f, 2.0f, 0.10f }, { 0.30f, 0.85f, 0.98f }, -0.5f, false);
-            drawObject({ 2.0f, 0.0f, -0.5f }, { 0.08f, 2.0f, 0.10f }, { 0.95f, 0.35f, 0.20f }, 0.4f, false);
-            drawObject({ 0.0f, -1.6f, -0.3f }, { 2.4f, 0.05f, 0.10f }, { 0.80f, 0.90f, 1.0f }, 0.3f, false);
+            for (const auto& object : Sandbox::Scenes::AntiAliasing(_angle, _settings.checker))
+            {
+                _sceneProgram.SetUniform("model", object.model);
+                _sceneProgram.SetUniform("tint", object.color);
+                _sceneProgram.SetUniform("checker", object.surface == Sandbox::Scenes::Surface::Checker);
+                Render::OpenGL::Commands::DrawIndexed(
+                    Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
+            }
         }
 
         Camera _camera
@@ -445,14 +399,10 @@ namespace Eugenix
         LearnAntiAliasing::Targets _targets;
         std::vector<GLint> _supportedSamples;
         uint32_t _indexCount{};
-        int _sampleIndex{};
-        int _viewMode{};
-        int _resolutionIndex{ 2 };
+        Sandbox::UI::AntiAliasingSettings _settings;
         int _targetWidth{};
         int _targetHeight{};
         float _angle{ 0.4f };
-        bool _checker{};
-        bool _animate{};
         bool _resizePending{};
     };
 }

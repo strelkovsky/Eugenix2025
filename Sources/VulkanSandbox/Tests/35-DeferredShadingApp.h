@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Deferred.h"
+#include "SandboxCommon/UI/OGLDev/Lighting.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -51,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate)
+            if (_settings.rotate)
                 _angle += deltaTime * 0.45f;
         }
 
@@ -72,20 +74,14 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _checkerTexture;
             select(_meshVao);
 
-            EX_TRY(drawCube(glm::vec3(0, -1.35f, 0), glm::vec3(4.0f, 0.12f, 3.2f), 0.0f,
-                            glm::vec3(0.52f, 0.65f, 0.47f)));
-            EX_TRY(drawCube(glm::vec3(-1.3f, -0.2f, 0), glm::vec3(0.85f), _angle,
-                            glm::vec3(0.35f, 0.65f, 0.90f)));
-            EX_TRY(drawCube(glm::vec3(1.25f, -0.4f, -1.0f), glm::vec3(0.65f, 1.0f, 0.65f), -_angle * 0.7f,
-                            glm::vec3(0.95f, 0.52f, 0.25f)));
-            EX_TRY(drawCube(glm::vec3(0.3f, -0.65f, 1.3f), glm::vec3(0.55f), _angle * 0.5f,
-                            glm::vec3(0.72f, 0.40f, 0.78f)));
+            const auto objects = Sandbox::Scenes::DeferredScene(_angle, -_angle * 0.7f);
+            EX_TRY(drawDeferredScene(_geometryProgram, objects, _indexCount));
 
             clearColor(0.055f, 0.07f, 0.10f, 1.0f);
 
             use(_displayProgram);
 
-            _displayProgram.params.viewMode = _viewMode;
+            _displayProgram.params.viewMode = _settings.viewMode;
             end();
             sample(_position);
             sample(_normal);
@@ -102,36 +98,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390, 180), ImGuiCond_Appearing);
             for (int key = 0; key < 5; ++key)
                 if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + key), false))
-                    _viewMode = key;
-            ImGui::Begin("OGLDev 35: G-buffer");
-            const char* views[] = {"All four", "World position", "Albedo", "World normal", "UV"};
-            ImGui::SetNextItemWidth(160);
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::Checkbox("Rotate cubes", &_rotate);
-            ImGui::TextUnformatted("Top: position | albedo");
-            ImGui::TextUnformatted("Bottom: normal | UV");
-            ImGui::TextUnformatted("1-5: select view; WASD/Q,E: move; RMB: look.");
-            ImGui::End();
+                    _settings.viewMode = key;
+
+            Sandbox::UI::DrawDeferredShading(_settings);
             return {};
         }
 
       private:
-        Result<> drawCube(const glm::vec3& position, const glm::vec3& scale, float angle,
-                          const glm::vec3& tint)
-        {
-            auto world = glm::translate(glm::mat4(1.0f), position);
-            world = glm::rotate(world, angle, glm::vec3(0, 1, 0));
-            world = glm::scale(world, scale);
-            _geometryProgram.params.world = world;
-            _geometryProgram.params.tint = tint;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0, 3.5f, 9.0f), glm::vec3(0, 1, 0), -90.0f, -20.0f, 4.0f, 0.12f};
 
         Mesh _meshVao, _screenVao;
@@ -139,7 +114,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         uint32_t _indexCount{};
         float _angle{0.35f};
-        int _viewMode{};
-        bool _rotate{true};
+        Sandbox::UI::DeferredShadingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

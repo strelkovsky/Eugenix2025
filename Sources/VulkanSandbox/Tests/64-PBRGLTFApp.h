@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Assets/PbrModel.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -47,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_rotate)
+            if (_settings.rotate)
                 _angle += deltaTime * 0.3f;
         }
 
@@ -68,13 +69,13 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.model = glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0));
             _program.params.cameraPosition = _camera.getCameraPosition();
             _program.params.baseColorFactor = _factors.baseColor;
-            _program.params.metallicFactor = _factors.metallic * _metallicScale;
-            _program.params.roughnessFactor = _factors.roughness * _roughnessScale;
-            _program.params.lightIntensity = _lightIntensity;
-            _program.params.environmentIntensity = _environmentIntensity;
-            _program.params.exposure = _exposure;
-            _program.params.displayMode = _displayMode;
-            _program.params.useNormalMap = _useNormalMap;
+            _program.params.metallicFactor = _factors.metallic * _settings.metallicScale;
+            _program.params.roughnessFactor = _factors.roughness * _settings.roughnessScale;
+            _program.params.lightIntensity = _settings.lightIntensity;
+            _program.params.environmentIntensity = _settings.environmentIntensity;
+            _program.params.exposure = _settings.exposure;
+            _program.params.displayMode = _settings.displayMode;
+            _program.params.useNormalMap = _settings.useNormalMap;
             bindings.textures[0] = _baseColor;
             bindings.textures[1] = _metallicRoughness;
             bindings.textures[2] = _normal;
@@ -90,20 +91,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(410.0f, 285.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 64: PBR and glTF");
-            const char* modes[] = {"PBR", "Base color", "Metallic", "Roughness", "Occlusion", "World normal"};
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::SliderFloat("Metallic scale", &_metallicScale, 0.0f, 2.0f);
-            ImGui::SliderFloat("Roughness scale", &_roughnessScale, 0.0f, 2.0f);
-            ImGui::SliderFloat("Direct light", &_lightIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Environment", &_environmentIntensity, 0.0f, 5.0f);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 4.0f);
-            ImGui::Checkbox("Normal map", &_useNormalMap);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawPBRGLTF(_settings);
             return {};
         }
 
@@ -114,10 +102,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_baseColor{}, *_metallicRoughness{}, *_normal{}, *_occlusion{}, *_emissive{};
         Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _metallicScale{1.0f}, _roughnessScale{1.0f};
-        float _lightIntensity{2.0f}, _environmentIntensity{1.0f}, _exposure{1.0f};
+        Sandbox::UI::PBRGLTFSettings _settings;
         float _angle{};
-        int _displayMode{};
-        bool _useNormalMap{true}, _rotate{false};
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "OGLDevAssimp.h"
+#include "SandboxCommon/UI/OGLDev/Camera.h"
 #include "OGLDevBaseMesh.h"
 #include "SandboxCommon/Camera/OGLDevController.h"
 #include "OGLDevCommon.h"
@@ -8,7 +9,6 @@
 #include "OGLDevLighting.h"
 
 #include <algorithm>
-#include <imgui.h>
 
 #include "App/SandboxApp.h"
 #include "Assets/ImageLoader.h"
@@ -383,15 +383,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(450.0f, 145.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev: Skeletal Lighting");
-            const char* modes[] = { "All lights", "Directional", "Point", "Spot" };
-            ImGui::Text("5: light mode: %s", modes[_lightMode]);
-            ImGui::Text("6: world normals: %s", _showNormals ? "on" : "off");
-            ImGui::Text("7: focus model | 8: light motion: %s", _animateLights ? "on" : "paused");
-            ImGui::TextUnformatted("WASD / Q,E: move; mouse: look.");
-            ImGui::End();
+            Sandbox::UI::DrawSkeletalLighting(_lightMode, _showNormals, _animateLights);
         }
 
         void onCleanup() override

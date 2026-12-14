@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Simulation.h"
 #include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -50,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_paused)
+            if (!_settings.paused)
             {
                 _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
             }
@@ -60,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             int steps = 0;
-            while (!_paused && _accumulator >= fixedStep && steps < maxSteps)
+            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
             {
                 const int next = 1 - _current;
                 bindings.vertices = _positions[_current];
@@ -71,9 +72,9 @@ namespace Eugenix::Vulkan::Tutorial
                 _simulationProgram.params.gridSize = gridSize;
                 _simulationProgram.params.restLength = spacing;
                 _simulationProgram.params.deltaTime = fixedStep;
-                _simulationProgram.params.stiffness = _stiffness;
-                _simulationProgram.params.damping = _damping;
-                _simulationProgram.params.wind = _wind * (0.65f + 0.35f * std::sin(_time));
+                _simulationProgram.params.stiffness = _settings.stiffness;
+                _simulationProgram.params.damping = _settings.damping;
+                _simulationProgram.params.wind = _settings.wind * (0.65f + 0.35f * std::sin(_time));
                 EX_TRY(run(_simulationProgram, groups, groups));
 
                 _current = next;
@@ -104,7 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
             _renderProgram.params.wireframePass = 0;
             EX_TRY(indexed(_indexCount));
             _renderProgram.program.bias = false;
-            if (_wireframe)
+            if (_settings.wireframe)
             {
 
                 _renderProgram.program.wire = true;
@@ -119,29 +120,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(400.0f, 220.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 61: Compute cloth");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Spring stiffness", &_stiffness, 500.0f, 2000.0f, "%.0f");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Damping", &_damping, 0.2f, 1.5f, "%.2f");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderFloat("Wind force", &_wind, 0.0f, 1.0f, "%.2f");
-            if (ImGui::Checkbox("Pause", &_paused))
-            {
-                _accumulator = 0.0f;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Reset"))
+            if (Sandbox::UI::DrawComputeCloth(_settings, _accumulator))
             {
                 EX_TRY(waitForFrames());
                 EX_TRY(resetCloth());
             }
-            ImGui::Checkbox("Show triangles", &_wireframe);
-            ImGui::TextUnformatted("Five points on the top edge are pinned.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
             return {};
         }
 
@@ -234,10 +217,6 @@ namespace Eugenix::Vulkan::Tutorial
         int _current{};
         float _time{};
         float _accumulator{};
-        float _stiffness{1000.0f};
-        float _damping{0.6f};
-        float _wind{0.35f};
-        bool _paused{};
-        bool _wireframe{};
+        Sandbox::UI::ComputeClothSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

@@ -1,5 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Scenes/Rooms.h"
+#include "SceneDrawing.h"
+#include "SandboxCommon/UI/OGLDev/PostProcessing.h"
 
 #include <algorithm>
 #include <array>
@@ -8,7 +11,6 @@
 #include <stdexcept>
 #include <string_view>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -182,9 +184,9 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             _sceneProgram.Bind();
             _sceneProgram.SetUniform("viewProjection", viewProjection);
-            _sceneProgram.SetUniform("lightIntensity", _lightIntensity);
+            _sceneProgram.SetUniform("lightIntensity", _settings.lightIntensity);
             _meshArray.Bind();
-            drawScene();
+            Tutorial::DrawHDRScene(_sceneProgram, Sandbox::Scenes::BloomRoom(), _indexCount);
 
             glDisable(GL_DEPTH_TEST);
             OpenGL::Commands::Viewport(0, 0, _bloomWidth, _bloomHeight);
@@ -193,13 +195,13 @@ namespace Eugenix
             glBindTextureUnit(0, _hdrColor);
             _extractProgram.Bind();
             _extractProgram.SetUniform("hdrImage", 0);
-            _extractProgram.SetUniform("threshold", _threshold);
+            _extractProgram.SetUniform("threshold", _settings.threshold);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
 
             GLuint source = _brightColor;
             _blurProgram.Bind();
             _blurProgram.SetUniform("sourceImage", 0);
-            for (int i = 0; i < _iterations; ++i)
+            for (int i = 0; i < _settings.iterations; ++i)
             {
                 glBindFramebuffer(GL_FRAMEBUFFER, _blurFramebuffer[0]);
                 glBindTextureUnit(0, source);
@@ -224,11 +226,11 @@ namespace Eugenix
             _compositeProgram.SetUniform("hdrImage", 0);
             _compositeProgram.SetUniform("brightImage", 1);
             _compositeProgram.SetUniform("bloomImage", 2);
-            _compositeProgram.SetUniform("exposure", _exposure);
-            _compositeProgram.SetUniform("strength", _strength);
-            _compositeProgram.SetUniform("enabled", _enabled);
-            _compositeProgram.SetUniform("splitView", _splitView);
-            _compositeProgram.SetUniform("displayMode", _displayMode);
+            _compositeProgram.SetUniform("exposure", _settings.exposure);
+            _compositeProgram.SetUniform("strength", _settings.strength);
+            _compositeProgram.SetUniform("enabled", _settings.enabled);
+            _compositeProgram.SetUniform("splitView", _settings.splitView);
+            _compositeProgram.SetUniform("displayMode", _settings.displayMode);
             _compositeProgram.SetUniform("screenWidth", float(width()));
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             if (framebufferSRGB)
@@ -240,20 +242,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 265.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 66: Bloom");
-            const char* modes[] = { "Composite", "HDR scene", "Bright pass", "Blurred bloom" };
-            ImGui::Combo("Display", &_displayMode, modes, IM_ARRAYSIZE(modes));
-            ImGui::Checkbox("Enable bloom", &_enabled);
-            ImGui::Checkbox("Split: no bloom | bloom", &_splitView);
-            ImGui::SliderFloat("Threshold", &_threshold, 0.0f, 20.0f, "%.2f");
-            ImGui::SliderFloat("Bloom strength", &_strength, 0.0f, 3.0f, "%.2f");
-            ImGui::SliderInt("Blur pairs", &_iterations, 0, 8);
-            ImGui::SliderFloat("Exposure", &_exposure, 0.05f, 3.0f, "%.2f");
-            ImGui::SliderFloat("Light intensity", &_lightIntensity, 0.0f, 60.0f, "%.1f");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawBloom(_settings);
         }
 
         void onCleanup() override
@@ -354,32 +343,6 @@ namespace Eugenix
             _blurColor = {};
         }
 
-        void drawObject(const glm::vec3& position, const glm::vec3& scale, const glm::vec3& color, bool emissive)
-        {
-            auto model = glm::translate(glm::mat4(1.0f), position);
-            model = glm::scale(model, scale);
-            _sceneProgram.SetUniform("model", model);
-            _sceneProgram.SetUniform("albedo", color);
-            _sceneProgram.SetUniform("emissive", emissive);
-            Render::OpenGL::Commands::DrawIndexed(
-                Render::PrimitiveType::Triangles,
-                _indexCount,
-                Render::DataType::UInt
-            );
-        }
-
-        void drawScene()
-        {
-            drawObject({ 0.0f, -1.15f, 0.0f }, { 5.0f, 0.15f, 5.0f }, { 0.35f, 0.35f, 0.35f }, false);
-            drawObject({ 0.0f, 1.2f, -4.8f }, { 5.0f, 2.2f, 0.15f }, { 0.32f, 0.32f, 0.32f }, false);
-            drawObject({ -4.8f, 1.2f, 0.0f }, { 0.15f, 2.2f, 5.0f }, { 0.32f, 0.32f, 0.32f }, false);
-            drawObject({ -1.3f, -0.25f, -1.0f }, { 0.7f, 0.75f, 0.7f }, { 0.60f, 0.26f, 0.10f }, false);
-            drawObject({ 1.2f, -0.45f, 0.2f }, { 0.55f, 0.55f, 0.55f }, { 0.12f, 0.32f, 0.65f }, false);
-            drawObject({ -2.2f, 1.5f, 1.4f }, { 0.22f, 0.22f, 0.22f }, { 1.0f, 0.35f, 0.18f }, true);
-            drawObject({ 2.2f, 1.7f, -1.5f }, { 0.22f, 0.22f, 0.22f }, { 0.18f, 0.40f, 1.0f }, true);
-            drawObject({ 0.0f, 3.2f, 0.0f }, { 0.22f, 0.22f, 0.22f }, { 1.0f, 0.90f, 0.68f }, true);
-        }
-
         Camera _camera
         {
             glm::vec3(6.0f, 5.0f, 9.0f),
@@ -407,14 +370,7 @@ namespace Eugenix
         int _bloomWidth{};
         int _bloomHeight{};
         uint32_t _indexCount{};
-        float _exposure{ 0.65f };
-        float _lightIntensity{ 18.0f };
-        float _threshold{ 2.0f };
-        float _strength{ 1.0f };
-        int _iterations{ 4 };
-        int _displayMode{};
-        bool _enabled{ true };
-        bool _splitView{};
+        Sandbox::UI::BloomSettings _settings;
         bool _resizePending{};
     };
 }

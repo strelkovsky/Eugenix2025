@@ -1,5 +1,7 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Scenes/Shadows.h"
+#include "SandboxCommon/UI/OGLDev/Shadows.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -49,17 +51,19 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _camera.keyControl(getKeys(), dt);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
                 _angle += dt * 0.5f;
         }
         Result<> drawSample() override
         {
+            const auto objects = Sandbox::Scenes::DirectionalShadowScene(_angle);
 
-            const float az = glm::radians(_azimuth), el = glm::radians(_elevation);
+            const float az = glm::radians(_settings.azimuth), el = glm::radians(_settings.elevation);
             const glm::vec3 toLight = glm::normalize(
                 glm::vec3(std::cos(el) * std::cos(az), std::sin(el), std::cos(el) * std::sin(az)));
 
-            const auto lightVP = orthoNO(-_extent, _extent, -_extent, _extent, 0.1f, 35.0f) *
+            const auto lightVP = orthoNO(-_settings.extent, _settings.extent, -_settings.extent,
+                                         _settings.extent, 0.1f, 35.0f) *
                                  glm::lookAt(toLight * 17.0f, glm::vec3(0), glm::vec3(0, 1, 0));
             const auto viewVP =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -69,14 +73,14 @@ namespace Eugenix::Vulkan::Tutorial
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightVP;
             select(_meshVao);
-            EX_TRY(drawScene(_depthProgram));
+            EX_TRY(drawTintedScene(_depthProgram, objects, _indexCount));
             end();
             sample(_shadowMap);
 
             clearColor(0.045f, 0.065f, 0.095f, 1);
             start();
             bindings.textures[0] = _shadowMap;
-            if (_viewMode == 1)
+            if (_settings.viewMode == 1)
             {
                 bindings.textures[1] = _shadowMap;
                 use(_previewProgram);
@@ -90,11 +94,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _sceneProgram.params.viewProjection = viewVP;
                 _sceneProgram.params.lightViewProjection = lightVP;
                 _sceneProgram.params.lightDirection = toLight;
-                _sceneProgram.params.bias = _bias;
-                _sceneProgram.params.pcf = _pcf;
-                _sceneProgram.params.showCoverage = _coverage;
+                _sceneProgram.params.bias = _settings.bias;
+                _sceneProgram.params.pcf = _settings.pcf;
+                _sceneProgram.params.showCoverage = _settings.coverage;
                 select(_meshVao);
-                EX_TRY(drawScene(_sceneProgram));
+                EX_TRY(drawTintedScene(_sceneProgram, objects, _indexCount));
             }
 
             end();
@@ -102,54 +106,11 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(415, 250), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev 47: directional shadows");
-            const char* views[] = {"Scene", "Shadow map depth"};
-            ImGui::Combo("View", &_viewMode, views, IM_ARRAYSIZE(views));
-            ImGui::SliderFloat("Ortho half-size", &_extent, 2.0f, 15.0f, "%.1f");
-            ImGui::SliderFloat("Light azimuth", &_azimuth, -180.0f, 180.0f, "%.0f deg");
-            ImGui::SliderFloat("Light elevation", &_elevation, 10.0f, 85.0f, "%.0f deg");
-            ImGui::SliderFloat("Depth bias", &_bias, 0.0f, 0.01f, "%.4f");
-            ImGui::Checkbox("PCF 3x3", &_pcf);
-            ImGui::SameLine();
-            ImGui::Checkbox("Show uncovered", &_coverage);
-            ImGui::Checkbox("Animate object", &_animate);
-            ImGui::Text("Shadow map: %d x %d", shadowSize, shadowSize);
-            ImGui::TextUnformatted("WASD/Q,E: move; RMB: look");
-            ImGui::End();
+            Sandbox::UI::DrawDirectionalShadow(_settings, shadowSize);
             return {};
         }
 
       private:
-        Result<> drawObject(auto& program, const glm::mat4& model, const glm::vec3& color)
-        {
-            program.params.model = model;
-            if constexpr (requires { program.params.tint; })
-                program.params.tint = color;
-            EX_TRY(indexed(_indexCount));
-            return {};
-        }
-        Result<> drawScene(auto& program)
-        {
-            const auto transform = [](glm::vec3 p, glm::vec3 s, float angle = 0.0f)
-            {
-                auto m = glm::translate(glm::mat4(1), p);
-                m = glm::rotate(m, angle, glm::vec3(0, 1, 0));
-                return glm::scale(m, s);
-            };
-            EX_TRY(drawObject(program, transform({0, -1.15f, 0}, {9, 0.15f, 7}), {0.57f, 0.62f, 0.68f}));
-            EX_TRY(drawObject(program, transform({-3.5f, 0.0f, -1.0f}, {0.6f, 1.0f, 0.6f}, _angle),
-                              {0.88f, 0.38f, 0.14f}));
-            EX_TRY(drawObject(program, transform({0.0f, -0.25f, 0.0f}, {0.75f, 0.75f, 0.75f}, 0.3f),
-                              {0.18f, 0.51f, 0.83f}));
-            EX_TRY(drawObject(program, transform({3.5f, -0.45f, -1.6f}, {0.5f, 0.55f, 0.5f}, 0.1f),
-                              {0.42f, 0.74f, 0.30f}));
-            EX_TRY(drawObject(program, transform({2.0f, -0.65f, 3.0f}, {0.3f, 0.35f, 0.3f}, 0.5f),
-                              {0.74f, 0.40f, 0.72f}));
-            return {};
-        }
-
         static constexpr int shadowSize = 256;
         Camera _camera{glm::vec3(7, 7, 13), glm::vec3(0, 1, 0), -118.0f, -25.0f, 4.0f, 0.12f};
         Texture* _shadowMap{};
@@ -158,8 +119,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         uint32_t _indexCount{};
 
-        float _angle{}, _extent{7.0f}, _azimuth{130.0f}, _elevation{55.0f}, _bias{0.003f};
-        int _viewMode{};
-        bool _pcf{false}, _coverage{false}, _animate{true};
+        Sandbox::UI::DirectionalShadowSettings _settings;
+        float _angle{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

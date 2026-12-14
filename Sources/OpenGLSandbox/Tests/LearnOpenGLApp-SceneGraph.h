@@ -1,5 +1,6 @@
 #pragma once
 #include "Engine/Math/Projection.h"
+#include "SandboxCommon/UI/LearnOpenGL/Scene.h"
 #include "Engine/Math/Frustum.h"
 
 #include <algorithm>
@@ -9,7 +10,6 @@
 #include <string_view>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
@@ -74,7 +74,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate) _angle += deltaTime * 0.45f;
+            if (_settings.animate) _angle += deltaTime * 0.45f;
         }
 
         void onRender() override
@@ -103,15 +103,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12, 12), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430, 180), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Scene Graph and Culling");
-            ImGui::Checkbox("Frustum culling", &_culling);
-            ImGui::Checkbox("Animate parent", &_animate);
-            ImGui::Text("Drawn: %d / %d", _visible, _tested);
-            ImGui::TextUnformatted("Orange and blue cubes inherit parent rotation.");
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawSceneGraph(_settings, _visible, _tested);
         }
 
         void onCleanup() override
@@ -134,7 +126,8 @@ namespace Eugenix
                     glm::length(glm::vec3(world[1])),
                     glm::length(glm::vec3(world[2]))
                 });
-                const bool visible = !_culling || Math::Frustum::SphereVisible(_planes, center, 1.732051f * scale);
+                const bool visible =
+                    !_settings.culling || Math::Frustum::SphereVisible(_planes, center, 1.732051f * scale);
                 if (visible)
                 {
                     ++_visible;
@@ -207,7 +200,6 @@ namespace Eugenix
         float _angle{};
         int _visible{};
         int _tested{};
-        bool _culling{ true };
-        bool _animate{ true };
+        Sandbox::UI::SceneGraphSettings _settings;
     };
 }

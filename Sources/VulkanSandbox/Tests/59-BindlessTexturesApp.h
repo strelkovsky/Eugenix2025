@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Materials.h"
 #include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -35,19 +36,19 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             EX_TRY(createTextures());
-            _available = _useBindless = _config.vulkan.descriptorIndexing;
+            _available = _settings.useBindless = _config.vulkan.descriptorIndexing;
             return {};
         }
 
         void update(float deltaTime) override
         {
-            if (_animate)
+            if (_settings.animate)
             {
                 _animationTime += deltaTime;
                 if (_animationTime >= 0.75f)
                 {
                     _animationTime = std::fmod(_animationTime, 0.75f);
-                    _firstTexture = (_firstTexture + 1) % textureCount;
+                    _settings.firstTexture = (_settings.firstTexture + 1) % textureCount;
                 }
             }
         }
@@ -58,7 +59,7 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             start();
 
-            const bool bindless = _available && _useBindless;
+            const bool bindless = _available && _settings.useBindless;
             if (bindless)
                 bindings.table = _textures;
             const float aspect = float(width()) / float(height());
@@ -67,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             select(_vertexArray);
             for (int i = 0; i < textureCount; ++i)
             {
-                const int index = (_firstTexture + i) % textureCount;
+                const int index = (_settings.firstTexture + i) % textureCount;
                 const glm::vec2 center(i % 2 == 0 ? -0.30f : 0.30f, i / 2 == 0 ? 0.36f : -0.36f);
                 if (bindless)
                 {
@@ -92,21 +93,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(430.0f, 170.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 59: Bindless textures");
-            ImGui::Text("Bindless path: %s", _available ? "available" : "unavailable");
-            if (!_available)
-            {
-                ImGui::TextWrapped("%s", "Sampled image array indexing unavailable");
-            }
-            ImGui::BeginDisabled(!_available);
-            ImGui::Checkbox("Use descriptor array", &_useBindless);
-            ImGui::EndDisabled();
-            ImGui::Checkbox("Animate texture selection", &_animate);
-            ImGui::SliderInt("First texture", &_firstTexture, 0, textureCount - 1);
-            ImGui::TextUnformatted("Four draws; texture index is uniform per draw.");
-            ImGui::End();
+            Sandbox::UI::DrawBindlessTextures(_settings, textureCount, _available, "Use descriptor array",
+                                              "Sampled image array indexing unavailable");
             return {};
         }
 
@@ -127,9 +115,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, textureCount> _textures{};
         float _animationTime{};
 
-        int _firstTexture{};
+        Sandbox::UI::BindlessTexturesSettings _settings;
         bool _available{};
-        bool _useBindless{};
-        bool _animate{true};
     };
 } // namespace Eugenix::Vulkan::Tutorial

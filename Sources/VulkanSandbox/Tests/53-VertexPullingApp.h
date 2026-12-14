@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/UI/OGLDev/Geometry.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -62,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
 
-            if (_rotate)
+            if (_settings.rotate)
             {
                 _angle += deltaTime * 0.5f;
             }
@@ -88,16 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(390.0f, 160.0f), ImGuiCond_Appearing);
-            ImGui::Begin("OGLDev video 53: Vertex Pulling");
-            ImGui::TextUnformatted("Left: vertex attributes. Right: SSBO pulling.");
-            ImGui::TextUnformatted("Both use the same vertex and index buffers.");
-            ImGui::SetNextItemWidth(150.0f);
-            ImGui::SliderInt("Vertex ID (-1: none)", &_selectedVertex, -1, 3);
-            ImGui::Checkbox("Rotate", &_rotate);
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
-            ImGui::End();
+            Sandbox::UI::DrawVertexPulling(_settings);
             return {};
         }
 
@@ -109,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
                                glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0.0f, 1.0f, 0.0f));
             use(program);
             program.params.transform = viewProjection * model;
-            program.params.selectedVertex = _selectedVertex;
+            program.params.selectedVertex = _settings.selectedVertex;
             select(vertexArray);
             EX_TRY(indexed(6));
             return {};
@@ -122,7 +114,6 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _pullingArray;
 
         float _angle{};
-        int _selectedVertex{-1};
-        bool _rotate{};
+        Sandbox::UI::VertexPullingSettings _settings;
     };
 } // namespace Eugenix::Vulkan::Tutorial

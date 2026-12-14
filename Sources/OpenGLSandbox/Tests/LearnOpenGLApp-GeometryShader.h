@@ -8,10 +8,10 @@
 #include <utility>
 #include <vector>
 
-#include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/UI/LearnOpenGL/Advanced.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -194,7 +194,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (_animate)
+            if (_settings.animate)
             {
                 _time += deltaTime;
             }
@@ -214,11 +214,11 @@ namespace Eugenix
             glClearColor(0.04f, 0.055f, 0.085f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-            if (_mode == 0)
+            if (_settings.mode == 0)
             {
                 glDisable(GL_DEPTH_TEST);
                 _houseProgram.Bind();
-                _houseProgram.SetUniform("houseSize", _houseSize);
+                _houseProgram.SetUniform("houseSize", _settings.houseSize);
                 _houseProgram.SetUniform("aspectCorrection", float(height()) / float(width()));
                 _pointsArray.Bind();
                 glDrawArrays(GL_POINTS, 0, 4);
@@ -236,8 +236,8 @@ namespace Eugenix
             ) * _camera.CalculateViewMatrix();
             auto model = glm::rotate(glm::mat4(1.0f), glm::radians(22.0f), glm::vec3(0, 1, 0));
             model = glm::rotate(model, glm::radians(-12.0f), glm::vec3(1, 0, 0));
-            const float displacement = _mode == 1
-                ? _explosion * (_animate ? 0.5f + 0.5f * std::sin(_time) : 1.0f)
+            const float displacement = _settings.mode == 1
+                ? _settings.explosion * (_settings.animate ? 0.5f + 0.5f * std::sin(_time) : 1.0f)
                 : 0.0f;
             _meshProgram.Bind();
             _meshProgram.SetUniform("model", model);
@@ -246,13 +246,13 @@ namespace Eugenix
             _meshArray.Bind();
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, _vertexCount);
 
-            if (_mode == 2)
+            if (_settings.mode == 2)
             {
                 glDepthFunc(GL_LEQUAL);
                 _normalProgram.Bind();
                 _normalProgram.SetUniform("model", model);
                 _normalProgram.SetUniform("viewProjection", viewProjection);
-                _normalProgram.SetUniform("normalLength", _normalLength);
+                _normalProgram.SetUniform("normalLength", _settings.normalLength);
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, _vertexCount);
                 glDepthFunc(GL_LESS);
             }
@@ -260,30 +260,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSize(ImVec2(420.0f, 205.0f), ImGuiCond_Appearing);
-            ImGui::Begin("LearnOpenGL: Geometry Shader");
-            const char* modes[] = { "Points to houses", "Exploding triangles", "Vertex normals" };
-            ImGui::Combo("Exercise", &_mode, modes, IM_ARRAYSIZE(modes));
-            if (_mode == 0)
-            {
-                ImGui::SliderFloat("House size", &_houseSize, 0.08f, 0.35f);
-                ImGui::TextUnformatted("4 points -> 4 triangle strips, 5 vertices each.");
-            }
-            else if (_mode == 1)
-            {
-                ImGui::SliderFloat("Displacement", &_explosion, 0.0f, 2.0f);
-                ImGui::Checkbox("Animate", &_animate);
-                ImGui::TextUnformatted("Each triangle moves along its face normal.");
-            }
-            else
-            {
-                ImGui::SliderFloat("Normal length", &_normalLength, 0.1f, 1.5f);
-                ImGui::TextUnformatted("Orange lines: normals at triangle vertices.");
-                ImGui::TextUnformatted("Shared corners are repeated for each face.");
-            }
-            ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look (3D).");
-            ImGui::End();
+            Sandbox::UI::DrawGeometryShader(_settings);
         }
 
         void onCleanup() override
@@ -374,11 +351,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _meshProgram;
         Render::OpenGL::ShaderProgram _normalProgram;
         uint32_t _vertexCount{};
-        float _houseSize{ 0.22f };
-        float _explosion{ 1.0f };
-        float _normalLength{ 0.6f };
+        Sandbox::UI::GeometryShaderSettings _settings;
         float _time{};
-        int _mode{};
-        bool _animate{ true };
     };
 }
