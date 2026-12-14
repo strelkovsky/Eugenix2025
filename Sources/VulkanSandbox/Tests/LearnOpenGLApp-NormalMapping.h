@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -28,7 +29,9 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat::TangentSpace,
                                   _array, _indexCount));
-            EX_TRY(createNormalMap());
+            const auto normals = Sandbox::Patterns::SurfaceNormals(Sandbox::Patterns::NormalAlpha::Opaque);
+            EX_ASSIGN(_normalMap, pixels(normals, VK_FORMAT_R8G8B8A8_UNORM, true));
+            _normalMap->repeat = true;
             return {};
         }
 
@@ -99,42 +102,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createNormalMap()
-        {
-
-            constexpr int size = 256;
-            std::vector<uint8_t> pixels(size * size * 4);
-            auto height = [](float u, float v)
-            {
-                constexpr float tau = 6.28318530718f;
-                return 0.018f * (std::cos(tau * 4.0f * u) + std::cos(tau * 4.0f * v)) +
-                       0.003f * std::sin(tau * 20.0f * u) * std::sin(tau * 16.0f * v);
-            };
-            const float step = 1.0f / size;
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) * step;
-                    const float v = (float(y) + 0.5f) * step;
-                    const float du = (height(u + step, v) - height(u - step, v)) / (2.0f * step);
-                    const float dv = (height(u, v + step) - height(u, v - step)) / (2.0f * step);
-                    const auto normal = glm::normalize(glm::vec3(-du, -dv, 1.0f));
-                    const size_t index = size_t(y * size + x) * 4;
-                    for (int channel = 0; channel < 3; ++channel)
-                    {
-                        const float value = std::clamp(normal[channel] * 0.5f + 0.5f, 0.0f, 1.0f);
-                        pixels[index + channel] = static_cast<uint8_t>(value * 255.0f + 0.5f);
-                    }
-                    pixels[index + 3] = 255;
-                }
-            }
-            EX_ASSIGN(_normalMap,
-                      this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size(), true));
-            _normalMap->repeat = true;
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 0.0f, 7.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 4.0f, 0.12f};
         Mesh _array;
         uint32_t _indexCount{};

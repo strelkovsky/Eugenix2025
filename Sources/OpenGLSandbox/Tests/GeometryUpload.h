@@ -6,21 +6,21 @@
 
 namespace Eugenix::Tutorial
 {
-    [[nodiscard]] inline bool UploadGeometry(const Geometry::Result& mesh, Geometry::VertexFormat format,
+    [[nodiscard]] inline bool UploadGeometry(const Geometry::MeshData& mesh, Geometry::VertexFormat format,
                                              Render::OpenGL::VertexArray& array,
                                              Render::OpenGL::Buffer& vertices,
                                              Render::OpenGL::Buffer& indices, uint32_t& indexCount)
     {
-        if (!mesh)
+        if (mesh.vertices.empty() || mesh.indices.empty())
             return false;
 
         indices.Create();
-        indices.Storage(Core::MakeData(mesh->indices));
-        indexCount = static_cast<uint32_t>(mesh->indices.size());
+        indices.Storage(Core::MakeData(mesh.indices));
+        indexCount = static_cast<uint32_t>(mesh.indices.size());
 
         array.Create();
         array.AttachIndices(indices);
-        Geometry::WithVertices(*mesh, format, [&](const auto& data, auto layout)
+        Geometry::WithVertices(mesh, format, [&](const auto& data, auto layout)
         {
             vertices.Create();
             vertices.Storage(Core::MakeData(data));
@@ -31,5 +31,13 @@ namespace Eugenix::Tutorial
                                  Render::DataType::Float, false, attribute.offset});
         });
         return true;
+    }
+
+    [[nodiscard]] inline bool UploadGeometry(const Geometry::Result& mesh, Geometry::VertexFormat format,
+                                             Render::OpenGL::VertexArray& array,
+                                             Render::OpenGL::Buffer& vertices,
+                                             Render::OpenGL::Buffer& indices, uint32_t& indexCount)
+    {
+        return mesh && UploadGeometry(*mesh, format, array, vertices, indices, indexCount);
     }
 } // namespace Eugenix::Tutorial

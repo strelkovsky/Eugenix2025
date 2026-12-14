@@ -1,7 +1,7 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SSAOUpload.h"
 
-#include <random>
 #include "35-DeferredShadingApp.h"
 
 namespace Eugenix::SSAO46
@@ -210,7 +210,7 @@ namespace Eugenix
             if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
                                           _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
                 return false;
-            createKernel();
+            Tutorial::UploadSSAOKernel(_ao, Sandbox::SSAO::CreateKernel());
             _screenVao.Create();
             _targets.Resize(width(),height());
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL); return true;
@@ -235,7 +235,6 @@ namespace Eugenix
             glBindTextureUnit(0,_targets.Depth()); glBindTextureUnit(1,_targets.Normal());
             _targets.AO(); _ao.Bind(); _ao.SetUniform("depthMap",0); _ao.SetUniform("normals",1);
             _ao.SetUniform("projection",projection); _ao.SetUniform("inverseProjection",inverseProjection); _ao.SetUniform("radius",_radius); _ao.SetUniform("bias",_bias);
-            for (size_t i=0;i<_kernel.size();++i) _ao.SetUniform("kernel["+std::to_string(i)+"]",_kernel[i]);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3);
             _targets.Blur(); _blur.Bind(); _blur.SetUniform("depthMap",0); _blur.SetUniform("normals",1); _blur.SetUniform("inverseProjection",inverseProjection);
             glBindTextureUnit(2,_targets.Raw()); _blur.SetUniform("aoTexture",2); _blur.SetUniform("radius",_radius);
@@ -264,15 +263,6 @@ namespace Eugenix
             _geometry.Destroy(); _ao.Destroy(); _blur.Destroy(); _final.Destroy();
         }
     private:
-        void createKernel() {
-            std::mt19937 rng(45); std::uniform_real_distribution<float> dist(0.0f,1.0f);
-            for (size_t i=0;i<_kernel.size();++i) {
-                glm::vec3 sample(dist(rng)*2.0f-1.0f,dist(rng)*2.0f-1.0f,dist(rng));
-                sample=glm::normalize(sample)*dist(rng);
-                float scale=float(i)/float(_kernel.size()-1);
-                _kernel[i]=sample*(0.1f+0.9f*scale*scale);
-            }
-        }
         void drawObject(const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
             auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
             _geometry.SetUniform("model",m); _geometry.SetUniform("tint",tint);
@@ -292,7 +282,6 @@ namespace Eugenix
         Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
         Render::OpenGL::VertexArray _meshVao,_screenVao;
         Render::OpenGL::ShaderProgram _geometry,_ao,_blur,_final;
-        std::array<glm::vec3,32> _kernel{};
         uint32_t _indexCount{};
         float _time{},_radius{0.8f},_bias{0.025f},_intensity{1.0f};
         int _mode{4};

@@ -1,6 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
-#include <random>
+#include "SandboxCommon/Imaging/SSAO.h"
 namespace Eugenix::Vulkan::Tutorial
 {
     class OGLDevSSAOVideo62App final : public RasterLesson
@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             alignas(16) glm::mat4 projection{};
             alignas(16) glm::mat4 inverseProjection{};
-            alignas(16) glm::vec4 kernel[64]{};
+            alignas(16) Sampling::SSAOKernel<64> kernel{};
             alignas(16) float radius{};
             alignas(16) float bias{};
             alignas(16) float distanceScale{};
@@ -169,34 +169,9 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         Result<> createKernelAndNoise()
         {
-
-            std::mt19937 random(62);
-            std::uniform_real_distribution<float> distribution(0.0f, 1.0f);
-            use(_ao);
-            for (int i = 0; i < 64; ++i)
-            {
-                glm::vec3 sample(distribution(random) * 2.0f - 1.0f, distribution(random) * 2.0f - 1.0f,
-                                 distribution(random));
-                if (glm::dot(sample, sample) < 0.000001f)
-                {
-                    sample = glm::vec3(0.0f, 0.0f, 1.0f);
-                }
-                const float scale = float(i) / 63.0f;
-                sample = glm::normalize(sample) * distribution(random) * (0.1f + 0.9f * scale * scale);
-                _ao.params.kernel[i] = glm::vec4(sample, 0);
-            }
-            std::array<uint8_t, 64> image{};
-            for (int i = 0; i < 16; ++i)
-            {
-                const float angle = distribution(random) * 6.28318530718f;
-                auto* pixel = image.data() + i * 4;
-                pixel[0] = static_cast<uint8_t>((std::cos(angle) * 0.5f + 0.5f) * 255.0f);
-                pixel[1] = static_cast<uint8_t>((std::sin(angle) * 0.5f + 0.5f) * 255.0f);
-                pixel[2] = 0;
-                pixel[3] = 255;
-            }
-
-            EX_ASSIGN(_noise, pixels(4, 4, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
+            const auto samples = Sandbox::SSAO::CreateKernelAndNoise();
+            _ao.params.kernel = samples.kernel;
+            EX_ASSIGN(_noise, pixels(samples.noise, VK_FORMAT_R8G8B8A8_UNORM));
             _noise->repeat = true;
             _noise->nearest = true;
             return {};

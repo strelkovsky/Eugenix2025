@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -112,48 +113,15 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         Result<> createTextures()
         {
-
-            constexpr int size = 128;
-            const std::array<glm::vec3, textureCount> palette = {
-                {{0.95f, 0.28f, 0.22f}, {0.20f, 0.68f, 0.95f}, {0.30f, 0.83f, 0.40f}, {0.95f, 0.70f, 0.18f}}};
             for (int index = 0; index < textureCount; ++index)
             {
-                std::vector<uint8_t> image(size * size * 4);
-                for (int y = 0; y < size; ++y)
-                {
-                    for (int x = 0; x < size; ++x)
-                    {
-                        bool bright = false;
-                        switch (index)
-                        {
-                        case 0:
-                            bright = (x / 16 + y / 16) % 2 == 0;
-                            break;
-                        case 1:
-                            bright = (x / 12) % 2 == 0;
-                            break;
-                        case 2:
-                            bright = (y / 12) % 2 == 0;
-                            break;
-                        default:
-                            bright = ((x + y) / 16) % 2 == 0;
-                            break;
-                        }
-                        const float shade = bright ? 1.0f : 0.30f;
-                        auto* pixel = image.data() + (y * size + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(palette[index].r * shade * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(palette[index].g * shade * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(palette[index].b * shade * 255.0f);
-                        pixel[3] = 255;
-                    }
-                }
-                EX_ASSIGN(_textures[index],
-                          pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
+                const auto image = Sandbox::Patterns::BindlessTile(index);
+                EX_ASSIGN(_textures[index], pixels(image, VK_FORMAT_R8G8B8A8_UNORM));
             }
             return {};
         }
 
-        static constexpr int textureCount = 4;
+        static constexpr int textureCount = Sandbox::Patterns::BindlessCount;
         Mesh _vertexArray;
 
         std::array<Texture*, textureCount> _textures{};

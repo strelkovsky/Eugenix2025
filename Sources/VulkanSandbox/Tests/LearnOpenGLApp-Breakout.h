@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 #include "Tutorials/Simulation.h"
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -135,20 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_ASSIGN(_sceneTexture,
                       texture({uint32_t(BrickGame::canvasWidth), uint32_t(BrickGame::canvasHeight)}));
-            constexpr int size = 8;
-            std::array<uint8_t, size * size * 4> pixels{};
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const uint8_t value = (x == 0 || y == 0 || x == size - 1 || y == size - 1) ? 190 : 255;
-                    const int index = (y * size + x) * 4;
-                    pixels[index] = pixels[index + 1] = pixels[index + 2] = value;
-                    pixels[index + 3] = 255;
-                }
-            }
-            EX_ASSIGN(_spriteTexture,
-                      this->pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, pixels.data(), pixels.size()));
+            EX_ASSIGN(_spriteTexture, pixels(Sandbox::Patterns::BreakoutSprite(), VK_FORMAT_R8G8B8A8_UNORM));
             return {};
         }
 

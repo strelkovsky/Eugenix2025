@@ -28,10 +28,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         {
             auto& image = maps[path];
             if (!image)
-            {
-                EX_ASSIGN(image, loadMap(path, false, true));
-                image->repeat = true;
-            }
+                EX_ASSIGN(image, loadMaterialMap({path, false}));
             return image;
         }
 
@@ -87,15 +84,15 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Result<> assimpModel(const fs::path& path, const mat4& model)
         {
             Assimp::Importer importer;
-            const auto* source = importer.ReadFile(path.string(), objFlags);
-            if (!source || !source->mNumMeshes)
-                return fail(ErrorKind::Asset, path.string() + ": " + importer.GetErrorString());
+            auto scene = Assets::ReadScene(importer, path, Assets::ObjFlags);
+            if (!scene)
+                return fail(ErrorKind::Asset, scene.error());
+            const auto* source = *scene;
             for (unsigned i = 0; i < source->mNumMeshes; ++i)
             {
                 const auto& mesh = *source->mMeshes[i];
                 const auto& material = *source->mMaterials[mesh.mMaterialIndex];
-                Geometry data;
-                EX_ASSIGN(data, assimpGeometry(mesh));
+                const auto data = assimpGeometry(mesh);
                 aiString file;
                 if (material.GetTexture(aiTextureType_DIFFUSE, 0, &file) != AI_SUCCESS)
                     return fail(ErrorKind::Asset, "Missing diffuse map in " + path.string());

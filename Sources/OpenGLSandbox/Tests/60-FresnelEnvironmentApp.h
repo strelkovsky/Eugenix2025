@@ -1,10 +1,8 @@
 #pragma once
-#include "Engine/Math/Cubemap.h"
-#include "SandboxCommon/Math/Panorama.h"
 #include "GeometryUpload.h"
+#include "SandboxCommon/Imaging/Environment.h"
+#include "TextureUpload.h"
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
@@ -13,7 +11,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -128,7 +125,7 @@ namespace Eugenix
             if (!Tutorial::UploadGeometry(Geometry::CreateSphere(64, 48, 1.6f), Geometry::VertexFormat::PositionNormal,
                                           _sphereArray, _vertices, _indices, _indexCount))
                 return false;
-            createEnvironment();
+            Tutorial::UploadCubemap(_environment, Sandbox::Environment::FresnelCube());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -213,42 +210,6 @@ namespace Eugenix
         }
 
     private:
-        void createEnvironment()
-        {
-            constexpr int size = 128;
-            std::array<Assets::ImageData, 6> images;
-            for (int face = 0; face < 6; ++face)
-            {
-                images[face] = Assets::MakeEmptyImage(size, size, 4);
-                for (int y = 0; y < size; ++y)
-                {
-                    for (int x = 0; x < size; ++x)
-                    {
-                        const auto direction = Math::Cubemap::TexelDirection(face, x, y, size);
-                        const auto angles = Sandbox::Panorama::LongitudeLatitude(direction);
-                        const float band = 0.35f + 0.65f * std::pow(0.5f + 0.5f * std::cos(angles.x * 8.0f), 5.0f);
-                        const float rings = 0.65f + 0.35f * std::pow(0.5f + 0.5f * std::cos(angles.y * 10.0f), 5.0f);
-                        const glm::vec3 gradient = glm::vec3(0.5f) + 0.5f * direction;
-                        const glm::vec3 tint = glm::vec3(0.22f, 0.25f, 0.35f) + gradient * 0.65f;
-                        const glm::vec3 color = tint * band * rings;
-                        auto* pixel = images[face].pixels.get() + (y * size + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f);
-                        pixel[3] = 255;
-                    }
-                }
-            }
-            _environment.Create();
-            _environment.Storage(images);
-            _environment.Update(images);
-            glTextureParameteri(_environment.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(), GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(), GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 0.0f, 6.0f),

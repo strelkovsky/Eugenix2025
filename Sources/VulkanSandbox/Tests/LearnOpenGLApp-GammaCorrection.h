@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -99,34 +100,9 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         Result<> createTextures()
         {
-
-            constexpr int size = 256;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<uint8_t> image(size * size * 4);
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) / size;
-                    const float v = (float(y) + 0.5f) / size;
-                    const float grain =
-                        0.92f + 0.08f * std::sin(2.0f * pi * (v * 14.0f + 0.12f * std::sin(u * 15.0f)));
-                    const bool seam = x < 3 || y < 3;
-                    const bool dark = ((x / 64) + (y / 64)) % 2 == 0;
-                    const float level = (seam ? 0.18f : (dark ? 0.46f : 0.72f)) * grain;
-                    const glm::vec3 encoded = glm::vec3(level, level * 0.82f, level * 0.64f);
-                    auto* pixel = image.data() + (y * size + x) * 4;
-                    pixel[0] = static_cast<uint8_t>(std::clamp(encoded.r, 0.0f, 1.0f) * 255.0f);
-                    pixel[1] = static_cast<uint8_t>(std::clamp(encoded.g, 0.0f, 1.0f) * 255.0f);
-                    pixel[2] = static_cast<uint8_t>(std::clamp(encoded.b, 0.0f, 1.0f) * 255.0f);
-                    pixel[3] = 255;
-                }
-            }
-
-            EX_ASSIGN(_srgbTexture,
-                      pixels(size, size, VK_FORMAT_R8G8B8A8_SRGB, image.data(), image.size(), true));
-            EX_ASSIGN(_rawTexture,
-                      pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size(), true));
+            const auto floor = Sandbox::Patterns::GammaFloor();
+            EX_ASSIGN(_srgbTexture, pixels(floor, VK_FORMAT_R8G8B8A8_SRGB, true));
+            EX_ASSIGN(_rawTexture, pixels(floor, VK_FORMAT_R8G8B8A8_UNORM, true));
             _srgbTexture->repeat = _rawTexture->repeat = true;
             return {};
         }

@@ -171,12 +171,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             }
             if constexpr (Kind == SceneKind::Skybox)
             {
-                SkyFaces faces;
-                EX_TRY(faces.load({"Textures/Skybox/right.jpg", "Textures/Skybox/left.jpg",
-                                   "Textures/Skybox/top.jpg", "Textures/Skybox/bottom.jpg",
-                                   "Textures/Skybox/front.jpg", "Textures/Skybox/back.jpg"}));
-                EX_ASSIGN(sky, texture({faces.side, faces.side}, VK_FORMAT_R8G8B8A8_UNORM, 6));
-                EX_TRY(queueUpload(sky, faces.bytes.data(), faces.bytes.size()));
+                EX_ASSIGN(sky, loadCubemap(Sandbox::SkyboxPaths("Textures/Skybox")));
             }
             return {};
         }

@@ -15,6 +15,8 @@
 #include <glm/glm.hpp>
 
 #include "App/SandboxApp.h"
+#include "SandboxCommon/Imaging/Patterns.h"
+#include "TextureUpload.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/VertexArray.h"
@@ -212,7 +214,7 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT);
             _sprite.Bind();
             _sprite.SetUniform("spriteTexture", 0);
-            glBindTextureUnit(0, _spriteTexture);
+            _spriteTexture.Bind(0);
             glBindSampler(0, 0);
             _array.Bind();
             for (const auto& brick : _bricks)
@@ -276,7 +278,7 @@ namespace Eugenix
         {
             glDeleteFramebuffers(1, &_framebuffer);
             glDeleteTextures(1, &_sceneTexture);
-            glDeleteTextures(1, &_spriteTexture);
+            _spriteTexture.Destroy();
             _array.Destroy();
             _sprite.Destroy();
             _screen.Destroy();
@@ -297,25 +299,8 @@ namespace Eugenix
             {
                 throw std::runtime_error("Failed to create Breakout framebuffer");
             }
-            constexpr int size = 8;
-            std::array<uint8_t, size * size * 4> pixels{};
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const uint8_t value = (x == 0 || y == 0 || x == size - 1 || y == size - 1) ? 190 : 255;
-                    const int index = (y * size + x) * 4;
-                    pixels[index] = pixels[index + 1] = pixels[index + 2] = value;
-                    pixels[index + 3] = 255;
-                }
-            }
-            glCreateTextures(GL_TEXTURE_2D, 1, &_spriteTexture);
-            glTextureStorage2D(_spriteTexture, 1, GL_RGBA8, size, size);
-            glTextureSubImage2D(_spriteTexture, 0, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-            glTextureParameteri(_spriteTexture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_spriteTexture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_spriteTexture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_spriteTexture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            Tutorial::UploadTexture(_spriteTexture, Sandbox::Patterns::BreakoutSprite(),
+                                    {.wrapS = GL_CLAMP_TO_EDGE, .wrapT = GL_CLAMP_TO_EDGE});
         }
 
         void drawSprite(glm::vec2 position, glm::vec2 size, const glm::vec4& color, bool circle = false)
@@ -512,7 +497,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         GLuint _framebuffer{};
         GLuint _sceneTexture{};
-        GLuint _spriteTexture{};
+        Render::OpenGL::Texture2D _spriteTexture;
         std::vector<LearnBreakout::Brick> _bricks;
         std::vector<LearnBreakout::Particle> _particles;
         std::vector<LearnBreakout::Powerup> _powerups;

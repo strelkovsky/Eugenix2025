@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             triangle.attribute(0, 3, 0);
             ImageData logo;
             EX_ASSIGN(logo, loadRgba("Textures/logo.png"));
-            GLFWimage icon{int(logo.extent.width), int(logo.extent.height), logo.pixels.get()};
+            GLFWimage icon{logo.width, logo.height, logo.pixels.get()};
             glfwSetWindowIcon(_window.GetGLFWWindow(), 1, &icon);
             if (std::ifstream("Fonts/comic.ttf").good())
                 ImGui::GetIO().Fonts->AddFontFromFileTTF("Fonts/comic.ttf", 16.f);

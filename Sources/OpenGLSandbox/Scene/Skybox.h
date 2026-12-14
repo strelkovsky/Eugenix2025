@@ -2,9 +2,8 @@
 
 #include <array>
 #include <span>
-#include <string_view>
 
-#include "Assets/ImageLoader.h"
+#include "Tests/TextureUpload.h"
 #include "Render/Mesh.h"
 #include "Render/Vertex.h"
 #include "Render/OpenGL/TextureCubemap.h"
@@ -16,8 +15,11 @@ namespace Eugenix::Scene
 	class Skybox
 	{
 	public:
-		void Create(const std::array<std::string_view, 6> imagePaths)
+		[[nodiscard]] bool Create(const Assets::CubemapPaths& imagePaths)
 		{
+			if (!Tutorial::LoadCubemap(cubemap, imagePaths))
+				return false;
+
 			const std::array<Eugenix::Render::Vertex::Pos, 24> vertices
 			{ {
 				//Front
@@ -67,28 +69,13 @@ namespace Eugenix::Scene
 			pipeline = Eugenix::MakeProgramFromFiles("Shaders/simple_skybox.vert", "Shaders/simple_skybox.frag");
 			pipeline.SetUniform("u_cubemap", 0);
 
-			Eugenix::Assets::ImageLoader loader{};
-
-			const std::array<Eugenix::Assets::ImageData, 6> images =
-			{
-				loader.Load(imagePaths[0]),
-				loader.Load(imagePaths[1]),
-				loader.Load(imagePaths[2]),
-				loader.Load(imagePaths[3]),
-				loader.Load(imagePaths[4]),
-				loader.Load(imagePaths[5])
-			};
-			;
-			cubemap.Create();
-			cubemap.Storage(images);
-			cubemap.Update(images);
-
 			sampler.Create();
 			sampler.Parameter(Eugenix::Render::TextureParam::MinFilter, Eugenix::Render::TextureFilter::Linear);
 			sampler.Parameter(Eugenix::Render::TextureParam::MagFilter, Eugenix::Render::TextureFilter::Linear);
 			sampler.Parameter(Eugenix::Render::TextureParam::WrapS, Eugenix::Render::TextureWrapping::ClampToEdge);
 			sampler.Parameter(Eugenix::Render::TextureParam::WrapT, Eugenix::Render::TextureWrapping::ClampToEdge);
 			sampler.Parameter(Eugenix::Render::TextureParam::WrapR, Eugenix::Render::TextureWrapping::ClampToEdge);
+			return true;
 		}
 
 		void render(const glm::mat4& viewProjectionSkyboxMatrix)

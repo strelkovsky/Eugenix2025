@@ -1,6 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
-#include <random>
+#include "SandboxCommon/Imaging/SSAO.h"
 namespace Eugenix::Vulkan::Tutorial
 {
     class OGLDevSSAO46App final : public RasterLesson
@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             alignas(16) glm::mat4 projection{};
             alignas(16) glm::mat4 inverseProjection{};
-            alignas(16) glm::vec4 kernel[32]{};
+            alignas(16) Sampling::SSAOKernel<32> kernel{};
             alignas(16) float radius{};
             alignas(16) float bias{};
         };
@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
                                   _meshVao, _indexCount));
-            createKernel();
+            _ao.params.kernel = Sandbox::SSAO::CreateKernel();
             return {};
         }
         void update(float dt) override
@@ -100,8 +100,6 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.params.inverseProjection = inverseProjection;
             _ao.params.radius = _radius;
             _ao.params.bias = _bias;
-            for (size_t i = 0; i < _kernel.size(); ++i)
-                _ao.params.kernel[i] = glm::vec4(_kernel[i], 0);
             EX_TRY(vertices(3));
             end();
             sample(_raw);
@@ -148,18 +146,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        void createKernel()
-        {
-            std::mt19937 rng(45);
-            std::uniform_real_distribution<float> dist(0.0f, 1.0f);
-            for (size_t i = 0; i < _kernel.size(); ++i)
-            {
-                glm::vec3 sample(dist(rng) * 2.0f - 1.0f, dist(rng) * 2.0f - 1.0f, dist(rng));
-                sample = glm::normalize(sample) * dist(rng);
-                float scale = float(i) / float(_kernel.size() - 1);
-                _kernel[i] = sample * (0.1f + 0.9f * scale * scale);
-            }
-        }
         Result<> drawObject(const glm::vec3& position, const glm::vec3& scale, float angle,
                             const glm::vec3& tint)
         {
@@ -187,7 +173,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         Mesh _meshVao, _screenVao;
 
-        std::array<glm::vec3, 32> _kernel{};
         uint32_t _indexCount{};
         float _time{}, _radius{0.8f}, _bias{0.025f}, _intensity{1.0f};
         int _mode{4};

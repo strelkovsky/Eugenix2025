@@ -81,6 +81,7 @@ namespace
 		std::vector<Eugenix::Scene::Light> m_lights;
 
 		Eugenix::Scene::Skybox skybox;
+		bool hasSkybox{};
 	};
 
 	Json assign(Json lhs, const Json& rhs) 
@@ -213,18 +214,17 @@ namespace
 		}
 
 	public:
-		Scene2 Load(std::string_view path)
+		bool Load(std::string_view path, Scene2& scene)
 		{
-			Scene2 scene{};
-
 			std::string err;
 			auto sceneData = Eugenix::IO::File::ReadText(path);
 			const char* rawData = sceneData.data();
 
 			json11::Json jsonScene = json11::Json::parse(rawData, err);
 			if (!err.empty())
-			{			
+			{
 				Eugenix::LogError("Scene ({}) parse error: {}", path, err);
+				return false;
 			}
 
 			// TODO : separate prefabs into its own file
@@ -236,37 +236,20 @@ namespace
 					scene.m_prefabs[it.first] = it.second;
 			}
 
-			auto t = jsonScene["skybox"].is_array();
-
-			std::array<std::string_view, 6> skyboxImages;
-
-			if (jsonScene["skybox"].is_string())
+			if (!jsonScene["skybox"].is_null())
 			{
-				const std::string& skyboxPath = jsonScene["skybox"].string_value();
-			//	if (skyboxPath.back() == '/' || skyboxPath.back() == '\\') {
-			//		skybox[0] = resources.getImage(skyboxPath + "px.jpg");
-			//		skybox[1] = resources.getImage(skyboxPath + "nx.jpg");
-			//		skybox[2] = resources.getImage(skyboxPath + "py.jpg");
-			//		skybox[3] = resources.getImage(skyboxPath + "ny.jpg");
-			//		skybox[4] = resources.getImage(skyboxPath + "pz.jpg");
-			//		skybox[5] = resources.getImage(skyboxPath + "nz.jpg");
-			//	}
-			//	else {
-			//		for (int i = 0; i < 6; i++)
-			//			skybox[i] = resources.getImage(skyboxPath);
-			//	}
-			}
-			else if (jsonScene["skybox"].is_array()) {
-				for (int i = 0; i < 6; i++)
-					skyboxImages[i] = jsonScene["skybox"][i].string_value();
-			}
-			//for (int i = 0; i < 6; i++)
-			//	if (skybox[i])
-			//		skybox[i]->sRGB = true;
-
-			if (!skyboxImages[0].empty())
-			{
-				scene.skybox.Create(skyboxImages);
+				Eugenix::Assets::CubemapPaths paths;
+				const auto& faces = jsonScene["skybox"].array_items();
+				if (faces.size() != paths.size())
+				{
+					Eugenix::LogError("Scene {} requires six skybox faces", path);
+					return false;
+				}
+				for (size_t i = 0; i < paths.size(); ++i)
+					paths[i] = faces[i].string_value();
+				if (!scene.skybox.Create(paths))
+					return false;
+				scene.hasSkybox = true;
 			}
 
 			const json11::Json::array& objects = jsonScene["objects"].array_items();
@@ -323,7 +306,7 @@ namespace
 				}
 			}
 
-			return scene;
+			return true;
 		}
 	};
 }
@@ -339,7 +322,8 @@ namespace Eugenix
 
 			Render::OpenGL::Commands::Clear(0.2f, 0.0f, 0.2f);
 
-			_scene = _sceneLoader.Load("Scenes/TestScene.json");
+			if (!_sceneLoader.Load("Scenes/TestScene.json", _scene))
+				return false;
 
 			_program = MakeProgramFromFiles("Shaders/simple_pos_transform.vert", "Shaders/simple_pos_transform.frag");
 
@@ -364,7 +348,8 @@ namespace Eugenix
 			glm::mat4 projection = glm::perspective(45.0f, (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
 
 			glm::mat4 view = glm::mat4(glm::mat3(_camera.CalculateViewMatrix()));
-			_scene.skybox.render(projection * view);
+			if (_scene.hasSkybox)
+				_scene.skybox.render(projection * view);
 
 			_program.Bind();
 			_program.SetUniform("view", _camera.CalculateViewMatrix());

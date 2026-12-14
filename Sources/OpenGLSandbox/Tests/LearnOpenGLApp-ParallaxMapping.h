@@ -1,12 +1,12 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Imaging/Patterns.h"
+#include "TextureUpload.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -143,7 +143,8 @@ namespace Eugenix
             if (!Tutorial::UploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat::TangentSpace,
                                           _array, _vertices, _indices, _indexCount))
                 return false;
-            createNormalMap();
+            const auto normals = Sandbox::Patterns::SurfaceNormals(Sandbox::Patterns::NormalAlpha::Depth);
+            Tutorial::UploadTexture(_normalMap, normals, {.mipmaps = true});
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -183,7 +184,7 @@ namespace Eugenix
             glClearColor(0.025f, 0.035f, 0.055f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glBindSampler(0, 0);
-            glBindTextureUnit(0, _normalMap);
+            _normalMap.Bind(0);
             _program.Bind();
             _program.SetUniform("model", model);
             _program.SetUniform("viewProjection", viewProjection);
@@ -229,7 +230,7 @@ namespace Eugenix
 
         void onCleanup() override
         {
-            glDeleteTextures(1, &_normalMap);
+            _normalMap.Destroy();
             _array.Destroy();
             _vertices.Destroy();
             _indices.Destroy();
@@ -237,47 +238,6 @@ namespace Eugenix
         }
 
     private:
-        void createNormalMap()
-        {
-            constexpr int size = 256;
-            std::vector<uint8_t> pixels(size * size * 4);
-            auto height = [](float u, float v)
-            {
-                constexpr float tau = 6.28318530718f;
-                return 0.018f * (std::cos(tau * 4.0f * u) + std::cos(tau * 4.0f * v))
-                    + 0.003f * std::sin(tau * 20.0f * u) * std::sin(tau * 16.0f * v);
-            };
-            const float step = 1.0f / size;
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) * step;
-                    const float v = (float(y) + 0.5f) * step;
-                    const float du = (height(u + step, v) - height(u - step, v)) / (2.0f * step);
-                    const float dv = (height(u, v + step) - height(u, v - step)) / (2.0f * step);
-                    const auto normal = glm::normalize(glm::vec3(-du, -dv, 1.0f));
-                    const size_t index = size_t(y * size + x) * 4;
-                    for (int channel = 0; channel < 3; ++channel)
-                    {
-                        const float value = std::clamp(normal[channel] * 0.5f + 0.5f, 0.0f, 1.0f);
-                        pixels[index + channel] = static_cast<uint8_t>(value * 255.0f + 0.5f);
-                    }
-                    // Alpha stores depth (zero is closest to the viewer).
-                    const float normalizedHeight = std::clamp((height(u, v) + 0.039f) / 0.078f, 0.0f, 1.0f);
-                    pixels[index + 3] = static_cast<uint8_t>((1.0f - normalizedHeight) * 255.0f + 0.5f);
-                }
-            }
-            glCreateTextures(GL_TEXTURE_2D, 1, &_normalMap);
-            glTextureStorage2D(_normalMap, 9, GL_RGBA8, size, size);
-            glTextureSubImage2D(_normalMap, 0, 0, 0, size, size, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
-            glGenerateTextureMipmap(_normalMap);
-            glTextureParameteri(_normalMap, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(_normalMap, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_normalMap, GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(_normalMap, GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 0.0f, 7.0f),
@@ -291,7 +251,7 @@ namespace Eugenix
         uint32_t _indexCount{};
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
-        GLuint _normalMap{};
+        Render::OpenGL::Texture2D _normalMap;
         glm::vec3 _lightPosition{ -1.5f, 1.5f, 3.0f };
         float _normalStrength{ 1.0f };
         float _heightScale{ 0.06f };

@@ -1,6 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
-#include <random>
+#include "SandboxCommon/Imaging/Patterns.h"
 namespace Eugenix::Vulkan::Tutorial
 {
     class OGLDevDeferred35App final : public RasterLesson
@@ -42,7 +42,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
                                   _meshVao, _indexCount));
-            EX_TRY(createCheckerTexture());
+            EX_ASSIGN(_checkerTexture, pixels(Sandbox::Patterns::DeferredChecker(), VK_FORMAT_R8G8B8A8_UNORM));
+            _checkerTexture->repeat = true;
             return {};
         }
 
@@ -128,25 +129,6 @@ namespace Eugenix::Vulkan::Tutorial
             _geometryProgram.params.world = world;
             _geometryProgram.params.tint = tint;
             EX_TRY(indexed(_indexCount));
-            return {};
-        }
-
-        Result<> createCheckerTexture()
-        {
-            constexpr int size = 64;
-            std::vector<uint8_t> image(size * size * 4);
-            for (int y = 0; y < size; ++y)
-                for (int x = 0; x < size; ++x)
-                {
-                    const uint8_t c = ((x / 8 + y / 8) % 2) ? 215 : 105;
-                    auto* pixel = image.data() + (y * size + x) * 4;
-                    pixel[0] = pixel[1] = pixel[2] = c;
-                    pixel[3] = 255;
-                }
-
-            EX_ASSIGN(_checkerTexture,
-                      pixels(size, size, VK_FORMAT_R8G8B8A8_UNORM, image.data(), image.size()));
-            _checkerTexture->repeat = true;
             return {};
         }
 

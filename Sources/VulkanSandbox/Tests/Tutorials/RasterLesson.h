@@ -110,15 +110,15 @@ namespace Eugenix::Vulkan::Tutorial
             return Math::OrthoNO(l, r, b, t, n, f);
         }
 
-        Result<> uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
+        Result<> uploadGeometry(const Geometry::MeshData& data, Geometry::VertexFormat format, Mesh& mesh,
                                 uint32_t& indexCount)
         {
-            if (!data)
-                return fail(ErrorKind::Initialization, data.error());
+            if (data.vertices.empty() || data.indices.empty())
+                return fail(ErrorKind::Initialization, "Empty mesh");
 
-            EX_ASSIGN(mesh.indices, upload(data->indices));
-            indexCount = static_cast<uint32_t>(data->indices.size());
-            return Geometry::WithVertices(*data, format, [&](const auto& stream, auto layout) -> Result<>
+            EX_ASSIGN(mesh.indices, upload(data.indices));
+            indexCount = static_cast<uint32_t>(data.indices.size());
+            return Geometry::WithVertices(data, format, [&](const auto& stream, auto layout) -> Result<>
             {
                 Buffer* vertices{};
                 EX_ASSIGN(vertices, upload(stream));
@@ -128,6 +128,14 @@ namespace Eugenix::Vulkan::Tutorial
                     mesh.attribute(location++, attribute.components, attribute.offset);
                 return {};
             });
+        }
+
+        Result<> uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
+                                uint32_t& indexCount)
+        {
+            if (!data)
+                return fail(ErrorKind::Initialization, data.error());
+            return uploadGeometry(*data, format, mesh, indexCount);
         }
 
         void clearColor(float r, float g, float b, float a)

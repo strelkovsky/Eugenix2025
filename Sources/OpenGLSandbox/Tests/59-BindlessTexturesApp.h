@@ -9,7 +9,8 @@
 #include <imgui.h>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
+#include "SandboxCommon/Imaging/Patterns.h"
+#include "TextureUpload.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
@@ -190,49 +191,11 @@ namespace Eugenix
     private:
         void createTextures()
         {
-            using namespace Render;
-
-            constexpr int size = 128;
-            const std::array<glm::vec3, textureCount> palette =
-            {{
-                { 0.95f, 0.28f, 0.22f },
-                { 0.20f, 0.68f, 0.95f },
-                { 0.30f, 0.83f, 0.40f },
-                { 0.95f, 0.70f, 0.18f }
-            }};
             for (int index = 0; index < textureCount; ++index)
             {
-                auto image = Assets::MakeEmptyImage(size, size, 4);
-                for (int y = 0; y < size; ++y)
-                {
-                    for (int x = 0; x < size; ++x)
-                    {
-                        bool bright = false;
-                        switch (index)
-                        {
-                        case 0: bright = (x / 16 + y / 16) % 2 == 0; break;
-                        case 1: bright = (x / 12) % 2 == 0; break;
-                        case 2: bright = (y / 12) % 2 == 0; break;
-                        default: bright = ((x + y) / 16) % 2 == 0; break;
-                        }
-                        const float shade = bright ? 1.0f : 0.30f;
-                        auto* pixel = image.pixels.get() + (y * size + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(palette[index].r * shade * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(palette[index].g * shade * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(palette[index].b * shade * 255.0f);
-                        pixel[3] = 255;
-                    }
-                }
-                _textures[index].Create();
-                _textures[index].Upload(
-                    image,
-                    { .colorSpace = TextureColorSpace::Linear, .mipLevels = 1, .generateMipmaps = false }
-                );
-                const auto texture = _textures[index].NativeHandle();
-                glTextureParameteri(texture, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-                glTextureParameteri(texture, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTextureParameteri(texture, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-                glTextureParameteri(texture, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+                const auto image = Sandbox::Patterns::BindlessTile(index);
+                Tutorial::UploadTexture(_textures[index], image,
+                                        {.wrapS = GL_CLAMP_TO_EDGE, .wrapT = GL_CLAMP_TO_EDGE});
             }
         }
 
@@ -298,7 +261,7 @@ namespace Eugenix
             }
         }
 
-        static constexpr int textureCount = 4;
+        static constexpr int textureCount = Sandbox::Patterns::BindlessCount;
         static_assert(sizeof(GLuint64) == 8);
 
         std::array<Render::OpenGL::Texture2D, textureCount> _textures;

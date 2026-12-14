@@ -34,10 +34,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             std::array<fs::path, 6> paths;
             for (size_t i = 0; i < paths.size(); ++i)
                 paths[i] = doc["skybox"][i].string_value();
-            SkyFaces faces;
-            EX_TRY(faces.load(paths));
-            EX_ASSIGN(sky, texture({faces.side, faces.side}, VK_FORMAT_R8G8B8A8_UNORM, 6));
-            EX_TRY(queueUpload(sky, faces.bytes.data(), faces.bytes.size()));
+            EX_ASSIGN(sky, loadCubemap(paths));
 
             const auto data = cubeGeometry();
             EX_TRY(block.init(upload(data.vertices), upload(data.indices)));

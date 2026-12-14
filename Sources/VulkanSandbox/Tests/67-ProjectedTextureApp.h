@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -40,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
                                   _meshArray, _indexCount));
-            EX_TRY(createPattern());
+            EX_ASSIGN(_pattern, pixels(Sandbox::Patterns::Projector(), VK_FORMAT_R8G8B8A8_SRGB, true));
             EX_ASSIGN(_depthMap, texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT, 1));
             return {};
         }
@@ -129,45 +130,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createPattern()
-        {
-            constexpr int size = 512;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<uint8_t> image(size * size * 4);
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) / size;
-                    const float v = (float(y) + 0.5f) / size;
-                    const float dx = u - 0.5f;
-                    const float dy = v - 0.5f;
-                    const float radius = std::sqrt(dx * dx + dy * dy);
-                    const bool grid = (x % 64 < 3) || (y % 64 < 3);
-                    const bool ring = std::abs(radius - 0.32f) < 0.012f || std::abs(radius - 0.17f) < 0.009f;
-                    const bool cross = (std::abs(dx) < 0.01f || std::abs(dy) < 0.01f) && radius < 0.39f;
-                    const float fade =
-                        std::clamp((0.49f - std::max(std::abs(dx), std::abs(dy))) * 25.0f, 0.0f, 1.0f);
-                    const float wave = 0.5f + 0.5f * std::cos(2.0f * pi * (u + v));
-                    glm::vec3 rgb = glm::vec3(0.20f + 0.55f * u, 0.22f + 0.48f * v, 0.20f + 0.50f * wave);
-                    if (grid || ring || cross)
-                    {
-                        rgb = glm::vec3(1.0f, 0.95f, 0.72f);
-                    }
-                    rgb *= fade;
-                    auto* pixel = image.data() + (y * size + x) * 4;
-                    pixel[0] = static_cast<uint8_t>(std::clamp(rgb.r, 0.0f, 1.0f) * 255.0f);
-                    pixel[1] = static_cast<uint8_t>(std::clamp(rgb.g, 0.0f, 1.0f) * 255.0f);
-                    pixel[2] = static_cast<uint8_t>(std::clamp(rgb.b, 0.0f, 1.0f) * 255.0f);
-                    pixel[3] = 255;
-                }
-            }
-
-            EX_ASSIGN(_pattern,
-                      pixels(size, size, VK_FORMAT_R8G8B8A8_SRGB, image.data(), image.size(), true));
-            return {};
-        }
-
         Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale,
                             const glm::vec3& tint)
         {

@@ -1,9 +1,10 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SSAOUpload.h"
+#include "TextureUpload.h"
 
 #include <cmath>
 #include <cstdint>
-#include <random>
 #include <string>
 #include <string_view>
 
@@ -11,7 +12,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -287,45 +287,9 @@ namespace Eugenix
     private:
         void createKernelAndNoise()
         {
-            using namespace Render;
-
-            std::mt19937 random(62);
-            std::uniform_real_distribution<float> distribution(0.0f, 1.0f);
-            _ao.Bind();
-            for (int i = 0; i < 64; ++i)
-            {
-                glm::vec3 sample(
-                    distribution(random) * 2.0f - 1.0f,
-                    distribution(random) * 2.0f - 1.0f,
-                    distribution(random)
-                );
-                if (glm::dot(sample, sample) < 0.000001f)
-                {
-                    sample = glm::vec3(0.0f, 0.0f, 1.0f);
-                }
-                const float scale = float(i) / 63.0f;
-                sample = glm::normalize(sample) * distribution(random) * (0.1f + 0.9f * scale * scale);
-                _ao.SetUniform("kernel[" + std::to_string(i) + "]", sample);
-            }
-            auto image = Assets::MakeEmptyImage(4, 4, 4);
-            for (int i = 0; i < 16; ++i)
-            {
-                const float angle = distribution(random) * 6.28318530718f;
-                auto* pixel = image.pixels.get() + i * 4;
-                pixel[0] = static_cast<uint8_t>((std::cos(angle) * 0.5f + 0.5f) * 255.0f);
-                pixel[1] = static_cast<uint8_t>((std::sin(angle) * 0.5f + 0.5f) * 255.0f);
-                pixel[2] = 0;
-                pixel[3] = 255;
-            }
-            _noise.Create();
-            _noise.Upload(
-                image,
-                { .colorSpace = TextureColorSpace::Linear, .mipLevels = 1, .generateMipmaps = false }
-            );
-            glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(_noise.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
+            const auto samples = Sandbox::SSAO::CreateKernelAndNoise();
+            Tutorial::UploadSSAOKernel(_ao, samples.kernel);
+            Tutorial::UploadTexture(_noise, samples.noise, {.filter = GL_NEAREST});
         }
 
         void drawObject(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)

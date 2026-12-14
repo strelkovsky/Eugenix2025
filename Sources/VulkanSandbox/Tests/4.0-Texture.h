@@ -187,7 +187,8 @@ namespace Eugenix::Vulkan
 		{
 			ImageData image;
 			EX_ASSIGN(image, loadRgba("Textures/wood.jpg"));
-			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties, image.extent,
+			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties,
+				VkExtent2D{uint32_t(image.width), uint32_t(image.height)},
 				VK_FORMAT_R8G8B8A8_SRGB, 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
 			return queueUpload(&*_texture, image.pixels.get(), image.size());
 		}

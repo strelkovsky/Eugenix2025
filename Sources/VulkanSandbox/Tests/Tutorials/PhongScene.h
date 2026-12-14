@@ -155,10 +155,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     return map;
                 };
-                uint32_t count = 0;
-                for (unsigned j = 0; j < source.mNumFaces; ++j)
-                    if (source.mFaces[j].mNumIndices == 3)
-                        count += 3;
+                const uint32_t count = source.mNumFaces * 3;
                 Texture *diffuse{}, *shininess{};
                 EX_ASSIGN(diffuse, readMap(aiTextureType_DIFFUSE, true));
                 EX_ASSIGN(shininess, readMap(aiTextureType_SHININESS, false));

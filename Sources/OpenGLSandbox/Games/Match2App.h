@@ -77,29 +77,13 @@ namespace Eugenix
 		bool onInit() override
 		{
 			const auto card_scene = _modelLoader.Load("Models/card.obj");
-			if (!card_scene || card_scene->mNumMeshes == 0)
-				throw std::runtime_error("Failed to load card model");
+			if (!card_scene)
+				return false;
 			for (auto& row : cards) for (auto& card : row) card = {};
 			last_card = nullptr;
 			card_is_matching = card_is_turning = card_is_reversing = false;
-			const auto card_mesh = card_scene->mMeshes[0];
-
-			for (auto i = 0; i < card_mesh->mNumVertices; i++)
-			{
-				const auto& vertex = card_mesh->mVertices[i];
-
-				card_vertices.emplace_back(vertex.x, vertex.y, vertex.z);
-			}
-
-			for (auto i = 0; i < card_mesh->mNumFaces; i++)
-			{
-				const auto& face = card_mesh->mFaces[i];
-
-				for (auto j = 0; j < face.mNumIndices; j++)
-				{
-					card_elements.emplace_back(face.mIndices[j]);
-				}
-			}
+			Assets::AppendMesh(*card_scene->mMeshes[0], card_vertices, card_elements,
+				[](const Assets::MeshVertex& v) { return v.position; });
 
 			_cardVbo.Create();
 			_cardVbo.Storage(Core::MakeData(card_vertices));

@@ -1,9 +1,5 @@
 #pragma once
-#include "Engine/Math/Cubemap.h"
-#include "SandboxCommon/Math/Panorama.h"
 
-#include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
@@ -12,7 +8,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
+#include "SandboxCommon/Imaging/Environment.h"
+#include "TextureUpload.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
 #include "Render/OpenGL/Texture2D.h"
@@ -22,7 +19,6 @@
 
 namespace Eugenix::CubemapConversionTutorial
 {
-    constexpr float pi = 3.14159265358979323846f;
 
     inline constexpr std::string_view vertexShader = R"glsl(
 #version 460 core
@@ -157,83 +153,9 @@ namespace Eugenix
     private:
         void createTextures()
         {
-            using namespace CubemapConversionTutorial;
-            using namespace Render;
-
-            constexpr int panoramaWidth = 1024;
-            constexpr int panoramaHeight = 512;
-            constexpr int faceSize = 256;
-            auto image = Assets::MakeEmptyImage(panoramaWidth, panoramaHeight, 4);
-
-            // A periodic procedural panorama makes orientation and seams visible without external assets.
-            for (int y = 0; y < panoramaHeight; ++y)
-            {
-                const float v = (float(y) + 0.5f) / panoramaHeight;
-                const float latitude = (v - 0.5f) * pi;
-                for (int x = 0; x < panoramaWidth; ++x)
-                {
-                    const float u = (float(x) + 0.5f) / panoramaWidth;
-                    const float longitude = (u - 0.5f) * 2.0f * pi;
-                    const float horizon = 0.48f + 0.035f * std::sin(longitude * 5.0f) +
-                        0.018f * std::sin(longitude * 11.0f + 0.4f);
-                    const float height = std::clamp((v - horizon) * 4.0f, 0.0f, 1.0f);
-                    glm::vec3 color = v < horizon
-                        ? glm::vec3(0.15f, 0.27f, 0.18f)
-                        : glm::mix(glm::vec3(0.85f, 0.71f, 0.51f), glm::vec3(0.15f, 0.39f, 0.70f), height);
-                    const auto dir = Sandbox::Panorama::Direction(longitude, latitude);
-                    const float sun = std::pow(std::max(glm::dot(dir, glm::normalize(glm::vec3(0.5f, 0.42f, -0.75f))), 0.0f), 400.0f);
-                    color = glm::mix(color, glm::vec3(1.0f, 0.96f, 0.78f), sun);
-                    const float marker = std::pow(std::max(std::cos(longitude * 6.0f), 0.0f), 60.0f);
-                    if (v > horizon && v < horizon + 0.12f)
-                    {
-                        color = glm::mix(color, glm::vec3(0.92f, 0.20f, 0.12f), marker * 0.8f);
-                    }
-                    auto* pixel = image.pixels.get() + (y * panoramaWidth + x) * 4;
-                    pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
-                    pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
-                    pixel[2] = static_cast<uint8_t>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f);
-                    pixel[3] = 255;
-                }
-            }
-
-            std::array<Assets::ImageData, 6> faces;
-            for (int face = 0; face < 6; ++face)
-            {
-                faces[face] = Assets::MakeEmptyImage(faceSize, faceSize, 4);
-                for (int y = 0; y < faceSize; ++y)
-                {
-                    for (int x = 0; x < faceSize; ++x)
-                    {
-                        const auto direction = Math::Cubemap::TexelDirection(face, x, y, faceSize);
-                        const auto color = Sandbox::Panorama::Sample(
-                            image.pixels.get(), panoramaWidth, panoramaHeight, direction);
-                        auto* pixel = faces[face].pixels.get() + (y * faceSize + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f);
-                        pixel[3] = 255;
-                    }
-                }
-            }
-
-            _panorama.Create();
-            _panorama.Upload(
-                image,
-                { .colorSpace = TextureColorSpace::Linear, .mipLevels = 1, .generateMipmaps = false }
-            );
-            glTextureParameteri(_panorama.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_panorama.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_panorama.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(_panorama.NativeHandle(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-
-            _cubemap.Create();
-            _cubemap.Storage(faces);
-            _cubemap.Update(faces);
-            glTextureParameteri(_cubemap.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_cubemap.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_cubemap.NativeHandle(), GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_cubemap.NativeHandle(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_cubemap.NativeHandle(), GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+            const auto panorama = Sandbox::Environment::SkyPanorama();
+            Tutorial::UploadTexture(_panorama, panorama, {.wrapT = GL_CLAMP_TO_EDGE});
+            Tutorial::UploadCubemap(_cubemap, Sandbox::Environment::SkyCube(panorama));
             glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
         }
 

@@ -13,6 +13,7 @@
 #include "Render/OpenGL/TextureCubemap.h"
 
 #include "Scene/Skybox.h"
+#include "SandboxCommon/Assets/Skybox.h"
 
 #include "Engine/Math/Transform.h"
 
@@ -25,7 +26,8 @@ namespace Eugenix
 		{
 			createGeometry();
 			createPipelines();
-			createSkybox();
+			if (!skybox.Create(Sandbox::SkyboxPaths("Textures/Skybox")))
+				return false;
 			createUBOs();
 
 			Render::OpenGL::Pipeline::Enable(Render::PipelineFeature::DepthTest);
@@ -118,21 +120,6 @@ namespace Eugenix
 		void createPipelines()
 		{
 			_program = MakeProgramFromFiles("Shaders/simple_pos_transform_ubo.vert", "Shaders/simple_pos_transform_ubo.frag");
-		}
-
-		void createSkybox()
-		{
-			const std::array<std::string_view, 6> skyboxImages =
-			{
-				"Textures/Skybox/right.jpg",
-				"Textures/Skybox/left.jpg",
-				"Textures/Skybox/top.jpg",
-				"Textures/Skybox/bottom.jpg",
-				"Textures/Skybox/front.jpg",
-				"Textures/Skybox/back.jpg"
-			};
-
-			skybox.Create(skyboxImages);
 		}
 
 		void createUBOs()

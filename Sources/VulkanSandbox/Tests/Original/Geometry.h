@@ -105,24 +105,4 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return buffer->write(&matrices, sizeof(matrices));
         }
     };
-
-    struct SkyFaces
-    {
-        uint32_t side{};
-        std::vector<uint8_t> bytes;
-
-        Result<> load(const std::array<fs::path, 6>& paths)
-        {
-            for (const auto& path : paths)
-            {
-                ImageData image;
-                EX_ASSIGN(image, loadRgba(path));
-                if (image.extent.width != image.extent.height || (side && side != image.extent.width))
-                    return fail(ErrorKind::Asset, "Invalid cubemap face: " + path.string());
-                side = image.extent.width;
-                bytes.insert(bytes.end(), image.pixels.get(), image.pixels.get() + image.size());
-            }
-            return {};
-        }
-    };
 } // namespace Eugenix::Vulkan::Tutorial::Original

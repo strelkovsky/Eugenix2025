@@ -1,22 +1,11 @@
 #pragma once
 
-#include <memory>
-
-#include <stb_image.h>
+#include "Engine/Assets/DecodedImage.h"
+#include <cassert>
+#include <cstdlib>
 
 namespace Eugenix::Assets
 {
-	struct ImageData
-	{
-		ImageData() : pixels(nullptr, stbi_image_free) { }
-
-		int32_t width{};
-		int32_t height{};
-		int32_t channels{};
-
-		std::unique_ptr<uint8_t[], void(*)(void*)> pixels;
-	};
-
     inline auto MakeEmptyImage(int32_t width, int32_t height, int32_t channels) -> ImageData
     {
         assert(width > 0);

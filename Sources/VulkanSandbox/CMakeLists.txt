@@ -143,6 +143,18 @@ if(BUILD_TESTING)
     endforeach()
     target_compile_definitions(MathChecksZO PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
 
+    add_executable(AssetChecks ../SandboxCommon/Assets/Tests/AssetChecks.cpp)
+    target_compile_features(AssetChecks PRIVATE cxx_std_23)
+    target_include_directories(AssetChecks PRIVATE .. ${deps}/glm ${deps}/stb)
+    target_link_libraries(AssetChecks PRIVATE assimp::assimp)
+    add_test(NAME ImageAndModelLoading COMMAND AssetChecks)
+    set_tests_properties(ImageAndModelLoading PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
+
+    add_executable(ImagingChecks ../SandboxCommon/Imaging/Tests/ImagingChecks.cpp)
+    target_compile_features(ImagingChecks PRIVATE cxx_std_23)
+    target_include_directories(ImagingChecks PRIVATE .. ${deps}/glm)
+    add_test(NAME ProceduralImagesAndSSAO COMMAND ImagingChecks)
+
     add_executable(CameraChecks ../SandboxCommon/Camera/Tests/CameraChecks.cpp)
     target_compile_features(CameraChecks PRIVATE cxx_std_23)
     target_include_directories(CameraChecks PRIVATE .. ${deps}/glm)

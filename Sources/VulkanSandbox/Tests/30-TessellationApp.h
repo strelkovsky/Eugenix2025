@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Patterns.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -136,25 +137,7 @@ namespace Eugenix::Vulkan::Tutorial
             _vao.attribute(0, 3, offsetof(Vertex, position));
             _vao.attribute(1, 2, offsetof(Vertex, uv));
 
-            constexpr int size = 128;
-            std::vector<uint8_t> image(size * size);
-            for (int y = 0; y < size; ++y)
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = float(x) / (size - 1), v = float(y) / (size - 1);
-                    const auto hill = [](float x, float y, float cx, float cy, float scale)
-                    {
-                        const float dx = x - cx, dy = y - cy;
-                        return std::exp(-(dx * dx + dy * dy) * scale);
-                    };
-                    const float h = std::clamp(0.65f * hill(u, v, 0.34f, 0.45f, 28.0f) +
-                                                   0.45f * hill(u, v, 0.72f, 0.68f, 45.0f) +
-                                                   0.16f * hill(u, v, 0.58f, 0.23f, 75.0f),
-                                               0.0f, 1.0f);
-                    image[y * size + x] = static_cast<uint8_t>(h * 255.0f);
-                }
-
-            EX_ASSIGN(_heightMap, pixels(size, size, VK_FORMAT_R8_UNORM, image.data(), image.size()));
+            EX_ASSIGN(_heightMap, pixels(Sandbox::Patterns::TerrainHeight(), VK_FORMAT_R8_UNORM));
             return {};
         }
 

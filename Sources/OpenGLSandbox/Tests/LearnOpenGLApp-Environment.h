@@ -1,6 +1,7 @@
 #pragma once
 #include "GeometryUpload.h"
-#include <array>
+#include "SandboxCommon/Imaging/Environment.h"
+#include "TextureUpload.h"
 #include <cmath>
 #include <cstddef>
 #include <imgui.h>
@@ -60,7 +61,7 @@ namespace Eugenix
             if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.35f), Geometry::VertexFormat::PositionNormal,
                                           _vao, _vertices, _indices, _count))
                 return false;
-            createEnvironment();
+            Tutorial::UploadCubemap(_environment, Sandbox::Environment::ColorCube());
             _screenVao.Create();
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL); return true;
         }
@@ -89,26 +90,6 @@ namespace Eugenix
         }
         void onCleanup() override { _vao.Destroy(); _screenVao.Destroy(); _vertices.Destroy(); _indices.Destroy(); _environment.Destroy(); _object.Destroy(); _background.Destroy(); }
     private:
-        void createEnvironment() {
-            constexpr int size=64;
-            const std::array<std::array<uint8_t,3>,6> colors={{{{235,80,65}},{{60,170,230}},{{100,190,250}},{{120,95,65}},{{230,185,55}},{{110,210,120}}}};
-            std::array<Assets::ImageData,6> images;
-            for(size_t face=0;face<6;++face) {
-                images[face]=Assets::MakeEmptyImage(size,size,4);
-                for(int y=0;y<size;++y) for(int x=0;x<size;++x) {
-                    float shade=((x/8+y/8)%2) ? 1.0f : 0.45f;
-                    auto* p=images[face].pixels.get()+(y*size+x)*4;
-                    for(int c=0;c<3;++c) p[c]=uint8_t(colors[face][c]*shade);
-                    p[3]=255;
-                }
-            }
-            _environment.Create(); _environment.Storage(images); _environment.Update(images);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
-        }
         Camera _camera{glm::vec3(0,0,6),glm::vec3(0,1,0),-90,0,3.0f,0.12f};
         Render::OpenGL::TextureCubemap _environment;
         Render::OpenGL::Buffer _vertices,_indices; Render::OpenGL::VertexArray _vao,_screenVao;

@@ -1,23 +1,16 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <stdexcept>
 #include <string_view>
-#include <vector>
 
-#include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/ImageLoader.h"
-#include "Core/Data.h"
+#include "GeometryUpload.h"
+#include "TextureUpload.h"
+#include "SandboxCommon/Assets/PbrModel.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/Texture2D.h"
@@ -26,13 +19,6 @@
 
 namespace Eugenix::ClearcoatTutorial65
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-        glm::vec2 uv;
-    };
-
     inline constexpr std::string_view vertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -250,12 +236,23 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            const auto directory = findAssets();
-            loadModel(directory / "ClearcoatWicker.gltf");
-            loadTexture(_baseColor, directory / "wicker_basecolor.png", true);
-            loadTexture(_metallicRoughness, directory / "wicker_occlusion-rough-metal.png", false);
-            loadTexture(_normal, directory / "wicker_normal.png", false);
-            loadTexture(_clearcoatNormal, directory / "clearcoat_normal.png", false);
+            auto model = Sandbox::Pbr::Load(Sandbox::Pbr::Asset::ClearcoatWicker);
+            if (!model)
+            {
+                LogError("{}", model.error());
+                return false;
+            }
+            _factors = model->factors;
+            if (!Tutorial::UploadGeometry(model->mesh, Geometry::VertexFormat::Textured, _array,
+                                          _vertices, _indices, _indexCount))
+                return false;
+
+            if (!Tutorial::LoadMaterialMap(_baseColor, model->baseColor) ||
+                !Tutorial::LoadMaterialMap(_metallicRoughness, model->metallicRoughness) ||
+                !Tutorial::LoadMaterialMap(_normal, model->normal) ||
+                !Tutorial::LoadMaterialMap(_clearcoatNormal, model->clearcoatNormal))
+                return false;
+
             _program = MakeShaderProgram(ClearcoatTutorial65::vertex, ClearcoatTutorial65::fragment);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -293,16 +290,16 @@ namespace Eugenix
             _program.SetUniform("viewProjection", projection * _camera.CalculateViewMatrix());
             _program.SetUniform("model", glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0)));
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
-            _program.SetUniform("baseColorFactor", _baseColorFactor);
-            _program.SetUniform("metallicFactor", _metallicFactor);
-            _program.SetUniform("roughnessFactor", _roughnessFactor);
+            _program.SetUniform("baseColorFactor", _factors.baseColor);
+            _program.SetUniform("metallicFactor", _factors.metallic);
+            _program.SetUniform("roughnessFactor", _factors.roughness);
             _program.SetUniform("lightIntensity", _lightIntensity);
             _program.SetUniform("environmentIntensity", _environmentIntensity);
             _program.SetUniform("exposure", _exposure);
             _program.SetUniform("displayMode", _displayMode);
             _program.SetUniform("useNormalMap", _useNormalMap);
-            _program.SetUniform("clearcoatFactor", _coatEnabled ? _clearcoatFactor * _coatScale : 0.0f);
-            _program.SetUniform("clearcoatRoughness", _coatRoughness);
+            _program.SetUniform("clearcoatFactor", _coatEnabled ? _factors.clearcoat * _coatScale : 0.0f);
+            _program.SetUniform("clearcoatRoughness", _factors.coatRoughness);
             _program.SetUniform("useClearcoatNormal", _useClearcoatNormal);
             _program.SetUniform("splitView", _splitView);
             _program.SetUniform("screenWidth", float(width()));
@@ -334,7 +331,7 @@ namespace Eugenix
             ImGui::Checkbox("Enable clearcoat", &_coatEnabled);
             ImGui::Checkbox("Split: no coat | coat", &_splitView);
             ImGui::SliderFloat("Coat intensity", &_coatScale, 0.0f, 1.0f);
-            ImGui::SliderFloat("Coat roughness", &_coatRoughness, 0.0f, 1.0f);
+            ImGui::SliderFloat("Coat roughness", &_factors.coatRoughness, 0.0f, 1.0f);
             ImGui::SliderFloat("Direct light", &_lightIntensity, 0.0f, 5.0f);
             ImGui::SliderFloat("Environment", &_environmentIntensity, 0.0f, 5.0f);
             ImGui::SliderFloat("Exposure", &_exposure, 0.1f, 4.0f);
@@ -358,112 +355,15 @@ namespace Eugenix
         }
 
     private:
-        static std::filesystem::path findAssets()
-        {
-            const std::filesystem::path relative = "Sources/OpenGLSandbox/Assets/Tutorial65/ClearcoatWicker";
-            auto directory = std::filesystem::current_path();
-            for (int i = 0; i < 6; ++i)
-            {
-                if (std::filesystem::exists(directory / relative / "ClearcoatWicker.gltf"))
-                {
-                    return directory / relative;
-                }
-                if (directory == directory.root_path())
-                {
-                    break;
-                }
-                directory = directory.parent_path();
-            }
-            throw std::runtime_error("Tutorial 65: ClearcoatWicker assets not found; run from the project tree");
-        }
-
-        void loadModel(const std::filesystem::path& path)
-        {
-            using namespace Render;
-            Assimp::Importer importer;
-            const aiScene* scene = importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_PreTransformVertices | aiProcess_FlipUVs);
-            if (!scene || scene->mNumMeshes != 1)
-            {
-                throw std::runtime_error(std::string("Tutorial 65: cannot import wicker: ") + importer.GetErrorString());
-            }
-            const aiMesh* mesh = scene->mMeshes[0];
-            if (!mesh->HasNormals() || !mesh->HasTextureCoords(0))
-            {
-                throw std::runtime_error("Tutorial 65: wicker has no normals or UVs");
-            }
-            const aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
-            aiColor4D color(1, 1, 1, 1);
-            material->Get(AI_MATKEY_BASE_COLOR, color);
-            material->Get(AI_MATKEY_METALLIC_FACTOR, _metallicFactor);
-            material->Get(AI_MATKEY_ROUGHNESS_FACTOR, _roughnessFactor);
-            if (material->Get(AI_MATKEY_CLEARCOAT_FACTOR, _clearcoatFactor) != AI_SUCCESS
-                || material->Get(AI_MATKEY_CLEARCOAT_ROUGHNESS_FACTOR, _coatRoughness) != AI_SUCCESS)
-            {
-                throw std::runtime_error("Tutorial 65: Assimp did not import clearcoat factors");
-            }
-            _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
-            std::vector<ClearcoatTutorial65::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            vertices.reserve(mesh->mNumVertices);
-            for (unsigned i = 0; i < mesh->mNumVertices; ++i)
-            {
-                const auto& p = mesh->mVertices[i];
-                const auto& n = mesh->mNormals[i];
-                const auto& uv = mesh->mTextureCoords[0][i];
-                vertices.push_back({ { p.x, p.y, p.z }, { n.x, n.y, n.z }, { uv.x, uv.y } });
-            }
-            for (unsigned i = 0; i < mesh->mNumFaces; ++i)
-            {
-                const auto& face = mesh->mFaces[i];
-                if (face.mNumIndices != 3)
-                {
-                    throw std::runtime_error("Tutorial 65: non-triangle face");
-                }
-                indices.insert(indices.end(), { face.mIndices[0], face.mIndices[1], face.mIndices[2] });
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(ClearcoatTutorial65::Vertex));
-            _array.AttachIndices(_indices);
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(ClearcoatTutorial65::Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(ClearcoatTutorial65::Vertex, normal) });
-            _array.Attribute({ 2, 2, DataType::Float, false, offsetof(ClearcoatTutorial65::Vertex, uv) });
-        }
-
-        static void loadTexture(Render::OpenGL::Texture2D& texture, const std::filesystem::path& path, bool srgb)
-        {
-            Assets::ImageLoader loader;
-            const auto image = loader.Load(path.string());
-            if (!image.pixels)
-            {
-                throw std::runtime_error("Tutorial 65: failed to load " + path.string());
-            }
-            texture.Create();
-            Render::OpenGL::TextureDesc desc;
-            desc.colorSpace = srgb ? Render::TextureColorSpace::SRGB : Render::TextureColorSpace::Linear;
-            texture.Upload(image, desc);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-
         Camera _camera { glm::vec3(0.0f, 0.5f, 1.8f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f };
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::Buffer _vertices;
         Render::OpenGL::Buffer _indices;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _baseColor, _metallicRoughness, _normal, _clearcoatNormal;
-        glm::vec4 _baseColorFactor{ 1.0f };
+        Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _metallicFactor{ 1.0f }, _roughnessFactor{ 1.0f };
         float _lightIntensity{ 2.0f }, _environmentIntensity{ 1.0f }, _exposure{ 1.0f };
-        float _clearcoatFactor{};
-        float _coatRoughness{};
         float _coatScale{ 1.0f };
         float _angle{};
         int _displayMode{};

@@ -1,7 +1,6 @@
 #pragma once
-#include "Engine/Math/Cubemap.h"
-#include "SandboxCommon/Math/Panorama.h"
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Environment.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -38,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateSphere(64, 48, 1.6f), Geometry::VertexFormat::PositionNormal,
                                   _sphereArray, _indexCount));
-            EX_TRY(createEnvironment());
+            EX_ASSIGN(_environment, pixels(Sandbox::Environment::FresnelCube(), VK_FORMAT_R8G8B8A8_UNORM));
             return {};
         }
 
@@ -99,39 +98,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createEnvironment()
-        {
-            constexpr int size = 128;
-            std::vector<uint8_t> data(6 * size * size * 4);
-            for (int face = 0; face < 6; ++face)
-            {
-                for (int y = 0; y < size; ++y)
-                {
-                    for (int x = 0; x < size; ++x)
-                    {
-                        const auto direction = Math::Cubemap::TexelDirection(face, x, y, size);
-                        const auto angles = Sandbox::Panorama::LongitudeLatitude(direction);
-                        const float band =
-                            0.35f + 0.65f * std::pow(0.5f + 0.5f * std::cos(angles.x * 8.0f), 5.0f);
-                        const float rings =
-                            0.65f + 0.35f * std::pow(0.5f + 0.5f * std::cos(angles.y * 10.0f), 5.0f);
-                        const glm::vec3 gradient = glm::vec3(0.5f) + 0.5f * direction;
-                        const glm::vec3 tint = glm::vec3(0.22f, 0.25f, 0.35f) + gradient * 0.65f;
-                        const glm::vec3 color = tint * band * rings;
-                        auto* pixel = data.data() + face * size * size * 4 + (y * size + x) * 4;
-                        pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
-                        pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);
-                        pixel[2] = static_cast<uint8_t>(std::clamp(color.b, 0.0f, 1.0f) * 255.0f);
-                        pixel[3] = 255;
-                    }
-                }
-            }
-
-            EX_ASSIGN(_environment, texture({size, size}, VK_FORMAT_R8G8B8A8_UNORM, 6));
-            EX_TRY(queueUpload(_environment, data.data(), data.size()));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};
         Mesh _sphereArray;
         Mesh _screenArray;

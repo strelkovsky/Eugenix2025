@@ -327,31 +327,11 @@ private:
 
     void initSingleMesh(const aiMesh* paiMesh)
     {
-        const aiVector3D Zero3D(0.0f, 0.0f, 0.0f);
-
-        for (uint32_t i = 0; i < paiMesh->mNumVertices; ++i)
-        {
-            const aiVector3D& pos = paiMesh->mVertices[i];
-            const aiVector3D& normal = paiMesh->HasNormals() ? paiMesh->mNormals[i] : Zero3D;
-            const aiVector3D& uv = paiMesh->HasTextureCoords(0) ? paiMesh->mTextureCoords[0][i] : Zero3D;
-
-            _meshData.vertices.emplace_back(MeshVertex
+        Eugenix::Assets::AppendMesh(*paiMesh, _meshData.vertices, _meshData.indices,
+            [](const Eugenix::Assets::MeshVertex& v)
             {
-                { pos.x, pos.y, pos.z },
-                { uv.x, uv.y },
-                { normal.x, normal.y, normal.z },
+                return MeshVertex{v.position, v.uv, v.normal};
             });
-        }
-
-        for (uint32_t i = 0; i < paiMesh->mNumFaces; ++i) 
-        {
-            const aiFace& Face = paiMesh->mFaces[i];
-            assert(Face.mNumIndices == 3);
-
-            _meshData.indices.push_back(Face.mIndices[0]);
-            _meshData.indices.push_back(Face.mIndices[1]);
-            _meshData.indices.push_back(Face.mIndices[2]);
-        }
     }
 
     bool initMaterials(const aiScene* pScene, const std::filesystem::path& filename)
@@ -761,37 +741,12 @@ private:
 
     void initSingleMesh(uint32_t MeshIndex, const aiMesh* paiMesh)
     {
-        const aiVector3D Zero3D(0.0f, 0.0f, 0.0f);
-        const aiVector3D DefaultNormal(0.0f, 1.0f, 0.0f);
-
-        for (uint32_t i = 0; i < paiMesh->mNumVertices; ++i)
-        {
-            const aiVector3D& pos = paiMesh->mVertices[i];
-            const aiVector3D& normal = paiMesh->HasNormals() ? paiMesh->mNormals[i] : DefaultNormal;
-            const aiVector3D& uv = paiMesh->HasTextureCoords(0) ? paiMesh->mTextureCoords[0][i] : Zero3D;
-
-            _meshData.vertices.emplace_back(SkinnedMeshVertex
-                {
-                    { pos.x, pos.y, pos.z },
-                    { uv.x, uv.y },
-                    { normal.x, normal.y, normal.z },
-                    { 0, 0, 0, 0 },
-                    //{ -1, -1, -1, -1 },
-                    { 0.0f, 0.0f, 0.0f, 0.0f }
-                });
-        }
-
+        Eugenix::Assets::AppendMesh(*paiMesh, _meshData.vertices, _meshData.indices,
+            [](const Eugenix::Assets::MeshVertex& v)
+            {
+                return SkinnedMeshVertex{v.position, v.uv, v.normal, {}, {}};
+            });
         loadMeshBones(MeshIndex, paiMesh);
-
-        for (uint32_t i = 0; i < paiMesh->mNumFaces; ++i)
-        {
-            const aiFace& Face = paiMesh->mFaces[i];
-            assert(Face.mNumIndices == 3);
-
-            _meshData.indices.push_back(Face.mIndices[0]);
-            _meshData.indices.push_back(Face.mIndices[1]);
-            _meshData.indices.push_back(Face.mIndices[2]);
-        }
     }
 
     void loadMeshBones(uint32_t MeshIndex, const aiMesh* pMesh)

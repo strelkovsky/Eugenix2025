@@ -1,8 +1,6 @@
 #pragma once
 #include "Renderer.h"
-#include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
+#include "Engine/Assets/Assimp.h"
 #include <random>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -115,13 +113,23 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<Vertices> load(const fs::path& path, bool skinned, bool bakeTransforms = true)
         {
-            source = importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals |
-                                                          aiProcess_LimitBoneWeights |
-                                                          (!bakeTransforms ? aiProcess_JoinIdenticalVertices
-                                                           : skinned       ? 0
-                                                                           : aiProcess_PreTransformVertices));
-            if (!source || !source->mNumMeshes || (skinned && !source->mNumAnimations))
-                return fail(ErrorKind::Asset, path.string() + ": " + importer.GetErrorString());
+            unsigned flags = aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_LimitBoneWeights;
+            if (!bakeTransforms)
+                flags |= aiProcess_JoinIdenticalVertices;
+            else if (!skinned)
+                flags |= aiProcess_PreTransformVertices;
+
+            source = nullptr;
+            joints.clear();
+            offsets.clear();
+            pose.clear();
+            auto scene = Assets::ReadScene(importer, path, flags);
+            if (!scene)
+                return fail(ErrorKind::Asset, scene.error());
+            source = *scene;
+            if (skinned && !source->HasAnimations())
+                return fail(ErrorKind::Asset, "Missing animation in " + path.string());
+
             Vertices result;
             vec3 lo(1e9f), hi(-1e9f);
             for (unsigned i = 0; i < source->mNumMeshes; i++)
@@ -132,12 +140,10 @@ namespace Eugenix::Vulkan::Tutorial
                 Vertices unique;
                 for (unsigned k = 0; k < m.mNumVertices; k++)
                 {
-                    auto p = m.mVertices[k], n = m.mNormals[k];
-                    auto uv = m.HasTextureCoords(0) ? m.mTextureCoords[0][k] : aiVector3D{};
-                    vec3 pos(p.x, p.y, p.z);
-                    lo = glm::min(lo, pos);
-                    hi = glm::max(hi, pos);
-                    unique.emplace_back(pos, vec3(n.x, n.y, n.z), vec2(uv.x, 1 - uv.y));
+                    const auto vertex = Assets::ReadVertex(m, k);
+                    lo = glm::min(lo, vertex.position);
+                    hi = glm::max(hi, vertex.position);
+                    unique.emplace_back(vertex.position, vertex.normal, vec2(vertex.uv.x, 1 - vertex.uv.y));
                     unique.back().uv.z = float(i);
                 }
                 for (unsigned k = 0; k < m.mNumBones; k++)
@@ -161,18 +167,10 @@ namespace Eugenix::Vulkan::Tutorial
                             }
                     }
                 }
-                for (unsigned f = 0; f < m.mNumFaces; f++)
-                    if (m.mFaces[f].mNumIndices == 3)
-                        for (int j = 0; j < 3; j++)
-                        {
-                            auto index = m.mFaces[f].mIndices[j];
-                            if (index >= unique.size())
-                                return fail(ErrorKind::Asset, "Invalid triangle index");
-                            result.push_back(unique[index]);
-                        }
+                for (unsigned f = 0; f < m.mNumFaces; ++f)
+                    for (int j = 0; j < 3; ++j)
+                        result.push_back(unique[m.mFaces[f].mIndices[j]]);
             }
-            if (result.empty())
-                return fail(ErrorKind::Asset, "No triangles in " + path.string());
             if (source->mNumAnimations)
                 for (unsigned i = 0; i < source->mAnimations[0]->mNumChannels; ++i)
                 {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "App/SandboxApp.h"
+#include "Engine/Assets/DecodedImage.h"
 #include "Render/OpenGL/ShaderProgram.h"
 
 namespace
@@ -66,10 +67,14 @@ namespace Eugenix
 
 			_shader = MakeProgramFromFiles("Shaders/simple_pos.vert", "Shaders/simple_pos.frag");
 
-			GLFWimage images[1];
-			images[0].pixels = stbi_load("Textures/logo.png", &images[0].width, &images[0].height, 0, 4);
-			glfwSetWindowIcon(WindowHandle(), 1, images);
-			stbi_image_free(images[0].pixels);
+			auto logo = Assets::LoadImage("Textures/logo.png", Assets::ImageChannels::RGBA);
+			if (!logo)
+			{
+				LogError("{}", logo.error());
+				return false;
+			}
+			GLFWimage icon{logo->width, logo->height, logo->pixels.get()};
+			glfwSetWindowIcon(WindowHandle(), 1, &icon);
 
 			return true;
 		}

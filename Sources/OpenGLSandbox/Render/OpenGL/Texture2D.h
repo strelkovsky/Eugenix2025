@@ -97,12 +97,18 @@ namespace Eugenix::Render::OpenGL
 
 		void Update(const Assets::ImageData& data, uint32_t level, TextureColorSpace colorSpace)
 		{
+			Update(data.width, data.height, data.channels, data.pixels.get(), level, colorSpace);
+		}
+
+		void Update(int width, int height, int channels, const uint8_t* pixels, uint32_t level,
+			TextureColorSpace colorSpace)
+		{
 			const bool srgb = (colorSpace == TextureColorSpace::SRGB);
-			auto [_, dataFormat] = ChooseTextureFormat(data.channels, srgb);
+			auto [_, dataFormat] = ChooseTextureFormat(channels, srgb);
 			GLint previousAlignment = 4;
 			glGetIntegerv(GL_UNPACK_ALIGNMENT, &previousAlignment);
 			glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-			glTextureSubImage2D(_handle, level, 0, 0, data.width, data.height, dataFormat, GL_UNSIGNED_BYTE, data.pixels.get());
+			glTextureSubImage2D(_handle, level, 0, 0, width, height, dataFormat, GL_UNSIGNED_BYTE, pixels);
 			glPixelStorei(GL_UNPACK_ALIGNMENT, previousAlignment);
 		}
 

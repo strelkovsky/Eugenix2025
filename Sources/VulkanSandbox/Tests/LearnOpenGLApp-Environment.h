@@ -1,5 +1,6 @@
 #pragma once
 #include "Tutorials/RasterLesson.h"
+#include "SandboxCommon/Imaging/Environment.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -30,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.35f), Geometry::VertexFormat::PositionNormal,
                                   _vao, _count));
-            EX_TRY(createEnvironment());
+            EX_ASSIGN(_environment, pixels(Sandbox::Environment::ColorCube(), VK_FORMAT_R8G8B8A8_UNORM));
             return {};
         }
         void update(float dt) override
@@ -79,34 +80,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createEnvironment()
-        {
-
-            constexpr int size = 64;
-            const std::array<std::array<uint8_t, 3>, 6> colors = {{{{235, 80, 65}},
-                                                                   {{60, 170, 230}},
-                                                                   {{100, 190, 250}},
-                                                                   {{120, 95, 65}},
-                                                                   {{230, 185, 55}},
-                                                                   {{110, 210, 120}}}};
-            std::vector<uint8_t> images(size * size * 4 * 6);
-            for (size_t face = 0; face < 6; ++face)
-            {
-
-                for (int y = 0; y < size; ++y)
-                    for (int x = 0; x < size; ++x)
-                    {
-                        float shade = ((x / 8 + y / 8) % 2) ? 1.0f : 0.45f;
-                        auto* p = images.data() + face * size * size * 4 + (y * size + x) * 4;
-                        for (int c = 0; c < 3; ++c)
-                            p[c] = uint8_t(colors[face][c] * shade);
-                        p[3] = 255;
-                    }
-            }
-            EX_ASSIGN(_environment, texture({size, size}, VK_FORMAT_R8G8B8A8_UNORM, 6));
-            EX_TRY(queueUpload(_environment, images.data(), images.size()));
-            return {};
-        }
         Camera _camera{glm::vec3(0, 0, 6), glm::vec3(0, 1, 0), -90, 0, 3.0f, 0.12f};
         Texture* _environment{};
         Mesh _vao, _screenVao;

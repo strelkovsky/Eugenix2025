@@ -1,5 +1,7 @@
 #pragma once
 #include "Geometry.h"
+#include "SandboxCommon/Assets/Skybox.h"
+#include "SandboxCommon/Assets/MaterialMap.h"
 #include "Engine/Scene/Camera.h"
 #include <bit>
 #include "Render/Vulkan/ImageData.h"
@@ -70,15 +72,33 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Result<Texture*> pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
-                                bool mipmaps = false)
+                                bool mipmaps = false, uint32_t layers = 1)
         {
             const auto levels = mipmaps ? std::bit_width(std::max(w, h)) : 1u;
-            auto tResult = texture({w, h}, format, 1, VK_SAMPLE_COUNT_1_BIT, levels);
+            auto tResult = texture({w, h}, format, layers, VK_SAMPLE_COUNT_1_BIT, levels);
             if (!tResult)
                 return std::unexpected(std::move(tResult.error()));
             auto t = std::move(*tResult);
             EX_TRY(queueUpload(t, bytes, length));
             return t;
+        }
+
+        Result<Texture*> pixels(const Imaging::ImageData& image, VkFormat format, bool mipmaps = false)
+        {
+            const bool rgba = format == VK_FORMAT_R8G8B8A8_UNORM || format == VK_FORMAT_R8G8B8A8_SRGB;
+            if (!image.Valid() || (image.channels == 4 ? !rgba : format != VK_FORMAT_R8_UNORM))
+                return fail(ErrorKind::InvalidState, "Image data does not match the texture format");
+
+            return pixels(image.width, image.height, format, image.pixels.data(), image.pixels.size(),
+                          mipmaps, image.layers);
+        }
+
+        Result<Texture*> loadCubemap(const Assets::CubemapPaths& paths)
+        {
+            auto cube = Assets::LoadCubemap(paths);
+            if (!cube)
+                return fail(ErrorKind::Asset, cube.error());
+            return pixels(*cube, VK_FORMAT_R8G8B8A8_UNORM);
         }
 
         static bool fileExists(const fs::path& path)
@@ -91,9 +111,17 @@ namespace Eugenix::Vulkan::Tutorial
         {
             ImageData image;
             EX_ASSIGN(image, loadRgba(path));
-            return pixels(image.extent.width, image.extent.height,
+            return pixels(image.width, image.height,
                           srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM, image.pixels.get(),
                           image.size(), mipmaps);
+        }
+
+        Result<Texture*> loadMaterialMap(const Sandbox::MaterialMap& map)
+        {
+            Texture* texture{};
+            EX_ASSIGN(texture, loadMap(map.path, map.srgb, true));
+            texture->repeat = true;
+            return texture;
         }
 
         Result<> object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})

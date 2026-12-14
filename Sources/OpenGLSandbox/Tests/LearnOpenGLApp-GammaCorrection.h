@@ -1,7 +1,8 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SandboxCommon/Imaging/Patterns.h"
+#include "TextureUpload.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string_view>
@@ -10,7 +11,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -221,43 +221,10 @@ namespace Eugenix
     private:
         void createTextures()
         {
-            constexpr int size = 256;
-            constexpr float pi = 3.14159265358979323846f;
-            auto image = Assets::MakeEmptyImage(size, size, 4);
-            for (int y = 0; y < size; ++y)
-            {
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = (float(x) + 0.5f) / size;
-                    const float v = (float(y) + 0.5f) / size;
-                    const float grain = 0.92f + 0.08f * std::sin(2.0f * pi * (v * 14.0f + 0.12f * std::sin(u * 15.0f)));
-                    const bool seam = x < 3 || y < 3;
-                    const bool dark = ((x / 64) + (y / 64)) % 2 == 0;
-                    const float level = (seam ? 0.18f : (dark ? 0.46f : 0.72f)) * grain;
-                    const glm::vec3 encoded = glm::vec3(level, level * 0.82f, level * 0.64f);
-                    auto* pixel = image.pixels.get() + (y * size + x) * 4;
-                    pixel[0] = static_cast<uint8_t>(std::clamp(encoded.r, 0.0f, 1.0f) * 255.0f);
-                    pixel[1] = static_cast<uint8_t>(std::clamp(encoded.g, 0.0f, 1.0f) * 255.0f);
-                    pixel[2] = static_cast<uint8_t>(std::clamp(encoded.b, 0.0f, 1.0f) * 255.0f);
-                    pixel[3] = 255;
-                }
-            }
-
-            Render::OpenGL::TextureDesc srgbDesc;
-            srgbDesc.colorSpace = Render::TextureColorSpace::SRGB;
-            _srgbTexture.Create();
-            _srgbTexture.Upload(image, srgbDesc);
-            Render::OpenGL::TextureDesc rawDesc;
-            rawDesc.colorSpace = Render::TextureColorSpace::Linear;
-            _rawTexture.Create();
-            _rawTexture.Upload(image, rawDesc);
-            for (auto* texture : { &_srgbTexture, &_rawTexture })
-            {
-                glTextureParameteri(texture->NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-                glTextureParameteri(texture->NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTextureParameteri(texture->NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-                glTextureParameteri(texture->NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
-            }
+            const auto floor = Sandbox::Patterns::GammaFloor();
+            Tutorial::UploadTexture(_srgbTexture, floor,
+                                    {.colorSpace = Render::TextureColorSpace::SRGB, .mipmaps = true});
+            Tutorial::UploadTexture(_rawTexture, floor, {.mipmaps = true});
         }
 
         void drawObject(const glm::vec3& position, const glm::vec3& scale, bool unlit)

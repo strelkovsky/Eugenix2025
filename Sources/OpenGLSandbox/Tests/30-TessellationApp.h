@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <string_view>
@@ -11,7 +10,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/Image.h"
+#include "SandboxCommon/Imaging/Patterns.h"
+#include "TextureUpload.h"
 #include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
@@ -252,27 +252,8 @@ namespace Eugenix
             _vao.Attribute({1, 2, DataType::Float, false, offsetof(Vertex, uv)});
 
             // A generated height map keeps the sample independent of external assets.
-            constexpr int size = 128;
-            auto image = Assets::MakeEmptyImage(size, size, 1);
-            for (int y = 0; y < size; ++y)
-                for (int x = 0; x < size; ++x)
-                {
-                    const float u = float(x) / (size - 1), v = float(y) / (size - 1);
-                    const auto hill = [](float x, float y, float cx, float cy, float scale) {
-                        const float dx = x - cx, dy = y - cy;
-                        return std::exp(-(dx * dx + dy * dy) * scale);
-                    };
-                    const float h = std::clamp(0.65f * hill(u, v, 0.34f, 0.45f, 28.0f) +
-                                               0.45f * hill(u, v, 0.72f, 0.68f, 45.0f) +
-                                               0.16f * hill(u, v, 0.58f, 0.23f, 75.0f), 0.0f, 1.0f);
-                    image.pixels[y * size + x] = static_cast<uint8_t>(h * 255.0f);
-                }
-            _heightMap.Create();
-            _heightMap.Upload(image, {.colorSpace = TextureColorSpace::Linear, .mipLevels = 1, .generateMipmaps = false});
-            glTextureParameteri(_heightMap.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            glTextureParameteri(_heightMap.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(_heightMap.NativeHandle(), GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTextureParameteri(_heightMap.NativeHandle(), GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            Tutorial::UploadTexture(_heightMap, Sandbox::Patterns::TerrainHeight(),
+                                    {.wrapS = GL_CLAMP_TO_EDGE, .wrapT = GL_CLAMP_TO_EDGE});
         }
 
         Camera _camera{glm::vec3(0, 4.5f, 8), glm::vec3(0, 1, 0), -90.0f, -28.0f, 4.0f, 0.12f};

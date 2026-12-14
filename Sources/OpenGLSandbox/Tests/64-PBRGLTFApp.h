@@ -1,23 +1,16 @@
 #pragma once
 
 #include <algorithm>
-#include <array>
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <stdexcept>
 #include <string_view>
-#include <vector>
 
-#include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Assets/ImageLoader.h"
-#include "Core/Data.h"
+#include "GeometryUpload.h"
+#include "TextureUpload.h"
+#include "SandboxCommon/Assets/PbrModel.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/Texture2D.h"
@@ -26,13 +19,6 @@
 
 namespace Eugenix::PBRTutorial64
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-        glm::vec2 uv;
-    };
-
     inline constexpr std::string_view vertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -196,13 +182,24 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            const auto directory = findAssets();
-            loadModel(directory / "DamagedHelmet.gltf");
-            loadTexture(_baseColor, directory / "Default_albedo.jpg", true);
-            loadTexture(_metallicRoughness, directory / "Default_metalRoughness.jpg", false);
-            loadTexture(_normal, directory / "Default_normal.jpg", false);
-            loadTexture(_occlusion, directory / "Default_AO.jpg", false);
-            loadTexture(_emissive, directory / "Default_emissive.jpg", true);
+            auto model = Sandbox::Pbr::Load(Sandbox::Pbr::Asset::DamagedHelmet);
+            if (!model)
+            {
+                LogError("{}", model.error());
+                return false;
+            }
+            _factors = model->factors;
+            if (!Tutorial::UploadGeometry(model->mesh, Geometry::VertexFormat::Textured, _array,
+                                          _vertices, _indices, _indexCount))
+                return false;
+
+            if (!Tutorial::LoadMaterialMap(_baseColor, model->baseColor) ||
+                !Tutorial::LoadMaterialMap(_metallicRoughness, model->metallicRoughness) ||
+                !Tutorial::LoadMaterialMap(_normal, model->normal) ||
+                !Tutorial::LoadMaterialMap(_occlusion, model->occlusion) ||
+                !Tutorial::LoadMaterialMap(_emissive, model->emissive))
+                return false;
+
             _program = MakeShaderProgram(PBRTutorial64::vertex, PBRTutorial64::fragment);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -234,9 +231,9 @@ namespace Eugenix
             _program.SetUniform("viewProjection", projection * _camera.CalculateViewMatrix());
             _program.SetUniform("model", glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0)));
             _program.SetUniform("cameraPosition", _camera.getCameraPosition());
-            _program.SetUniform("baseColorFactor", _baseColorFactor);
-            _program.SetUniform("metallicFactor", _metallicFactor * _metallicScale);
-            _program.SetUniform("roughnessFactor", _roughnessFactor * _roughnessScale);
+            _program.SetUniform("baseColorFactor", _factors.baseColor);
+            _program.SetUniform("metallicFactor", _factors.metallic * _metallicScale);
+            _program.SetUniform("roughnessFactor", _factors.roughness * _roughnessScale);
             _program.SetUniform("lightIntensity", _lightIntensity);
             _program.SetUniform("environmentIntensity", _environmentIntensity);
             _program.SetUniform("exposure", _exposure);
@@ -289,88 +286,14 @@ namespace Eugenix
         }
 
     private:
-        static std::filesystem::path findAssets()
-        {
-            const std::filesystem::path relative = "Sources/OpenGLSandbox/Assets/Tutorial64/DamagedHelmet";
-            auto directory = std::filesystem::current_path();
-            for (int i = 0; i < 6; ++i)
-            {
-                if (std::filesystem::exists(directory / relative / "DamagedHelmet.gltf")) return directory / relative;
-                if (directory == directory.root_path()) break;
-                directory = directory.parent_path();
-            }
-            throw std::runtime_error("Tutorial 64: DamagedHelmet assets not found; run from the project tree");
-        }
-
-        void loadModel(const std::filesystem::path& path)
-        {
-            using namespace Render;
-            Assimp::Importer importer;
-            const aiScene* scene = importer.ReadFile(path.string(), aiProcess_Triangulate | aiProcess_GenSmoothNormals | aiProcess_PreTransformVertices | aiProcess_FlipUVs);
-            if (!scene || scene->mNumMeshes != 1)
-                throw std::runtime_error(std::string("Tutorial 64: cannot import helmet: ") + importer.GetErrorString());
-            const aiMesh* mesh = scene->mMeshes[0];
-            if (!mesh->HasNormals() || !mesh->HasTextureCoords(0))
-                throw std::runtime_error("Tutorial 64: helmet has no normals or UVs");
-            const aiMaterial* material = scene->mMaterials[mesh->mMaterialIndex];
-            aiColor4D color(1, 1, 1, 1);
-            material->Get(AI_MATKEY_BASE_COLOR, color);
-            material->Get(AI_MATKEY_METALLIC_FACTOR, _metallicFactor);
-            material->Get(AI_MATKEY_ROUGHNESS_FACTOR, _roughnessFactor);
-            _baseColorFactor = glm::vec4(color.r, color.g, color.b, color.a);
-            std::vector<PBRTutorial64::Vertex> vertices;
-            std::vector<uint32_t> indices;
-            vertices.reserve(mesh->mNumVertices);
-            for (unsigned i = 0; i < mesh->mNumVertices; ++i)
-            {
-                const auto& p = mesh->mVertices[i];
-                const auto& n = mesh->mNormals[i];
-                const auto& uv = mesh->mTextureCoords[0][i];
-                vertices.push_back({ { p.x, p.y, p.z }, { n.x, n.y, n.z }, { uv.x, uv.y } });
-            }
-            for (unsigned i = 0; i < mesh->mNumFaces; ++i)
-            {
-                const auto& face = mesh->mFaces[i];
-                if (face.mNumIndices != 3) throw std::runtime_error("Tutorial 64: non-triangle face");
-                indices.insert(indices.end(), { face.mIndices[0], face.mIndices[1], face.mIndices[2] });
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(PBRTutorial64::Vertex));
-            _array.AttachIndices(_indices);
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(PBRTutorial64::Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(PBRTutorial64::Vertex, normal) });
-            _array.Attribute({ 2, 2, DataType::Float, false, offsetof(PBRTutorial64::Vertex, uv) });
-        }
-
-        static void loadTexture(Render::OpenGL::Texture2D& texture, const std::filesystem::path& path, bool srgb)
-        {
-            Assets::ImageLoader loader;
-            const auto image = loader.Load(path.string());
-            if (!image.pixels) throw std::runtime_error("Tutorial 64: failed to load " + path.string());
-            texture.Create();
-            Render::OpenGL::TextureDesc desc;
-            desc.colorSpace = srgb ? Render::TextureColorSpace::SRGB : Render::TextureColorSpace::Linear;
-            texture.Upload(image, desc);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_S, GL_REPEAT);
-            glTextureParameteri(texture.NativeHandle(), GL_TEXTURE_WRAP_T, GL_REPEAT);
-        }
-
         Camera _camera { glm::vec3(0.0f, 0.0f, 3.7f), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f };
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::Buffer _vertices;
         Render::OpenGL::Buffer _indices;
         Render::OpenGL::ShaderProgram _program;
         Render::OpenGL::Texture2D _baseColor, _metallicRoughness, _normal, _occlusion, _emissive;
-        glm::vec4 _baseColorFactor{ 1.0f };
+        Sandbox::Pbr::Factors _factors;
         uint32_t _indexCount{};
-        float _metallicFactor{ 1.0f }, _roughnessFactor{ 1.0f };
         float _metallicScale{ 1.0f }, _roughnessScale{ 1.0f };
         float _lightIntensity{ 2.0f }, _environmentIntensity{ 1.0f }, _exposure{ 1.0f };
         float _angle{};

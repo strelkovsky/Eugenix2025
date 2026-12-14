@@ -296,21 +296,13 @@ namespace Eugenix
             constexpr Eugenix::Render::Attribute position_attribute{ 0, 3, Eugenix::Render::DataType::Float, GL_FALSE,  0 };
 
             const auto pieces = _modelLoader.Load("Models/tictactoe/grid_pieces.obj");
-            if (!pieces || pieces->mNumMeshes < 2) throw std::runtime_error("Failed to load tic-tac-toe pieces");
+            if (!pieces || pieces->mNumMeshes < 2)
+                return false;
             const auto o_mesh = pieces->mMeshes[1];
             const auto x_mesh = pieces->mMeshes[0];
 
-            for (auto i = 0; i < o_mesh->mNumVertices; i++)
-            {
-                const auto& vertex = o_mesh->mVertices[i];
-                o_geometry.vertices.emplace_back(vertex.x, vertex.y, vertex.z);
-            }
-
-            for (auto i = 0; i < o_mesh->mNumFaces; i++)
-            {
-                const auto& face = o_mesh->mFaces[i];
-                o_geometry.elements.emplace_back(face.mIndices[0], face.mIndices[1], face.mIndices[2]);
-            }
+            Assets::AppendMesh(*o_mesh, o_geometry.vertices, o_geometry.elements,
+                [](const Assets::MeshVertex& v) { return v.position; });
 
             oVbo.Create();
             oVbo.Storage(Core::MakeData(o_geometry.vertices));
@@ -323,17 +315,8 @@ namespace Eugenix
             _oVao.AttachIndices(oEbo);
             _oVao.Attribute(position_attribute);
 
-            for (auto i = 0; i < x_mesh->mNumVertices; i++)
-            {
-                const auto& vertex = x_mesh->mVertices[i];
-                x_geometry.vertices.emplace_back(vertex.x, vertex.y, vertex.z);
-            }
-
-            for (auto i = 0; i < x_mesh->mNumFaces; i++)
-            {
-                const auto& face = x_mesh->mFaces[i];
-                x_geometry.elements.emplace_back(face.mIndices[0], face.mIndices[1], face.mIndices[2]);
-            }
+            Assets::AppendMesh(*x_mesh, x_geometry.vertices, x_geometry.elements,
+                [](const Assets::MeshVertex& v) { return v.position; });
 
             xVbo.Create();
             xVbo.Storage(Core::MakeData(x_geometry.vertices));
@@ -347,20 +330,12 @@ namespace Eugenix
             _xVao.Attribute(position_attribute);
 
             const auto grid_scene = _modelLoader.Load("Models/tictactoe/grid.obj");
-            if (!grid_scene || grid_scene->mNumMeshes == 0) throw std::runtime_error("Failed to load tic-tac-toe grid");
+            if (!grid_scene)
+                return false;
             const auto grid_mesh = grid_scene->mMeshes[0];
 
-            for (auto i = 0; i < grid_mesh->mNumVertices; i++)
-            {
-                const auto& vertex = grid_mesh->mVertices[i];
-                grid_geometry.vertices.emplace_back(vertex.x, vertex.y, vertex.z);
-            }
-
-            for (auto i = 0; i < grid_mesh->mNumFaces; i++)
-            {
-                const auto& face = grid_mesh->mFaces[i];
-                grid_geometry.elements.emplace_back(face.mIndices[0], face.mIndices[1], face.mIndices[2]);
-            }
+            Assets::AppendMesh(*grid_mesh, grid_geometry.vertices, grid_geometry.elements,
+                [](const Assets::MeshVertex& v) { return v.position; });
 
             gridVbo.Create();
             gridVbo.Storage(Core::MakeData(grid_geometry.vertices));
@@ -552,7 +527,7 @@ namespace Eugenix
             _materialUbo.Update(Core::MakeData(&grid_color));
 
             _gridVao.Bind();
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, grid_geometry.elements.size() * core::primitive::triangle::elements, Render::DataType::UInt);
+            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, grid_geometry.elements.size(), Render::DataType::UInt);
 
             for (auto& [piece_position, piece_type] : _state.board)
             {
@@ -566,7 +541,7 @@ namespace Eugenix
                 {
                     _xVao.Bind();
                     _materialUbo.Update(Core::MakeData(&x_color));
-                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, x_geometry.elements.size() * core::primitive::triangle::elements, Render::DataType::UInt);
+                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, x_geometry.elements.size(), Render::DataType::UInt);
 
                     break;
                 }
@@ -574,7 +549,7 @@ namespace Eugenix
                 {
                     _oVao.Bind();
                     _materialUbo.Update(Core::MakeData(&o_color));
-                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, o_geometry.elements.size() * core::primitive::triangle::elements, Render::DataType::UInt);
+                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, o_geometry.elements.size(), Render::DataType::UInt);
 
                     break;
                 }
@@ -602,9 +577,9 @@ namespace Eugenix
         Render::OpenGL::VertexArray _xVao{};
         Render::OpenGL::VertexArray _gridVao{};
 
-        core::data::geometry<glm::vec3, core::primitive::triangle>    o_geometry;
-        core::data::geometry<glm::vec3, core::primitive::triangle>    x_geometry;
-        core::data::geometry<glm::vec3, core::primitive::triangle> grid_geometry;
+        core::data::geometry<glm::vec3, uint32_t>    o_geometry;
+        core::data::geometry<glm::vec3, uint32_t>    x_geometry;
+        core::data::geometry<glm::vec3, uint32_t> grid_geometry;
 
         // UBOs
         Render::OpenGL::Buffer _transformUbo;
