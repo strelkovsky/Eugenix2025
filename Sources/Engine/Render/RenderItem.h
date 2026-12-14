@@ -1,0 +1,24 @@
+#pragma once
+
+#include <cstdint>
+#include <glm/glm.hpp>
+
+namespace Eugenix::Render
+{
+    enum class RenderLayer : uint8_t
+    {
+        Opaque,
+        Transparent
+    };
+
+    // Resource IDs are local to the renderer submitting this pass.
+    struct RenderItem
+    {
+        RenderLayer layer = RenderLayer::Opaque;
+        uint32_t pipeline{};
+        uint32_t material{};
+        uint32_t mesh{};
+        glm::mat4 model{1.0f};
+        glm::vec4 color{1.0f};
+    };
+} // namespace Eugenix::Render

@@ -150,6 +150,11 @@ if(BUILD_TESTING)
         LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../OpenGLSandbox/Assets/LearnBreakout")
     add_test(NAME SharedGamesAndSimulation COMMAND GameChecks)
 
+    add_executable(RenderQueueChecks ../SandboxCommon/Scenes/Tests/RenderQueueChecks.cpp)
+    target_compile_features(RenderQueueChecks PRIVATE cxx_std_23)
+    target_include_directories(RenderQueueChecks PRIVATE .. ${deps}/glm)
+    add_test(NAME SharedRenderQueue COMMAND RenderQueueChecks)
+
     add_executable(SceneChecks ../SandboxCommon/Scenes/Tests/SceneChecks.cpp)
     target_compile_features(SceneChecks PRIVATE cxx_std_23)
     target_include_directories(SceneChecks PRIVATE .. ${deps}/glm)

@@ -1,53 +1,42 @@
 #pragma once
 
-#include "LearnOpenGL-Shared.h"
 #include "LearnOpenGLApp-Base.h"
+#include "SandboxCommon/Scenes/ColorBlending.h"
 
 namespace Eugenix
 {
-    std::vector<glm::vec3> vegetation =
-    {
-        glm::vec3(-1.5f, 0.0f, -0.48f),
-        glm::vec3(1.5f, 0.0f, 0.51f),
-        glm::vec3(0.0f, 0.0f, 0.7f),
-        glm::vec3(-0.3f, 0.0f, -2.3f),
-        glm::vec3(0.5f, 0.0f, -0.6f)
-    };
-
-    // TODO : lights UBO from Eugenix. UBO Test. ShaderEnv stuff
-
     class LearnOpenGLColorBlendingApp final : public LearnOpenGLAppBase
     {
     protected:
         bool onInit() override
         {
-            LearnOpenGLAppBase::onInit();
+            if (!LearnOpenGLAppBase::onInit())
+                return false;
 
-            const std::vector<Render::Vertex::PosNormalUV> grassVertices =
-            {
-                {{0.0f,  0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, { 0.0f,  0.0f }},
-                {{0.0f, -0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, {0.0f,  1.0f}},
-                {{1.0f, -0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, {1.0f,  1.0f}},
-                                        
-                {{0.0f,  0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, {0.0f,  0.0f}},
-                {{1.0f, -0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, {1.0f,  1.0f}},
-                {{1.0f,  0.5f,  0.0f}, {0.0f,  0.0f,  1.0f}, {1.0f,  0.0f}}
-            };
+            // Unit quad centered at the origin, matching the Vulkan plane.
+            const std::array<Render::Vertex::PosNormalUV, 6> paneVertices = {{
+                {{-1,  1, 0}, {0, 0, 1}, {0, 0}},
+                {{-1, -1, 0}, {0, 0, 1}, {0, 1}},
+                {{ 1, -1, 0}, {0, 0, 1}, {1, 1}},
+                {{-1,  1, 0}, {0, 0, 1}, {0, 0}},
+                {{ 1, -1, 0}, {0, 0, 1}, {1, 1}},
+                {{ 1,  1, 0}, {0, 0, 1}, {1, 0}}
+            }};
 
-            Render::OpenGL::Buffer grassVbo;
-            grassVbo.Create();
-            grassVbo.Storage(Core::MakeData(std::span{ grassVertices }));
+            Render::OpenGL::Buffer paneVbo;
+            paneVbo.Create();
+            paneVbo.Storage(Core::MakeData(&paneVertices));
 
-            _grassVao.Create();
-            _grassVao.AttachVertices(0, grassVbo, sizeof(Render::Vertex::PosNormalUV));
-            _grassVao.Attribute(position_attribute);
-            _grassVao.Attribute(normal_attribute);
-            _grassVao.Attribute(uv_attribute);
+            _paneVao.Create();
+            _paneVao.AttachVertices(0, paneVbo, sizeof(Render::Vertex::PosNormalUV));
+            _paneVao.Attribute(position_attribute);
+            _paneVao.Attribute(normal_attribute);
+            _paneVao.Attribute(uv_attribute);
 
             const auto img = _imageLoader.Load("Textures/blending_transparent_window.png");
             _transparentTexture.Create();
             _transparentTexture.Upload(img);
-           
+
             _alphaSampler.Create();
             _alphaSampler.Parameter(Render::TextureParam::WrapS, Render::TextureWrapping::ClampToEdge);
             _alphaSampler.Parameter(Render::TextureParam::WrapT, Render::TextureWrapping::ClampToEdge);
@@ -57,7 +46,6 @@ namespace Eugenix
             Render::OpenGL::Commands::Clear(0.1f, 0.1f, 0.1f);
 
             Render::OpenGL::Pipeline::Enable(Render::PipelineFeature::DepthTest);
-            Render::OpenGL::Pipeline::Enable(Render::PipelineFeature::Blend);
             Render::OpenGL::Pipeline::Blend(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, _lockCursor ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
@@ -78,53 +66,114 @@ namespace Eugenix
             editLights();
         }
 
+        void sceneControls() override
+        {
+            ImGui::Checkbox("Sort transparent panes", &_sortPanes);
+        }
+
         void onRender() override
         {
-            Render::OpenGL::Commands::Viewport(0, 0, width(), height());
-            Render::OpenGL::Commands::Clear(Render::ClearFlags::Color | Render::ClearFlags::Depth);
+            namespace Scene = Sandbox::Scenes::Blending;
+            using namespace Render;
 
-            glm::mat4 projection{ 1.0f };
+            Scene::BuildQueue(_queue, _camera.Position(), static_cast<float>(glfwGetTime()), lights);
+            const auto order = _sortPanes ? TransparentOrder::BackToFront : TransparentOrder::Submission;
 
-            // rotate camera around (0, 0, 0)
-            //GLfloat radius = 10.0f;
-            //GLfloat camX = sin(glfwGetTime()) * radius;
-            //GLfloat camZ = cos(glfwGetTime()) * radius;
-            //view = glm::lookAt(glm::vec3(camX, 0.0, camZ), glm::vec3(0.0, 0.0, 0.0), glm::vec3(0.0, 1.0, 0.0));
+            OpenGL::Commands::Viewport(0, 0, width(), height());
+            OpenGL::Commands::Clear(ClearFlags::Color | ClearFlags::Depth);
+            OpenGL::Pipeline::Disable(PipelineFeature::Blend);
 
-            Render::OpenGL::Pipeline::Disable(Render::PipelineFeature::Blend);
+            const auto view = _camera.View();
+            const auto projection = glm::perspective(glm::radians(45.0f), float(width()) / height(), 0.1f, 100.0f);
+            prepareLighting(view, projection);
 
+            const RenderItem* previous = nullptr;
+            for (const auto& item : _queue.Sorted(order))
+            {
+                if (!previous || previous->pipeline != item.pipeline)
+                {
+                    if (item.pipeline == Scene::Unlit)
+                    {
+                        _lampShader.Bind();
+                        _lampShader.SetUniform("view", view);
+                        _lampShader.SetUniform("projection", projection);
+                    }
+                    else if (item.pipeline == Scene::Alpha)
+                    {
+                        OpenGL::Pipeline::Enable(PipelineFeature::Blend);
+                        OpenGL::Commands::DepthMask(false);
+                        _defaultShader.Bind();
+                    }
+                }
+                if (!previous || previous->material != item.material)
+                    bindMaterial(item.material);
+
+                if (item.pipeline == Scene::Unlit)
+                {
+                    _lampShader.SetUniform("model", item.model);
+                    _lampShader.SetUniform("lightColor", glm::vec3(item.color));
+                }
+                else
+                    _defaultShader.SetUniform("model", item.model);
+
+                if (item.mesh == Scene::Nanosuit)
+                    _model.Render();
+                else
+                    OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, item.mesh == Scene::Cube ? 36 : 6);
+
+                previous = &item;
+            }
+
+            OpenGL::Commands::DepthMask(true);
+            OpenGL::Pipeline::Disable(PipelineFeature::Blend);
+        }
+
+    private:
+        void bindMaterial(uint32_t material)
+        {
+            namespace Scene = Sandbox::Scenes::Blending;
+            switch (material)
+            {
+            case Scene::Container:
+                _cubeDiffuseTexture.Bind();
+                _cubeSpecularTexture.Bind(1);
+                _defaultSampler.Bind(0);
+                _cubeVao.Bind();
+                break;
+            case Scene::Suit:
+                // Model::Render binds the material and VAO of each submesh.
+                break;
+            case Scene::Metal:
+                _planeVao.Bind();
+                _metalAlbedo.Bind();
+                glBindTextureUnit(1, 0);
+                break;
+            case Scene::Lamp:
+                _lightSourceVao.Bind();
+                break;
+            case Scene::Window:
+                _alphaSampler.Bind(0);
+                _paneVao.Bind();
+                _transparentTexture.Bind();
+                glBindTextureUnit(1, 0);
+                break;
+            }
+        }
+
+        void prepareLighting(const glm::mat4& view, const glm::mat4& projection)
+        {
             _defaultShader.Bind();
-
-            glm::mat4 view = _camera.View();
-            projection = glm::perspective(glm::radians(45.0f), (GLfloat)width() / (GLfloat)height(), 0.1f, 100.0f);
-
             _defaultShader.SetUniform("view", view);
             _defaultShader.SetUniform("projection", projection);
-
             _defaultShader.SetUniform("viewPos", _camera.Position());
-
-            // TODO : UBO!!
             _defaultShader.SetUniform("material.diffuse", 0);
             _defaultShader.SetUniform("material.specular", 1);
             _defaultShader.SetUniform("material.shininess", 32.0f);
-
-            // TODO : UBO
-            //const auto& testLight = lights[0];
-
-            /*
-               Here we set all the uniforms for the 5/6 types of lights we have. We have to set them manually and index
-               the proper PointLight struct in the array to set each uniform variable. This can be done more code-friendly
-               by defining light types as classes and set their values in there, or by using a more efficient uniform approach
-               by using 'Uniform buffer objects', but that is something we'll discuss in the 'Advanced GLSL' tutorial.
-            */
-            // TODO ; USE UBO!!
-            // directional light
+            _defaultShader.SetUniform("material.alphaMode", 2);
 
             int pointLightIndex = 0;
-            for (int i = 0; i < lights.size(); i++)
+            for (const auto& light : lights)
             {
-                const auto& light = lights[i];
-
                 if (light.type == LightType::Directional)
                 {
                     _defaultShader.SetUniform("dirLight.direction", light.direction);
@@ -132,7 +181,7 @@ namespace Eugenix
                     _defaultShader.SetUniform("dirLight.diffuse", light.diffuse);
                     _defaultShader.SetUniform("dirLight.specular", light.specular);
                 }
-                if (light.type == LightType::Point)
+                else if (light.type == LightType::Point)
                 {
                     _defaultShader.SetUniform(std::format("pointLights[{}].position", pointLightIndex), light.position);
                     _defaultShader.SetUniform(std::format("pointLights[{}].ambient", pointLightIndex), light.ambient);
@@ -157,131 +206,13 @@ namespace Eugenix
                     _defaultShader.SetUniform("spotLight.outerCutOff", light.outerCutOff);
                 }
             }
-
-
-            // point lights 
-            //for (int i = 0; i < pointLights.size(); i++)
-            //{
-            //    const auto& light = pointLights[i];
-
-            //    _pipeline.SetUniform(std::format("pointLights[{}].position", i), light.position);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].ambient", i), light.ambient);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].diffuse", i), light.diffuse);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].specular", i), light.specular);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].constant", i), light.constant);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].linear", i), light.linear);
-            //    _pipeline.SetUniform(std::format("pointLights[{}].quadratic", i), light.quadratic);
-            //}
-
-            // spotLight
-
-
-            _cubeDiffuseTexture.Bind();
-            _cubeSpecularTexture.Bind(1);
-            _defaultSampler.Bind(0);
-            _cubeVao.Bind();
-
-            _defaultShader.SetUniform("material.alphaMode", 2);
-
-            glm::mat4 model = glm::mat4{ 1.0f };
-
-            for (GLuint i = 0; i < 10; i++)
-            {
-                model = glm::translate(glm::mat4{ 1.0f }, cubePositions[i]);
-                float angle = 20.0f * i;
-                if (i % 3 == 0)  // every 3rd iteration (including the first) we set the angle using GLFW's time function.
-                    angle = glfwGetTime() * 25.0f;
-                model = glm::rotate(model, glm::radians(angle), glm::vec3(1.0f, 0.3f, 0.5f));
-                _defaultShader.SetUniform("model", model);
-
-                Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
-            }
-
-            // model
-            {
-                model = glm::scale(glm::mat4{ 1.0f }, glm::vec3(0.1f));
-                _defaultShader.SetUniform("model", model);
-                _model.Render();
-            }
-
-            // floor
-            {
-                _planeVao.Bind();
-                _metalAlbedo.Bind();
-                glBindTextureUnit(1, 0); // ??
-
-                model = glm::mat4{ 1.0f };
-                _defaultShader.SetUniform("model", model);
-                Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 6);
-            }
-
-            Render::OpenGL::Pipeline::Enable(Render::PipelineFeature::Blend);
-
-            // grass
-            {
-                _alphaSampler.Bind(0);
-
-                _defaultShader.SetUniform("material.alphaMode", 2);
-
-                _grassVao.Bind();
-                _transparentTexture.Bind();
-
-                // sort the transparent windows before rendering
-                // ---------------------------------------------
-                std::multimap<float, glm::vec3> sorted;
-                for (unsigned int i = 0; i < vegetation.size(); i++)
-                {
-                    float distance = glm::length(_camera.Position() - vegetation[i]);
-                    sorted.emplace(distance, vegetation[i]);
-                }
-
-                for (std::multimap<float, glm::vec3>::reverse_iterator it = sorted.rbegin(); it != sorted.rend(); ++it)
-                {
-                    model = glm::mat4(1.0f);
-                    model = glm::translate(model, it->second);
-                    _defaultShader.SetUniform("model", model);
-                    Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 6);
-                }
-            }
-
-            _lampShader.Bind();
-
-            _lampShader.SetUniform("view", view);
-            _lampShader.SetUniform("projection", projection);
-
-            _lightSourceVao.Bind();
-            for (unsigned int i = 0; i < lights.size(); i++)
-            {
-                const auto& light = lights[i];
-
-                if (light.type == LightType::Point)
-                {
-                    model = glm::mat4(1.0f);
-                    model = glm::translate(model, light.position);
-                    model = glm::scale(model, glm::vec3(0.2f)); // Make it a smaller cube
-                    _lampShader.SetUniform("model", model);
-                    _lampShader.SetUniform("lightColor", light.diffuse);
-                    Render::OpenGL::Commands::DrawVertices(Render::PrimitiveType::Triangles, 36);
-                }
-            }
         }
 
-        void onKeyHandle(int key, int code, int action, int mode) override
-        {
-            LearnOpenGLAppBase::onKeyHandle(key, code, action, mode);
-        }
-
-        void onMouseHandle(double xPos, double yPos) override
-        {
-            LearnOpenGLAppBase::onMouseHandle(xPos, yPos);
-        }
-
-    private:
+        Render::RenderQueue _queue;
+        bool _sortPanes{true};
         Render::OpenGL::Texture2D _transparentTexture;
         Render::OpenGL::Sampler _alphaSampler;
-
-        Render::OpenGL::VertexArray _grassVao;
-
+        Render::OpenGL::VertexArray _paneVao;
         Render::Model _model;
     };
 }

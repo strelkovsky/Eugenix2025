@@ -2,6 +2,7 @@
 #include "Tutorials/EnvironmentApp.h"
 #include "SandboxCommon/UI/LearnOpenGL/Lights.h"
 #include "SandboxCommon/Camera/CameraInput.h"
+#include "SandboxCommon/Scenes/LitCubes.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -194,31 +195,29 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> drawSuit(const mat4& model, const Program& p)
+        {
+            for (auto [shape, texture, highlight] : suit)
+                EX_TRY(object(shape, model, vec4(1), 0, p,
+                              {.instances = lightBuffer, .textures = {texture, highlight}}));
+            return {};
+        }
+
         Result<> drawScene(Program p = {})
         {
             EX_TRY(updateLights());
             p.wire = wireframe;
             p.fragment = "lights.frag";
-            static const glm::vec3 cubePositions[] = {
-                glm::vec3(0.0f, 0.0f, 0.0f),    glm::vec3(2.0f, 5.0f, -15.0f),
-                glm::vec3(-1.5f, -2.2f, -2.5f), glm::vec3(-3.8f, -2.0f, -12.3f),
-                glm::vec3(2.4f, -0.4f, -3.5f),  glm::vec3(-1.7f, 3.0f, -7.5f),
-                glm::vec3(1.3f, -2.0f, -2.5f),  glm::vec3(1.5f, 2.0f, -2.5f),
-                glm::vec3(1.5f, 0.2f, -1.5f),   glm::vec3(-1.3f, 1.0f, -1.5f)};
             auto suitStencil = p.stencil;
             p.stencil = Stencil::None;
-            for (int i = 0; i < 10; ++i)
+            for (std::size_t i = 0; i < Sandbox::Scenes::cubePositions.size(); ++i)
             {
-                auto angle = i % 3 == 0 ? elapsed * 25.f : 20.f * i;
-                auto transform = glm::rotate(translate(mat4(1), cubePositions[i]), radians(angle),
-                                             normalize(vec3(1, .3f, .5f)));
+                const auto transform = Sandbox::Scenes::CubeModel(i, elapsed);
                 EX_TRY(object(cube, transform, vec4(1), 0, p,
                               {.instances = lightBuffer, .textures = {container, specular}}));
             }
             p.stencil = suitStencil;
-            for (auto [shape, texture, highlight] : suit)
-                EX_TRY(object(shape, scale(mat4(1), vec3(.1f)), vec4(1), 0, p,
-                              {.instances = lightBuffer, .textures = {texture, highlight}}));
+            EX_TRY(drawSuit(scale(mat4(1), vec3(.1f)), p));
             for (auto& lamp : lights)
                 if (lamp.type == LightType::Point)
                     EX_TRY(object(cube, world(lamp.position, vec3(.2f)), vec4(lamp.diffuse, 1), 2));

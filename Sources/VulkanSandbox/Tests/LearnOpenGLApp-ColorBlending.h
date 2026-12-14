@@ -1,5 +1,6 @@
 #pragma once
 #include "LearnOpenGLApp-Base.h"
+#include "SandboxCommon/Scenes/ColorBlending.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -22,19 +23,44 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            namespace Scene = Sandbox::Scenes::Blending;
+
+            EX_TRY(updateLights());
+            Scene::BuildQueue(_queue, vec3(scene.eye), elapsed, lights);
+            const auto order = enabled ? Render::TransparentOrder::BackToFront
+                                       : Render::TransparentOrder::Submission;
+
+            Program lit{"mesh.vert", "lights.frag"};
+            lit.wire = wireframe;
+            Program alpha{"mesh.vert", "lights.frag"};
+            alpha.blend = Blend::Alpha;
+            alpha.depthWrite = false;
+
             begin({color}, depth);
-            EX_TRY(drawScene());
-            Program p{"mesh.vert", "lights.frag"};
-            p.blend = Blend::Alpha;
-            p.depthWrite = false;
-            std::array<vec3, 5> panes = {vec3(-1.5f, 0, -.48f), vec3(1.5f, 0, .51f), vec3(0, 0, .7f),
-                                         vec3(-.3f, 0, -2.3f), vec3(.5f, 0, -.6f)};
-            if (enabled)
-                std::sort(panes.begin(), panes.end(), [&](vec3 a, vec3 b)
-                          { return glm::distance(a, vec3(scene.eye)) > glm::distance(b, vec3(scene.eye)); });
-            for (auto center : panes)
-                EX_TRY(object(plane, world(center + vec3(.5f, 0, 0), vec3(.5f)), vec4(1), 0, p,
-                              {.instances = lightBuffer, .textures = {windowMap, specular}}));
+            for (const auto& item : _queue.Sorted(order))
+            {
+                switch (item.material)
+                {
+                case Scene::Container:
+                    EX_TRY(object(cube, item.model, item.color, 0, lit,
+                                  {.instances = lightBuffer, .textures = {container, specular}}));
+                    break;
+                case Scene::Suit:
+                    EX_TRY(drawSuit(item.model, lit));
+                    break;
+                case Scene::Metal:
+                    EX_TRY(object(floorMesh, item.model, item.color, 1, lit,
+                                  {.instances = lightBuffer, .textures = {floorMap, specular}}));
+                    break;
+                case Scene::Lamp:
+                    EX_TRY(object(cube, item.model, item.color, 2));
+                    break;
+                case Scene::Window:
+                    EX_TRY(object(plane, item.model, item.color, 0, alpha,
+                                  {.instances = lightBuffer, .textures = {windowMap, specular}}));
+                    break;
+                }
+            }
             end();
             return {};
         }
@@ -44,12 +70,13 @@ namespace Eugenix::Vulkan::Tutorial
             editLights();
             return {};
         }
+
         void sceneControls() override
         {
-
             toggle("Sort transparent panes");
         }
 
+        Render::RenderQueue _queue;
         Texture* windowMap{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

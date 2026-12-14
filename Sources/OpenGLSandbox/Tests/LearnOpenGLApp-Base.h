@@ -100,10 +100,13 @@ namespace Eugenix
 
         int _selectedLightIndex{};
 
+        virtual void sceneControls() {}
+
         void editLights()
         {
             ImGui::Begin("Light Control");
             Sandbox::UI::DrawLightControls(lights, _selectedLightIndex);
+            sceneControls();
             ImGui::End();
         }
 
