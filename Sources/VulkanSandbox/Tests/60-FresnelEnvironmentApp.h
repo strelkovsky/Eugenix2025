@@ -1,18 +1,8 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace FresnelTutorial
-    {
-        struct Vertex
-        {
-            glm::vec3 position;
-            glm::vec3 normal;
-        };
-    } // namespace FresnelTutorial
-
     class OGLDevFresnel60App final : public RasterLesson
     {
       public:
@@ -44,7 +34,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createSphere());
+            EX_TRY(uploadGeometry(Geometry::CreateSphere(64, 48, 1.6f), Geometry::VertexFormat::PositionNormal,
+                                  _sphereArray, _indexCount));
             EX_TRY(createEnvironment());
             return {};
         }
@@ -106,27 +97,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createSphere()
-        {
-            const auto sphere = Geometry::CreateSphere(64, 48, 1.6f);
-            if (!sphere)
-                return fail(ErrorKind::Initialization, sphere.error());
-
-            const auto vertices = sphere->PositionNormals<FresnelTutorial::Vertex>();
-            const auto& indices = sphere->indices;
-            _indexCount = static_cast<uint32_t>(indices.size());
-
-            EX_ASSIGN(_vertices, upload(vertices));
-
-            EX_ASSIGN(_indices, upload(indices));
-
-            EX_TRY(_sphereArray.vertices(0, _vertices, sizeof(FresnelTutorial::Vertex)));
-            _sphereArray.indices = _indices;
-            _sphereArray.attribute(0, 3, offsetof(FresnelTutorial::Vertex, position));
-            _sphereArray.attribute(1, 3, offsetof(FresnelTutorial::Vertex, normal));
-            return {};
-        }
-
         Result<> createEnvironment()
         {
             constexpr int size = 128;
@@ -167,8 +137,6 @@ namespace Eugenix::Vulkan::Tutorial
         Camera _camera{glm::vec3(0.0f, 0.0f, 6.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 3.0f, 0.12f};
         Mesh _sphereArray;
         Mesh _screenArray;
-        Buffer* _vertices{};
-        Buffer* _indices{};
         Texture* _environment{};
 
         uint32_t _indexCount{};

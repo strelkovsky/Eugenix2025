@@ -1,18 +1,8 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace LearnPBRLightingData
-    {
-        struct Vertex
-        {
-            glm::vec3 position;
-            glm::vec3 normal;
-        };
-    } // namespace LearnPBRLightingData
-
     class LearnOpenGLPBRLightingApp final : public RasterLesson
     {
       public:
@@ -38,7 +28,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createSphere());
+            EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+                                  _array, _indexCount));
             return {};
         }
 
@@ -113,30 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createSphere()
-        {
-            const auto sphere = Geometry::CreateSphere(48, 32, 1.f);
-            if (!sphere)
-                return fail(ErrorKind::Initialization, sphere.error());
-
-            const auto vertices = sphere->PositionNormals<LearnPBRLightingData::Vertex>();
-            const auto& indices = sphere->indices;
-            _indexCount = static_cast<uint32_t>(indices.size());
-
-            EX_ASSIGN(_vertices, upload(vertices));
-
-            EX_ASSIGN(_indices, upload(indices));
-
-            EX_TRY(_array.vertices(0, _vertices, sizeof(LearnPBRLightingData::Vertex)));
-            _array.indices = _indices;
-            _array.attribute(0, 3, offsetof(LearnPBRLightingData::Vertex, position));
-            _array.attribute(1, 3, offsetof(LearnPBRLightingData::Vertex, normal));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 0.0f, 22.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 6.0f, 0.12f};
-        Buffer* _vertices{};
-        Buffer* _indices{};
         Mesh _array;
 
         glm::vec3 _albedo{0.5f, 0.035f, 0.02f};

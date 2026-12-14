@@ -1,4 +1,5 @@
 #pragma once
+#include "GeometryUpload.h"
 
 #include "42-ShadowPCFApp.h"
 
@@ -64,7 +65,11 @@ namespace Eugenix
             _sceneProgram=MakeShaderProgram(PCF42::sceneVertex,DirectionalShadow47::sceneFragment);
             _previewProgram=MakeShaderProgram(DirectionalShadow47::previewVertex,DirectionalShadow47::previewFragment);
             _previewProgram.SetUniform("depthMap",1);
-            createGeometry(); _screenVao.Create(); _shadowMap.Create(shadowSize);
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                          _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
+                return false;
+            _screenVao.Create();
+            _shadowMap.Create(shadowSize);
             // Override the depth texture's comparison mode only for the preview.
             glCreateSamplers(1,&_rawDepthSampler);
             glSamplerParameteri(_rawDepthSampler,GL_TEXTURE_COMPARE_MODE,GL_NONE);
@@ -140,32 +145,6 @@ namespace Eugenix
             drawObject(program,transform({0.0f,-0.25f,0.0f},{0.75f,0.75f,0.75f},0.3f),{0.18f,0.51f,0.83f});
             drawObject(program,transform({3.5f,-0.45f,-1.6f},{0.5f,0.55f,0.5f},0.1f),{0.42f,0.74f,0.30f});
             drawObject(program,transform({2.0f,-0.65f,3.0f},{0.3f,0.35f,0.3f},0.5f),{0.74f,0.40f,0.72f});
-        }
-        void createGeometry()
-        {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         static constexpr int shadowSize=256;

@@ -3,13 +3,6 @@
 #include "../../OpenGLSandbox/Render/Utils/TriangleAdjacency.h"
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace SilhouetteTutorial
-    {
-        struct Vertex
-        {
-            glm::vec3 position, normal;
-        };
-    } // namespace SilhouetteTutorial
     class OGLDevSilhouetteApp final : public RasterLesson
     {
       public:
@@ -43,9 +36,6 @@ namespace Eugenix::Vulkan::Tutorial
       protected:
         Result<> prepareSample() override
         {
-
-            using namespace SilhouetteTutorial;
-
             EX_TRY(createCube());
 
             VkPhysicalDeviceProperties props{};
@@ -140,26 +130,14 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> createCube()
         {
 
-            using SilhouetteTutorial::Vertex;
-            const std::array<glm::vec3, 6> normals = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> tangents = {
-                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
-            std::vector<Vertex> vertices;
-            std::vector<glm::vec3> positions;
-            std::vector<uint32_t> triangles;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n - u - v, n + u - v, n + u + v, n - u + v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : corners)
-                {
-                    vertices.push_back({p, n});
-                    positions.push_back(p);
-                }
-                triangles.insert(triangles.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            }
+            using Vertex = Geometry::PositionNormalVertex;
+            const auto box = Geometry::CreateBox(2, 2, 2);
+            if (!box)
+                return fail(ErrorKind::Initialization, box.error());
+
+            const auto vertices = box->PositionNormals<Vertex>();
+            const auto positions = box->Positions();
+            const auto& triangles = box->indices;
             const auto adjacency = Render::Utils::BuildTriangleAdjacency(positions, triangles);
             _triangleIndexCount = static_cast<uint32_t>(triangles.size());
             _adjacencyIndexCount = static_cast<uint32_t>(adjacency.size());
@@ -169,7 +147,6 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_adjacencyBuffer, upload(adjacency));
             for (auto* vao : {&_surfaceVao, &_adjacencyVao})
             {
-
                 EX_TRY((*vao).vertices(0, _vertexBuffer, sizeof(Vertex)));
                 (*vao).attribute(0, 3, offsetof(Vertex, position));
                 (*vao).attribute(1, 3, offsetof(Vertex, normal));

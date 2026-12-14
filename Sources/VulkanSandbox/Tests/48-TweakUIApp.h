@@ -1,5 +1,4 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -31,18 +30,6 @@ namespace Eugenix::Vulkan::Tutorial
             Mesh vao;
             uint32_t count{};
         };
-        Result<> create(Shape& shape, const std::vector<Geometry::Vertex>& v, const std::vector<uint32_t>& i)
-        {
-            using Geometry::Vertex;
-            shape.count = uint32_t(i.size());
-            Buffer* verts{};
-            EX_ASSIGN(verts, upload(v));
-            EX_TRY(shape.vao.vertices(0, verts, sizeof(Vertex)));
-            EX_ASSIGN(shape.vao.indices, upload(i));
-            shape.vao.attribute(0, 3, offsetof(Vertex, position));
-            shape.vao.attribute(1, 3, offsetof(Vertex, normal));
-            return {};
-        }
 
       protected:
         Result<> prepareSample() override
@@ -58,9 +45,8 @@ namespace Eugenix::Vulkan::Tutorial
             static_assert(std::tuple_size_v<decltype(shapes)> == std::tuple_size_v<decltype(_meshes)>);
             for (size_t i = 0; i < shapes.size(); ++i)
             {
-                if (!shapes[i])
-                    return fail(ErrorKind::Initialization, shapes[i].error());
-                EX_TRY(create(_meshes[i], shapes[i]->vertices, shapes[i]->indices));
+                auto& mesh = _meshes[i];
+                EX_TRY(uploadGeometry(shapes[i], Geometry::VertexFormat::PositionNormal, mesh.vao, mesh.count));
             }
             return {};
         }

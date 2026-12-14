@@ -1,7 +1,7 @@
 #pragma once
+#include "GeometryUpload.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -12,7 +12,6 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -131,15 +130,6 @@ void main()
     color = vec4(result, 1.0);
 }
 )glsl";
-
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-        glm::vec2 uv;
-        glm::vec3 tangent;
-        float handedness;
-    };
 }
 
 namespace Eugenix
@@ -150,7 +140,9 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(LearnParallaxMapping::vertexShader, LearnParallaxMapping::fragmentShader);
-            createGeometry();
+            if (!Tutorial::UploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat::TangentSpace,
+                                          _array, _vertices, _indices, _indexCount))
+                return false;
             createNormalMap();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
@@ -206,7 +198,7 @@ namespace Eugenix
             _program.SetUniform("viewMode", _viewMode);
             _program.SetUniform("showPattern", _showPattern);
             _array.Bind();
-            OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 6);
+            OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
         }
 
         void onDebugUI() override
@@ -240,49 +232,11 @@ namespace Eugenix
             glDeleteTextures(1, &_normalMap);
             _array.Destroy();
             _vertices.Destroy();
+            _indices.Destroy();
             _program.Destroy();
         }
 
     private:
-        void createGeometry()
-        {
-            using namespace Render;
-            using LearnParallaxMapping::Vertex;
-            const std::array<glm::vec3, 4> p = {{{ -2, -2, 0 }, { 2, -2, 0 }, { 2, 2, 0 }, { -2, 2, 0 }}};
-            const std::array<glm::vec2, 4> uv = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
-            const std::array<int, 6> indices = {{ 0, 1, 2, 0, 2, 3 }};
-            std::vector<Vertex> vertices;
-            for (size_t i = 0; i < indices.size(); i += 3)
-            {
-                const int a = indices[i], b = indices[i + 1], c = indices[i + 2];
-                const auto edge1 = p[b] - p[a];
-                const auto edge2 = p[c] - p[a];
-                const auto duv1 = uv[b] - uv[a];
-                const auto duv2 = uv[c] - uv[a];
-                const float inverseDeterminant = 1.0f / (duv1.x * duv2.y - duv1.y * duv2.x);
-                const auto tangent = glm::normalize(
-                    (edge1 * duv2.y - edge2 * duv1.y) * inverseDeterminant
-                );
-                const auto bitangent = (edge2 * duv1.x - edge1 * duv2.x) * inverseDeterminant;
-                const glm::vec3 normal(0, 0, 1);
-                const float sign = glm::dot(glm::cross(normal, tangent), bitangent) < 0.0f ? -1.0f : 1.0f;
-                for (int j = 0; j < 3; ++j)
-                {
-                    const int index = indices[i + j];
-                    vertices.push_back({ p[index], normal, uv[index], tangent, sign });
-                }
-            }
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(Vertex));
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
-            _array.Attribute({ 2, 2, DataType::Float, false, offsetof(Vertex, uv) });
-            _array.Attribute({ 3, 3, DataType::Float, false, offsetof(Vertex, tangent) });
-            _array.Attribute({ 4, 1, DataType::Float, false, offsetof(Vertex, handedness) });
-        }
-
         void createNormalMap()
         {
             constexpr int size = 256;
@@ -333,7 +287,8 @@ namespace Eugenix
             4.0f,
             0.12f
         };
-        Render::OpenGL::Buffer _vertices;
+        Render::OpenGL::Buffer _vertices, _indices;
+        uint32_t _indexCount{};
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
         GLuint _normalMap{};

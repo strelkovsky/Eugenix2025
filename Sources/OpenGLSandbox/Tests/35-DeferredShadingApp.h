@@ -1,17 +1,14 @@
 #pragma once
+#include "GeometryUpload.h"
 
-#include <array>
 #include <cmath>
-#include <cstddef>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
 #include "Assets/Image.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/GBuffer.h"
@@ -22,8 +19,6 @@
 
 namespace Eugenix::Deferred35
 {
-    struct Vertex { glm::vec3 position; glm::vec3 normal; glm::vec2 uv; };
-
     inline constexpr std::string_view geometryVertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -114,7 +109,9 @@ namespace Eugenix
         {
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
             _displayProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred35::displayFragment);
-            createGeometry();
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                          _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
+                return false;
             createCheckerTexture();
             _screenVao.Create();
             _gBuffer.Resize(width(), height());
@@ -217,33 +214,6 @@ namespace Eugenix
             _geometryProgram.SetUniform("world", world);
             _geometryProgram.SetUniform("tint", tint);
             Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
-        }
-
-        void createGeometry()
-        {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         void createCheckerTexture()

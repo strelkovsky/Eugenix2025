@@ -1,4 +1,5 @@
 #pragma once
+#include "GeometryUpload.h"
 
 #include <array>
 #include <cmath>
@@ -7,13 +8,11 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -234,7 +233,9 @@ namespace Eugenix
             );
             _sceneProgram = MakeShaderProgram(PointShadow43::sceneVertex, LearnPointShadows::sceneFragment);
             _previewProgram = MakeShaderProgram(PointShadow43::previewVertex, LearnPointShadows::previewFragment);
-            createGeometry();
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
+                                          _meshArray, _vertices, _indices, _indexCount))
+                return false;
             _screenArray.Create();
             _depthCube.Create(shadowSize);
             _wasSeamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) == GL_TRUE;
@@ -403,48 +404,6 @@ namespace Eugenix
             drawObject(program, { -1.9f, -0.15f, -1.1f }, { 0.6f, 0.85f, 0.6f }, { 0.84f, 0.35f, 0.12f }, 0.3f);
             drawObject(program, { 1.8f, -0.35f, -1.3f }, { 0.6f, 0.65f, 0.6f }, { 0.15f, 0.48f, 0.8f }, -0.2f);
             drawObject(program, { 0.0f, -0.55f, 2.3f }, { 0.45f, 0.45f, 0.45f }, { 0.35f, 0.72f, 0.25f }, 0.4f);
-        }
-
-        void createGeometry()
-        {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals =
-            {{
-                { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 },
-                { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
-            }};
-            const std::array<glm::vec3, 6> tangents =
-            {{
-                { 0, 1, 0 }, { 0, 1, 0 }, { 0, 0, 1 },
-                { 0, 0, 1 }, { 1, 0, 0 }, { 1, 0, 0 }
-            }};
-            const std::array<glm::vec2, 4> uvs = {{{ 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face];
-                const auto u = tangents[face];
-                const auto v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = { n - u - v, n + u - v, n + u + v, n - u + v };
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i)
-                {
-                    vertices.push_back({ corners[i], n, uvs[i] });
-                }
-                indices.insert(indices.end(), { first, first + 1, first + 2, first, first + 2, first + 3 });
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _meshArray.Create();
-            _meshArray.AttachVertices(0, _vertices, sizeof(Vertex));
-            _meshArray.AttachIndices(_indices);
-            _meshArray.Attribute({ 0, 3, DataType::Float, false, offsetof(Vertex, position) });
-            _meshArray.Attribute({ 1, 3, DataType::Float, false, offsetof(Vertex, normal) });
         }
 
         static constexpr int shadowSize = 512;

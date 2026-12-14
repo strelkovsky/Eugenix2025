@@ -3,15 +3,6 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace InstancingTutorial
-    {
-        struct Vertex
-        {
-            glm::vec3 position;
-            glm::vec3 normal;
-        };
-    } // namespace InstancingTutorial
-
     class OGLDevInstancingApp final : public RasterLesson
     {
       public:
@@ -34,7 +25,9 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createGeometry());
+            EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
+                                  _vao, _indexCount));
+            EX_TRY(createInstanceBuffer());
             _program.program.cull = VK_CULL_MODE_BACK_BIT;
 
             clearColor(0.08f, 0.11f, 0.16f, 1.0f);
@@ -123,36 +116,12 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createGeometry()
+        Result<> createInstanceBuffer()
         {
-
-            using InstancingTutorial::Vertex;
-            const std::array<glm::vec3, 6> normals = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> tangents = {
-                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n - u - v, n + u - v, n + u + v, n - u + v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : corners)
-                    vertices.push_back({p, n});
-                indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            EX_ASSIGN(_vertexBuffer, upload(vertices));
-            EX_ASSIGN(_indexBuffer, upload(indices));
 
             EX_ASSIGN(_instanceBuffer, frameStorage(sizeof(glm::mat4) * maxGridSide * maxGridSide));
 
-            EX_TRY(_vao.vertices(0, _vertexBuffer, sizeof(Vertex)));
             EX_TRY(_vao.vertices(1, _instanceBuffer, sizeof(glm::mat4)));
-            _vao.indices = _indexBuffer;
-            _vao.attribute(0, 3, offsetof(Vertex, position), 0);
-            _vao.attribute(1, 3, offsetof(Vertex, normal), 0);
             for (uint32_t column = 0; column < 4; ++column)
                 _vao.attribute(2 + column, 4, static_cast<uint32_t>(column * sizeof(glm::vec4)), 1);
             _vao.layout.instanced[1] = true;
@@ -161,7 +130,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         static constexpr int maxGridSide = 30;
         Camera _camera{glm::vec3(0, 12, 22), glm::vec3(0, 1, 0), -90.0f, -28.0f, 8.0f, 0.12f};
-        Buffer *_vertexBuffer{}, *_indexBuffer{}, *_instanceBuffer{};
+        Buffer* _instanceBuffer{};
         Mesh _vao;
 
         std::vector<glm::mat4> _matrices;

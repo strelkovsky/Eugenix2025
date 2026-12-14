@@ -1,5 +1,6 @@
 #pragma once
 #include "SampleApp.h"
+#include "Engine/Geometry/VertexFormats.h"
 #include "LessonCamera.h"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/constants.hpp>
@@ -111,11 +112,26 @@ namespace Eugenix::Vulkan::Tutorial
             return m;
         }
 
-        struct SceneVertex
+        Result<> uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
+                                uint32_t& indexCount)
         {
-            glm::vec3 position, normal;
-            glm::vec2 uv;
-        };
+            if (!data)
+                return fail(ErrorKind::Initialization, data.error());
+
+            EX_ASSIGN(mesh.indices, upload(data->indices));
+            indexCount = static_cast<uint32_t>(data->indices.size());
+            return Geometry::WithVertices(*data, format, [&](const auto& stream, auto layout) -> Result<>
+            {
+                Buffer* vertices{};
+                EX_ASSIGN(vertices, upload(stream));
+                EX_TRY(mesh.vertices(0, vertices, sizeof(stream.front())));
+                uint32_t location = 0;
+                for (const auto& attribute : layout)
+                    mesh.attribute(location++, attribute.components, attribute.offset);
+                return {};
+            });
+        }
+
         static glm::vec3 faceDirection(int face, float s, float t)
         {
             switch (face)

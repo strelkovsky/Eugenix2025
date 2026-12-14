@@ -3,7 +3,6 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-
     class LearnOpenGLGammaCorrectionApp final : public RasterLesson
     {
       public:
@@ -27,7 +26,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createGeometry());
+            EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                  _meshArray, _indexCount));
             EX_TRY(createTextures());
             return {};
         }
@@ -141,47 +141,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createGeometry()
-        {
-
-            using Vertex = SceneVertex;
-            const std::array<glm::vec3, 6> normals = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> tangents = {
-                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face];
-                const auto u = tangents[face];
-                const auto v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n - u - v, n + u - v, n + u + v, n - u + v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i)
-                {
-                    vertices.push_back({corners[i], n, uvs[i]});
-                }
-                indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-
-            EX_ASSIGN(_vertices, upload(vertices));
-
-            EX_ASSIGN(_indices, upload(indices));
-
-            EX_TRY(_meshArray.vertices(0, _vertices, sizeof(Vertex)));
-            _meshArray.indices = _indices;
-            _meshArray.attribute(0, 3, offsetof(Vertex, position));
-            _meshArray.attribute(1, 3, offsetof(Vertex, normal));
-            _meshArray.attribute(2, 2, offsetof(Vertex, uv));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 4.5f, 8.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -28.0f, 4.0f, 0.12f};
-        Buffer* _vertices{};
-        Buffer* _indices{};
         Mesh _meshArray;
 
         Texture* _srgbTexture{};

@@ -1,4 +1,5 @@
 #pragma once
+#include "GeometryUpload.h"
 
 #include "35-DeferredShadingApp.h"
 
@@ -105,7 +106,10 @@ namespace Eugenix
         bool onInit() override {
             _depthProgram = MakeShaderProgram(PCF42::depthVertex,PCF42::depthFragment);
             _sceneProgram = MakeShaderProgram(PCF42::sceneVertex,PCF42::sceneFragment);
-            createGeometry(); _shadowMap.Create(shadowSize);
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                          _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
+                return false;
+            _shadowMap.Create(shadowSize);
             glfwSetInputMode(WindowHandle(),GLFW_CURSOR,GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -160,32 +164,6 @@ namespace Eugenix
             drawObject(program,transform({-0.8f,0.1f,0},{0.7f,1.1f,0.7f},_time*0.5f),{0.82f,0.38f,0.15f});
             drawObject(program,transform({1.6f,-0.45f,-1.5f},{0.48f,0.55f,0.48f},0.35f),{0.16f,0.50f,0.78f});
             drawObject(program,transform({0.8f,-0.65f,1.8f},{0.32f,0.35f,0.32f},0.1f),{0.44f,0.72f,0.32f});
-        }
-        void createGeometry()
-        {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         static constexpr int shadowSize = 256;

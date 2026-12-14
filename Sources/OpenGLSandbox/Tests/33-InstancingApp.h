@@ -1,6 +1,6 @@
 #pragma once
+#include "GeometryUpload.h"
 
-#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -20,8 +20,6 @@
 
 namespace Eugenix::InstancingTutorial
 {
-    struct Vertex { glm::vec3 position; glm::vec3 normal; };
-
     // A mat4 occupies four consecutive attribute locations. Binding 1 has a
     // divisor of one, so all vertices of an instance use the same matrix.
     inline constexpr std::string_view vertexShader = R"glsl(
@@ -70,7 +68,10 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(InstancingTutorial::vertexShader, InstancingTutorial::fragmentShader);
-            createGeometry();
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
+                                          _vao, _vertexBuffer, _indexBuffer, _indexCount))
+                return false;
+            createInstanceBuffer();
             glEnable(GL_DEPTH_TEST);
             glEnable(GL_CULL_FACE);
             glCullFace(GL_BACK);
@@ -164,33 +165,12 @@ namespace Eugenix
         }
 
     private:
-        void createGeometry()
+        void createInstanceBuffer()
         {
             using namespace Render;
-            using InstancingTutorial::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : corners) vertices.push_back({p, n});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
             _instanceBuffer.Create();
             _instanceBuffer.Storage(Core::Data{nullptr, sizeof(glm::mat4) * maxGridSide * maxGridSide}, GL_DYNAMIC_STORAGE_BIT);
-            _vao.Create();
-            _vao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
             _vao.AttachVertices(1, _instanceBuffer, sizeof(glm::mat4));
-            _vao.AttachIndices(_indexBuffer);
-            _vao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position), 0});
-            _vao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal), 0});
             for (uint32_t column = 0; column < 4; ++column)
                 _vao.Attribute({2 + column, 4, DataType::Float, false,
                     static_cast<uint32_t>(column * sizeof(glm::vec4)), 1});

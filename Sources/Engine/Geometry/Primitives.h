@@ -59,17 +59,18 @@ namespace Eugenix::Geometry
             mesh.indices.insert(mesh.indices.end(), {a, b, c, b, d, c});
         }
 
+        // The two triangles use the same diagonal as the indexed tutorial meshes.
         inline void face(MeshData& mesh, glm::vec3 center, glm::vec3 u, glm::vec3 v, glm::vec3 normal,
-                         glm::vec3 tangent, bool flipV = false)
+                         glm::vec3 tangent)
         {
             const auto first = static_cast<uint32_t>(mesh.vertices.size());
-            for (int y = 0; y < 2; ++y)
-                for (int x = 0; x < 2; ++x)
-                    mesh.vertices.push_back({center + float(2 * x - 1) * u + float(2 * y - 1) * v,
-                                             normal,
-                                             {float(x), float(flipV ? 1 - y : y)},
-                                             {tangent, flipV ? -1.f : 1.f}});
-            cell(mesh, first, 2);
+            const glm::vec4 t(tangent, 1);
+            mesh.vertices.push_back({center - u - v, normal, {0, 0}, t});
+            mesh.vertices.push_back({center + u - v, normal, {1, 0}, t});
+            mesh.vertices.push_back({center + u + v, normal, {1, 1}, t});
+            mesh.vertices.push_back({center - u + v, normal, {0, 1}, t});
+            mesh.indices.insert(mesh.indices.end(),
+                                {first, first + 1, first + 2, first, first + 2, first + 3});
         }
 
         // Revolve the profile from north to south. A capsule inserts a vertical strip
@@ -163,6 +164,16 @@ namespace Eugenix::Geometry
         return mesh;
     }
 
+    // Centered in XY. Unlike sprites, texture V increases toward +Y.
+    [[nodiscard]] inline Result CreateQuad(float width = 1, float height = 1)
+    {
+        if (!Detail::positive(width) || !Detail::positive(height))
+            return std::unexpected("Invalid quad dimensions");
+        MeshData mesh;
+        Detail::face(mesh, glm::vec3(0), {width * .5f, 0, 0}, {0, height * .5f, 0}, {0, 0, 1}, {1, 0, 0});
+        return mesh;
+    }
+
     [[nodiscard]] inline Result CreateBox(float width = 1, float height = 1, float depth = 1)
     {
         if (!Detail::positive(width) || !Detail::positive(height) || !Detail::positive(depth))
@@ -173,7 +184,7 @@ namespace Eugenix::Geometry
         const glm::vec3 half = glm::vec3(width, height, depth) * .5f;
         const glm::mat3 axes(1);
         for (int i = 0; i < 3; ++i)
-            for (float sign : {-1.f, 1.f})
+            for (float sign : {1.f, -1.f})
             {
                 const auto n = axes[i] * sign;
                 const auto u = axes[(i + 1) % 3];
@@ -203,8 +214,13 @@ namespace Eugenix::Geometry
         if (!Detail::positive(size.x) || !Detail::positive(size.y))
             return std::unexpected("Invalid sprite rectangle");
         MeshData mesh;
-        Detail::face(mesh, glm::vec3(low + size * .5f, 0), {size.x * .5f, 0, 0}, {0, size.y * .5f, 0},
-                     {0, 0, 1}, {1, 0, 0}, true);
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 2; ++x)
+                mesh.vertices.push_back({{x ? high.x : low.x, y ? high.y : low.y, 0},
+                                         {0, 0, 1},
+                                         {float(x), float(1 - y)},
+                                         {1, 0, 0, -1}});
+        Detail::cell(mesh, 0, 2);
         return mesh;
     }
 

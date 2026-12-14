@@ -1,18 +1,15 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
+#include "GeometryUpload.h"
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -22,12 +19,6 @@
 
 namespace Eugenix::LearnPBRIBL
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-    };
-
     inline constexpr std::string_view vertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -132,7 +123,8 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(LearnPBRIBL::vertex, LearnPBRIBL::fragment);
-            if (!createSphere())
+            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+                                          _array, _vertices, _indices, _indexCount))
                 return false;
             _wasSeamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) == GL_TRUE;
             glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
@@ -238,28 +230,6 @@ namespace Eugenix
         }
 
     private:
-        bool createSphere()
-        {
-            using namespace Render;
-            const auto sphere = Geometry::CreateSphere(48, 32, 1.f);
-            if (!sphere)
-                return false;
-
-            const auto vertices = sphere->PositionNormals<LearnPBRIBL::Vertex>();
-            const auto& indices = sphere->indices;
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _array.Create();
-            _array.AttachVertices(0, _vertices, sizeof(LearnPBRIBL::Vertex));
-            _array.AttachIndices(_indices);
-            _array.Attribute({ 0, 3, DataType::Float, false, offsetof(LearnPBRIBL::Vertex, position) });
-            _array.Attribute({ 1, 3, DataType::Float, false, offsetof(LearnPBRIBL::Vertex, normal) });
-            return true;
-        }
-
         Camera _camera
         {
             glm::vec3(0.0f, 0.0f, 22.0f),

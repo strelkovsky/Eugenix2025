@@ -1,17 +1,8 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace LearnEnvironmentData
-    {
-        struct Vertex
-        {
-            glm::vec3 position, normal;
-        };
-    } // namespace LearnEnvironmentData
-
     class LearnOpenGLEnvironmentApp final : public RasterLesson
     {
       public:
@@ -37,7 +28,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createSphere());
+            EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.35f), Geometry::VertexFormat::PositionNormal,
+                                  _vao, _count));
             EX_TRY(createEnvironment());
             return {};
         }
@@ -115,27 +107,8 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(queueUpload(_environment, images.data(), images.size()));
             return {};
         }
-        Result<> createSphere()
-        {
-            using LearnEnvironmentData::Vertex;
-            const auto sphere = Geometry::CreateSphere(48, 32, 1.35f);
-            if (!sphere)
-                return fail(ErrorKind::Initialization, sphere.error());
-
-            const auto vertices = sphere->PositionNormals<Vertex>();
-            const auto& indices = sphere->indices;
-            _count = static_cast<uint32_t>(indices.size());
-            EX_ASSIGN(_vertices, upload(vertices));
-            EX_ASSIGN(_indices, upload(indices));
-            EX_TRY(_vao.vertices(0, _vertices, sizeof(Vertex)));
-            _vao.indices = _indices;
-            _vao.attribute(0, 3, offsetof(Vertex, position));
-            _vao.attribute(1, 3, offsetof(Vertex, normal));
-            return {};
-        }
         Camera _camera{glm::vec3(0, 0, 6), glm::vec3(0, 1, 0), -90, 0, 3.0f, 0.12f};
         Texture* _environment{};
-        Buffer *_vertices{}, *_indices{};
         Mesh _vao, _screenVao;
 
         uint32_t _count{};

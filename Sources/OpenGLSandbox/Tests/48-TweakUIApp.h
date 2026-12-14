@@ -1,15 +1,13 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
+#include "GeometryUpload.h"
 
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <string_view>
-#include <vector>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include "App/SandboxApp.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -18,7 +16,6 @@
 
 namespace Eugenix::TweakUI48
 {
-    using Vertex = Geometry::Vertex;
     inline constexpr std::string_view vertexShader = R"glsl(
 #version 460 core
 layout(location=0) in vec3 position;
@@ -56,20 +53,7 @@ void main() {
         Render::OpenGL::Buffer vertices, indices;
         Render::OpenGL::VertexArray vao;
         uint32_t count{};
-        void Create(const std::vector<Vertex>& v, const std::vector<uint32_t>& i)
-        {
-            using namespace Render;
-            count = static_cast<uint32_t>(i.size());
-            vertices.Create();
-            vertices.Storage(Core::MakeData(v));
-            indices.Create();
-            indices.Storage(Core::MakeData(i));
-            vao.Create();
-            vao.AttachVertices(0, vertices, sizeof(Vertex));
-            vao.AttachIndices(indices);
-            vao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            vao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-        }
+
         void Destroy()
         {
             vao.Destroy();
@@ -101,9 +85,10 @@ namespace Eugenix
             static_assert(std::tuple_size_v<decltype(shapes)> == std::tuple_size_v<decltype(_meshes)>);
             for (size_t i = 0; i < shapes.size(); ++i)
             {
-                if (!shapes[i])
+                auto& mesh = _meshes[i];
+                if (!Tutorial::UploadGeometry(shapes[i], Geometry::VertexFormat::PositionNormal,
+                                              mesh.vao, mesh.vertices, mesh.indices, mesh.count))
                     return false;
-                _meshes[i].Create(shapes[i]->vertices, shapes[i]->indices);
             }
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;

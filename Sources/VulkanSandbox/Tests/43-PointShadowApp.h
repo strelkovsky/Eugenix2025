@@ -3,7 +3,6 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-
     class OGLDevPointShadow43App final : public RasterLesson
     {
       public:
@@ -44,7 +43,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createGeometry());
+            EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                  _meshVao, _indexCount));
             EX_ASSIGN(_shadowCube, texture({shadowSize, shadowSize}, VK_FORMAT_R32_SFLOAT, 6));
             _shadowCube->nearest = true;
             EX_ASSIGN(_z, texture({shadowSize, shadowSize}, depthFormat));
@@ -164,42 +164,12 @@ namespace Eugenix::Vulkan::Tutorial
                               {0.35f, 0.72f, 0.25f}));
             return {};
         }
-        Result<> createGeometry()
-        {
-
-            using Vertex = SceneVertex;
-            const std::array<glm::vec3, 6> normals = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> tangents = {
-                {{0, 1, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 1}, {1, 0, 0}, {1, 0, 0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0, 0}, {1, 0}, {1, 1}, {0, 1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n - u - v, n + u - v, n + u + v, n - u + v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i)
-                    vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first + 1, first + 2, first, first + 2, first + 3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            EX_ASSIGN(_vertexBuffer, upload(vertices));
-            EX_ASSIGN(_indexBuffer, upload(indices));
-            EX_TRY(_meshVao.vertices(0, _vertexBuffer, sizeof(Vertex)));
-            _meshVao.indices = _indexBuffer;
-            _meshVao.attribute(0, 3, offsetof(Vertex, position));
-            _meshVao.attribute(1, 3, offsetof(Vertex, normal));
-            _meshVao.attribute(2, 2, offsetof(Vertex, uv));
-            return {};
-        }
 
         static constexpr int shadowSize = 512;
         static constexpr float lightFar = 18.0f;
         Camera _camera{glm::vec3(7, 5.5f, 11), glm::vec3(0, 1, 0), -122.0f, -20.0f, 4.0f, 0.12f};
         Texture* _shadowCube{};
-        Buffer *_vertexBuffer{}, *_indexBuffer{};
+
         Mesh _meshVao, _screenVao;
 
         uint32_t _indexCount{};

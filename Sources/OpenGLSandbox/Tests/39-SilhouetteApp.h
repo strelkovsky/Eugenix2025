@@ -1,10 +1,9 @@
 #pragma once
+#include "Engine/Geometry/VertexFormats.h"
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <string_view>
-#include <vector>
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -21,8 +20,6 @@ namespace Eugenix
 {
     namespace SilhouetteTutorial
     {
-        struct Vertex { glm::vec3 position; glm::vec3 normal; };
-
         // Both passes use the same positions and world matrix.
         inline constexpr std::string_view vertexShader = R"glsl(
 #version 460 core
@@ -125,7 +122,8 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
             using namespace SilhouetteTutorial;
             BuildProgram(_surfaceProgram, vertexShader, surfaceFragmentShader);
             BuildProgram(_silhouetteProgram, vertexShader, silhouetteFragmentShader, silhouetteGeometryShader);
-            createCube();
+            if (!createCube())
+                return false;
             glEnable(GL_DEPTH_TEST);
             glDisable(GL_CULL_FACE);
             GLfloat range[2]{};
@@ -223,23 +221,17 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
         }
 
     private:
-        void createCube()
+        bool createCube()
         {
             using namespace Render;
-            using SilhouetteTutorial::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            std::vector<Vertex> vertices;
-            std::vector<glm::vec3> positions;
-            std::vector<uint32_t> triangles;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (const auto& p : corners) { vertices.push_back({p, n}); positions.push_back(p); }
-                triangles.insert(triangles.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
+            using Vertex = Geometry::PositionNormalVertex;
+            const auto box = Geometry::CreateBox(2, 2, 2);
+            if (!box)
+                return false;
+
+            const auto vertices = box->PositionNormals<Vertex>();
+            const auto positions = box->Positions();
+            const auto& triangles = box->indices;
             const auto adjacency = Utils::BuildTriangleAdjacency(positions, triangles);
             _triangleIndexCount = static_cast<uint32_t>(triangles.size());
             _adjacencyIndexCount = static_cast<uint32_t>(adjacency.size());
@@ -256,6 +248,7 @@ void main() { color = vec4(1.0, 0.05, 0.015, 1.0); }
             }
             _surfaceVao.AttachIndices(_triangleBuffer);
             _adjacencyVao.AttachIndices(_adjacencyBuffer);
+            return true;
         }
 
         Camera _camera{glm::vec3(0, 0, 6), glm::vec3(0, 1, 0), -90.0f, 0.0f, 3.0f, 0.12f};

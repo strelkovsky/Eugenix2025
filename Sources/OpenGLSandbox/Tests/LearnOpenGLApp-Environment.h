@@ -1,16 +1,14 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
+#include "GeometryUpload.h"
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <vector>
 #include <imgui.h>
 #include "35-DeferredShadingApp.h"
 #include "Render/OpenGL/TextureCubemap.h"
 
 namespace Eugenix::LearnEnvironment
 {
-    struct Vertex { glm::vec3 position, normal; };
     inline constexpr std::string_view backgroundVertex=R"glsl(
 #version 460 core
 out vec2 uv;
@@ -59,7 +57,8 @@ namespace Eugenix
         bool onInit() override {
             _background=MakeShaderProgram(LearnEnvironment::backgroundVertex,LearnEnvironment::backgroundFragment);
             _object=MakeShaderProgram(LearnEnvironment::objectVertex,LearnEnvironment::objectFragment);
-            if (!createSphere())
+            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.35f), Geometry::VertexFormat::PositionNormal,
+                                          _vao, _vertices, _indices, _count))
                 return false;
             createEnvironment();
             _screenVao.Create();
@@ -109,22 +108,6 @@ namespace Eugenix
             glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
             glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
             glTextureParameteri(_environment.NativeHandle(),GL_TEXTURE_WRAP_R,GL_CLAMP_TO_EDGE);
-        }
-        bool createSphere()
-        {
-            using namespace Render;
-            using LearnEnvironment::Vertex;
-            const auto sphere = Geometry::CreateSphere(48, 32, 1.35f);
-            if (!sphere)
-                return false;
-
-            const auto vertices = sphere->PositionNormals<Vertex>();
-            const auto& indices = sphere->indices;
-            _count=static_cast<uint32_t>(indices.size());
-            _vertices.Create(); _vertices.Storage(Core::MakeData(vertices)); _indices.Create(); _indices.Storage(Core::MakeData(indices));
-            _vao.Create(); _vao.AttachVertices(0,_vertices,sizeof(Vertex)); _vao.AttachIndices(_indices);
-            _vao.Attribute({0,3,DataType::Float,false,offsetof(Vertex,position)}); _vao.Attribute({1,3,DataType::Float,false,offsetof(Vertex,normal)});
-            return true;
         }
         Camera _camera{glm::vec3(0,0,6),glm::vec3(0,1,0),-90,0,3.0f,0.12f};
         Render::OpenGL::TextureCubemap _environment;

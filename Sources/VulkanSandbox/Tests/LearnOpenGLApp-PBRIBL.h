@@ -1,18 +1,8 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace LearnPBRIBLData
-    {
-        struct Vertex
-        {
-            glm::vec3 position;
-            glm::vec3 normal;
-        };
-    } // namespace LearnPBRIBLData
-
     class LearnOpenGLPBRIBLApp final : public RasterLesson
     {
       public:
@@ -80,7 +70,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createSphere());
+            EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+                                  _array, _indexCount));
 
             EX_ASSIGN(_diffuse, texture({32, 32}, hdr, 6));
             EX_ASSIGN(_specular, texture({128, 128}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, 5));
@@ -170,31 +161,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createSphere()
-        {
-            const auto sphere = Geometry::CreateSphere(48, 32, 1.f);
-            if (!sphere)
-                return fail(ErrorKind::Initialization, sphere.error());
-
-            const auto vertices = sphere->PositionNormals<LearnPBRIBLData::Vertex>();
-            const auto& indices = sphere->indices;
-            _indexCount = static_cast<uint32_t>(indices.size());
-
-            EX_ASSIGN(_vertices, upload(vertices));
-
-            EX_ASSIGN(_indices, upload(indices));
-
-            EX_TRY(_array.vertices(0, _vertices, sizeof(LearnPBRIBLData::Vertex)));
-            _array.indices = _indices;
-            _array.attribute(0, 3, offsetof(LearnPBRIBLData::Vertex, position));
-            _array.attribute(1, 3, offsetof(LearnPBRIBLData::Vertex, normal));
-            return {};
-        }
-
         Camera _camera{glm::vec3(0.0f, 0.0f, 22.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, 0.0f, 6.0f, 0.12f};
 
-        Buffer* _vertices{};
-        Buffer* _indices{};
         Mesh _array;
 
         glm::vec3 _albedo{0.5f, 0.035f, 0.02f};

@@ -1,20 +1,17 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
+#include "GeometryUpload.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <string_view>
-#include <vector>
 
 #include <imgui.h>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include "App/SandboxApp.h"
 #include "Assets/Image.h"
-#include "Core/Data.h"
 #include "Render/OpenGL/Buffer.h"
 #include "Render/OpenGL/Commands.h"
 #include "Render/OpenGL/ShaderProgram.h"
@@ -25,12 +22,6 @@
 
 namespace Eugenix::FresnelTutorial
 {
-    struct Vertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-    };
-
     inline constexpr std::string_view backgroundVertex = R"glsl(
 #version 460 core
 out vec2 uv;
@@ -133,7 +124,8 @@ namespace Eugenix
             _backgroundProgram = MakeShaderProgram(FresnelTutorial::backgroundVertex, FresnelTutorial::backgroundFragment);
             _objectProgram = MakeShaderProgram(FresnelTutorial::objectVertex, FresnelTutorial::objectFragment);
             _screenArray.Create();
-            if (!createSphere())
+            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(64, 48, 1.6f), Geometry::VertexFormat::PositionNormal,
+                                          _sphereArray, _vertices, _indices, _indexCount))
                 return false;
             createEnvironment();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -220,28 +212,6 @@ namespace Eugenix
         }
 
     private:
-        bool createSphere()
-        {
-            using namespace Render;
-            const auto sphere = Geometry::CreateSphere(64, 48, 1.6f);
-            if (!sphere)
-                return false;
-
-            const auto vertices = sphere->PositionNormals<FresnelTutorial::Vertex>();
-            const auto& indices = sphere->indices;
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertices.Create();
-            _vertices.Storage(Core::MakeData(vertices));
-            _indices.Create();
-            _indices.Storage(Core::MakeData(indices));
-            _sphereArray.Create();
-            _sphereArray.AttachVertices(0, _vertices, sizeof(FresnelTutorial::Vertex));
-            _sphereArray.AttachIndices(_indices);
-            _sphereArray.Attribute({ 0, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, position) });
-            _sphereArray.Attribute({ 1, 3, DataType::Float, false, offsetof(FresnelTutorial::Vertex, normal) });
-            return true;
-        }
-
         void createEnvironment()
         {
             constexpr int size = 128;

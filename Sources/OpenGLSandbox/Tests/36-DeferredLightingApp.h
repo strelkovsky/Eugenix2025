@@ -1,5 +1,5 @@
 #pragma once
-#include "Engine/Geometry/Primitives.h"
+#include "GeometryUpload.h"
 
 #include "35-DeferredShadingApp.h"
 
@@ -69,9 +69,12 @@ namespace Eugenix
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
             _directionalProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred36::directionalFragment);
             _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
-            createGeometry();
+            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+                                          _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
+                return false;
             createCheckerTexture();
-            if (!createSphere())
+            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(32, 24, 1.f), Geometry::VertexFormat::Position,
+                                          _sphereVao, _sphereVertices, _sphereIndices, _sphereIndexCount))
                 return false;
             _screenVao.Create(); _gBuffer.Resize(width(), height());
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
@@ -154,22 +157,6 @@ namespace Eugenix
             program.SetUniform("screenSize", glm::vec2(float(width()), float(height())));
             program.SetUniform("eyePosition", _camera.getCameraPosition());
         }
-        bool createSphere()
-        {
-            using namespace Render;
-            const auto sphere = Geometry::CreateSphere(32, 24, 1.f);
-            if (!sphere)
-                return false;
-
-            const auto vertices = sphere->Positions();
-            const auto& indices = sphere->indices;
-            _sphereIndexCount = static_cast<uint32_t>(indices.size());
-            _sphereVertices.Create(); _sphereVertices.Storage(Core::MakeData(vertices));
-            _sphereIndices.Create(); _sphereIndices.Storage(Core::MakeData(indices));
-            _sphereVao.Create(); _sphereVao.AttachVertices(0, _sphereVertices, sizeof(glm::vec3));
-            _sphereVao.AttachIndices(_sphereIndices); _sphereVao.Attribute({0, 3, DataType::Float, false, 0});
-            return true;
-        }
         void drawCube(const glm::vec3& position, const glm::vec3& scale, float angle, const glm::vec3& tint)
         {
             auto world = glm::translate(glm::mat4(1.0f), position);
@@ -178,33 +165,6 @@ namespace Eugenix
             _geometryProgram.SetUniform("world", world);
             _geometryProgram.SetUniform("tint", tint);
             Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, _indexCount, Render::DataType::UInt);
-        }
-
-        void createGeometry()
-        {
-            using namespace Render;
-            using Deferred35::Vertex;
-            const std::array<glm::vec3, 6> normals = {{{1,0,0}, {-1,0,0}, {0,1,0}, {0,-1,0}, {0,0,1}, {0,0,-1}}};
-            const std::array<glm::vec3, 6> tangents = {{{0,1,0}, {0,1,0}, {0,0,1}, {0,0,1}, {1,0,0}, {1,0,0}}};
-            const std::array<glm::vec2, 4> uvs = {{{0,0}, {1,0}, {1,1}, {0,1}}};
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (size_t face = 0; face < normals.size(); ++face)
-            {
-                const auto n = normals[face], u = tangents[face], v = glm::cross(n, u);
-                const std::array<glm::vec3, 4> corners = {n-u-v, n+u-v, n+u+v, n-u+v};
-                const auto first = static_cast<uint32_t>(vertices.size());
-                for (size_t i = 0; i < corners.size(); ++i) vertices.push_back({corners[i], n, uvs[i]});
-                indices.insert(indices.end(), {first, first+1, first+2, first, first+2, first+3});
-            }
-            _indexCount = static_cast<uint32_t>(indices.size());
-            _vertexBuffer.Create(); _vertexBuffer.Storage(Core::MakeData(vertices));
-            _indexBuffer.Create(); _indexBuffer.Storage(Core::MakeData(indices));
-            _meshVao.Create(); _meshVao.AttachVertices(0, _vertexBuffer, sizeof(Vertex));
-            _meshVao.AttachIndices(_indexBuffer);
-            _meshVao.Attribute({0, 3, DataType::Float, false, offsetof(Vertex, position)});
-            _meshVao.Attribute({1, 3, DataType::Float, false, offsetof(Vertex, normal)});
-            _meshVao.Attribute({2, 2, DataType::Float, false, offsetof(Vertex, uv)});
         }
 
         void createCheckerTexture()

@@ -1,6 +1,7 @@
-#include "Engine/Geometry/Primitives.h"
+#include "Engine/Geometry/VertexFormats.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 
 namespace
@@ -56,6 +57,59 @@ namespace
         return std::all_of(used.begin(), used.end(), [](bool v) { return v; });
     }
 
+    bool tutorialBox(const MeshData& mesh)
+    {
+        const vec3 normals[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+        const vec3 tangents[] = {{0, 1, 0}, {0, 0, 1}, {1, 0, 0}};
+        const glm::vec2 uv[] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+        const uint32_t indices[] = {0, 1, 2, 0, 2, 3};
+        for (size_t face = 0; face < 6; ++face)
+        {
+            const auto n = normals[face], u = tangents[face / 2], v = glm::cross(n, u);
+            const vec3 corners[] = {n - u - v, n + u - v, n + u + v, n - u + v};
+            for (size_t i = 0; i < 4; ++i)
+            {
+                const auto& vertex = mesh.vertices[face * 4 + i];
+                if (vertex.position != corners[i] || vertex.normal != n || vertex.uv != uv[i] ||
+                    vertex.tangent != glm::vec4(u, 1))
+                    return false;
+            }
+            for (size_t i = 0; i < 6; ++i)
+                if (mesh.indices[face * 6 + i] != face * 4 + indices[i])
+                    return false;
+        }
+        return true;
+    }
+
+    bool vertexStream(const MeshData& mesh, VertexFormat format, size_t count)
+    {
+        return WithVertices(
+            mesh, format,
+            [&](const auto& vertices, auto layout)
+            {
+                if (layout.size() != count || vertices.size() != mesh.vertices.size())
+                    return false;
+                for (size_t i = 0; i < vertices.size(); ++i)
+                {
+                    const auto& v = mesh.vertices[i];
+                    const float* values[] = {&v.position.x, &v.normal.x, &v.uv.x, &v.tangent.x, &v.tangent.w};
+                    const unsigned sizes[] = {3, 3, 2, 3, 1};
+                    const auto* bytes = reinterpret_cast<const unsigned char*>(&vertices[i]);
+                    size_t location = 0;
+                    for (auto attribute : layout)
+                    {
+                        const size_t size = sizes[location] * sizeof(float);
+                        if (attribute.components != sizes[location] ||
+                            attribute.offset + size > sizeof(vertices[i]) ||
+                            std::memcmp(bytes + attribute.offset, values[location], size) != 0)
+                            return false;
+                        ++location;
+                    }
+                }
+                return true;
+            });
+    }
+
     bool roundSurface(const MeshData& mesh, float radius, float halfHeight, size_t segments)
     {
         for (const auto& v : mesh.vertices)
@@ -84,12 +138,27 @@ int main()
               plane->vertices.back().position == vec3(3, 0, -2),
           "XZ grid dimensions and winding");
     check(validMesh(CreateBox(2, 3, 4), 24, 12), "Box face normals and UVs");
+    const auto box = CreateBox(2, 2, 2);
+    check(validMesh(box, 24, 12) && tutorialBox(*box), "Tutorial box face order, UVs and diagonals");
+    check(box && vertexStream(*box, VertexFormat::Position, 1) &&
+              vertexStream(*box, VertexFormat::PositionNormal, 2) &&
+              vertexStream(*box, VertexFormat::Textured, 3) &&
+              vertexStream(*box, VertexFormat::TangentSpace, 5),
+          "Vertex streams and attribute offsets");
+    const auto quad = CreateQuad(4, 4);
+    check(validMesh(quad, 4, 2) && quad->vertices[0].position == vec3(-2, -2, 0) &&
+              quad->vertices[2].position == vec3(2, 2, 0) && quad->vertices[0].uv == glm::vec2(0) &&
+              quad->vertices[2].uv == glm::vec2(1) && quad->vertices[0].normal == vec3(0, 0, 1) &&
+              quad->vertices[0].tangent == glm::vec4(1, 0, 0, 1) &&
+              quad->indices == std::vector<uint32_t>{0, 1, 2, 0, 2, 3},
+          "Normal mapping quad, tangent basis and UVs");
     check(validMesh(CreatePyramid(), 16, 6), "Pyramid base and sides");
     const auto sprite = CreateSprite({-2, -1}, {3, 5});
     check(validMesh(sprite, 4, 2) && sprite->vertices[2].position == vec3(-2, 5, 0) &&
               sprite->vertices[2].uv == glm::vec2(0),
           "Sprite top-left UV");
 
+    check(sprite && vertexStream(*sprite, VertexFormat::TangentSpace, 5), "Negative tangent sign");
     check(validMesh(CreateSphere(3, 2), 10, 6), "Minimum sphere");
     const auto sphere = CreateSphere(13, 7, 2.5f);
     check(validMesh(sphere, 26 + 6 * 14, 2 * 13 * 6) && roundSurface(*sphere, 2.5f, 0, 13),
@@ -104,8 +173,8 @@ int main()
           "Zero cylinder must produce a sphere");
 
     check(!CreatePlane(1, 1, 0, 2) && !CreateBox(-1, 1, 1) && !CreateSprite({2, 1}, {1, 1}) &&
-              !CreatePyramid(1, 0) && !CreateSphere(1, 1, 1) && !CreateSphere(32, 16, 0) &&
-              !CreateCapsule(12, 0) && !CreateCapsule(8, 2, 1, -1),
+              !CreateQuad(0, 2) && !CreateQuad(1, -1) && !CreatePyramid(1, 0) && !CreateSphere(1, 1, 1) &&
+              !CreateSphere(32, 16, 0) && !CreateCapsule(12, 0) && !CreateCapsule(8, 2, 1, -1),
           "Invalid dimensions");
     check(!CreateSphere(32, 16, std::numeric_limits<float>::quiet_NaN()) &&
               !CreateCapsule(8, 2, 1, std::numeric_limits<float>::infinity()),
