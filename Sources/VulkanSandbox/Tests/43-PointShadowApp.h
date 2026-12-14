@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -64,11 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> drawSample() override
         {
 
-            const std::array<glm::vec3, 6> dirs = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> ups = {
-                {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}}};
-            const auto lightProjection = perspectiveNO(glm::radians(90.0f), 1.0f, 0.1f, lightFar);
+            const auto shadowMatrices = Math::Cubemap::ViewProjectionsNO(_lightPosition, 0.1f, lightFar);
 
             use(_shadowProgram);
             _shadowProgram.params.lightPosition = _lightPosition;
@@ -77,8 +74,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 clearColor(lightFar * 4.f, 0, 0, 0);
                 begin({_shadowCube}, _z, false, nullptr, face);
-                _shadowProgram.params.lightViewProjection =
-                    lightProjection * glm::lookAt(_lightPosition, _lightPosition + dirs[face], ups[face]);
+                _shadowProgram.params.lightViewProjection = shadowMatrices[face];
                 EX_TRY(drawScene(_shadowProgram));
                 end();
             }

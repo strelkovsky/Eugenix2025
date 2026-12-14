@@ -1,4 +1,5 @@
 #pragma once
+#include "SandboxCommon/Math/ShadowCascades.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -65,17 +66,18 @@ namespace Eugenix::Vulkan::Tutorial
             const auto projection = perspectiveNO(glm::radians(fov), aspect, nearPlane, farPlane);
             const glm::vec3 toLight = glm::normalize(glm::vec3(-3, 7, 4));
             const auto lightView = glm::lookAt(toLight * 100.0f, glm::vec3(0), glm::vec3(0, 1, 0));
-            const std::array<float, 4> ends = {nearPlane, _splitNear, _splitMiddle, farPlane};
-            for (size_t i = 0; i < 3; ++i)
-                _lightVP[i] = fitCascade(view, lightView, aspect, ends[i], ends[i + 1]);
-            _lightVP[3] = fitCascade(view, lightView, aspect, nearPlane, farPlane);
+            const auto cascades = Sandbox::FitShadowCascades(
+                view, lightView, glm::radians(fov), aspect, {nearPlane, _splitNear, _splitMiddle, farPlane});
+            if (!cascades)
+                return fail(ErrorKind::InvalidState, "Invalid shadow frustum");
+            const auto& lightVP = *cascades;
 
             use(_depthProgram);
             select(_meshVao);
             for (size_t i = 0; i < _shadows.size(); ++i)
             {
                 begin({}, _shadows[i]);
-                _depthProgram.params.lightViewProjection = _lightVP[i];
+                _depthProgram.params.lightViewProjection = lightVP[i];
                 EX_TRY(drawScene(_depthProgram));
                 end();
                 sample(_shadows[i]);
@@ -100,7 +102,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _sceneProgram.params.projection = projection;
 
                 for (int i = 0; i < 4; ++i)
-                    _sceneProgram.params.lightVP[i] = _lightVP[i];
+                    _sceneProgram.params.lightVP[i] = lightVP[i];
                 _sceneProgram.params.lightDirection = toLight;
                 _sceneProgram.params.splitDistances = glm::vec2(_splitNear, _splitMiddle);
                 _sceneProgram.params.farDistance = farPlane;
@@ -137,30 +139,6 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        glm::mat4 fitCascade(const glm::mat4& view, const glm::mat4& lightView, float aspect, float splitNear,
-                             float splitFar) const
-        {
-            const auto sliceProjection = perspectiveNO(glm::radians(fov), aspect, splitNear, splitFar);
-            const auto inverseViewProjection = glm::inverse(sliceProjection * view);
-            glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
-            for (int z = -1; z <= 1; z += 2)
-                for (int y = -1; y <= 1; y += 2)
-                    for (int x = -1; x <= 1; x += 2)
-                    {
-                        glm::vec4 corner =
-                            inverseViewProjection * glm::vec4(float(x), float(y), float(z), 1.0f);
-                        corner /= corner.w;
-                        const glm::vec3 p = glm::vec3(lightView * corner);
-                        lo = glm::min(lo, p);
-                        hi = glm::max(hi, p);
-                    }
-
-            const glm::vec2 pad = (glm::vec2(hi) - glm::vec2(lo)) * 0.03f + glm::vec2(0.05f);
-            constexpr float casterPadding = 30.0f;
-            return orthoNO(lo.x - pad.x, hi.x + pad.x, lo.y - pad.y, hi.y + pad.y, -hi.z - casterPadding,
-                           -lo.z + casterPadding) *
-                   lightView;
-        }
         Result<> drawObject(auto& program, const glm::vec3& position, const glm::vec3& scale, float angle,
                             const glm::vec3& tint)
         {
@@ -191,7 +169,6 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr float fov = 45.0f, nearPlane = 0.1f, farPlane = 55.0f;
         Camera _camera{glm::vec3(0, 5.5f, 14), glm::vec3(0, 1, 0), -90.0f, -16.0f, 5.0f, 0.12f};
         std::array<Texture*, 4> _shadows{};
-        std::array<glm::mat4, 4> _lightVP{};
 
         Mesh _meshVao, _screenVao;
 

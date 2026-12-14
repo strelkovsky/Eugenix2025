@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
 #include "GeometryUpload.h"
 
 #include "42-ShadowPCFApp.h"
@@ -156,9 +157,8 @@ namespace Eugenix
         }
         void onRender() override {
             using namespace Render;
-            const std::array<glm::vec3,6> dirs = {{{1,0,0},{-1,0,0},{0,1,0},{0,-1,0},{0,0,1},{0,0,-1}}};
-            const std::array<glm::vec3,6> ups = {{{0,-1,0},{0,-1,0},{0,0,1},{0,0,-1},{0,-1,0},{0,-1,0}}};
-            const auto lightProjection=glm::perspective(glm::radians(90.0f),1.0f,0.1f,lightFar);
+            const auto shadowMatrices = Math::Cubemap::ViewProjectionsNO(_lightPosition, 0.1f, lightFar);
+
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             _shadowProgram.Bind(); _shadowProgram.SetUniform("lightPosition",_lightPosition); _meshVao.Bind();
@@ -166,7 +166,7 @@ namespace Eugenix
                 _shadowCube.BindFace(face);
                 const float farClear[]={lightFar * 4.0f,0,0,0};
                 glClearBufferfv(GL_COLOR,0,farClear); glClear(GL_DEPTH_BUFFER_BIT);
-                _shadowProgram.SetUniform("lightViewProjection",lightProjection * glm::lookAt(_lightPosition,_lightPosition+dirs[face],ups[face]));
+                _shadowProgram.SetUniform("lightViewProjection", shadowMatrices[face]);
                 drawScene(_shadowProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());

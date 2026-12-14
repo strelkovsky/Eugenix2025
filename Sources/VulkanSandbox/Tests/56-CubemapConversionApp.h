@@ -1,4 +1,6 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
+#include "SandboxCommon/Math/Panorama.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -18,30 +20,6 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<ProgramParams> _program{{"CubemapConversion.vert", "CubemapConversion.frag"}};
         static constexpr float pi = 3.14159265358979323846f;
-        static glm::vec3 samplePanorama(const std::vector<uint8_t>& image, int w, int h,
-                                        const glm::vec3& direction)
-        {
-            const float u = std::atan2(direction.z, direction.x) / (2.0f * pi) + 0.5f;
-            const float v = std::asin(std::clamp(direction.y, -1.0f, 1.0f)) / pi + 0.5f;
-            const float x = u * w - 0.5f;
-            const float y = v * h - 0.5f;
-            const int x0 = static_cast<int>(std::floor(x));
-            const int y0 = static_cast<int>(std::floor(y));
-            const float fx = x - std::floor(x);
-            const float fy = y - std::floor(y);
-
-            const auto texel = [&](int px, int py)
-            {
-                px = (px % w + w) % w;
-                py = std::clamp(py, 0, h - 1);
-                const auto* pixel = image.data() + (py * w + px) * 4;
-                return glm::vec3(pixel[0], pixel[1], pixel[2]) / 255.0f;
-            };
-
-            const auto bottom = glm::mix(texel(x0, y0), texel(x0 + 1, y0), fx);
-            const auto top = glm::mix(texel(x0, y0 + 1), texel(x0 + 1, y0 + 1), fx);
-            return glm::mix(bottom, top, fy);
-        }
 
       protected:
         Result<> prepareSample() override
@@ -117,8 +95,7 @@ namespace Eugenix::Vulkan::Tutorial
                     glm::vec3 color = v < horizon ? glm::vec3(0.15f, 0.27f, 0.18f)
                                                   : glm::mix(glm::vec3(0.85f, 0.71f, 0.51f),
                                                              glm::vec3(0.15f, 0.39f, 0.70f), height);
-                    const glm::vec3 dir(std::cos(latitude) * std::cos(longitude), std::sin(latitude),
-                                        std::cos(latitude) * std::sin(longitude));
+                    const auto dir = Sandbox::Panorama::Direction(longitude, latitude);
                     const float sun = std::pow(
                         std::max(glm::dot(dir, glm::normalize(glm::vec3(0.5f, 0.42f, -0.75f))), 0.0f),
                         400.0f);
@@ -139,15 +116,13 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<uint8_t> data(6 * faceSize * faceSize * 4);
             for (int face = 0; face < 6; ++face)
             {
-
                 for (int y = 0; y < faceSize; ++y)
                 {
-                    const float t = 2.0f * (float(y) + 0.5f) / faceSize - 1.0f;
                     for (int x = 0; x < faceSize; ++x)
                     {
-                        const float s = 2.0f * (float(x) + 0.5f) / faceSize - 1.0f;
-                        const auto color =
-                            samplePanorama(image, panoramaWidth, panoramaHeight, faceDirection(face, s, t));
+                        const auto direction = Math::Cubemap::TexelDirection(face, x, y, faceSize);
+                        const auto color = Sandbox::Panorama::Sample(
+                            image.data(), panoramaWidth, panoramaHeight, direction);
                         auto* pixel = data.data() + face * faceSize * faceSize * 4 + (y * faceSize + x) * 4;
                         pixel[0] = static_cast<uint8_t>(std::clamp(color.r, 0.0f, 1.0f) * 255.0f);
                         pixel[1] = static_cast<uint8_t>(std::clamp(color.g, 0.0f, 1.0f) * 255.0f);

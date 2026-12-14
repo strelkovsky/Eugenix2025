@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -40,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial
             alignas(16) glm::mat4 model{};
             alignas(16) glm::vec3 lightPosition{};
             alignas(16) float farPlane{};
-            alignas(16) glm::mat4 shadowMatrices[6]{};
+            alignas(16) Math::Cubemap::Matrices shadowMatrices{};
         };
         Pass<DepthProgramParams> _depthProgram{{"PointShadows_depthProgram.vert",
                                                 "PointShadows_depthProgram.frag",
@@ -77,23 +78,13 @@ namespace Eugenix::Vulkan::Tutorial
             const glm::vec3 lightPosition =
                 _lightPosition + glm::vec3(_animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f, 0.0f,
                                            _animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f);
-            const std::array<glm::vec3, 6> directions = {
-                {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}};
-            const std::array<glm::vec3, 6> upVectors = {
-                {{0, -1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}, {0, -1, 0}}};
-            const auto lightProjection = perspectiveNO(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
-
             begin({}, _depthCube);
 
             use(_depthProgram);
             _depthProgram.params.lightPosition = lightPosition;
             _depthProgram.params.farPlane = farPlane;
-            for (size_t face = 0; face < directions.size(); ++face)
-            {
-                const auto lightView =
-                    glm::lookAt(lightPosition, lightPosition + directions[face], upVectors[face]);
-                _depthProgram.params.shadowMatrices[face] = lightProjection * lightView;
-            }
+            _depthProgram.params.shadowMatrices =
+                Math::Cubemap::ViewProjectionsNO(lightPosition, nearPlane, farPlane);
             select(_meshArray);
             EX_TRY(drawScene(_depthProgram));
             end();

@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Frustum.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -12,28 +13,6 @@ namespace Eugenix::Vulkan::Tutorial
             bool renderable{};
             std::vector<Node> children;
         };
-        inline std::array<glm::vec4, 6> extractPlanes(const glm::mat4& matrix)
-        {
-            const auto rows = glm::transpose(matrix);
-            std::array<glm::vec4, 6> planes = {{rows[3] + rows[0], rows[3] - rows[0], rows[3] + rows[1],
-                                                rows[3] - rows[1], rows[3] + rows[2], rows[3] - rows[2]}};
-            for (auto& plane : planes)
-            {
-                plane /= glm::length(glm::vec3(plane));
-            }
-            return planes;
-        }
-
-        inline bool sphereVisible(const std::array<glm::vec4, 6>& planes, const glm::vec3& center,
-                                  float radius)
-        {
-            for (const auto& plane : planes)
-            {
-                if (glm::dot(glm::vec3(plane), center) + plane.w < -radius)
-                    return false;
-            }
-            return true;
-        }
     } // namespace LearnSceneGraphData
 
     class LearnOpenGLSceneGraphApp final : public RasterLesson
@@ -75,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 90.0f) *
                 _camera.CalculateViewMatrix();
-            _planes = LearnSceneGraphData::extractPlanes(viewProjection);
+            _planes = Math::Frustum::ExtractPlanes(viewProjection, Math::Frustum::NearNO);
             _visible = 0;
             _tested = 0;
             _root.children.back().local = glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0));
@@ -117,7 +96,7 @@ namespace Eugenix::Vulkan::Tutorial
                     std::max({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])),
                               glm::length(glm::vec3(world[2]))});
                 const bool visible =
-                    !_culling || LearnSceneGraphData::sphereVisible(_planes, center, 1.732051f * scale);
+                    !_culling || Math::Frustum::SphereVisible(_planes, center, 1.732051f * scale);
                 if (visible)
                 {
                     ++_visible;
@@ -186,7 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera _camera{glm::vec3(0, 10, 22), glm::vec3(0, 1, 0), -90.0f, -20.0f, 8.0f, 0.12f};
         LearnSceneGraphData::Node _root;
-        std::array<glm::vec4, 6> _planes{};
+        Math::Frustum::Planes _planes{};
         Buffer* _vertices{};
         Mesh _array;
 

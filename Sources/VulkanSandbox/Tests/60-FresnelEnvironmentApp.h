@@ -1,4 +1,6 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
+#include "SandboxCommon/Math/Panorama.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -103,20 +105,16 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<uint8_t> data(6 * size * size * 4);
             for (int face = 0; face < 6; ++face)
             {
-
                 for (int y = 0; y < size; ++y)
                 {
-                    const float t = 2.0f * (float(y) + 0.5f) / size - 1.0f;
                     for (int x = 0; x < size; ++x)
                     {
-                        const float s = 2.0f * (float(x) + 0.5f) / size - 1.0f;
-                        const auto direction = faceDirection(face, s, t);
-                        const float longitude = std::atan2(direction.z, direction.x);
-                        const float latitude = std::asin(std::clamp(direction.y, -1.0f, 1.0f));
+                        const auto direction = Math::Cubemap::TexelDirection(face, x, y, size);
+                        const auto angles = Sandbox::Panorama::LongitudeLatitude(direction);
                         const float band =
-                            0.35f + 0.65f * std::pow(0.5f + 0.5f * std::cos(longitude * 8.0f), 5.0f);
+                            0.35f + 0.65f * std::pow(0.5f + 0.5f * std::cos(angles.x * 8.0f), 5.0f);
                         const float rings =
-                            0.65f + 0.35f * std::pow(0.5f + 0.5f * std::cos(latitude * 10.0f), 5.0f);
+                            0.65f + 0.35f * std::pow(0.5f + 0.5f * std::cos(angles.y * 10.0f), 5.0f);
                         const glm::vec3 gradient = glm::vec3(0.5f) + 0.5f * direction;
                         const glm::vec3 tint = glm::vec3(0.22f, 0.25f, 0.35f) + gradient * 0.65f;
                         const glm::vec3 color = tint * band * rings;

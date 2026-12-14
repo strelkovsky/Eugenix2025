@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Projection.h"
 #include "SampleApp.h"
 #include "Engine/Geometry/VertexFormats.h"
 #include "SandboxCommon/Camera/LessonCamera.h"
@@ -101,17 +102,12 @@ namespace Eugenix::Vulkan::Tutorial
         // The last vertex stage maps depth back to Vulkan's [0,1] range.
         static mat4 perspectiveNO(float fov, float aspect, float zNear, float zFar)
         {
-            auto m = glm::perspectiveRH(fov, aspect, zNear, zFar);
-            m[2][2] = -(zFar + zNear) / (zFar - zNear);
-            m[3][2] = -2.f * zFar * zNear / (zFar - zNear);
-            return m;
+            return Math::PerspectiveNO(fov, aspect, zNear, zFar);
         }
+
         static mat4 orthoNO(float l, float r, float b, float t, float n, float f)
         {
-            auto m = glm::orthoRH(l, r, b, t, n, f);
-            m[2][2] = -2.f / (f - n);
-            m[3][2] = -(f + n) / (f - n);
-            return m;
+            return Math::OrthoNO(l, r, b, t, n, f);
         }
 
         Result<> uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
@@ -134,24 +130,6 @@ namespace Eugenix::Vulkan::Tutorial
             });
         }
 
-        static glm::vec3 faceDirection(int face, float s, float t)
-        {
-            switch (face)
-            {
-            case 0:
-                return glm::normalize(glm::vec3(1.0f, -t, -s));
-            case 1:
-                return glm::normalize(glm::vec3(-1.0f, -t, s));
-            case 2:
-                return glm::normalize(glm::vec3(s, 1.0f, t));
-            case 3:
-                return glm::normalize(glm::vec3(s, -1.0f, -t));
-            case 4:
-                return glm::normalize(glm::vec3(s, -t, 1.0f));
-            default:
-                return glm::normalize(glm::vec3(-s, -t, -1.0f));
-            }
-        }
         void clearColor(float r, float g, float b, float a)
         {
             background = {{r, g, b, a}};

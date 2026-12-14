@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Cubemap.h"
 #include "GeometryUpload.h"
 
 #include <array>
@@ -265,17 +266,7 @@ namespace Eugenix
                 0.0f,
                 _animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f
             );
-            const std::array<glm::vec3, 6> directions =
-            {{
-                { 1, 0, 0 }, { -1, 0, 0 }, { 0, 1, 0 },
-                { 0, -1, 0 }, { 0, 0, 1 }, { 0, 0, -1 }
-            }};
-            const std::array<glm::vec3, 6> upVectors =
-            {{
-                { 0, -1, 0 }, { 0, -1, 0 }, { 0, 0, 1 },
-                { 0, 0, -1 }, { 0, -1, 0 }, { 0, -1, 0 }
-            }};
-            const auto lightProjection = glm::perspective(glm::radians(90.0f), 1.0f, nearPlane, farPlane);
+            const auto shadowMatrices = Math::Cubemap::ViewProjectionsNO(lightPosition, nearPlane, farPlane);
 
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -289,11 +280,9 @@ namespace Eugenix
             _depthProgram.Bind();
             _depthProgram.SetUniform("lightPosition", lightPosition);
             _depthProgram.SetUniform("farPlane", farPlane);
-            for (size_t face = 0; face < directions.size(); ++face)
-            {
-                const auto lightView = glm::lookAt(lightPosition, lightPosition + directions[face], upVectors[face]);
-                _depthProgram.SetUniform("shadowMatrices[" + std::to_string(face) + "]", lightProjection * lightView);
-            }
+            for (size_t face = 0; face < shadowMatrices.size(); ++face)
+                _depthProgram.SetUniform("shadowMatrices[" + std::to_string(face) + "]", shadowMatrices[face]);
+
             _meshArray.Bind();
             drawScene(_depthProgram);
 

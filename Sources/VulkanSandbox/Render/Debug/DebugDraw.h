@@ -1,4 +1,5 @@
 #pragma once
+#include "Engine/Math/Frustum.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -179,24 +180,13 @@ namespace Eugenix::Vulkan
         }
 
         // The default clip range is Vulkan [0,1]. For perspectiveNO pass -1 as nearClip.
-        bool Frustum(const Matrix& viewProjection, Vec color = Color::Yellow, float nearClip = 0)
+        bool Frustum(const Matrix& viewProjection, Vec color = Color::Yellow, float nearClip = Math::Frustum::NearZO)
         {
-            if (glm::determinant(viewProjection) == 0)
+            const auto points = Math::Frustum::WorldCorners(viewProjection, nearClip);
+            if (!points)
                 return false;
-            const auto inverse = glm::inverse(viewProjection);
-            Corners points;
-            for (unsigned i = 0; i < 8; ++i)
-            {
-                const auto corner =
-                    inverse * glm::vec4(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1.f : nearClip, 1);
-                if (std::abs(corner.w) < epsilon || !std::isfinite(corner.w))
-                    return false;
-                points[i] = Vec(corner) / corner.w;
-                for (int j = 0; j < 3; ++j)
-                    if (!std::isfinite(points[i][j]))
-                        return false;
-            }
-            edges(points, color);
+
+            edges(*points, color);
             return true;
         }
 

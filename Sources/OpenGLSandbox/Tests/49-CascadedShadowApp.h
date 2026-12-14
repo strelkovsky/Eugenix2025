@@ -1,7 +1,7 @@
 #pragma once
+#include "SandboxCommon/Math/ShadowCascades.h"
 #include "GeometryUpload.h"
 
-#include <limits>
 #include "42-ShadowPCFApp.h"
 
 namespace Eugenix::CascadedShadow49
@@ -107,18 +107,21 @@ namespace Eugenix
             using namespace Render;
             const float aspect=float(width())/float(height());
             const auto view=_camera.CalculateViewMatrix();
-            const auto projection=glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane);
+            const auto projection=Math::PerspectiveNO(glm::radians(fov),aspect,nearPlane,farPlane);
             const glm::vec3 toLight=glm::normalize(glm::vec3(-3,7,4));
             const auto lightView=glm::lookAt(toLight*100.0f,glm::vec3(0),glm::vec3(0,1,0));
-            const std::array<float,4> ends={nearPlane,_splitNear,_splitMiddle,farPlane};
-            for (size_t i=0;i<3;++i) _lightVP[i]=fitCascade(view,lightView,aspect,ends[i],ends[i+1]);
-            _lightVP[3]=fitCascade(view,lightView,aspect,nearPlane,farPlane);
+            const auto cascades = Sandbox::FitShadowCascades(
+                view, lightView, glm::radians(fov), aspect, {nearPlane, _splitNear, _splitMiddle, farPlane});
+            if (!cascades)
+                return;
+            const auto& lightVP = *cascades;
+
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
             _depthProgram.Bind(); _meshVao.Bind();
             for (size_t i=0;i<_shadows.size();++i) {
                 _shadows[i].Bind(); glClear(GL_DEPTH_BUFFER_BIT);
-                _depthProgram.SetUniform("lightViewProjection",_lightVP[i]); drawScene(_depthProgram);
+                _depthProgram.SetUniform("lightViewProjection",lightVP[i]); drawScene(_depthProgram);
             }
             glBindFramebuffer(GL_FRAMEBUFFER,0); OpenGL::Commands::Viewport(0,0,width(),height());
             glClearColor(0.045f,0.065f,0.095f,1); glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -131,7 +134,7 @@ namespace Eugenix
                 _sceneProgram.Bind(); _sceneProgram.SetUniform("view",view); _sceneProgram.SetUniform("projection",projection);
                 _sceneProgram.SetUniform("shadow0",0); _sceneProgram.SetUniform("shadow1",1);
                 _sceneProgram.SetUniform("shadow2",2); _sceneProgram.SetUniform("shadowSingle",3);
-                for(int i=0;i<4;++i) _sceneProgram.SetUniform("lightVP["+std::to_string(i)+"]",_lightVP[i]);
+                for(int i=0;i<4;++i) _sceneProgram.SetUniform("lightVP["+std::to_string(i)+"]",lightVP[i]);
                 _sceneProgram.SetUniform("lightDirection",toLight); _sceneProgram.SetUniform("splitDistances",glm::vec2(_splitNear,_splitMiddle));
                 _sceneProgram.SetUniform("farDistance",farPlane); _sceneProgram.SetUniform("bias",_bias);
                 _sceneProgram.SetUniform("pcf",_pcf); _sceneProgram.SetUniform("singleMap",_viewMode==1);
@@ -160,21 +163,6 @@ namespace Eugenix
             _depthProgram.Destroy(); _sceneProgram.Destroy(); _previewProgram.Destroy();
         }
     private:
-        glm::mat4 fitCascade(const glm::mat4& view,const glm::mat4& lightView,float aspect,float splitNear,float splitFar) const {
-            const auto sliceProjection=glm::perspective(glm::radians(fov),aspect,splitNear,splitFar);
-            const auto inverseViewProjection=glm::inverse(sliceProjection*view);
-            glm::vec3 lo(std::numeric_limits<float>::max()), hi(std::numeric_limits<float>::lowest());
-            for(int z=-1;z<=1;z+=2) for(int y=-1;y<=1;y+=2) for(int x=-1;x<=1;x+=2) {
-                glm::vec4 corner=inverseViewProjection*glm::vec4(float(x),float(y),float(z),1.0f);
-                corner/=corner.w;
-                const glm::vec3 p=glm::vec3(lightView*corner);
-                lo=glm::min(lo,p); hi=glm::max(hi,p);
-            }
-            // XY padding prevents edge clipping; Z padding includes nearby off-frustum casters.
-            const glm::vec2 pad=(glm::vec2(hi)-glm::vec2(lo))*0.03f+glm::vec2(0.05f);
-            constexpr float casterPadding=30.0f;
-            return glm::ortho(lo.x-pad.x,hi.x+pad.x,lo.y-pad.y,hi.y+pad.y,-hi.z-casterPadding,-lo.z+casterPadding)*lightView;
-        }
         void drawObject(Render::OpenGL::ShaderProgram& program,const glm::vec3& position,const glm::vec3& scale,float angle,const glm::vec3& tint) {
             auto m=glm::translate(glm::mat4(1),position); m=glm::rotate(m,angle,glm::vec3(0,1,0)); m=glm::scale(m,scale);
             program.SetUniform("model",m); program.SetUniform("tint",tint);
@@ -194,7 +182,6 @@ namespace Eugenix
         static constexpr float fov=45.0f,nearPlane=0.1f,farPlane=55.0f;
         Camera _camera{glm::vec3(0,5.5f,14),glm::vec3(0,1,0),-90.0f,-16.0f,5.0f,0.12f};
         std::array<PCF42::ShadowMap,4> _shadows;
-        std::array<glm::mat4,4> _lightVP{};
         Render::OpenGL::Buffer _vertexBuffer,_indexBuffer;
         Render::OpenGL::VertexArray _meshVao,_screenVao;
         Render::OpenGL::ShaderProgram _depthProgram,_sceneProgram,_previewProgram;

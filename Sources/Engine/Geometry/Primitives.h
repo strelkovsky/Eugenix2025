@@ -1,4 +1,5 @@
 #pragma once
+#include "TangentSpace.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -60,11 +61,10 @@ namespace Eugenix::Geometry
         }
 
         // The two triangles use the same diagonal as the indexed tutorial meshes.
-        inline void face(MeshData& mesh, glm::vec3 center, glm::vec3 u, glm::vec3 v, glm::vec3 normal,
-                         glm::vec3 tangent)
+        inline void face(MeshData& mesh, glm::vec3 center, glm::vec3 u, glm::vec3 v, glm::vec3 normal)
         {
             const auto first = static_cast<uint32_t>(mesh.vertices.size());
-            const glm::vec4 t(tangent, 1);
+            const auto t = CalculateTangentBasis(normal, u, v);
             mesh.vertices.push_back({center - u - v, normal, {0, 0}, t});
             mesh.vertices.push_back({center + u - v, normal, {1, 0}, t});
             mesh.vertices.push_back({center + u + v, normal, {1, 1}, t});
@@ -170,7 +170,7 @@ namespace Eugenix::Geometry
         if (!Detail::positive(width) || !Detail::positive(height))
             return std::unexpected("Invalid quad dimensions");
         MeshData mesh;
-        Detail::face(mesh, glm::vec3(0), {width * .5f, 0, 0}, {0, height * .5f, 0}, {0, 0, 1}, {1, 0, 0});
+        Detail::face(mesh, glm::vec3(0), {width * .5f, 0, 0}, {0, height * .5f, 0}, {0, 0, 1});
         return mesh;
     }
 
@@ -188,7 +188,7 @@ namespace Eugenix::Geometry
             {
                 const auto n = axes[i] * sign;
                 const auto u = axes[(i + 1) % 3];
-                Detail::face(mesh, n * half, u * half, glm::cross(n, u) * half, n, u);
+                Detail::face(mesh, n * half, u * half, glm::cross(n, u) * half, n);
             }
         return mesh;
     }
@@ -238,14 +238,14 @@ namespace Eugenix::Geometry
         {
             const auto a = base[i], b = base[(i + 1) % 4];
             const auto normal = glm::normalize(glm::cross(top - a, b - a));
-            const glm::vec4 tangent(glm::normalize(b - a), -1);
+            const auto tangent = CalculateTangentBasis(normal, b - a, top - a);
             const auto first = uint32_t(mesh.vertices.size());
             mesh.vertices.push_back({a, normal, {0, 0}, tangent});
             mesh.vertices.push_back({top, normal, {.5f, 1}, tangent});
             mesh.vertices.push_back({b, normal, {1, 0}, tangent});
             mesh.indices.insert(mesh.indices.end(), {first, first + 1, first + 2});
         }
-        Detail::face(mesh, {0, -h, 0}, {h, 0, 0}, {0, 0, h}, {0, -1, 0}, {1, 0, 0});
+        Detail::face(mesh, {0, -h, 0}, {h, 0, 0}, {0, 0, h}, {0, -1, 0});
         return mesh;
     }
 } // namespace Eugenix::Geometry

@@ -134,6 +134,15 @@ if(BUILD_TESTING)
             TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
+    # Exercise the shared headers with both sandbox GLM configurations.
+    foreach(target IN ITEMS MathChecks MathChecksZO)
+        add_executable(${target} ../SandboxCommon/Math/Tests/MathChecks.cpp)
+        target_compile_features(${target} PRIVATE cxx_std_23)
+        target_include_directories(${target} PRIVATE .. ${deps}/glm)
+        add_test(NAME ${target} COMMAND ${target})
+    endforeach()
+    target_compile_definitions(MathChecksZO PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
+
     add_executable(CameraChecks ../SandboxCommon/Camera/Tests/CameraChecks.cpp)
     target_compile_features(CameraChecks PRIVATE cxx_std_23)
     target_include_directories(CameraChecks PRIVATE .. ${deps}/glm)
@@ -148,7 +157,7 @@ if(BUILD_TESTING)
 
     add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
     target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)
-    target_include_directories(DebugDrawChecks PRIVATE . ${deps}/glm)
+    target_include_directories(DebugDrawChecks PRIVATE . .. ${deps}/glm)
     add_test(NAME DebugDrawGeometry COMMAND DebugDrawChecks)
 
     foreach(frames IN ITEMS 1 2)

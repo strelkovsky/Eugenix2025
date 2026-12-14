@@ -1,22 +1,9 @@
 #pragma once
+#include "SandboxCommon/Math/Heightmap.h"
 #include "Tutorials/RasterLesson.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace LearnHeightmapData
-    {
-        struct Vertex
-        {
-            glm::vec3 position;
-            glm::vec3 normal;
-        };
-        inline float sampleHeight(float x, float z)
-        {
-            return 2.4f * std::exp(-(x * x + z * z) / 80.0f) +
-                   0.45f * std::sin(x * 0.55f) * std::cos(z * 0.45f) + 0.12f * std::sin(x * 1.7f + z * 1.2f);
-        }
-    } // namespace LearnHeightmapData
-
     class LearnOpenGLHeightmapApp final : public RasterLesson
     {
       public:
@@ -38,7 +25,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(createTerrain());
+            EX_TRY(uploadGeometry(Sandbox::Heightmap::CreateTerrain(), Geometry::VertexFormat::PositionNormal,
+                                  _array, _indexCount));
             return {};
         }
 
@@ -87,6 +75,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Begin("LearnOpenGL: CPU Heightmap");
             ImGui::SliderFloat("Height scale", &_heightScale, 0.0f, 3.0f);
             ImGui::Checkbox("Wireframe", &_wireframe);
+            constexpr int gridSize = Sandbox::Heightmap::GridSize;
             ImGui::Text("CPU grid: %d x %d; triangles: %u", gridSize, gridSize, _indexCount / 3);
             ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
             ImGui::End();
@@ -94,55 +83,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createTerrain()
-        {
-            using LearnHeightmapData::Vertex;
-            constexpr float extent = 15.0f;
-            constexpr float step = 2.0f * extent / (gridSize - 1);
-            std::vector<Vertex> vertices;
-            std::vector<uint32_t> indices;
-            for (int z = 0; z < gridSize; ++z)
-            {
-                for (int x = 0; x < gridSize; ++x)
-                {
-                    const float px = -extent + x * step;
-                    const float pz = -extent + z * step;
-                    const float dx = (LearnHeightmapData::sampleHeight(px + step, pz) -
-                                      LearnHeightmapData::sampleHeight(px - step, pz)) /
-                                     (2.0f * step);
-                    const float dz = (LearnHeightmapData::sampleHeight(px, pz + step) -
-                                      LearnHeightmapData::sampleHeight(px, pz - step)) /
-                                     (2.0f * step);
-                    vertices.push_back({{px, LearnHeightmapData::sampleHeight(px, pz), pz},
-                                        glm::normalize(glm::vec3(-dx, 1.0f, -dz))});
-                }
-            }
-            for (int z = 0; z < gridSize - 1; ++z)
-            {
-                for (int x = 0; x < gridSize - 1; ++x)
-                {
-                    const uint32_t a = uint32_t(z * gridSize + x);
-                    const uint32_t b = a + gridSize;
-                    indices.insert(indices.end(), {a, b, a + 1, a + 1, b, b + 1});
-                }
-            }
-            _indexCount = uint32_t(indices.size());
-
-            EX_ASSIGN(_vertices, upload(vertices));
-
-            EX_ASSIGN(_indices, upload(indices));
-
-            EX_TRY(_array.vertices(0, _vertices, sizeof(Vertex)));
-            _array.indices = _indices;
-            _array.attribute(0, 3, offsetof(Vertex, position));
-            _array.attribute(1, 3, offsetof(Vertex, normal));
-            return {};
-        }
-
-        static constexpr int gridSize = 97;
         Camera _camera{glm::vec3(0, 10, 24), glm::vec3(0, 1, 0), -90.0f, -22.0f, 8.0f, 0.12f};
-        Buffer* _vertices{};
-        Buffer* _indices{};
         Mesh _array;
 
         uint32_t _indexCount{};
