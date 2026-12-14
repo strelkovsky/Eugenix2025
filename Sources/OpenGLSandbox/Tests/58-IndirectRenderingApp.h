@@ -78,8 +78,7 @@ namespace Eugenix
                 IndirectRenderingTutorial::fragmentShader
             );
             createGeometry();
-            createDrawCommands();
-            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
+            createDrawBuffers();
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -92,12 +91,15 @@ namespace Eugenix
             {
                 _time += deltaTime;
             }
-            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
         }
 
         void onRender() override
         {
             using namespace Render;
+
+            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount);
+            if (_batch.count == 0)
+                return;
 
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
@@ -115,7 +117,7 @@ namespace Eugenix
                 100.0f
             ) * _camera.CalculateViewMatrix();
 
-            _objects.Update({ _objectData.data(), sizeof(_objectData) });
+            _objects.Update({ _batch.objects.data(), _batch.count * sizeof(_batch.objects[0]) });
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _objects.NativeHandle());
             _program.Bind();
             _program.SetUniform("viewProjection", viewProjection);
@@ -124,15 +126,16 @@ namespace Eugenix
 
             if (_settings.indirect)
             {
+                _drawCommands.Update({ _batch.commands.data(), _batch.count * sizeof(_batch.commands[0]) });
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER, _drawCommands.NativeHandle());
-                glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _settings.drawCount, 0);
+                glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, _batch.count, 0);
                 glBindBuffer(GL_DRAW_INDIRECT_BUFFER, 0);
             }
             else
             {
-                for (int i = 0; i < _settings.drawCount; ++i)
+                for (int i = 0; i < _batch.count; ++i)
                 {
-                    const auto& command = _commands[i];
+                    const auto& command = _batch.commands[i];
                     const auto offset = static_cast<uintptr_t>(command.firstIndex) * sizeof(uint32_t);
                     _program.SetUniform("directObjectIndex", i);
                     glDrawElementsBaseVertex(
@@ -182,12 +185,12 @@ namespace Eugenix
             _vertexArray.Attribute({ 0, 3, DataType::Float, false, 0 });
         }
 
-        void createDrawCommands()
+        void createDrawBuffers()
         {
             _drawCommands.Create();
-            _drawCommands.Storage({ _commands.data(), sizeof(_commands) });
+            _drawCommands.Storage({ nullptr, sizeof(_batch.commands) }, GL_DYNAMIC_STORAGE_BIT);
             _objects.Create();
-            _objects.Storage({ nullptr, sizeof(_objectData) }, GL_DYNAMIC_STORAGE_BIT);
+            _objects.Storage({ nullptr, sizeof(_batch.objects) }, GL_DYNAMIC_STORAGE_BIT);
         }
 
         static constexpr int maxDraws = Sandbox::Simulation::Indirect::maxDraws;
@@ -207,8 +210,7 @@ namespace Eugenix
         Render::OpenGL::Buffer _objects;
         Render::OpenGL::Buffer _drawCommands;
         Render::OpenGL::ShaderProgram _program;
-        static constexpr auto _commands = Sandbox::Simulation::Indirect::MakeCommands();
-        Sandbox::Simulation::Indirect::Objects _objectData{};
+        Sandbox::Simulation::Indirect::DrawBatch _batch;
         Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
     };

@@ -25,10 +25,8 @@ namespace Eugenix::Vulkan::Tutorial
       protected:
         Result<> prepareSample() override
         {
-
             EX_TRY(createGeometry());
-            EX_TRY(createDrawCommands());
-            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
+            EX_TRY(createDrawBuffers());
             return {};
         }
 
@@ -40,11 +38,17 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _time += deltaTime;
             }
-            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
         }
 
         Result<> drawSample() override
         {
+            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount);
+            if (_batch.count == 0)
+                return {};
+
+            EX_TRY(_objects->write(_batch.objects.data(), _batch.count * sizeof(_batch.objects[0])));
+            if (_settings.indirect)
+                EX_TRY(_drawCommands->write(_batch.commands.data(), _batch.count * sizeof(_batch.commands[0])));
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             start();
@@ -53,7 +57,6 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            EX_TRY(_objects->write(_objectData.data(), sizeof(_objectData)));
             bindings.vertices = _objects;
             use(_program);
             _program.params.viewProjection = viewProjection;
@@ -62,20 +65,19 @@ namespace Eugenix::Vulkan::Tutorial
 
             if (_settings.indirect)
             {
-
                 EX_TRY(bindDraw());
-                vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _settings.drawCount,
+                vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _batch.count,
                                          sizeof(VkDrawIndexedIndirectCommand));
                 ++_stats.drawCalls;
-                for (int i = 0; i < _settings.drawCount; ++i)
-                    _stats.geometry(_commands[i].count, _commands[i].instanceCount,
+                for (int i = 0; i < _batch.count; ++i)
+                    _stats.geometry(_batch.commands[i].count, _batch.commands[i].instanceCount,
                                     _program.program.inputTopology());
             }
             else
             {
-                for (int i = 0; i < _settings.drawCount; ++i)
+                for (int i = 0; i < _batch.count; ++i)
                 {
-                    const auto& command = _commands[i];
+                    const auto& command = _batch.commands[i];
 
                     _program.params.directObjectIndex = i;
                     EX_TRY(indexed(command.count, 1, command.firstIndex, command.baseVertex));
@@ -95,7 +97,6 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         Result<> createGeometry()
         {
-
             using Sandbox::Simulation::Indirect::vertices;
             using Sandbox::Simulation::Indirect::indices;
             EX_ASSIGN(_vertices, storage(sizeof(vertices), vertices.data()));
@@ -108,11 +109,10 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createDrawCommands()
+        Result<> createDrawBuffers()
         {
-            EX_ASSIGN(_drawCommands, storage(sizeof(_commands), _commands.data()));
-
-            EX_ASSIGN(_objects, frameStorage(sizeof(_objectData)));
+            EX_ASSIGN(_drawCommands, frameStorage(sizeof(_batch.commands)));
+            EX_ASSIGN(_objects, frameStorage(sizeof(_batch.objects)));
             return {};
         }
 
@@ -126,8 +126,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* _objects{};
         Buffer* _drawCommands{};
 
-        static constexpr auto _commands = Sandbox::Simulation::Indirect::MakeCommands();
-        Sandbox::Simulation::Indirect::Objects _objectData{};
+        Sandbox::Simulation::Indirect::DrawBatch _batch;
         Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
     };

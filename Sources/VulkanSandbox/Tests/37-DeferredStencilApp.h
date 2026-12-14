@@ -110,8 +110,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _checkerTexture;
             select(_meshVao);
             const float angle = _time * 0.35f;
-            const auto objects = Sandbox::Scenes::DeferredScene(angle, -angle);
-            EX_TRY(drawDeferredScene(_geometryProgram, objects, _indexCount));
+            Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
+            EX_TRY(drawDeferredScene(_geometryProgram, _geometryQueue, _indexCount));
 
             clearColor(0, 0, 0, 0);
             end();
@@ -183,6 +183,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _meshVao, _screenVao, _sphereVao;
         Texture* _checkerTexture{};
 
+        Render::RenderQueue _geometryQueue;
         uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
         Sandbox::UI::DeferredLightingSettings _settings;

@@ -104,8 +104,8 @@ namespace Eugenix
             _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
             const float angle = _time * 0.35f;
-            const auto objects = Sandbox::Scenes::DeferredScene(angle, -angle);
-            Tutorial::DrawDeferredScene(_geometryProgram, objects, _indexCount);
+            Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
+            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);
             glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
@@ -154,6 +154,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _meshVao, _screenVao, _sphereVao;
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _directionalProgram, _pointProgram;
+        Render::RenderQueue _geometryQueue;
         uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
         Sandbox::UI::DeferredLightingSettings _settings;

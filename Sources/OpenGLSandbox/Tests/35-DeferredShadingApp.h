@@ -158,8 +158,9 @@ namespace Eugenix
             _checkerTexture.Bind(0);
             _meshVao.Bind();
 
-            const auto objects = Sandbox::Scenes::DeferredScene(_angle, -_angle * 0.7f);
-            Tutorial::DrawDeferredScene(_geometryProgram, objects, _indexCount);
+            Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
+                                                _angle, -_angle * 0.7f);
+            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST);
@@ -203,6 +204,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _meshVao, _screenVao;
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _displayProgram;
+        Render::RenderQueue _geometryQueue;
         uint32_t _indexCount{};
         float _angle{0.35f};
         Sandbox::UI::DeferredShadingSettings _settings;

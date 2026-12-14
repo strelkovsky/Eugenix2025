@@ -20,5 +20,7 @@ namespace Eugenix::Render
         uint32_t mesh{};
         glm::mat4 model{1.0f};
         glm::vec4 color{1.0f};
+        // Optional index into per-object data owned by the pass. It never affects ordering.
+        uint32_t dataIndex{};
     };
 } // namespace Eugenix::Render

@@ -1,5 +1,6 @@
 #pragma once
 #include "GeometryUpload.h"
+#include "SceneDrawing.h"
 #include "SandboxCommon/Scenes/Lighting.h"
 #include "SandboxCommon/UI/LearnOpenGL/Materials.h"
 
@@ -180,13 +181,9 @@ namespace Eugenix
             _program.SetUniform("exposure", _settings.exposure);
             _program.SetUniform("displayMode", _settings.displayMode);
             _array.Bind();
-            for (const auto& sphere : Sandbox::Scenes::PBRGrid())
-            {
-                _program.SetUniform("model", sphere.model);
-                _program.SetUniform("metallic", sphere.metallic);
-                _program.SetUniform("roughness", sphere.roughness);
-                OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _indexCount, DataType::UInt);
-            }
+
+            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
+            Tutorial::DrawPBRGrid(_program, _sphereQueue, _indexCount);
         }
 
         void onDebugUI() override
@@ -217,6 +214,7 @@ namespace Eugenix
         Render::OpenGL::VertexArray _array;
         Render::OpenGL::ShaderProgram _program;
         Sandbox::UI::PBRIBLSettings _settings;
+        Render::RenderQueue _sphereQueue;
         uint32_t _indexCount{};
         bool _wasSeamless{};
         float _time{};

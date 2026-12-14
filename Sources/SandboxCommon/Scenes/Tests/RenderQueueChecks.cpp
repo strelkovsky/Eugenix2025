@@ -1,6 +1,10 @@
 #include "Engine/Render/RenderQueue.h"
 #include "SandboxCommon/Scenes/ColorBlending.h"
+#include "SandboxCommon/Scenes/Deferred.h"
+#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/Simulation/Indirect.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <limits>
@@ -118,11 +122,132 @@ namespace
         check(reversed.size() == 17 && reversed.back().model[3].z == -2.3f,
               "Camera behind panes and no marker lights");
     }
+
+    float distanceSquared(const glm::mat4& model, glm::vec3 eye)
+    {
+        const auto offset = glm::vec3(model[3]) - eye;
+        return glm::dot(offset, offset);
+    }
+
+    void checkDeferred()
+    {
+        namespace Scenes = Sandbox::Scenes;
+        RenderQueue queue;
+        for (const float orangeAngle : {-0.7f, -1.0f})
+        {
+            const auto objects = Scenes::DeferredScene(1.0f, orangeAngle);
+            const glm::vec3 eye(0, 3.5f, 9);
+            Scenes::QueueDeferredScene(queue, eye, 1.0f, orangeAngle);
+            const auto sorted = queue.Sorted();
+            check(sorted.size() == objects.size(), "Deferred geometry count");
+            float last = -1;
+            for (const auto& entry : sorted)
+            {
+                const float distance = distanceSquared(entry.model, eye);
+                check(distance >= last && entry.layer == RenderLayer::Opaque, "Deferred front to back");
+                last = distance;
+            }
+            for (const auto& object : objects)
+            {
+                const auto matches = std::ranges::count_if(
+                    sorted, [&](const RenderItem& entry)
+                    { return entry.model == object.model && entry.color == glm::vec4(object.color, 1); });
+                check(matches == 1, "Deferred tint stays with its transform");
+            }
+        }
+    }
+
+    void checkPBR()
+    {
+        namespace Scenes = Sandbox::Scenes;
+        const auto& grid = Scenes::PBRGrid();
+        RenderQueue queue;
+        for (float x : {-10.0f, 10.0f})
+        {
+            const glm::vec3 eye(x, 0, 22);
+            Scenes::QueuePBRGrid(queue, eye);
+            const auto sorted = queue.Sorted();
+            check(sorted.size() == 49, "All PBR spheres");
+            std::array<bool, 49> seen{};
+            int groups = 0;
+            float lastDistance = -1;
+            float metallic = -1;
+            for (const auto& entry : sorted)
+            {
+                if (entry.dataIndex >= grid.size() || entry.dataIndex >= seen.size())
+                {
+                    check(false, "PBR data index in range");
+                    return;
+                }
+                const auto& sphere = grid[entry.dataIndex];
+                check(!seen[entry.dataIndex] && sphere.model == entry.model, "Sphere retains its material");
+                seen[entry.dataIndex] = true;
+                if (sphere.metallic != metallic)
+                {
+                    ++groups;
+                    metallic = sphere.metallic;
+                    lastDistance = -1;
+                }
+                const float distance = distanceSquared(entry.model, eye);
+                check(entry.material == entry.dataIndex / 7 && distance >= lastDistance,
+                      "PBR order within a metallic row");
+                lastDistance = distance;
+            }
+            check(groups == 7, "One material group per PBR row");
+        }
+    }
+
+    void checkIndirect()
+    {
+        namespace Indirect = Sandbox::Simulation::Indirect;
+        Indirect::DrawBatch batch;
+        for (int requested : {100, 17, 1, 0, 99, 2, 101, -1})
+        {
+            constexpr float time = 0.75f;
+            const glm::vec3 eye(0, 13, 23);
+            batch.Build(eye, time, requested);
+            const int count = std::clamp(requested, 0, Indirect::maxDraws);
+            check(batch.count == count, "Active indirect prefix");
+            std::array<bool, Indirect::maxDraws> seen{};
+            float lastDistance = -1;
+            for (int slot = 0; slot < count; ++slot)
+            {
+                const auto& command = batch.commands[slot];
+                const auto& object = batch.objects[slot];
+                int source = 0;
+                while (source < count && Indirect::ObjectAt(source, time).model != object.model)
+                    ++source;
+                if (source == count)
+                {
+                    check(false, "Only requested source cells are drawn");
+                    return;
+                }
+                check(!seen[source] && object.color == Indirect::ObjectAt(source, time).color,
+                      "Indirect color and transform stay together");
+                seen[source] = true;
+
+                const bool cube = source % 2 == 0;
+                check(cube == (slot < (count + 1) / 2), "Cubes followed by pyramids");
+                check(command.count == (cube ? 36u : 18u) && command.firstIndex == (cube ? 0u : 36u) &&
+                          command.baseVertex == (cube ? 0 : 8) && command.instanceCount == 1 &&
+                          command.baseInstance == 0,
+                      "Direct and indirect slots address the matching mesh");
+                if (slot == (count + 1) / 2)
+                    lastDistance = -1;
+                const float distance = distanceSquared(object.model, eye);
+                check(distance >= lastDistance, "Front to back within each indirect mesh");
+                lastDistance = distance;
+            }
+        }
+    }
 } // namespace
 
 int main()
 {
     checkOrdering();
     checkScene();
+    checkDeferred();
+    checkPBR();
+    checkIndirect();
     return failures == 0 ? 0 : 1;
 }

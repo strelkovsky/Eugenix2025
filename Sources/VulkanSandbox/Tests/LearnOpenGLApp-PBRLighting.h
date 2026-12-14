@@ -69,13 +69,9 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.exposure = _settings.exposure;
             _program.params.displayMode = _settings.displayMode;
             select(_array);
-            for (const auto& sphere : Sandbox::Scenes::PBRGrid())
-            {
-                _program.params.model = sphere.model;
-                _program.params.metallic = sphere.metallic;
-                _program.params.roughness = sphere.roughness;
-                EX_TRY(indexed(_indexCount));
-            }
+
+            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
+            EX_TRY(drawPBRGrid(_program, _sphereQueue, _indexCount));
 
             end();
             return {};
@@ -92,6 +88,7 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _array;
 
         Sandbox::UI::PBRLightingSettings _settings;
+        Render::RenderQueue _sphereQueue;
         uint32_t _indexCount{};
         float _time{};
     };

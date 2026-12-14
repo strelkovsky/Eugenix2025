@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Engine/Render/RenderQueue.h"
+
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -36,7 +39,11 @@ namespace Eugenix::Sandbox::Simulation::Indirect
     static_assert(offsetof(ObjectData, color) == 64);
     static_assert(sizeof(ObjectData) == 80);
 
-    using Objects = std::array<ObjectData, maxDraws>;
+    enum MeshId : uint32_t
+    {
+        Cube,
+        Pyramid
+    };
 
     // A cube followed by a pyramid. Each mesh uses local indices.
     inline const std::array<glm::vec3, 13> vertices = {{{-0.5f, -0.5f, -0.5f},
@@ -56,36 +63,51 @@ namespace Eugenix::Sandbox::Simulation::Indirect
                                                       1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4,
                                                       0, 2, 1, 0, 3, 2, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4}};
 
-    inline constexpr auto MakeCommands()
+    inline ObjectData ObjectAt(int index, float time)
+    {
+        constexpr float center = float(gridSide - 1) * 0.5f;
+        static const std::array<glm::vec4, 4> palette = {{{0.24f, 0.62f, 0.92f, 1.0f},
+                                                         {0.95f, 0.51f, 0.20f, 1.0f},
+                                                         {0.38f, 0.78f, 0.45f, 1.0f},
+                                                         {0.77f, 0.45f, 0.80f, 1.0f}}};
+        const int x = index % gridSide;
+        const int z = index / gridSide;
+        const float phase = time * 0.7f + float(index) * 0.17f;
+        const glm::vec3 position((float(x) - center) * 1.8f, 0.25f * std::sin(phase),
+                                 (float(z) - center) * 1.8f);
+        const auto model = glm::translate(glm::mat4(1), position) *
+                           glm::rotate(glm::mat4(1), phase * 0.5f, glm::vec3(0, 1, 0));
+        return {model, palette[(x + z) % palette.size()]};
+    }
+
+    struct DrawBatch
     {
         std::array<DrawCommand, maxDraws> commands{};
-        for (int i = 0; i < maxDraws; ++i)
+        std::array<ObjectData, maxDraws> objects{};
+        int count{};
+
+        void Build(glm::vec3 eye, float time, int requested)
         {
-            const bool pyramid = (i % 2) != 0;
-            commands[i] = pyramid ? DrawCommand{18, 1, 36, 8, 0} : DrawCommand{36, 1, 0, 0, 0};
+            // The slider selects the first N grid cells, not the first N sorted objects.
+            count = std::clamp(requested, 0, maxDraws);
+            _queue.Begin(eye, maxDraws);
+            for (int i = 0; i < count; ++i)
+            {
+                const auto object = ObjectAt(i, time);
+                _queue.Submit({.mesh = i % 2 == 0 ? Cube : Pyramid, .model = object.model, .color = object.color});
+            }
+
+            // gl_DrawID and directObjectIndex both address the packed, sorted array.
+            int slot = 0;
+            for (const auto& item : _queue.Sorted())
+            {
+                commands[slot] = item.mesh == Cube ? DrawCommand{36, 1, 0, 0, 0} : DrawCommand{18, 1, 36, 8, 0};
+                objects[slot] = {item.model, item.color};
+                ++slot;
+            }
         }
 
-        return commands;
-    }
-
-    inline void UpdateObjects(Objects& objects, float time)
-    {
-        const std::array<glm::vec4, 4> palette = {{{0.24f, 0.62f, 0.92f, 1.0f},
-                                                   {0.95f, 0.51f, 0.20f, 1.0f},
-                                                   {0.38f, 0.78f, 0.45f, 1.0f},
-                                                   {0.77f, 0.45f, 0.80f, 1.0f}}};
-        for (int i = 0; i < maxDraws; ++i)
-        {
-            constexpr float center = float(gridSide - 1) * 0.5f;
-            const int x = i % gridSide;
-            const int z = i / gridSide;
-            const float phase = time * 0.7f + float(i) * 0.17f;
-            const glm::vec3 position((float(x) - center) * 1.8f, 0.25f * std::sin(phase),
-                                     (float(z) - center) * 1.8f);
-            objects[i].model = glm::translate(glm::mat4(1.0f), position) *
-                               glm::rotate(glm::mat4(1.0f), phase * 0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
-            objects[i].color = palette[(x + z) % palette.size()];
-        }
-    }
-
+      private:
+        Render::RenderQueue _queue;
+    };
 } // namespace Eugenix::Sandbox::Simulation::Indirect

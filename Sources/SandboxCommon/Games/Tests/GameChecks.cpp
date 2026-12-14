@@ -184,20 +184,19 @@ namespace
             check(radius >= 7.79f && radius <= 12.21f && std::abs(model[3].y) <= 0.9f, "Orbital band");
         }
 
-        constexpr auto commands = Indirect::MakeCommands();
-        for (const auto& cmd : commands)
+        Indirect::DrawBatch batch;
+        batch.Build({0, 13, 23}, 0.0f, Indirect::maxDraws);
+        for (const auto& cmd : batch.commands)
         {
             check(cmd.firstIndex + cmd.count <= Indirect::indices.size(), "Indirect index range");
             for (uint32_t i = 0; i < cmd.count; ++i)
                 check(Indirect::indices[cmd.firstIndex + i] + cmd.baseVertex < Indirect::vertices.size(),
                       "Indirect vertex range");
         }
-        Indirect::Objects objects{};
-        Indirect::UpdateObjects(objects, 0.0f);
-        check(near(objects.front().model[3].x, -8.1f) && near(objects.back().model[3].z, 8.1f),
+        check(near(Indirect::ObjectAt(0, 0.0f).model[3].x, -8.1f) &&
+                  near(Indirect::ObjectAt(99, 0.0f).model[3].z, 8.1f),
               "Indirect layout");
-        Indirect::UpdateObjects(objects, 1.0f);
-        check(near(objects[0].model[3].y, 0.25f * std::sin(0.7f)), "Indirect motion");
+        check(near(Indirect::ObjectAt(0, 1.0f).model[3].y, 0.25f * std::sin(0.7f)), "Indirect motion");
     }
 
     void checkCompute()

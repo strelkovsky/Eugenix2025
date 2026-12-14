@@ -1,7 +1,9 @@
 #pragma once
 #include "Engine/Math/Projection.h"
 #include "SampleApp.h"
+#include "Engine/Render/RenderQueue.h"
 #include "SandboxCommon/Scenes/Object.h"
+#include "SandboxCommon/Scenes/Lighting.h"
 #include <span>
 #include "Engine/Geometry/VertexFormats.h"
 #include "SandboxCommon/Camera/LessonCamera.h"
@@ -250,12 +252,26 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawDeferredScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        Result<> drawDeferredScene(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
         {
-            for (const auto& object : objects)
+            for (const auto& item : queue.Sorted())
             {
-                pass.params.world = object.model;
-                pass.params.tint = object.color;
+                pass.params.world = item.model;
+                pass.params.tint = glm::vec3(item.color);
+                EX_TRY(indexed(indexCount));
+            }
+            return {};
+        }
+
+        Result<> drawPBRGrid(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
+        {
+            const auto& grid = Sandbox::Scenes::PBRGrid();
+            for (const auto& item : queue.Sorted())
+            {
+                const auto& sphere = grid[item.dataIndex];
+                pass.params.model = item.model;
+                pass.params.metallic = sphere.metallic;
+                pass.params.roughness = sphere.roughness;
                 EX_TRY(indexed(indexCount));
             }
             return {};

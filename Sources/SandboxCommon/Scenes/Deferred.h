@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include "Engine/Render/RenderQueue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,6 +14,16 @@ namespace Eugenix::Sandbox::Scenes
                           Box({-1.3f, -0.2f, 0}, glm::vec3(0.85f), {0.35f, 0.65f, 0.90f}, angle),
                           Box({1.25f, -0.4f, -1}, {0.65f, 1, 0.65f}, {0.95f, 0.52f, 0.25f}, orangeAngle),
                           Box({0.3f, -0.65f, 1.3f}, glm::vec3(0.55f), {0.72f, 0.40f, 0.78f}, angle * 0.5f)};
+    }
+
+    inline void QueueDeferredScene(Render::RenderQueue& queue, glm::vec3 eye, float angle, float orangeAngle)
+    {
+        const auto objects = DeferredScene(angle, orangeAngle);
+        queue.Begin(eye, objects.size());
+
+        // One cube mesh and checker material, with a different tint per instance.
+        for (const auto& object : objects)
+            queue.Submit({.model = object.model, .color = glm::vec4(object.color, 1.0f)});
     }
 
     struct PointLight

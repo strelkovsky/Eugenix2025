@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include "Engine/Render/RenderQueue.h"
 
 #include <algorithm>
 #include <cmath>
@@ -43,6 +44,8 @@ namespace Eugenix::Sandbox::Scenes
             Box({0, -1.6f, -0.3f}, {2.4f, 0.05f, 0.10f}, {0.80f, 0.90f, 1.0f}, 0.3f, Surface::Lit, roll)};
     }
 
+    inline constexpr int pbrGridSide = 7;
+
     struct PBRSphere
     {
         glm::mat4 model;
@@ -54,7 +57,7 @@ namespace Eugenix::Sandbox::Scenes
     {
         static const auto grid = []
         {
-            constexpr int side = 7;
+            constexpr int side = pbrGridSide;
             constexpr float steps = float(side - 1);
             std::array<PBRSphere, side * side> spheres;
             for (int row = 0; row < side; ++row)
@@ -70,6 +73,17 @@ namespace Eugenix::Sandbox::Scenes
             return spheres;
         }();
         return grid;
+    }
+
+    inline void QueuePBRGrid(Render::RenderQueue& queue, glm::vec3 eye)
+    {
+        const auto& grid = PBRGrid();
+        queue.Begin(eye, grid.size());
+        for (uint32_t i = 0; i < grid.size(); ++i)
+        {
+            // Spheres in one row share metallic. Roughness varies per sphere.
+            queue.Submit({.material = i / pbrGridSide, .model = grid[i].model, .dataIndex = i});
+        }
     }
 
     inline glm::vec3 PBRLightPosition(glm::vec3 origin, bool animate, float time)
