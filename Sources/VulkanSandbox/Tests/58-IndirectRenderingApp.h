@@ -1,25 +1,9 @@
 #pragma once
+#include "SandboxCommon/Simulation/Indirect.h"
 #include "Tutorials/RasterLesson.h"
 #include "SandboxCommon/UI/OGLDev/Geometry.h"
-#include <random>
 namespace Eugenix::Vulkan::Tutorial
 {
-    namespace IndirectRenderingTutorial
-    {
-        struct DrawCommand
-        {
-            uint32_t count;
-            uint32_t instanceCount;
-            uint32_t firstIndex;
-            int32_t baseVertex;
-            uint32_t baseInstance;
-        };
-        struct alignas(16) ObjectData
-        {
-            glm::mat4 model;
-            glm::vec4 color;
-        };
-    } // namespace IndirectRenderingTutorial
     class OGLDevIndirectRendering58App final : public RasterLesson
     {
       public:
@@ -44,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(createGeometry());
             EX_TRY(createDrawCommands());
-            updateObjects();
+            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
             return {};
         }
 
@@ -56,7 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _time += deltaTime;
             }
-            updateObjects();
+            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
         }
 
         Result<> drawSample() override
@@ -112,23 +96,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> createGeometry()
         {
 
-            const std::array<glm::vec3, 13> vertices = {{{-0.5f, -0.5f, -0.5f},
-                                                         {0.5f, -0.5f, -0.5f},
-                                                         {0.5f, 0.5f, -0.5f},
-                                                         {-0.5f, 0.5f, -0.5f},
-                                                         {-0.5f, -0.5f, 0.5f},
-                                                         {0.5f, -0.5f, 0.5f},
-                                                         {0.5f, 0.5f, 0.5f},
-                                                         {-0.5f, 0.5f, 0.5f},
-                                                         {-0.6f, -0.5f, -0.6f},
-                                                         {0.6f, -0.5f, -0.6f},
-                                                         {0.6f, -0.5f, 0.6f},
-                                                         {-0.6f, -0.5f, 0.6f},
-                                                         {0.0f, 0.7f, 0.0f}}};
-            const std::array<uint32_t, 54> indices = {{0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 4, 7, 0, 7, 3,
-                                                       1, 2, 6, 1, 6, 5, 3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4,
-                                                       0, 2, 1, 0, 3, 2, 0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4}};
-
+            using Sandbox::Simulation::Indirect::vertices;
+            using Sandbox::Simulation::Indirect::indices;
             EX_ASSIGN(_vertices, storage(sizeof(vertices), vertices.data()));
 
             EX_ASSIGN(_indices, storage(sizeof(indices), indices.data()));
@@ -141,41 +110,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> createDrawCommands()
         {
-            for (int i = 0; i < maxDraws; ++i)
-            {
-                const bool pyramid = (i % 2) != 0;
-                _commands[i] = pyramid ? IndirectRenderingTutorial::DrawCommand{18, 1, 36, 8, 0}
-                                       : IndirectRenderingTutorial::DrawCommand{36, 1, 0, 0, 0};
-            }
-
             EX_ASSIGN(_drawCommands, storage(sizeof(_commands), _commands.data()));
 
             EX_ASSIGN(_objects, frameStorage(sizeof(_objectData)));
             return {};
         }
 
-        void updateObjects()
-        {
-            const std::array<glm::vec4, 4> palette = {{{0.24f, 0.62f, 0.92f, 1.0f},
-                                                       {0.95f, 0.51f, 0.20f, 1.0f},
-                                                       {0.38f, 0.78f, 0.45f, 1.0f},
-                                                       {0.77f, 0.45f, 0.80f, 1.0f}}};
-            for (int i = 0; i < maxDraws; ++i)
-            {
-                const int x = i % gridSide;
-                const int z = i / gridSide;
-                const float phase = _time * 0.7f + float(i) * 0.17f;
-                const glm::vec3 position((float(x) - 4.5f) * 1.8f, 0.25f * std::sin(phase),
-                                         (float(z) - 4.5f) * 1.8f);
-                _objectData[i].model =
-                    glm::translate(glm::mat4(1.0f), position) *
-                    glm::rotate(glm::mat4(1.0f), phase * 0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
-                _objectData[i].color = palette[(x + z) % palette.size()];
-            }
-        }
-
-        static constexpr int gridSide = 10;
-        static constexpr int maxDraws = gridSide * gridSide;
+        static constexpr int maxDraws = Sandbox::Simulation::Indirect::maxDraws;
 
         Camera _camera{
             glm::vec3(0.0f, 13.0f, 23.0f), glm::vec3(0.0f, 1.0f, 0.0f), -90.0f, -28.0f, 6.0f, 0.12f};
@@ -185,8 +126,8 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* _objects{};
         Buffer* _drawCommands{};
 
-        std::array<IndirectRenderingTutorial::DrawCommand, maxDraws> _commands{};
-        std::array<IndirectRenderingTutorial::ObjectData, maxDraws> _objectData{};
+        static constexpr auto _commands = Sandbox::Simulation::Indirect::MakeCommands();
+        Sandbox::Simulation::Indirect::Objects _objectData{};
         Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
     };

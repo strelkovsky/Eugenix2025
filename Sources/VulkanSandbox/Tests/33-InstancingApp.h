@@ -1,4 +1,5 @@
 #pragma once
+#include "SandboxCommon/Simulation/Instancing.h"
 #include "Tutorials/RasterLesson.h"
 #include "SandboxCommon/UI/OGLDev/Geometry.h"
 
@@ -46,19 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
             if (_settings.animate)
                 _time += deltaTime;
-            const int count = _settings.gridSide * _settings.gridSide;
-            _matrices.resize(count);
-            for (int i = 0; i < count; ++i)
-            {
-                const int x = i % _settings.gridSide, z = i / _settings.gridSide;
-                const float center = float(_settings.gridSide - 1) * 0.5f;
-                const float phase = _time + float(i) * 0.16f;
-                const glm::vec3 position{(float(x) - center) * _spacing, 0.35f * std::sin(phase),
-                                         (float(z) - center) * _spacing};
-                const auto translation = glm::translate(glm::mat4(1.0f), position);
-                const auto rotation = glm::rotate(glm::mat4(1.0f), phase * 0.4f, glm::vec3(0, 1, 0));
-                _matrices[i] = glm::scale(translation * rotation, glm::vec3(0.38f));
-            }
+            Sandbox::Simulation::Instancing::UpdateGrid(_matrices, _settings.gridSide, _time);
         }
 
         Result<> drawSample() override
@@ -119,7 +108,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        static constexpr int maxGridSide = 30;
+        static constexpr int maxGridSide = Sandbox::Simulation::Instancing::maxGridSide;
         Camera _camera{glm::vec3(0, 12, 22), glm::vec3(0, 1, 0), -90.0f, -28.0f, 8.0f, 0.12f};
         Buffer* _instanceBuffer{};
         Mesh _vao;
@@ -127,6 +116,6 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<glm::mat4> _matrices;
         uint32_t _indexCount{}, _drawCalls{};
         Sandbox::UI::InstancedGridSettings _settings;
-        float _spacing{1.25f}, _time{}, _submissionMs{};
+        float _time{}, _submissionMs{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

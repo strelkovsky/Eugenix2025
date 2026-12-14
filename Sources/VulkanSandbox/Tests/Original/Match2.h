@@ -2,8 +2,8 @@
 
 #include "../Tutorials/RasterLesson.h"
 #include "Models.h"
-#include <chrono>
-#include <random>
+#include "SandboxCommon/Games/Match2.h"
+#include "SandboxCommon/Games/RandomSeed.h"
 
 namespace Eugenix::Vulkan::Tutorial::Original
 {
@@ -16,39 +16,12 @@ namespace Eugenix::Vulkan::Tutorial::Original
         }
 
       private:
-        struct Card
-        {
-            int pair{};
-            float progress{};
-            bool removed{};
-        };
-        enum class Phase
-        {
-            Ready,
-            Opening,
-            Closing
-        };
-        std::array<Card, 52> cards;
-        std::array<vec3, 26> colors;
-        std::mt19937 random{uint32_t(std::chrono::steady_clock::now().time_since_epoch().count())};
+        using Game = Sandbox::Games::Match2;
+        Game game;
+        std::mt19937 random{Sandbox::Games::RandomSeed()};
         IndexedMesh card;
         Buffer* cameraBuffer{};
         Pass<ObjectData> program{solid()};
-        Phase phase{};
-        int first = -1, current = -1, pairs{};
-
-        void reset()
-        {
-            phase = Phase::Ready;
-            first = current = -1;
-            pairs = 0;
-            for (int i = 0; i < int(cards.size()); ++i)
-                cards[i] = {i / 2};
-            std::shuffle(cards.begin(), cards.end(), random);
-            std::uniform_real_distribution<float> channel(0, 1);
-            for (auto& rgb : colors)
-                rgb = {channel(random), channel(random), channel(random)};
-        }
 
         Result<> prepareSample() override
         {
@@ -58,13 +31,8 @@ namespace Eugenix::Vulkan::Tutorial::Original
             std::vector<Geometry> shapes;
             EX_ASSIGN(shapes, loadShapes("Models/card.obj", 1));
             EX_TRY(card.init(upload(shapes[0].vertices), upload(shapes[0].indices)));
-            reset();
+            game.Deal(random);
             return {};
-        }
-
-        static vec2 center(int i)
-        {
-            return {(i % 13 - 6) * 145.5f, (i / 13 - 1.5f) * 212.f};
         }
 
         static float fit(vec2 size)
@@ -72,64 +40,27 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return std::min({1.f, size.x / 1920.f, size.y / 980.f});
         }
 
-        void animate(float dt)
-        {
-            auto& next = cards[current];
-            if (phase == Phase::Closing)
-            {
-                cards[first].progress = next.progress = std::max(0.f, next.progress - dt);
-                if (next.progress == 0)
-                {
-                    first = current = -1;
-                    phase = Phase::Ready;
-                }
-                return;
-            }
-
-            next.progress = std::min(1.f, next.progress + dt);
-            if (next.progress < 1)
-                return;
-            if (first < 0)
-                first = current;
-            else if (cards[first].pair == next.pair)
-            {
-                cards[first].removed = next.removed = true;
-                first = -1;
-                ++pairs;
-            }
-            else
-            {
-                phase = Phase::Closing;
-                return;
-            }
-            current = -1;
-            phase = Phase::Ready;
-        }
-
         void update(float dt) override
         {
             const auto& io = ImGui::GetIO();
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
-                reset();
-            else if (phase != Phase::Ready)
-                animate(dt);
+                game.Deal(random);
+            else if (game.Busy())
+                game.Update(dt);
             else if (!io.WantCaptureMouse && ImGui::IsMouseClicked(0))
             {
                 const vec2 size(io.DisplaySize.x, io.DisplaySize.y);
                 const vec2 mouse =
                     (vec2(io.MousePos.x, io.MousePos.y) - size * .5f) * vec2(1, -1) / fit(size);
-                for (int i = 0; i < int(cards.size()); ++i)
+                for (int i = 0; i < Game::count; ++i)
                 {
-                    const vec2 offset = abs(mouse - center(i));
-                    if (!cards[i].removed && i != first && offset.x <= 65 && offset.y <= 97.5f)
-                    {
-                        current = i;
-                        phase = Phase::Opening;
+                    const vec2 offset = abs(mouse - Game::Center(i));
+                    if (offset.x <= 65 && offset.y <= 97.5f && game.Pick(i))
                         break;
-                    }
                 }
             }
-            const auto text = "Pairs: " + std::to_string(pairs) + "/26    Space: restart";
+            const auto text = "Pairs: " + std::to_string(game.Pairs()) + "/" +
+                              std::to_string(Game::pairCount) + "    Space: restart";
             ImGui::GetForegroundDrawList()->AddText({12, 12}, IM_COL32_WHITE, text.c_str());
         }
 
@@ -143,17 +74,15 @@ namespace Eugenix::Vulkan::Tutorial::Original
             start();
             use(program);
             select(card.mesh);
-            for (int i = 0; i < int(cards.size()); ++i)
+            for (int i = 0; i < Game::count; ++i)
             {
-                const auto& item = cards[i];
+                const auto& item = game.Cards()[i];
                 if (item.removed)
                     continue;
-                mat4 model = translate(mat4(1), vec3(size * .5f + center(i) * zoom, 0));
-                model = scale(model, vec3(130 * zoom, 130 * zoom, 1));
-                const float angle = glm::smoothstep(0.f, 1.f, item.progress) * radians(180.f);
-                program.params.model = rotate(model, angle, vec3(0, 1, 0));
-                program.params.albedo =
-                    item.progress > .5f ? vec4(colors[item.pair], 1) : vec4(249 / 255.f, 122 / 255.f, 0, 1);
+                mat4 model = translate(mat4(1), vec3(size * .5f + Game::Center(i) * zoom, 0));
+                model = scale(model, vec3(Game::cardScale * zoom, Game::cardScale * zoom, 1));
+                program.params.model = rotate(model, item.Angle(), vec3(0, 1, 0));
+                program.params.albedo = vec4(game.Color(item), 1);
                 EX_TRY(indexed(card.count));
             }
             end();

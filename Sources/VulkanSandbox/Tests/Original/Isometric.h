@@ -2,9 +2,8 @@
 
 #include "../Tutorials/RasterLesson.h"
 #include "Geometry.h"
-#include <glm/gtc/noise.hpp>
-#include <chrono>
-#include <random>
+#include "SandboxCommon/Games/Isometric.h"
+#include "SandboxCommon/Games/RandomSeed.h"
 
 namespace Eugenix::Vulkan::Tutorial::Original
 {
@@ -17,12 +16,10 @@ namespace Eugenix::Vulkan::Tutorial::Original
         }
 
       private:
-        struct Tile
-        {
-            vec2 position;
-            Texture* image;
-        };
-        std::array<Tile, 36> tiles{};
+        using Map = Sandbox::Games::IsometricMap;
+        Map map;
+        Texture *dirt{}, *snow{};
+        vec2 origin{};
         vec2 pan{};
         IndexedMesh tile;
         Buffer* cameraBuffer{};
@@ -34,29 +31,21 @@ namespace Eugenix::Vulkan::Tutorial::Original
             clearColor(.5f, .5f, .5f, 1);
             program.program.blend = Blend::Alpha;
             EX_ASSIGN(cameraBuffer, frameStorage(sizeof(CameraData)));
-            Texture *dirt{}, *snow{};
             EX_ASSIGN(dirt, loadMap("Textures/Isometric/dirt.png", false));
             EX_ASSIGN(snow, loadMap("Textures/Isometric/snow.png", false));
             dirt->nearest = snow->nearest = true;
             const float hw = dirt->extent.width * .5f, hh = dirt->extent.height * .5f;
             const auto data = rectangle(hw, hh);
             EX_TRY(tile.init(upload(data.vertices), upload(data.indices), true));
-            std::mt19937 rng(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()));
-            const float seed = std::uniform_real_distribution<float>(1, 10)(rng);
-            for (int row = 0; row < 6; ++row)
-                for (int col = 0; col < 6; ++col)
-                {
-                    const float noise = glm::simplex(vec3(row * .2f, col * .2f, seed));
-                    tiles[row * 6 + col] = {{(row + col - 5) * hw, (row - col) * hh},
-                                            noise <= -.5f ? snow : dirt};
-                }
+            map.Generate(hw, hh, Sandbox::Games::RandomSeed());
+            origin = {-(Map::side - 1) * hw, 0.0f};
             return {};
         }
 
         void update(float dt) override
         {
             const auto* key = getKeys();
-            pan += vec2(key[GLFW_KEY_A] - key[GLFW_KEY_D], key[GLFW_KEY_W] - key[GLFW_KEY_S]) * (125.f * dt);
+            pan += vec2(key[GLFW_KEY_A] - key[GLFW_KEY_D], key[GLFW_KEY_W] - key[GLFW_KEY_S]) * (Map::panSpeed * dt);
         }
 
         Result<> drawSample() override
@@ -69,10 +58,10 @@ namespace Eugenix::Vulkan::Tutorial::Original
             start(false);
             use(program);
             select(tile.mesh);
-            for (const auto& cell : tiles)
+            for (const auto& cell : map.tiles)
             {
-                program.params.model = translate(mat4(1), vec3(cell.position, 0));
-                bindings.textures[0] = cell.image;
+                program.params.model = translate(mat4(1), vec3(cell.position + origin, 0));
+                bindings.textures[0] = cell.terrain == Map::Terrain::Snow ? snow : dirt;
                 EX_TRY(indexed(tile.count));
             }
             end();

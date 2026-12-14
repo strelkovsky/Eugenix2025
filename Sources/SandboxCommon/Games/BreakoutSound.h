@@ -2,19 +2,16 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <glm/glm.hpp>
 
 #if defined(_WIN32)
 extern "C" __declspec(dllimport) int __stdcall PlaySoundA(const char*, void*, unsigned int);
 #pragma comment(lib, "winmm.lib")
 #endif
 
-namespace Eugenix::Vulkan::Tutorial::BrickGame
+namespace Eugenix::Sandbox::Games::Breakout
 {
-    constexpr float canvasWidth = 800.0f;
-    constexpr float canvasHeight = 600.0f;
 
-    inline void playTone(bool high)
+    inline void PlayTone(bool high)
     {
 #if defined(_WIN32)
         // The asynchronous player keeps the memory pointer, so both WAVs have static lifetime.
@@ -77,25 +74,4 @@ namespace Eugenix::Vulkan::Tutorial::BrickGame
 #endif
     }
 
-    struct Brick
-    {
-        glm::vec2 position;
-        glm::vec2 size;
-        glm::vec3 color;
-        bool alive{true};
-        bool solid{};
-    };
-
-    struct Particle
-    {
-        glm::vec2 position;
-        glm::vec2 velocity;
-        float life{};
-    };
-
-    struct Powerup
-    {
-        glm::vec2 position;
-        bool active{};
-    };
-} // namespace Eugenix::Vulkan::Tutorial::BrickGame
+} // namespace Eugenix::Sandbox::Games::Breakout

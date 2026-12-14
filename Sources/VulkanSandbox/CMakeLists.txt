@@ -143,6 +143,13 @@ if(BUILD_TESTING)
     endforeach()
     target_compile_definitions(MathChecksZO PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
 
+    add_executable(GameChecks ../SandboxCommon/Games/Tests/GameChecks.cpp)
+    target_compile_features(GameChecks PRIVATE cxx_std_23)
+    target_include_directories(GameChecks PRIVATE .. ${deps}/glm)
+    target_compile_definitions(GameChecks PRIVATE
+        LEVEL_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../OpenGLSandbox/Assets/LearnBreakout")
+    add_test(NAME SharedGamesAndSimulation COMMAND GameChecks)
+
     add_executable(SceneChecks ../SandboxCommon/Scenes/Tests/SceneChecks.cpp)
     target_compile_features(SceneChecks PRIVATE cxx_std_23)
     target_include_directories(SceneChecks PRIVATE .. ${deps}/glm)

@@ -1,11 +1,12 @@
 #pragma once
+#include "SandboxCommon/Simulation/Instancing.h"
 
 #include <array>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <random>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -22,18 +23,6 @@
 
 namespace Eugenix::LearnInstancing
 {
-    struct QuadVertex
-    {
-        glm::vec2 position;
-        glm::vec3 color;
-    };
-
-    struct MeshVertex
-    {
-        glm::vec3 position;
-        glm::vec3 normal;
-    };
-
     inline constexpr std::string_view quadVertex = R"glsl(
 #version 460 core
 layout(location = 0) in vec2 position;
@@ -240,21 +229,9 @@ namespace Eugenix
         void createQuads()
         {
             using namespace Render;
-            using LearnInstancing::QuadVertex;
-            const std::array<QuadVertex, 6> vertices =
-            {{
-                { { -0.07f,  0.07f }, { 1.0f, 0.20f, 0.20f } },
-                { {  0.07f, -0.07f }, { 0.20f, 1.0f, 0.20f } },
-                { { -0.07f, -0.07f }, { 0.20f, 0.20f, 1.0f } },
-                { { -0.07f,  0.07f }, { 1.0f, 0.20f, 0.20f } },
-                { {  0.07f,  0.07f }, { 0.20f, 1.0f, 1.0f } },
-                { {  0.07f, -0.07f }, { 0.20f, 1.0f, 0.20f } }
-            }};
-            std::array<glm::vec2, 100> offsets{};
-            for (int i = 0; i < 100; ++i)
-            {
-                offsets[i] = glm::vec2(float(i % 10) - 4.5f, float(i / 10) - 4.5f) * 0.18f;
-            }
+            using Sandbox::Simulation::Instancing::QuadVertex;
+            const auto [vertices, offsets] = Sandbox::Simulation::Instancing::MakeQuads();
+
             _quadVertices.Create();
             _quadVertices.Storage({ vertices.data(), sizeof(vertices) });
             _quadOffsets.Create();
@@ -271,34 +248,10 @@ namespace Eugenix
         void createAsteroidField()
         {
             using namespace Render;
-            using LearnInstancing::MeshVertex;
-            constexpr int rings = 10;
-            constexpr int segments = 16;
-            constexpr float pi = 3.14159265358979323846f;
-            std::vector<MeshVertex> planetVertices;
-            std::vector<MeshVertex> rockVertices;
-            std::vector<uint32_t> indices;
-            for (int y = 0; y <= rings; ++y)
-            {
-                const float theta = pi * float(y) / float(rings);
-                for (int x = 0; x <= segments; ++x)
-                {
-                    const float phi = 2.0f * pi * float(x) / float(segments);
-                    const glm::vec3 n(std::sin(theta) * std::cos(phi), std::cos(theta), std::sin(theta) * std::sin(phi));
-                    const float variation = 0.82f + 0.12f * std::sin(3.0f * phi) * std::sin(theta) + 0.08f * std::cos(5.0f * theta);
-                    planetVertices.push_back({ n, n });
-                    rockVertices.push_back({ n * variation, n });
-                }
-            }
-            for (int y = 0; y < rings; ++y)
-            {
-                for (int x = 0; x < segments; ++x)
-                {
-                    const uint32_t a = static_cast<uint32_t>(y * (segments + 1) + x);
-                    const uint32_t b = a + segments + 1;
-                    indices.insert(indices.end(), { a, a + 1, b, a + 1, b + 1, b });
-                }
-            }
+            using Sandbox::Simulation::Instancing::MeshVertex;
+            auto [planetVertices, rockVertices, indices, matrices] =
+                Sandbox::Simulation::Instancing::MakeAsteroidField();
+            _matrices = std::move(matrices);
             _indexCount = static_cast<uint32_t>(indices.size());
             _planetVertices.Create();
             _planetVertices.Storage(Core::MakeData(planetVertices));
@@ -307,23 +260,6 @@ namespace Eugenix
             _meshIndices.Create();
             _meshIndices.Storage(Core::MakeData(indices));
 
-            std::mt19937 generator(2026);
-            std::uniform_real_distribution<float> radialOffset(-2.2f, 2.2f);
-            std::uniform_real_distribution<float> heightOffset(-0.9f, 0.9f);
-            std::uniform_real_distribution<float> scaleDistribution(0.08f, 0.27f);
-            std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * pi);
-            _matrices.reserve(maxInstances);
-            for (int i = 0; i < maxInstances; ++i)
-            {
-                // A fixed-seed random angle keeps every prefix distributed around the ring.
-                const float angle = angleDistribution(generator);
-                const float radius = 10.0f + radialOffset(generator);
-                const glm::vec3 position(std::sin(angle) * radius, heightOffset(generator), std::cos(angle) * radius);
-                auto model = glm::translate(glm::mat4(1.0f), position);
-                model = glm::rotate(model, angleDistribution(generator), glm::normalize(glm::vec3(0.4f, 0.6f, 0.8f)));
-                model = glm::scale(model, glm::vec3(scaleDistribution(generator)));
-                _matrices.push_back(model);
-            }
             _instanceBuffer.Create();
             _instanceBuffer.Storage(Core::MakeData(_matrices));
             _planetArray.Create();
@@ -345,7 +281,7 @@ namespace Eugenix
             _rockArray.BindingDivisor(1, 1);
         }
 
-        static constexpr int maxInstances = 10000;
+        static constexpr int maxInstances = Sandbox::Simulation::Instancing::asteroidCount;
         Camera _camera
         {
             glm::vec3(0.0f, 15.0f, 28.0f),

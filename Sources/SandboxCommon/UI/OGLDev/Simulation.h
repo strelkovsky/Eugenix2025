@@ -12,8 +12,7 @@ namespace Eugenix::Sandbox::UI
         bool paused{};
     };
 
-    [[nodiscard]] inline bool DrawComputeParticles(ComputeParticlesSettings& settings, int maxParticles,
-                                                   float& accumulator)
+    [[nodiscard]] inline bool DrawComputeParticles(ComputeParticlesSettings& settings, int maxParticles)
     {
         ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(390.0f, 200.0f), ImGuiCond_Appearing);
@@ -24,10 +23,7 @@ namespace Eugenix::Sandbox::UI
         ImGui::SliderFloat("Attraction", &settings.strength, 1.0f, 60.0f);
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("Point size", &settings.pointSize, 1.0f, 6.0f);
-        if (ImGui::Checkbox("Pause", &settings.paused))
-        {
-            accumulator = 0.0f;
-        }
+        ImGui::Checkbox("Pause", &settings.paused);
         ImGui::SameLine();
         const bool reset = ImGui::Button("Reset");
         ImGui::TextUnformatted("WASD / Q,E: move; hold RMB to look.");
@@ -45,7 +41,7 @@ namespace Eugenix::Sandbox::UI
         bool wireframe{};
     };
 
-    [[nodiscard]] inline bool DrawComputeCloth(ComputeClothSettings& settings, float& accumulator)
+    [[nodiscard]] inline bool DrawComputeCloth(ComputeClothSettings& settings)
     {
         ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Appearing);
         ImGui::SetNextWindowSize(ImVec2(400.0f, 220.0f), ImGuiCond_Appearing);
@@ -56,10 +52,7 @@ namespace Eugenix::Sandbox::UI
         ImGui::SliderFloat("Damping", &settings.damping, 0.2f, 1.5f, "%.2f");
         ImGui::SetNextItemWidth(150.0f);
         ImGui::SliderFloat("Wind force", &settings.wind, 0.0f, 1.0f, "%.2f");
-        if (ImGui::Checkbox("Pause", &settings.paused))
-        {
-            accumulator = 0.0f;
-        }
+        ImGui::Checkbox("Pause", &settings.paused);
         ImGui::SameLine();
         const bool reset = ImGui::Button("Reset");
         ImGui::Checkbox("Show triangles", &settings.wireframe);

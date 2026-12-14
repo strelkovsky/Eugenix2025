@@ -1,4 +1,5 @@
 #pragma once
+#include "SandboxCommon/Simulation/Indirect.h"
 
 #include <array>
 #include <cmath>
@@ -18,30 +19,6 @@
 
 namespace Eugenix::IndirectRenderingTutorial
 {
-    struct DrawCommand
-    {
-        uint32_t count;
-        uint32_t instanceCount;
-        uint32_t firstIndex;
-        int32_t baseVertex;
-        uint32_t baseInstance;
-    };
-
-    static_assert(sizeof(DrawCommand) == 20);
-    static_assert(offsetof(DrawCommand, firstIndex) == 8);
-    static_assert(offsetof(DrawCommand, baseVertex) == 12);
-    static_assert(offsetof(DrawCommand, baseInstance) == 16);
-
-    struct alignas(16) ObjectData
-    {
-        glm::mat4 model;
-        glm::vec4 color;
-    };
-
-    static_assert(sizeof(glm::mat4) == 64);
-    static_assert(offsetof(ObjectData, color) == 64);
-    static_assert(sizeof(ObjectData) == 80);
-
     inline constexpr std::string_view vertexShader = R"glsl(
 #version 460 core
 layout(location = 0) in vec3 position;
@@ -102,7 +79,7 @@ namespace Eugenix
             );
             createGeometry();
             createDrawCommands();
-            updateObjects();
+            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             return true;
         }
@@ -115,7 +92,7 @@ namespace Eugenix
             {
                 _time += deltaTime;
             }
-            updateObjects();
+            Sandbox::Simulation::Indirect::UpdateObjects(_objectData, _time);
         }
 
         void onRender() override
@@ -193,24 +170,8 @@ namespace Eugenix
 
             // Both meshes share a vertex buffer and an index buffer. Pyramid
             // indices start at zero and use baseVertex to address its vertices.
-            const std::array<glm::vec3, 13> vertices =
-            {{
-                { -0.5f, -0.5f, -0.5f }, { 0.5f, -0.5f, -0.5f },
-                {  0.5f,  0.5f, -0.5f }, { -0.5f, 0.5f, -0.5f },
-                { -0.5f, -0.5f,  0.5f }, { 0.5f, -0.5f,  0.5f },
-                {  0.5f,  0.5f,  0.5f }, { -0.5f, 0.5f,  0.5f },
-                { -0.6f, -0.5f, -0.6f }, { 0.6f, -0.5f, -0.6f },
-                {  0.6f, -0.5f,  0.6f }, { -0.6f, -0.5f,  0.6f },
-                {  0.0f,  0.7f,  0.0f }
-            }};
-            const std::array<uint32_t, 54> indices =
-            {{
-                0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7,
-                0, 4, 7, 0, 7, 3, 1, 2, 6, 1, 6, 5,
-                3, 7, 6, 3, 6, 2, 0, 1, 5, 0, 5, 4,
-                0, 2, 1, 0, 3, 2, 0, 1, 4,
-                1, 2, 4, 2, 3, 4, 3, 0, 4
-            }};
+            using Sandbox::Simulation::Indirect::vertices;
+            using Sandbox::Simulation::Indirect::indices;
             _vertices.Create();
             _vertices.Storage({ vertices.data(), sizeof(vertices) });
             _indices.Create();
@@ -223,46 +184,13 @@ namespace Eugenix
 
         void createDrawCommands()
         {
-            for (int i = 0; i < maxDraws; ++i)
-            {
-                const bool pyramid = (i % 2) != 0;
-                _commands[i] = pyramid
-                    ? IndirectRenderingTutorial::DrawCommand{ 18, 1, 36, 8, 0 }
-                    : IndirectRenderingTutorial::DrawCommand{ 36, 1, 0, 0, 0 };
-            }
             _drawCommands.Create();
             _drawCommands.Storage({ _commands.data(), sizeof(_commands) });
             _objects.Create();
             _objects.Storage({ nullptr, sizeof(_objectData) }, GL_DYNAMIC_STORAGE_BIT);
         }
 
-        void updateObjects()
-        {
-            const std::array<glm::vec4, 4> palette =
-            {{
-                { 0.24f, 0.62f, 0.92f, 1.0f },
-                { 0.95f, 0.51f, 0.20f, 1.0f },
-                { 0.38f, 0.78f, 0.45f, 1.0f },
-                { 0.77f, 0.45f, 0.80f, 1.0f }
-            }};
-            for (int i = 0; i < maxDraws; ++i)
-            {
-                const int x = i % gridSide;
-                const int z = i / gridSide;
-                const float phase = _time * 0.7f + float(i) * 0.17f;
-                const glm::vec3 position(
-                    (float(x) - 4.5f) * 1.8f,
-                    0.25f * std::sin(phase),
-                    (float(z) - 4.5f) * 1.8f
-                );
-                _objectData[i].model = glm::translate(glm::mat4(1.0f), position) *
-                    glm::rotate(glm::mat4(1.0f), phase * 0.5f, glm::vec3(0.0f, 1.0f, 0.0f));
-                _objectData[i].color = palette[(x + z) % palette.size()];
-            }
-        }
-
-        static constexpr int gridSide = 10;
-        static constexpr int maxDraws = gridSide * gridSide;
+        static constexpr int maxDraws = Sandbox::Simulation::Indirect::maxDraws;
 
         Camera _camera
         {
@@ -279,8 +207,8 @@ namespace Eugenix
         Render::OpenGL::Buffer _objects;
         Render::OpenGL::Buffer _drawCommands;
         Render::OpenGL::ShaderProgram _program;
-        std::array<IndirectRenderingTutorial::DrawCommand, maxDraws> _commands{};
-        std::array<IndirectRenderingTutorial::ObjectData, maxDraws> _objectData{};
+        static constexpr auto _commands = Sandbox::Simulation::Indirect::MakeCommands();
+        Sandbox::Simulation::Indirect::Objects _objectData{};
         Sandbox::UI::IndirectRenderingSettings _settings{.drawCount = maxDraws};
         float _time{};
     };

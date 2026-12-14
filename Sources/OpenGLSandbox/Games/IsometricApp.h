@@ -8,7 +8,8 @@
 
 #include "../Tests/TestUtils.h"
 
-#include "IsometricAppStuff.h"
+#include "SandboxCommon/Games/Isometric.h"
+#include "SandboxCommon/Games/RandomSeed.h"
 
 namespace Eugenix
 {
@@ -33,9 +34,9 @@ namespace Eugenix
             _ground1Texture.Create();
             _ground1Texture.Upload(ground1image);
 
-            auto water1image = _imageLoader.Load("Textures/Isometric/snow.png");
-            _water1Texture.Create();
-            _water1Texture.Upload(water1image);
+            auto snowImage = _imageLoader.Load("Textures/Isometric/snow.png");
+            _snowTexture.Create();
+            _snowTexture.Upload(snowImage);
 
             _tileSampler.Create();
             _tileSampler.Parameter(Render::TextureParam::MinFilter, Render::TextureFilter::Nearest);
@@ -86,8 +87,7 @@ namespace Eugenix
             _cameraUbo.Storage(Core::MakeData(&_cameraData), GL_DYNAMIC_STORAGE_BIT);
             _cameraUbo.Bind(Render::BufferTarget::UBO, Render::BufferBinding::Camera);
 
-            _map.Generate(hw, hh);
-            _map.GenerateCorners();
+            _map.Generate(hw, hh, Sandbox::Games::RandomSeed());
 
             Render::OpenGL::Pipeline::Enable(Render::PipelineFeature::Blend);
             Render::OpenGL::Pipeline::Blend(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -101,19 +101,19 @@ namespace Eugenix
         {
             if (glfwGetKey(WindowHandle(), GLFW_KEY_A) == GLFW_PRESS)
             {
-                _cameraPosition.x += _cameraSpeed * deltaTime;
+                _cameraPosition.x += Sandbox::Games::IsometricMap::panSpeed * deltaTime;
             }
             if (glfwGetKey(WindowHandle(), GLFW_KEY_D) == GLFW_PRESS)
             {
-                _cameraPosition.x -= _cameraSpeed * deltaTime;
+                _cameraPosition.x -= Sandbox::Games::IsometricMap::panSpeed * deltaTime;
             }
             if (glfwGetKey(WindowHandle(), GLFW_KEY_W) == GLFW_PRESS)
             {
-                _cameraPosition.y += _cameraSpeed * deltaTime;
+                _cameraPosition.y += Sandbox::Games::IsometricMap::panSpeed * deltaTime;
             }
             if (glfwGetKey(WindowHandle(), GLFW_KEY_S) == GLFW_PRESS)
             {
-                _cameraPosition.y -= _cameraSpeed * deltaTime;
+                _cameraPosition.y -= Sandbox::Games::IsometricMap::panSpeed * deltaTime;
             }
 
             _cameraData.view = glm::translate(glm::mat4(1.0f), _cameraPosition);
@@ -129,25 +129,14 @@ namespace Eugenix
             _tileSampler.Bind(/*core::texture::albedo*/0);
             _tileVao.Bind();
 
-            for (auto row = 0; row < tile_rows; row++)
+            for (const auto& cell : _map.tiles)
             {
-                for (auto col = 0; col < tile_cols; col++)
-                {
-                    auto& map_tile = _map.tiles[row][col];
-
-                    if (map_tile.type == Game::Ground)
-                    {
-                        _ground1Texture.Bind(/*core::texture::albedo*/0);
-                    }
-                    else if (map_tile.type == Game::Water)
-                    {
-                        _water1Texture.Bind(/*core::texture::albedo*/0);
-                    }
-
-                    _model = glm::translate(glm::mat4(1.0f), glm::vec3(_map.tiles[row][col].position, 1.0f));
-                    _transformUbo.Update(Core::MakeData(&_model));
-                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, /*tile_elements.elements.size()*/6, Render::DataType::UInt);
-                }
+                const bool snow = cell.terrain == Sandbox::Games::IsometricMap::Terrain::Snow;
+                auto& texture = snow ? _snowTexture : _ground1Texture;
+                texture.Bind(0);
+                _model = glm::translate(glm::mat4(1.0f), glm::vec3(cell.position, 1.0f));
+                _transformUbo.Update(Core::MakeData(&_model));
+                Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, 6, Render::DataType::UInt);
             }
         }
 
@@ -156,7 +145,7 @@ namespace Eugenix
 
         Render::OpenGL::ShaderProgram _baseTextureShader;
         Render::OpenGL::Texture2D _ground1Texture;
-        Render::OpenGL::Texture2D _water1Texture;
+        Render::OpenGL::Texture2D _snowTexture;
         Render::OpenGL::Sampler _tileSampler;
 
         Render::OpenGL::VertexArray _tileVao;
@@ -171,11 +160,6 @@ namespace Eugenix
         glm::mat4 _model{ 1.0f };
         glm::vec3 _cameraPosition{ 0.0f };
 
-        int tile_rows = 6;
-        int tile_cols = 6;
-
-        Game::Map _map;
-
-        float _cameraSpeed{ 125.0f };
+        Sandbox::Games::IsometricMap _map;
     };
 } // namespace Eugenix

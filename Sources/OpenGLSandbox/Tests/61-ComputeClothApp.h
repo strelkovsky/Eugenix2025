@@ -1,4 +1,5 @@
 #pragma once
+#include "SandboxCommon/Simulation/Compute.h"
 
 #include <algorithm>
 #include <array>
@@ -199,18 +200,15 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_settings.paused)
-            {
-                _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
-            }
+            _clock.Accumulate(deltaTime, _settings.paused);
         }
 
         void onRender() override
         {
             using namespace Render;
 
-            int steps = 0;
-            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
+            const int steps = _settings.paused ? 0 : _clock.Consume();
+            for (int step = 0; step < steps; ++step)
             {
                 const int next = 1 - _current;
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _positions[_current].NativeHandle());
@@ -228,8 +226,6 @@ namespace Eugenix
                 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
                 _current = next;
                 _time += fixedStep;
-                _accumulator -= fixedStep;
-                ++steps;
             }
 
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _positions[_current].NativeHandle());
@@ -277,7 +273,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            if (Sandbox::UI::DrawComputeCloth(_settings, _accumulator))
+            if (Sandbox::UI::DrawComputeCloth(_settings))
                 resetCloth();
         }
 
@@ -321,17 +317,7 @@ namespace Eugenix
             _normals.Create();
             _normals.Storage({ nullptr, bytes });
 
-            std::vector<uint32_t> indices;
-            indices.reserve((gridSize - 1) * (gridSize - 1) * 6);
-            for (int y = 0; y < gridSize - 1; ++y)
-            {
-                for (int x = 0; x < gridSize - 1; ++x)
-                {
-                    const uint32_t a = static_cast<uint32_t>(y * gridSize + x);
-                    const uint32_t b = a + gridSize;
-                    indices.insert(indices.end(), { a, b, a + 1, a + 1, b, b + 1 });
-                }
-            }
+            const auto indices = Sandbox::Simulation::Cloth::MakeIndices();
             _indexCount = static_cast<uint32_t>(indices.size());
             _indices.Create();
             _indices.Storage(Core::MakeData(indices));
@@ -345,18 +331,7 @@ namespace Eugenix
 
         void resetCloth()
         {
-            std::vector<glm::vec4> positions(gridSize * gridSize);
-            const std::vector<glm::vec4> velocities(gridSize * gridSize, glm::vec4(0.0f));
-            for (int y = 0; y < gridSize; ++y)
-            {
-                for (int x = 0; x < gridSize; ++x)
-                {
-                    const float u = float(x) / (gridSize - 1);
-                    const float v = float(y) / (gridSize - 1);
-                    const float z = 0.2f * std::sin(u * 3.14159265f) * std::sin(v * 3.14159265f);
-                    positions[y * gridSize + x] = glm::vec4((u - 0.5f) * clothSize, 2.2f - v * clothSize, z, 1.0f);
-                }
-            }
+            const auto [positions, velocities] = Sandbox::Simulation::Cloth::MakeCloth();
             glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
             for (auto& buffer : _positions)
             {
@@ -368,15 +343,13 @@ namespace Eugenix
             }
             _current = 0;
             _time = 0.0f;
-            _accumulator = 0.0f;
+            _clock.Reset();
         }
 
-        static constexpr int gridSize = 32;
+        static constexpr int gridSize = Sandbox::Simulation::Cloth::gridSize;
         static constexpr int groups = (gridSize + 7) / 8;
-        static constexpr float clothSize = 4.5f;
-        static constexpr float spacing = clothSize / (gridSize - 1);
-        static constexpr float fixedStep = 1.0f / 1200.0f;
-        static constexpr int maxSteps = 40;
+        static constexpr float spacing = Sandbox::Simulation::Cloth::spacing;
+        static constexpr float fixedStep = Sandbox::Simulation::Cloth::fixedStep;
 
         Camera _camera
         {
@@ -398,7 +371,7 @@ namespace Eugenix
         uint32_t _indexCount{};
         int _current{};
         float _time{};
-        float _accumulator{};
+        Sandbox::Simulation::StepClock _clock{fixedStep, Sandbox::Simulation::Cloth::maxSteps};
         Sandbox::UI::ComputeClothSettings _settings;
     };
 }

@@ -1,9 +1,9 @@
 #pragma once
+#include "SandboxCommon/Simulation/Compute.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
-#include <random>
 #include <string_view>
 #include <vector>
 
@@ -178,10 +178,7 @@ namespace Eugenix
         {
             _camera.keyControl(getKeys(), deltaTime);
             _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
-            if (!_settings.paused)
-            {
-                _accumulator += std::clamp(deltaTime, 0.0f, fixedStep * maxSteps);
-            }
+            _clock.Accumulate(deltaTime, _settings.paused);
         }
 
         void onRender() override
@@ -191,11 +188,11 @@ namespace Eugenix
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _positions.NativeHandle());
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, _velocities.NativeHandle());
 
-            int steps = 0;
-            while (!_settings.paused && _accumulator >= fixedStep && steps < maxSteps)
+            const int steps = _settings.paused ? 0 : _clock.Consume();
+            for (int step = 0; step < steps; ++step)
             {
                 _angle += 0.45f * fixedStep;
-                const auto attractor = attractorPosition();
+                const auto attractor = Sandbox::Simulation::Particles::Attractor(_angle);
                 _computeProgram.Bind();
                 _computeProgram.SetUniform("particleCount", static_cast<uint32_t>(_settings.particleCount));
                 _computeProgram.SetUniform("deltaTime", fixedStep);
@@ -207,8 +204,6 @@ namespace Eugenix
                     (static_cast<GLuint>(_settings.particleCount) + localSize - 1) / localSize;
                 glDispatchCompute(groups, 1, 1);
                 glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT);
-                _accumulator -= fixedStep;
-                ++steps;
             }
 
             OpenGL::Commands::Viewport(0, 0, width(), height());
@@ -224,7 +219,7 @@ namespace Eugenix
                 0.1f,
                 100.0f
             ) * _camera.CalculateViewMatrix();
-            const auto attractor = attractorPosition();
+            const auto attractor = Sandbox::Simulation::Particles::Attractor(_angle);
 
             glEnable(GL_PROGRAM_POINT_SIZE);
             glEnable(GL_BLEND);
@@ -252,7 +247,7 @@ namespace Eugenix
 
         void onDebugUI() override
         {
-            if (Sandbox::UI::DrawComputeParticles(_settings, maxParticles, _accumulator))
+            if (Sandbox::UI::DrawComputeParticles(_settings, maxParticles))
                 resetParticles();
         }
 
@@ -270,36 +265,19 @@ namespace Eugenix
         }
 
     private:
-        glm::vec3 attractorPosition() const
-        {
-            return glm::vec3(4.0f * std::cos(_angle), 4.0f * std::sin(_angle), 0.0f);
-        }
-
         void resetParticles()
         {
-            std::mt19937 random(57);
-            std::uniform_real_distribution<float> distribution(-1.0f, 1.0f);
-            std::vector<glm::vec4> positions(maxParticles);
-            std::vector<glm::vec4> velocities(maxParticles);
-            for (int i = 0; i < maxParticles; ++i)
-            {
-                const glm::vec3 p(distribution(random), distribution(random), distribution(random));
-                positions[i] = glm::vec4(p * 1.2f, 1.0f);
-                velocities[i] = glm::vec4(-p.y * 1.4f, p.x * 1.4f, p.z * 0.2f, 0.0f);
-            }
-
-            // Previous compute writes must be visible to subsequent buffer updates.
+            const auto [positions, velocities] = Sandbox::Simulation::Particles::MakeParticles();
             glMemoryBarrier(GL_BUFFER_UPDATE_BARRIER_BIT);
             _positions.Update(Core::MakeData(positions));
             _velocities.Update(Core::MakeData(velocities));
-            _accumulator = 0.0f;
+            _clock.Reset();
             _angle = 0.0f;
         }
 
-        static constexpr int maxParticles = 65536;
+        static constexpr int maxParticles = Sandbox::Simulation::Particles::maxParticles;
         static constexpr GLuint localSize = 128;
-        static constexpr float fixedStep = 1.0f / 120.0f;
-        static constexpr int maxSteps = 8;
+        static constexpr float fixedStep = Sandbox::Simulation::Particles::fixedStep;
 
         Camera _camera
         {
@@ -319,6 +297,6 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _markerProgram;
         Sandbox::UI::ComputeParticlesSettings _settings;
         float _angle{};
-        float _accumulator{};
+        Sandbox::Simulation::StepClock _clock{fixedStep, Sandbox::Simulation::Particles::maxSteps};
     };
 }

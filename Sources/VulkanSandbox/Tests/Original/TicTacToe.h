@@ -2,7 +2,7 @@
 
 #include "../Tutorials/RasterLesson.h"
 #include "Models.h"
-
+#include "SandboxCommon/Games/TicTacToe.h"
 namespace Eugenix::Vulkan::Tutorial::Original
 {
     class TicTacToeApp final : public RasterLesson
@@ -14,8 +14,8 @@ namespace Eugenix::Vulkan::Tutorial::Original
         IndexedMesh grid, cross, ring;
         Buffer* cameraBuffer{};
         Pass<ObjectData> program{solid()};
-        std::array<char, 9> board{};
-        char turn = 'X', winner{};
+        using Board = Sandbox::Games::TicTacToe;
+        Board game;
         bool editor{};
 
         Result<> prepareSample() override
@@ -32,47 +32,20 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        static vec2 center(int i)
-        {
-            return vec2(i % 3 - 1, 1 - i / 3) * 1.5f;
-        }
-
-        void play(int i)
-        {
-            if (winner || board[i])
-                return;
-            board[i] = turn;
-            constexpr int lines[][3] = {{0, 1, 2}, {3, 4, 5}, {6, 7, 8}, {0, 3, 6},
-                                        {1, 4, 7}, {2, 5, 8}, {0, 4, 8}, {2, 4, 6}};
-            for (const auto& line : lines)
-                if (board[line[0]] == turn && board[line[1]] == turn && board[line[2]] == turn)
-                {
-                    winner = turn;
-                    return;
-                }
-            if (std::find(board.begin(), board.end(), char{}) == board.end())
-                winner = '-';
-            turn = turn == 'X' ? 'O' : 'X';
-        }
-
         void update(float) override
         {
             const auto& io = ImGui::GetIO();
             if (ImGui::IsKeyPressed(ImGuiKey_Space, false))
-            {
-                board.fill(0);
-                winner = 0;
-                turn = 'X';
-            }
+                game.Reset();
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
                 editor = !editor;
 
             // Project the board's unit hit boxes onto the same plane used for drawing.
             const vec2 size(io.DisplaySize.x, io.DisplaySize.y);
             const float pixelsPerUnit = size.y / (2 * distanceToBoard * std::tan(radians(fov / 2)));
-            for (int i = 0; i < 9; ++i)
+            for (int i = 0; i < Board::count; ++i)
             {
-                const vec2 p = size * .5f + center(i) * vec2(pixelsPerUnit, -pixelsPerUnit);
+                const vec2 p = size * .5f + Board::Center(i) * vec2(pixelsPerUnit, -pixelsPerUnit);
                 const float halfSize = .5f * pixelsPerUnit;
                 if (editor)
                     ImGui::GetBackgroundDrawList()->AddRect({p.x - halfSize, p.y - halfSize},
@@ -80,11 +53,15 @@ namespace Eugenix::Vulkan::Tutorial::Original
                                                             IM_COL32(0, 100, 85, 255));
                 if (!io.WantCaptureMouse && ImGui::IsMouseClicked(0) &&
                     std::abs(io.MousePos.x - p.x) <= halfSize && std::abs(io.MousePos.y - p.y) <= halfSize)
-                    play(i);
+                    game.Play(i);
             }
-            std::string text = winner == '-' ? "Draw"
-                               : winner      ? std::string(1, winner) + " wins"
-                                             : "Turn: " + std::string(1, turn);
+            std::string text;
+            if (game.Winner() != Board::Piece::Empty)
+                text = game.Winner() == Board::Piece::X ? "X wins" : "O wins";
+            else if (game.Finished())
+                text = "Draw";
+            else
+                text = game.Turn() == Board::Piece::X ? "Turn: X" : "Turn: O";
             text += "    Space: restart    Tab: hit boxes";
             ImGui::GetForegroundDrawList()->AddText({12, 12}, IM_COL32(0, 65, 58, 255), text.c_str());
         }
@@ -108,12 +85,12 @@ namespace Eugenix::Vulkan::Tutorial::Original
             start();
             use(program);
             EX_TRY(drawPiece(grid, vec2(0), {255, 169, 85}));
-            for (int i = 0; i < 9; ++i)
+            for (int i = 0; i < Board::count; ++i)
             {
-                if (board[i] == 'X')
-                    EX_TRY(drawPiece(cross, center(i), {255, 214, 58}));
-                else if (board[i] == 'O')
-                    EX_TRY(drawPiece(ring, center(i), {247, 90, 90}));
+                if (game.Board()[i] == Board::Piece::X)
+                    EX_TRY(drawPiece(cross, Board::Center(i), {255, 214, 58}));
+                else if (game.Board()[i] == Board::Piece::O)
+                    EX_TRY(drawPiece(ring, Board::Center(i), {247, 90, 90}));
             }
             end();
             return {};

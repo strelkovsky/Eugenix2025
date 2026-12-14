@@ -94,15 +94,14 @@ namespace
         UI::ComputeParticlesSettings particles;
         UI::ComputeClothSettings cloth;
         UI::BreakoutSettings game;
-        float elapsed = 0.25f;
         frame(
             [&]
             {
-                check(!UI::DrawComputeParticles(particles, 65536, elapsed), "No particle reset");
-                check(!UI::DrawComputeCloth(cloth, elapsed), "No cloth reset");
+                check(!UI::DrawComputeParticles(particles, 65536), "No particle reset");
+                check(!UI::DrawComputeCloth(cloth), "No cloth reset");
                 check(!UI::DrawBreakout(game, 3, 10, false, false, 0.0f), "No level change");
             });
-        check(elapsed == 0.25f, "Paused state unchanged");
+        check(!particles.paused && !cloth.paused, "Paused state unchanged");
 
         UI::SSAOSettings first, second;
         first.mode = 1;

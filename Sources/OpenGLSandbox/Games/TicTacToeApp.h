@@ -5,6 +5,7 @@
 #include <btBulletCollisionCommon.h>
 
 #include "Shared.h"
+#include "SandboxCommon/Games/TicTacToe.h"
 
 // Engine headers
 #include "Engine/IO/IO.h"
@@ -22,55 +23,6 @@
 #include "Render/Utils/MeshGenerator.h"
 
 #include "../Tests/TestUtils.h"
-
-namespace core::data
-{
-    struct GridPosition
-    {
-        int32_t row{ };
-        int32_t col{ };
-
-        bool operator==(const GridPosition& position) const
-        {
-            return row == position.row && col == position.col;
-        }
-    };
-
-    template <class T, int32_t R, int32_t C>
-    class Grid
-    {
-    public:
-        using iterator = typename std::array<T, R* C>::iterator;
-        using const_iterator = typename std::array<T, R* C>::const_iterator;
-
-        static constexpr int Rows = R;
-        static constexpr int Cols = C;
-
-        T& At(const GridPosition& p) { return _data[IndexAt(p)]; }
-        const T& At(const GridPosition& p) const { return _data[IndexAt(p)]; }
-
-        // NOTE : lower-case for stl compat
-        iterator begin() { return _data.begin(); }
-        iterator end()  { return _data.end(); }
-        const_iterator begin() const { return _data.cbegin(); }
-        const_iterator end()   const { return _data.cend(); }
-
-        static constexpr bool WithinBounds(const GridPosition& p)
-        {
-            return (p.row >= 0 && p.row < R) && (p.col >= 0 && p.col < C);
-        }
-
-    private:
-        static constexpr size_t IndexAt(GridPosition p)
-        {
-            assert(WithinBounds(p));
-            return size_t(p.row) * C + size_t(p.col);
-        }
-
-    protected:
-        std::array<T, size_t(R) * size_t(C)> _data{};
-    };
-}
 
 class PhysicsDebugRenderer final : public btIDebugDraw
 {
@@ -207,83 +159,6 @@ private:
     size_t _capacityBytes{ 0 };
 };
 
-namespace Game
-{
-    enum class PieceType
-    {
-        None,
-        X,
-        O
-    };
-
-    struct Piece
-    {
-        glm::vec3 position;
-        PieceType type;
-    };
-
-    class Board final : public core::data::Grid<Piece, 3, 3>
-    {
-    public:
-        void Reset()
-        {
-            for (auto& cell : _data)
-                cell.type = PieceType::None;
-        }
-
-        bool CheckWin(const core::data::GridPosition& position, PieceType type) const
-        {
-            return checkRow(position.row, type) || checkCol(position.col, type) || checkDiagonals(type);
-        }
-
-        bool IsFull() const
-        {
-            for (auto& c : _data)
-                if (c.type == PieceType::None) return false;
-            return true;
-        }
-
-    private:
-        bool checkRow(int32_t row, PieceType type) const
-        {
-            for (int col = 0; col < Cols; ++col)
-                if (At({ row, col }).type != type) return false;
-            return true;
-        }
-
-        bool checkCol(int32_t col, PieceType type) const
-        {
-            for (int row = 0; row < Rows; ++row)
-                if (At({ row, col }).type != type) return false;
-            return true;
-        }
-
-        bool checkDiagonals(PieceType type) const
-        {
-            bool d0 = true, d1 = true;
-            for (int i = 0; i < Rows; ++i)
-            {
-                d0 &= (At({ i, i }).type == type);
-                d1 &= (At({ i, Cols - 1 - i }).type == type);
-            }
-            return d0 || d1;
-        }
-    };
-
-    struct GameState 
-    {
-        Board board;
-        bool xTurn = true;
-        bool isEnd = false;
-    };
-
-    struct Entity
-    {
-        Eugenix::Render::OpenGL::VertexArray vao;
-        glm::vec3 albedo;
-    };
-}
-
 namespace Eugenix
 {
     class TicTacToeApp final : public SandboxApp
@@ -385,33 +260,19 @@ namespace Eugenix
 
             _tileShape = std::make_unique<btBoxShape>(btVector3(0.5f, 0.5f, 0.105f));
 
-            for (auto row = 0; row < _state.board.Rows; row++)
+            _state.Reset();
+            for (int i = 0; i < Board::count; ++i)
             {
-                constexpr auto       piece_size = 1.5f;
-                const     auto  x = -piece_size + row * piece_size;
-
-                for (auto col = 0; col < _state.board.Cols; col++)
-                {
-                    const auto y = piece_size - col * piece_size;
-
-                    _state.board.At({ row, col }).position = { x, y, 0.0f };
-
-                    printf("create shape {%f} {%f}\n", x, y);
-
-                    btTransform transform;
-                    transform.setIdentity();
-                    transform.setOrigin(btVector3(x, y, 0.0f));
-
-                    auto owned_object = std::make_unique<btCollisionObject>();
-                    auto* bt_collision_object = owned_object.get();
-                    bt_collision_object->setCollisionShape(_tileShape.get());
-                    bt_collision_object->setWorldTransform(transform);
-                    bt_collision_object->setUserIndex(row);
-                    bt_collision_object->setUserIndex2(col);
-
-                    _world->addCollisionObject(bt_collision_object);
-                    _collisionObjects.push_back(std::move(owned_object));
-                }
+                const auto center = Board::Center(i);
+                btTransform transform;
+                transform.setIdentity();
+                transform.setOrigin(btVector3(center.x, center.y, 0.0f));
+                auto object = std::make_unique<btCollisionObject>();
+                object->setCollisionShape(_tileShape.get());
+                object->setWorldTransform(transform);
+                object->setUserIndex(i);
+                _world->addCollisionObject(object.get());
+                _collisionObjects.push_back(std::move(object));
             }
 
             Render::OpenGL::Commands::Clear(0.42745098039215684f, 0.8823529411764706f, 0.8235294117647058f);
@@ -446,10 +307,7 @@ namespace Eugenix
         {
             if (key == GLFW_KEY_SPACE && action == GLFW_PRESS)
             {
-                _state.board.Reset();
-
-                _state.xTurn = true;
-                _state.isEnd = false;
+                _state.Reset();
             }
 
             if (key == GLFW_KEY_TAB && action == GLFW_PRESS)
@@ -462,13 +320,13 @@ namespace Eugenix
         {
             int windowWidth = 0, windowHeight = 0;
             glfwGetWindowSize(WindowHandle(), &windowWidth, &windowHeight);
-            cursor_x = windowWidth > 0 ? xPos * width() / windowWidth : xPos;
-            cursor_y = windowHeight > 0 ? yPos * height() / windowHeight : yPos;
+            cursor_x = static_cast<float>(windowWidth > 0 ? xPos * width() / windowWidth : xPos);
+            cursor_y = static_cast<float>(windowHeight > 0 ? yPos * height() / windowHeight : yPos);
         }
 
         void onMouseButtonHandle(int button, int action, int mods) override
         {
-            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && !_state.isEnd)
+            if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS && !_state.Finished())
             {
                 const glm::vec4 viewport{ 0.0f, 0.0f, (float)width(), (float)height() };
 
@@ -482,23 +340,7 @@ namespace Eugenix
                 btCollisionWorld::ClosestRayResultCallback result(from, to);
                 _world->rayTest(from, to, result);
                 if (result.hasHit())
-                {
-                    core::data::GridPosition pos
-                    {
-                        result.m_collisionObject->getUserIndex(),
-                        result.m_collisionObject->getUserIndex2()
-                    };
-
-                    auto& cell = _state.board.At(pos);
-                    if (cell.type == Game::PieceType::None)
-                    {
-                        const auto current = _state.xTurn ? Game::PieceType::X : Game::PieceType::O;
-                        cell.type = current;
-                        
-                        _state.isEnd = _state.board.CheckWin(pos, current) || _state.board.IsFull();
-                        _state.xTurn = !_state.xTurn;
-                    }
-                }
+                    _state.Play(result.m_collisionObject->getUserIndex());
             }
         }
 
@@ -527,29 +369,35 @@ namespace Eugenix
             _materialUbo.Update(Core::MakeData(&grid_color));
 
             _gridVao.Bind();
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, grid_geometry.elements.size(), Render::DataType::UInt);
+            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,
+                static_cast<uint32_t>(grid_geometry.elements.size()), Render::DataType::UInt);
 
-            for (auto& [piece_position, piece_type] : _state.board)
+            for (int i = 0; i < Board::count; ++i)
             {
-                _model = glm::translate(glm::mat4(1.0f), piece_position);
+                const auto piece_type = _state.Board()[i];
+                if (piece_type == Board::Piece::Empty)
+                    continue;
+                _model = glm::translate(glm::mat4(1.0f), glm::vec3(Board::Center(i), 0.0f));
 
                 _transformUbo.Update(Core::MakeData(&_model));
 
                 switch (piece_type)
                 {
-                case Game::PieceType::X:
+                case Board::Piece::X:
                 {
                     _xVao.Bind();
                     _materialUbo.Update(Core::MakeData(&x_color));
-                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, x_geometry.elements.size(), Render::DataType::UInt);
+                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,
+                        static_cast<uint32_t>(x_geometry.elements.size()), Render::DataType::UInt);
 
                     break;
                 }
-                case Game::PieceType::O:
+                case Board::Piece::O:
                 {
                     _oVao.Bind();
                     _materialUbo.Update(Core::MakeData(&o_color));
-                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, o_geometry.elements.size(), Render::DataType::UInt);
+                    Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles,
+                        static_cast<uint32_t>(o_geometry.elements.size()), Render::DataType::UInt);
 
                     break;
                 }
@@ -604,10 +452,11 @@ namespace Eugenix
 
         std::unique_ptr<PhysicsDebugRenderer> _physDebugRenderer;
 
-        float cursor_x = 0.0f;
-        float cursor_y = 0.0f;
+        float cursor_x = static_cast<float>(0.0f);
+        float cursor_y = static_cast<float>(0.0f);
 
-        Game::GameState _state{};
+        using Board = Sandbox::Games::TicTacToe;
+        Board _state{};
         bool is_editor = { false };
     };
 } // namespace Eugenix
