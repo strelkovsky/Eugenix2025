@@ -54,6 +54,7 @@ void releaseResources() final
         vkDestroyPipeline(_device, p, nullptr);
     for (auto& [key, p] : kernels)
         vkDestroyPipeline(_device, p, nullptr);
+    textureTable.destroy(_device);
     vkDestroyPipelineLayout(_device, layout, nullptr);
     vkDestroyDescriptorSetLayout(_device, bindings, nullptr);
     vkDestroySampler(_device, repeatSampler, nullptr);

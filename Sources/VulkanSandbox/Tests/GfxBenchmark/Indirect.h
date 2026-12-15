@@ -9,13 +9,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Direct,
         Mdi,
-        Compact
+        Compact,
+        Bindless
     };
 
     constexpr const char* submissionName(Submission mode)
     {
         switch (mode)
         {
+        case Submission::Bindless:
+            return "bindless";
         case Submission::Compact:
             return "compact";
         case Submission::Mdi:
@@ -23,6 +26,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         default:
             return "direct";
         }
+    }
+
+    struct alignas(16) GpuMaterial
+    {
+        uvec4 maps;
+        vec4 flags;
+    };
+    static_assert(sizeof(GpuMaterial) == 32 && offsetof(GpuMaterial, flags) == 16);
+
+    inline vec4 materialFlags(const Material& m)
+    {
+        return vec4(m.foliage, m.glass, m.emission != nullptr, m.properties != nullptr);
     }
 
     // Match the std140 camera and std430 storage buffers in BistroCull.comp.
@@ -62,7 +77,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     // Owned buffers stay in Renderer::buffers. Each frame slot is reused only after its fence.
     struct IndirectFrame
     {
-        Buffer *commands{}, *counters{};
+        Buffer *commands{}, *counters{}, *gathered{};
         std::span<const GroupSummary> results;
         bool pending{}, byMaterial{}, compact{};
     };

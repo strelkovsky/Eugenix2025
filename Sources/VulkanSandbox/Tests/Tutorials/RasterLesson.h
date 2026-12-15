@@ -209,6 +209,11 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(active, graphics(pipeline));
             bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
             EX_TRY(bind(inputs));
+            if (pipeline.usesTextureTable)
+            {
+                textureTable.bind(cmd);
+                _stats.bindSet(textureTable.size, 0);
+            }
             return {};
         }
         Result<> vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)

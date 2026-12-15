@@ -515,6 +515,8 @@ namespace Eugenix::Vulkan
 					else
 						vkGetPhysicalDeviceFeatures(device, &supported);
 					config.features.multiDrawIndirect = supported.multiDrawIndirect;
+					if (config.descriptorIndexing)
+						config.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
 				}
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);

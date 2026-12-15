@@ -236,7 +236,15 @@ if(BUILD_TESTING)
         set_tests_properties(BistroCompact PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=compact"
             PASS_REGULAR_EXPRESSION "Bistro LOD auto [|].*[|] [1-9][0-9]*[.][0-9]+% saved.*Bistro submission compact [|] [1-9][0-9]*[.][0-9]+ camera calls [|] [1-9][0-9]*[.][0-9]+ indirect commands"
-            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|indirect count) unavailable"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|compact) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroBindless COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroBindless PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=bindless"
+            PASS_REGULAR_EXPRESSION "Bistro texture table [|] [1-9][0-9]* / 512 maps.*Bistro submission bindless [|] 1[.]0 camera calls [|] [1-9][0-9]*[.][0-9]+ indirect commands"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|bindless) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
     endif()

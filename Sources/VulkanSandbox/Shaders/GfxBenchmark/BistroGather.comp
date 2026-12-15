@@ -1,0 +1,60 @@
+#version 460
+
+// Compact MDI leaves one stable region per material. Gather those regions in order
+// into a single stream without a CPU readback or a global atomic allocation.
+layout(local_size_x = 64) in;
+
+layout(std140, binding = 0) uniform Gather
+{
+    uint capacity;
+};
+
+struct Group
+{
+    vec4 center;
+    vec4 extents;
+    uvec4 range;
+};
+
+struct Command
+{
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
+layout(std430, binding = 2) readonly buffer LocalCommands { Command source[]; };
+layout(std430, binding = 3) writeonly buffer GlobalCommands { Command destination[]; };
+
+shared uint offset;
+
+void main()
+{
+    uint group = gl_WorkGroupID.x;
+    uint lane = gl_LocalInvocationID.x;
+    if (lane == 0)
+        offset = 0;
+    barrier();
+
+    // Exclusive prefix of command counts. Each workgroup can compute its own start
+    // independently because all counts were published by the preceding dispatch.
+    uint sum = 0;
+    for (uint i = lane; i < group; i += gl_WorkGroupSize.x)
+        sum += source[capacity + i].indexCount;
+    if (sum != 0)
+        atomicAdd(offset, sum);
+    barrier();
+
+    uint count = source[capacity + group].indexCount;
+    for (uint i = lane; i < count; i += gl_WorkGroupSize.x)
+    {
+        Command draw = source[groups[group].range.x + i];
+        draw.firstInstance = group;
+        destination[offset + i] = draw;
+    }
+    if (lane == 0 && group + 1 == gl_NumWorkGroups.x)
+        destination[capacity].indexCount = offset + count;
+}

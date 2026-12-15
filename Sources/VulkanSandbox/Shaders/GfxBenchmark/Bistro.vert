@@ -7,9 +7,15 @@ layout(location = 2) in vec2 coordinates;
 layout(location = 0) out vec3 world;
 layout(location = 1) out vec3 geometric;
 layout(location = 2) out vec2 uv;
+#ifdef BINDLESS
+layout(location = 3) flat out uint materialIndex;
+#endif
 
 void main()
 {
+#ifdef BINDLESS
+    materialIndex = uint(gl_InstanceIndex);
+#endif
     world = position;
     geometric = normal;
     uv = coordinates;

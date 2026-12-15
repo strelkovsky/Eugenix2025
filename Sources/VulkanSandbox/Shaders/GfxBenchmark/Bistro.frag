@@ -1,10 +1,28 @@
 #version 460
+#ifdef BINDLESS
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 #include "Bistro.glsl"
 
+#ifdef BINDLESS
+layout(location = 3) flat in uint materialIndex;
+struct Material
+{
+    uvec4 maps;
+    vec4 flags;
+};
+layout(std430, binding = 1) readonly buffer Materials { Material materials[]; };
+layout(set = 1, binding = 0) uniform sampler2D textures[512];
+#define albedo textures[nonuniformEXT(materials[materialIndex].maps.x)]
+#define normals textures[nonuniformEXT(materials[materialIndex].maps.y)]
+#define properties textures[nonuniformEXT(materials[materialIndex].maps.z)]
+#define emission textures[nonuniformEXT(materials[materialIndex].maps.w)]
+#else
 layout(binding = 5) uniform sampler2D albedo;
 layout(binding = 6) uniform sampler2D normals;
 layout(binding = 7) uniform sampler2D properties;
 layout(binding = 8) uniform sampler2D emission;
+#endif
 layout(binding = 9) uniform sampler2D shadowMap;
 #ifndef CAPTURE_STREET
 layout(binding = 11) uniform samplerCube street;
@@ -60,13 +78,18 @@ vec3 lanterns(vec3 n)
 
 void main()
 {
+#ifdef BINDLESS
+    vec4 flags = materials[materialIndex].flags;
+#else
+    vec4 flags = material;
+#endif
     vec4 base = texture(albedo, uv);
     vec3 v = normalize(eye.xyz - world);
     vec3 g = normalize(geometric);
     g *= dot(g, v) < 0.0 ? -1.0 : 1.0;
     vec3 n = mappedNormal(g);
-    vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, material.w);
-    vec3 emissive = texture(emission, uv).rgb * material.z;
+    vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, flags.w);
+    vec3 emissive = texture(emission, uv).rgb * flags.z;
 
     if (base.a < .38)
         discard;
@@ -86,7 +109,7 @@ void main()
     vec3 spec = a2 * f / (4.0 * d * d * mix(nv, 1.0, k) * mix(nl, 1.0, k));
     vec3 diffuse = base.rgb * (1.0 - rm.y);
     vec3 light = vec3(2.55, 1.81, 1.02) * visibility(g);
-    float back = max(0.0, -dot(n, l)) * material.x;
+    float back = max(0.0, -dot(n, l)) * flags.x;
     vec3 direct = light * (((1.0 - f) * diffuse + spec) * nl + back * base.rgb * 1.2);
     vec3 ambient = mix(vec3(.32, .195, .118), vec3(.35, .50, .72), n.y * .5 + .5);
     vec3 reflection = sky(reflect(-v, n)) * (f0 + (1.0 - f0) * pow(1.0 - nv, 5.0));
@@ -96,7 +119,7 @@ void main()
     vec3 r = reflect(-v, n);
     vec4 environment = texture(street, r);
     vec3 reflected = mix(sky(r), environment.rgb, environment.a);
-    float glass = material.y * (.31 + .45 * pow(1.0 - nv, 3.0));
+    float glass = flags.y * (.31 + .45 * pow(1.0 - nv, 3.0));
     indirect += reflected * (vec3(glass) + f0 * (1.0 - rough) * rm.y * .65);
 #endif
     radiance = vec4(direct + indirect + 6.0 * emissive * vec3(1, .71, .40), 1.0);

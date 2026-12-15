@@ -11,6 +11,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
 #include "DescriptorCache.h"
+#include "TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/DynamicUniformBuffer.h"
@@ -91,6 +92,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t patchVertices = 3;
         float lineWidth = 1;
         bool bias{};
+        bool usesTextureTable{};
         VkPrimitiveTopology inputTopology() const
         {
             return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
@@ -139,6 +141,7 @@ namespace Eugenix::Vulkan::Tutorial
         VkDescriptorSetLayout bindings{};
         std::vector<VkDescriptorPool> descriptorPools;
         DescriptorCache descriptorCache;
+        TextureTable textureTable;
         std::deque<DynamicUniformBuffer> drawUniforms;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
@@ -407,7 +410,7 @@ namespace Eugenix::Vulkan::Tutorial
             ci.pDepthStencilState = &ds;
             ci.pColorBlendState = &blend;
             ci.pDynamicState = &dyn;
-            ci.layout = layout;
+            ci.layout = p.usesTextureTable ? textureTable.layout : layout;
             auto status = vkCreateGraphicsPipelines(_device, {}, 1, &ci, nullptr, &result);
             EX_TRY(checkResult(status, "vkCreateGraphicsPipelines"));
             return result;
