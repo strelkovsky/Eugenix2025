@@ -5,6 +5,7 @@
 #include "SandboxCompileConfig.h"
 
 #include "Object.h"
+#include "StateCache.h"
 #include "Render/Attribute.h"
 #include "Buffer.h"
 
@@ -84,9 +85,10 @@ namespace Eugenix
 				glEnableVertexArrayAttrib(_handle, attribute.index);
 			}
 
-			void Bind()
+			void Bind(StateCache* cache = nullptr)
 			{
-				glBindVertexArray(_handle);
+				if (!cache || cache->vao.Update(_handle, cache->stats.enabled, cache->stats.vertex))
+					glBindVertexArray(_handle);
 			}
 		};
 	} // namespace Render::OpenGL

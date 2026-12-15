@@ -11,12 +11,14 @@ namespace Eugenix::Vulkan
       public:
         bool visible = true;
         bool sortOpaque = true;
+        bool cacheEnabled = true;
 
         // Publish counts for the last completed submission. Average timings to keep them readable.
         void publish(const RenderStats& frame)
         {
-            // Compare completed frames only. An older frame can still be in flight after F6.
-            if (_latest && _latest->queue.sortOpaque != frame.queue.sortOpaque)
+            // Compare completed frames only. An older frame can still be in flight after F6 or F7.
+            if (_latest && (_latest->queue.sortOpaque != frame.queue.sortOpaque ||
+                            _latest->bindings.enabled != frame.bindings.enabled))
             {
                 _hasInterval = false;
                 _nextRefresh = _cpuSum = _gpuSum = _sortSum = 0;
@@ -59,6 +61,8 @@ namespace Eugenix::Vulkan
                 visible = !visible;
             if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F6, false))
                 sortOpaque = !sortOpaque;
+            if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
+                cacheEnabled = !cacheEnabled;
             if (!visible)
                 return;
 
@@ -91,7 +95,8 @@ namespace Eugenix::Vulkan
                     ImGui::Text("Passes      %12u", s.passes);
                     ImGui::Text("Dispatches  %12u", s.dispatches);
                     ImGui::Separator();
-                    ImGui::Text("Pipeline binds %9u", s.pipelineBinds);
+                    Sandbox::UI::DrawBindingStats(s.bindings, "Pipeline", "Vertex", "Index");
+                    ImGui::Separator();
                     ImGui::Text("Set binds      %9u", s.descriptorSets);
                     ImGui::Text("Sampled images %9u", s.sampledImages);
                     ImGui::Text("UBO binds      %9u", s.uniformBuffers);

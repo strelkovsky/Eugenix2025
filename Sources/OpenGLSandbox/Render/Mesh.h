@@ -43,9 +43,9 @@ namespace Eugenix::Render
 			}
 		}
 
-		void Bind()
+		void Bind(OpenGL::StateCache* cache = nullptr)
 		{ 
-			_vao.Bind(); 
+			_vao.Bind(cache);
 		}
 
 		void Draw() const 

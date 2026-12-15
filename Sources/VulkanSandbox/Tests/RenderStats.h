@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Render/RenderQueueStats.h"
+#include "Engine/Render/BindingCache.h"
 #include <cstdint>
 #include <optional>
 #include <vulkan/vulkan.h>
@@ -15,7 +16,8 @@ namespace Eugenix::Vulkan
         std::optional<double> gpuMs;
         uint32_t drawCalls{}, draws{}, dispatches{}, passes{};
         uint64_t triangles{}, instances{};
-        uint32_t pipelineBinds{}, descriptorSets{}, sampledImages{}, uniformBuffers{};
+        Render::BindingStats bindings;
+        uint32_t descriptorSets{}, sampledImages{}, uniformBuffers{};
 
         // Count input primitives before geometry or tessellation shaders. No primitive restart.
         constexpr void geometry(uint32_t count, uint32_t copies, VkPrimitiveTopology topology)

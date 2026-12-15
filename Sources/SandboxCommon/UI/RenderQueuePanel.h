@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Render/RenderQueueStats.h"
+#include "Engine/Render/BindingCache.h"
 #include <imgui.h>
 
 namespace Eugenix::Sandbox::UI
@@ -15,6 +16,19 @@ namespace Eugenix::Sandbox::UI
                                ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
                                ImGuiWindowFlags_NoFocusOnAppearing;
         return ImGui::Begin(name, nullptr, flags);
+    }
+
+    inline void DrawBindingStats(const Render::BindingStats& stats, const char* pipeline, const char* vertex,
+                                 const char* index = nullptr)
+    {
+        ImGui::Text("State cache   %3s   [F7]", stats.enabled ? "ON" : "OFF");
+        ImGui::TextDisabled("Binds       sent / skip");
+        auto row = [](const char* label, const Render::BindCount& count)
+        { ImGui::Text("%-10s %5u / %4u", label, count.issued, count.skipped); };
+        row(pipeline, stats.pipeline);
+        row(vertex, stats.vertex);
+        if (index)
+            row(index, stats.index);
     }
 
     inline void DrawQueueStats(const Render::RenderQueueStats& stats, double sortUs)
@@ -36,9 +50,9 @@ namespace Eugenix::Sandbox::UI
     class RenderQueuePanel
     {
       public:
-        void draw(Render::RenderQueueStats& stats)
+        void draw(Render::RenderQueueStats& stats, Render::BindingStats& bindings)
         {
-            if (!stats.queues)
+            if (!stats.queues && !bindings.pipeline.issued && !bindings.vertex.issued)
                 return;
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 _visible = !_visible;
@@ -46,13 +60,20 @@ namespace Eugenix::Sandbox::UI
             {
                 if (BeginStatsOverlay("##QueueStats"))
                 {
-                    DrawQueueStats(stats, stats.sortUs);
+                    if (stats.queues)
+                    {
+                        DrawQueueStats(stats, stats.sortUs);
+                        ImGui::Separator();
+                    }
+                    DrawBindingStats(bindings, "Program", "VAO");
                     ImGui::TextDisabled("[F3] Hide");
                 }
                 ImGui::End();
             }
-            if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+            if (stats.queues && ImGui::IsKeyPressed(ImGuiKey_F6, false))
                 stats.sortOpaque = !stats.sortOpaque;
+            if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
+                bindings.enabled = !bindings.enabled;
         }
 
       private:

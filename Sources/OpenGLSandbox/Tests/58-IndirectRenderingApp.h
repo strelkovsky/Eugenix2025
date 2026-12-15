@@ -119,10 +119,10 @@ namespace Eugenix
 
             _objects.Update({ _batch.objects.data(), _batch.count * sizeof(_batch.objects[0]) });
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _objects.NativeHandle());
-            _program.Bind();
+            _program.Bind(&_stateCache);
             _program.SetUniform("viewProjection", viewProjection);
             _program.SetUniform("useIndirect", _settings.indirect ? 1 : 0);
-            _vertexArray.Bind();
+            _vertexArray.Bind(&_stateCache);
 
             if (_settings.indirect)
             {

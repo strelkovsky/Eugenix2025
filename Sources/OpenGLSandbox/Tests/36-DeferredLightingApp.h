@@ -101,8 +101,8 @@ namespace Eugenix
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
             glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
-            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
+            _geometryProgram.Bind(&_stateCache); _geometryProgram.SetUniform("viewProjection", viewProjection);
+            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind(&_stateCache);
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
             Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
@@ -112,11 +112,11 @@ namespace Eugenix
             for (int i = 0; i < 3; ++i) glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
             if (_settings.directional) {
-                _directionalProgram.Bind(); setCommon(_directionalProgram);
-                _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                _directionalProgram.Bind(&_stateCache); setCommon(_directionalProgram);
+                _screenVao.Bind(&_stateCache); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             }
             if (_settings.points) {
-                _pointProgram.Bind(); setCommon(_pointProgram); _sphereVao.Bind();
+                _pointProgram.Bind(&_stateCache); setCommon(_pointProgram); _sphereVao.Bind(&_stateCache);
                 glEnable(GL_CULL_FACE); glCullFace(GL_BACK); glFrontFace(GL_CCW);
 
                 for (const auto& light : Sandbox::Scenes::DeferredLights(_time))

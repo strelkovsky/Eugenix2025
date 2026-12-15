@@ -172,9 +172,9 @@ namespace Eugenix
 
             glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE); glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
             OpenGL::Commands::Viewport(0,0,shadowSize,shadowSize);
-            _shadowProgram.Bind();
+            _shadowProgram.Bind(&_stateCache);
             _shadowProgram.SetUniform("lightPosition", _settings.lightPosition);
-            _meshVao.Bind();
+            _meshVao.Bind(&_stateCache);
             for (int face=0;face<6;++face) {
                 _shadowCube.BindFace(face);
                 const float farClear[]={lightFar * 4.0f,0,0,0};
@@ -186,21 +186,21 @@ namespace Eugenix
             glClearColor(0.035f,0.05f,0.075f,1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glBindTextureUnit(0,_shadowCube.Texture());
             if (_settings.viewMode>0) {
-                glDisable(GL_DEPTH_TEST); _previewProgram.Bind();
+                glDisable(GL_DEPTH_TEST); _previewProgram.Bind(&_stateCache);
                 _previewProgram.SetUniform("shadowMap", 0);
                 _previewProgram.SetUniform("face", _settings.viewMode - 1);
-                _previewProgram.SetUniform("lightFar",lightFar); _screenVao.Bind();
+                _previewProgram.SetUniform("lightFar",lightFar); _screenVao.Bind(&_stateCache);
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,3); glEnable(GL_DEPTH_TEST);
             } else {
                 const auto vp=glm::perspective(glm::radians(45.0f),float(width())/float(height()),0.1f,100.0f)*_camera.CalculateViewMatrix();
-                _sceneProgram.Bind(); _sceneProgram.SetUniform("viewProjection",vp);
+                _sceneProgram.Bind(&_stateCache); _sceneProgram.SetUniform("viewProjection",vp);
                 _sceneProgram.SetUniform("lightPosition", _settings.lightPosition);
                 _sceneProgram.SetUniform("shadowMap", 0);
                 _sceneProgram.SetUniform("lightFar", lightFar);
                 _sceneProgram.SetUniform("bias", _settings.bias);
                 _sceneProgram.SetUniform("shadows", _settings.shadows);
                 _sceneProgram.SetUniform("marker", false);
-                _meshVao.Bind();
+                _meshVao.Bind(&_stateCache);
             Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
                 const auto marker =
                     glm::scale(glm::translate(glm::mat4(1), _settings.lightPosition), glm::vec3(0.1f));

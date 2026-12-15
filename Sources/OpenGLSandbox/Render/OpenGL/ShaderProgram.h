@@ -7,6 +7,7 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include "Object.h"
+#include "StateCache.h"
 #include "ShaderStage.h"
 
 namespace Eugenix::Render::OpenGL
@@ -48,9 +49,10 @@ namespace Eugenix::Render::OpenGL
 			return *this;
 		}
 
-		void Bind()
+		void Bind(StateCache* cache = nullptr)
 		{
-			glUseProgram(_handle);
+			if (!cache || cache->program.Update(_handle, cache->stats.enabled, cache->stats.pipeline))
+				glUseProgram(_handle);
 		}
 
 		// TODO : cache locations

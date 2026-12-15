@@ -26,8 +26,7 @@ Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection)
         program.useDepth = mode == DebugDraw::Depth::Tested;
         VkPipeline pipeline{};
         EX_ASSIGN(pipeline, graphics(program));
-        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
-        ++_stats.pipelineBinds;
+        bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
         push({viewProjection});
 
         while (!points.empty())
@@ -45,7 +44,7 @@ Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection)
             auto* buffer = debugPages[page];
             EX_TRY(buffer->write(points.data(), count * sizeof(Point), offset));
             const VkBuffer handle = buffer->handle();
-            vkCmdBindVertexBuffers(cmd, 0, 1, &handle, &offset);
+            bindVertexBuffer(cmd, 0, handle, offset);
             vkCmdDraw(cmd, uint32_t(count), 1, 0, 0);
             _stats.draw(uint32_t(count), 1, program.topology);
             debugCursor += count;

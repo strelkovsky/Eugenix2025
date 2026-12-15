@@ -136,8 +136,8 @@ namespace Eugenix
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glDisable(GL_STENCIL_TEST); glEnable(GL_DEPTH_TEST); glDepthMask(GL_TRUE);
             glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            _geometryProgram.Bind(); _geometryProgram.SetUniform("viewProjection", viewProjection);
-            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
+            _geometryProgram.Bind(&_stateCache); _geometryProgram.SetUniform("viewProjection", viewProjection);
+            _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind(&_stateCache);
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
             Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
@@ -148,11 +148,11 @@ namespace Eugenix
             for (int i = 0; i < 3; ++i) glBindTextureUnit(i, _gBuffer.Texture(static_cast<Deferred37::Buffers::Channel>(i)));
             glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
             if (_settings.directional) {
-                _directionalProgram.Bind(); setCommon(_directionalProgram);
-                _screenVao.Bind(); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
+                _directionalProgram.Bind(&_stateCache); setCommon(_directionalProgram);
+                _screenVao.Bind(&_stateCache); OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             }
             if (_settings.points) {
-                _sphereVao.Bind(); glFrontFace(GL_CCW);
+                _sphereVao.Bind(&_stateCache); glFrontFace(GL_CCW);
 
                 // Depth clamp keeps the closed volumes valid at the near and far planes,
                 // including when the camera is inside a light volume.
@@ -169,14 +169,14 @@ namespace Eugenix
                     glStencilFunc(GL_ALWAYS, 0, 0xff);
                     glStencilOpSeparate(GL_BACK, GL_KEEP, GL_INCR_WRAP, GL_KEEP);
                     glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_DECR_WRAP, GL_KEEP);
-                    _stencilProgram.Bind(); _stencilProgram.SetUniform("transform", transform);
+                    _stencilProgram.Bind(&_stateCache); _stencilProgram.SetUniform("transform", transform);
                     OpenGL::Commands::DrawIndexed(PrimitiveType::Triangles, _sphereIndexCount, DataType::UInt);
 
                     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glStencilMask(0);
                     glStencilFunc(GL_NOTEQUAL, 0, 0xff); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
                     glDisable(GL_DEPTH_TEST); glEnable(GL_CULL_FACE); glCullFace(GL_FRONT);
                     glEnable(GL_BLEND); glBlendEquation(GL_FUNC_ADD); glBlendFunc(GL_ONE, GL_ONE);
-                    _pointProgram.Bind(); setCommon(_pointProgram);
+                    _pointProgram.Bind(&_stateCache); setCommon(_pointProgram);
                     _pointProgram.SetUniform("transform", transform);
                     _pointProgram.SetUniform("lightPosition", light.position);
                     _pointProgram.SetUniform("lightColor", light.color);
@@ -188,8 +188,8 @@ namespace Eugenix
             // Resolve linear HDR accumulation into the window; framebuffer sRGB handles output encoding.
             glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glStencilMask(0xff);
             glBindFramebuffer(GL_FRAMEBUFFER, 0); glDisable(GL_DEPTH_TEST);
-            _presentProgram.Bind(); _presentProgram.SetUniform("lighting", 0);
-            glBindTextureUnit(0, _gBuffer.LightingTexture()); _screenVao.Bind();
+            _presentProgram.Bind(&_stateCache); _presentProgram.SetUniform("lighting", 0);
+            glBindTextureUnit(0, _gBuffer.LightingTexture()); _screenVao.Bind(&_stateCache);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             glDepthMask(GL_TRUE); glEnable(GL_DEPTH_TEST);
         }

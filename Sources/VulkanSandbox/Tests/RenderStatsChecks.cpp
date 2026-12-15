@@ -1,9 +1,52 @@
 #include "RenderStats.h"
+#include "Render/Vulkan/CommandState.h"
 #include "Render/Vulkan/GpuTimestamps.h"
 
 namespace
 {
     using namespace Eugenix::Vulkan;
+
+    // Null handles are dummy keys. These checks record no Vulkan commands.
+    constexpr bool checkStateCache()
+    {
+        CommandState state;
+        if (!state.pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, {}) ||
+            !state.pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, {}) ||
+            state.pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, {}) ||
+            state.pipeline(VK_PIPELINE_BIND_POINT_COMPUTE, {}))
+            return false;
+
+        if (!state.vertex(0, {}, 0) || !state.vertex(1, {}, 0) || state.vertex(0, {}, 0) ||
+            !state.vertex(0, {}, 64) || state.vertex(1, {}, 0))
+            return false;
+
+        if (!state.index({}, 0, VK_INDEX_TYPE_UINT16) || state.index({}, 0, VK_INDEX_TYPE_UINT16) ||
+            !state.index({}, 0, VK_INDEX_TYPE_UINT32) || !state.index({}, 8, VK_INDEX_TYPE_UINT32))
+            return false;
+
+        const auto& counts = state.stats;
+        if (counts.pipeline.issued != 2 || counts.pipeline.skipped != 2 ||
+            counts.vertex.issued != 3 || counts.vertex.skipped != 2 ||
+            counts.index.issued != 3 || counts.index.skipped != 1)
+            return false;
+
+        state = {};
+        return state.vertex(0, {}, 64) && state.index({}, 8, VK_INDEX_TYPE_UINT32) &&
+               state.pipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, {}) && !state.stats.pipeline.skipped;
+    }
+
+    constexpr bool checkBindingChanges()
+    {
+        Eugenix::Render::BindingCache<uint32_t> slot;
+        Eugenix::Render::BindCount count;
+        return slot.Update(0, true, count) && slot.Update(3, true, count) &&
+               !slot.Update(3, true, count) && slot.Update(3, false, count) &&
+               slot.Update(7, false, count) && slot.Update(3, true, count) &&
+               count.issued == 5 && count.skipped == 1;
+    }
+
+    static_assert(checkStateCache());
+    static_assert(checkBindingChanges());
 
     constexpr RenderStats indirectFrame()
     {

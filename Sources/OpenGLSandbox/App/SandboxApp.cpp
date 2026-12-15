@@ -113,6 +113,7 @@ namespace Eugenix
 
 			_queueStats = { .sortOpaque = _queueStats.sortOpaque };
 			onUpdate(deltaTime.count());
+			_stateCache.BeginFrame();
 			onRender();
 
 #if EUGENIX_DEBUG_UI_ENABLED
@@ -121,7 +122,7 @@ namespace Eugenix
 			ImGui::NewFrame();
 
 			onDebugUI();
-			queuePanel.draw(_queueStats);
+			queuePanel.draw(_queueStats, _stateCache.stats);
 
 			ImGui::Render();
 			ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

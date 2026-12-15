@@ -4,6 +4,7 @@
 #include <deque>
 #include <vector>
 #include "Render/Vulkan/UploadBatch.h"
+#include "Render/Vulkan/CommandState.h"
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Render/Vulkan/GpuTimestamps.h"
@@ -61,6 +62,24 @@ namespace Eugenix::Vulkan
         RenderStats _stats;
         ImGuiLayer _ui;
 
+        void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
+        {
+            if (_commandState.pipeline(point, pipeline))
+                vkCmdBindPipeline(cmd, point, pipeline);
+        }
+
+        void bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer, VkDeviceSize offset)
+        {
+            if (_commandState.vertex(slot, buffer, offset))
+                vkCmdBindVertexBuffers(cmd, slot, 1, &buffer, &offset);
+        }
+
+        void bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)
+        {
+            if (_commandState.index(buffer, offset, type))
+                vkCmdBindIndexBuffer(cmd, buffer, offset, type);
+        }
+
         Result<> attachUi(VkRenderPass pass)
         {
             return _ui.attach(_instance, _physicalDevice, _device, *_queueFamilyIndices.graphics,
@@ -104,6 +123,7 @@ namespace Eugenix::Vulkan
         VkCommandPool _commandPool{};
         UploadBatch _uploads;
         GpuTimestamps _timestamps;
+        CommandState _commandState;
         RenderStatsPanel _panel;
         int _frameLimit{};
         std::deque<FrameContext> _frames;
@@ -228,10 +248,13 @@ namespace Eugenix::Vulkan
             _stats.queue.sortOpaque = _panel.sortOpaque;
             const auto start = std::chrono::steady_clock::now();
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
+            _commandState = {};
+            _commandState.stats.enabled = _panel.cacheEnabled;
             _timestamps.begin(frame.commands, _frameIndex);
             frame.uploads.swap(_uploads);
             EX_TRY(frame.uploads.record(frame.commands));
             EX_TRY(recordFrame(frame, imageIndex));
+            _stats.bindings = _commandState.stats;
             _timestamps.end(frame.commands, _frameIndex);
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
             _stats.cpuMs =

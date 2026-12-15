@@ -94,7 +94,7 @@ namespace Eugenix
                 {
                     if (item.pipeline == Scene::Unlit)
                     {
-                        _lampShader.Bind();
+                        _lampShader.Bind(&_stateCache);
                         _lampShader.SetUniform("view", view);
                         _lampShader.SetUniform("projection", projection);
                     }
@@ -102,7 +102,7 @@ namespace Eugenix
                     {
                         OpenGL::Pipeline::Enable(PipelineFeature::Blend);
                         OpenGL::Commands::DepthMask(false);
-                        _defaultShader.Bind();
+                        _defaultShader.Bind(&_stateCache);
                     }
                 }
                 if (!previous || previous->material != item.material)
@@ -117,7 +117,7 @@ namespace Eugenix
                     _defaultShader.SetUniform("model", item.model);
 
                 if (item.mesh == Scene::Nanosuit)
-                    _model.Render();
+                    _model.Render(&_stateCache);
                 else
                     OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, item.mesh == Scene::Cube ? 36 : 6);
 
@@ -138,22 +138,22 @@ namespace Eugenix
                 _cubeDiffuseTexture.Bind();
                 _cubeSpecularTexture.Bind(1);
                 _defaultSampler.Bind(0);
-                _cubeVao.Bind();
+                _cubeVao.Bind(&_stateCache);
                 break;
             case Scene::Suit:
                 // Model::Render binds the material and VAO of each submesh.
                 break;
             case Scene::Metal:
-                _planeVao.Bind();
+                _planeVao.Bind(&_stateCache);
                 _metalAlbedo.Bind();
                 glBindTextureUnit(1, 0);
                 break;
             case Scene::Lamp:
-                _lightSourceVao.Bind();
+                _lightSourceVao.Bind(&_stateCache);
                 break;
             case Scene::Window:
                 _alphaSampler.Bind(0);
-                _paneVao.Bind();
+                _paneVao.Bind(&_stateCache);
                 _transparentTexture.Bind();
                 glBindTextureUnit(1, 0);
                 break;
@@ -162,7 +162,7 @@ namespace Eugenix
 
         void prepareLighting(const glm::mat4& view, const glm::mat4& projection)
         {
-            _defaultShader.Bind();
+            _defaultShader.Bind(&_stateCache);
             _defaultShader.SetUniform("view", view);
             _defaultShader.SetUniform("projection", projection);
             _defaultShader.SetUniform("viewPos", _camera.Position());

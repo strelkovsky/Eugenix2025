@@ -281,13 +281,13 @@ namespace Eugenix
             _depthCube.Bind();
             OpenGL::Commands::Viewport(0, 0, shadowSize, shadowSize);
             glClear(GL_DEPTH_BUFFER_BIT);
-            _depthProgram.Bind();
+            _depthProgram.Bind(&_stateCache);
             _depthProgram.SetUniform("lightPosition", lightPosition);
             _depthProgram.SetUniform("farPlane", farPlane);
             for (size_t face = 0; face < shadowMatrices.size(); ++face)
                 _depthProgram.SetUniform("shadowMatrices[" + std::to_string(face) + "]", shadowMatrices[face]);
 
-            _meshArray.Bind();
+            _meshArray.Bind(&_stateCache);
             Tutorial::DrawTintedScene(_depthProgram, objects, _indexCount);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -299,10 +299,10 @@ namespace Eugenix
             if (_settings.viewMode >= 3)
             {
                 glDisable(GL_DEPTH_TEST);
-                _previewProgram.Bind();
+                _previewProgram.Bind(&_stateCache);
                 _previewProgram.SetUniform("depthCube", 0);
                 _previewProgram.SetUniform("face", _settings.viewMode - 3);
-                _screenArray.Bind();
+                _screenArray.Bind(&_stateCache);
                 OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
                 glEnable(GL_DEPTH_TEST);
                 return;
@@ -314,7 +314,7 @@ namespace Eugenix
                 0.1f,
                 100.0f
             ) * _camera.CalculateViewMatrix();
-            _sceneProgram.Bind();
+            _sceneProgram.Bind(&_stateCache);
             _sceneProgram.SetUniform("viewProjection", viewProjection);
             _sceneProgram.SetUniform("lightPosition", lightPosition);
             _sceneProgram.SetUniform("depthCube", 0);
@@ -326,7 +326,7 @@ namespace Eugenix
             _sceneProgram.SetUniform("usePCF", _settings.pcf);
             _sceneProgram.SetUniform("viewMode", _settings.viewMode);
             _sceneProgram.SetUniform("marker", false);
-            _meshArray.Bind();
+            _meshArray.Bind(&_stateCache);
             Tutorial::DrawTintedScene(_sceneProgram, objects, _indexCount);
 
             const auto marker = Sandbox::Scenes::PointShadowMarker(lightPosition);

@@ -38,7 +38,7 @@ namespace Eugenix::Render
 			_materials.push_back(material);
 		}
 
-		void Render()
+		void Render(OpenGL::StateCache* cache = nullptr)
 		{
 			for (auto& part : _parts)
 			{
@@ -53,7 +53,7 @@ namespace Eugenix::Render
 						specular->Bind(1); // TODO : use TextureLocation
 				}
 
-				part.mesh.Bind();
+				part.mesh.Bind(cache);
 				part.mesh.Draw();
 			}
 		}

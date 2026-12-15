@@ -145,8 +145,7 @@ Result<> draw(const Program& program, const Inputs& inputs, const Push& values, 
 {
     VkPipeline active{};
     EX_ASSIGN(active, graphics(program));
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
-    ++_stats.pipelineBinds;
+    bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
     EX_TRY(bind(inputs));
     push(values);
     vkCmdDraw(cmd, count, instances, 0, 0);
@@ -185,8 +184,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
         auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
         EX_TRY(checkResult(result, "vkCreateComputePipelines"));
     }
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    ++_stats.pipelineBinds;
+    bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     push(values);
     // A previous draw may still be reading persistent simulation buffers on this queue.

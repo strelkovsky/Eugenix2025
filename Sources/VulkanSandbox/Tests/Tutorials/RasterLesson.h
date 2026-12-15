@@ -217,18 +217,14 @@ namespace Eugenix::Vulkan::Tutorial
                 for (uint32_t i = 0; i < boundMesh->streams.size(); ++i)
                 {
                     if (auto stream = boundMesh->streams[i])
-                    {
-                        VkBuffer handle = stream->handle();
-                        vkCmdBindVertexBuffers(cmd, i, 1, &handle, &boundMesh->offsets[i]);
-                    }
+                        bindVertexBuffer(cmd, i, stream->handle(), boundMesh->offsets[i]);
                 }
                 if (boundMesh->indices)
-                    vkCmdBindIndexBuffer(cmd, boundMesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
+                    bindIndexBuffer(cmd, boundMesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
             }
             VkPipeline active{};
             EX_ASSIGN(active, graphics(pipeline));
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
-            ++_stats.pipelineBinds;
+            bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
             EX_TRY(bind(bindings));
             return {};
         }

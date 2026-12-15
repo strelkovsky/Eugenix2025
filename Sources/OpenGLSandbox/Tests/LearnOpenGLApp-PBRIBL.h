@@ -167,7 +167,7 @@ namespace Eugenix
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS);
             _ibl.Bind();
-            _program.Bind();
+            _program.Bind(&_stateCache);
             _program.SetUniform("irradianceMap", 0);
             _program.SetUniform("prefilteredMap", 1);
             _program.SetUniform("brdfLUT", 2);
@@ -180,7 +180,7 @@ namespace Eugenix
             _program.SetUniform("albedo", _settings.albedo);
             _program.SetUniform("exposure", _settings.exposure);
             _program.SetUniform("displayMode", _settings.displayMode);
-            _array.Bind();
+            _array.Bind(&_stateCache);
 
             Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
             Tutorial::DrawPBRGrid(_program, _sphereQueue, _indexCount, _queueStats);

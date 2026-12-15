@@ -152,11 +152,11 @@ namespace Eugenix
             glDepthMask(GL_TRUE);
             glClearColor(0, 0, 0, 0);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            _geometryProgram.Bind();
+            _geometryProgram.Bind(&_stateCache);
             _geometryProgram.SetUniform("viewProjection", viewProjection);
             _geometryProgram.SetUniform("albedoTexture", 0);
             _checkerTexture.Bind(0);
-            _meshVao.Bind();
+            _meshVao.Bind(&_stateCache);
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f);
@@ -166,7 +166,7 @@ namespace Eugenix
             glDisable(GL_DEPTH_TEST);
             glClearColor(0.055f, 0.07f, 0.10f, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
-            _displayProgram.Bind();
+            _displayProgram.Bind(&_stateCache);
             _displayProgram.SetUniform("positions", 0);
             _displayProgram.SetUniform("albedo", 1);
             _displayProgram.SetUniform("normals", 2);
@@ -174,7 +174,7 @@ namespace Eugenix
             _displayProgram.SetUniform("viewMode", _settings.viewMode);
             for (int i = 0; i < static_cast<int>(OpenGL::GBuffer::Count); ++i)
                 glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));
-            _screenVao.Bind();
+            _screenVao.Bind(&_stateCache);
             OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, 3);
             glEnable(GL_DEPTH_TEST);
         }

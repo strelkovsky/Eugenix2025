@@ -85,8 +85,7 @@ namespace Eugenix::Vulkan
 			vkCmdBeginRendering(cmdBuffer, &passInfo);
 			++_stats.passes;
 
-			vkCmdBindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline);
-			++_stats.pipelineBinds;
+			bindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline);
 
 			VkViewport viewport{};
 			viewport.x = 0.0f;
@@ -100,9 +99,7 @@ namespace Eugenix::Vulkan
 
 			vkCmdSetViewport(cmdBuffer, 0, 1, &viewport);
 			vkCmdSetScissor(cmdBuffer, 0, 1, &scissor);
-			VkBuffer vertexBuffers[] = { _vertexBuffer };
-			VkDeviceSize offsets[] = { 0 };
-			vkCmdBindVertexBuffers(cmdBuffer, 0, 1, vertexBuffers, offsets);
+			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
 			vkCmdDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
 			_stats.draw(static_cast<uint32_t>(Render::triangleVertices.size()));
 			_ui.draw(cmdBuffer);

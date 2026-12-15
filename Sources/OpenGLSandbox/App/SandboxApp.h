@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include "Render/RenderCaps.h"
+#include "Render/OpenGL/StateCache.h"
 #include "Engine/Render/RenderQueueStats.h"
 
 constexpr auto DEFAULT_WIDTH = 1024;
@@ -24,6 +25,7 @@ namespace Eugenix
 
 	protected:
 		Render::RenderQueueStats _queueStats;
+		Render::OpenGL::StateCache _stateCache;
 
 		virtual bool onInit() { return true; }
 		virtual void onUpdate(float deltaTime) { }
