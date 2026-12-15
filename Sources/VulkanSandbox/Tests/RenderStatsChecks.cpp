@@ -121,6 +121,18 @@ namespace
                fallback.capacity == 192 && !fallback.usage && !fallback.budget;
     }
 
+    constexpr bool checkBistroReduction()
+    {
+        Eugenix::Vulkan::Tutorial::Bistro::Measurement run;
+        if (run.rejectedPercent(0) != 0 || run.lodReduction() != 0)
+            return false;
+
+        run.visibleTriangles = 600;
+        run.sceneTriangles = 450;
+        return run.rejectedPercent(1200) == 50 && run.lodReduction() == 25;
+    }
+
+    static_assert(checkBistroReduction());
     static_assert(checkPassTimings());
     static_assert(checkLocalMemory());
 

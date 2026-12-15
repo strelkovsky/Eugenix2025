@@ -1,4 +1,5 @@
 #include "Engine/Geometry/MeshOptimizer.h"
+#include "Engine/Geometry/MeshLod.h"
 #include "Engine/Geometry/Primitives.h"
 
 #include <algorithm>
@@ -44,6 +45,38 @@ int main()
     if (!plane)
         return 1;
     auto& source = *plane;
+    const auto vertices = std::span<const Vertex>(source.vertices);
+    size_t previous = source.indices.size(), emitted = 0;
+    const auto generated =
+        GenerateLods(vertices, source.indices, true,
+                     [&](size_t index, std::span<const uint32_t> indices, float error)
+                     {
+                         check(index == emitted++ && !indices.empty() && indices.size() % 3 == 0 &&
+                                   indices.size() < previous,
+                               "LOD count did not decrease");
+                         check(std::isfinite(error) && error >= 0, "Invalid LOD error");
+                         previous = indices.size();
+                         for (auto vertex : indices)
+                             check(vertex < vertices.size(), "Invalid LOD index");
+                         for (uint32_t v = 0; v < vertices.size(); ++v)
+                             if (v % 13 == 0 || v % 13 == 12 || v / 13 == 0 || v / 13 == 12)
+                                 check(std::find(indices.begin(), indices.end(), v) != indices.end(),
+                                       "Lost locked border");
+                     });
+    check(generated && emitted == 2, "Expected two simplifications of the grid");
+    const auto unexpected = [](auto, auto, auto) { check(false, "Unexpected LOD output"); };
+    check(GenerateLods(vertices, std::span(source.indices).first(3), false, unexpected).has_value(),
+          "Small primitive rejected");
+    check(!GenerateLods(vertices, {}, false, unexpected), "Empty LOD mesh accepted");
+
+    MeshLods lods{{{123, 300, .01f}, {423, 150, .04f}}};
+    check(SelectLod(lods, 0, 1000, 1) == 0 && SelectLod(lods, 9, 1000, 1) == 0 &&
+              SelectLod(lods, 11, 1000, 1) == 1 && SelectLod(lods, 41, 1000, 1) == 2,
+          "Incorrect LOD based on projected error");
+    check(SelectLod(lods, 41, 2000, 1) == 1 && SelectLod(lods, 41, 1000, 0) == 0,
+          "Resolution or pixel budget ignored");
+    lods.back() = {};
+    check(SelectLod(lods, 100, 1000, 1) == 1 && SelectLod({}, 100, 1000, 1) == 0, "Missing LOD selected");
     const auto seam = uint32_t(source.vertices.size());
     source.vertices.push_back(source.vertices.front());
     source.vertices.back().uv.x += 1;
@@ -83,6 +116,8 @@ int main()
 
     std::array<uint32_t, 3> bad{1, 2, uint32_t(source.vertices.size())};
     const auto copy = bad;
+    check(!GenerateLods(std::span<const Vertex>(source.vertices), bad, false, unexpected),
+          "Out-of-range LOD index accepted");
     check(!OptimizeMesh(std::span(source.vertices), bad) && bad == copy, "Out-of-range index accepted");
     check(!OptimizeMesh(std::span(source.vertices), std::span(bad).first(2)), "Partial triangle accepted");
     check(!OptimizeMesh(std::span(source.vertices), {}), "Empty triangle list accepted");

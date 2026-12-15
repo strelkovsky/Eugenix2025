@@ -27,6 +27,9 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 vp, inverseVP, lightVP;
             vec4 eye, sun, settings, material;
         };
+        static constexpr float verticalFov = 60.f;
+        static constexpr float pixelBudget = 1.f;
+
         struct Shot
         {
             vec3 from, to, focus;
@@ -68,9 +71,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else if (!mode.empty() && mode != "full")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHOPT must be off, cache or full");
+            const auto lod = Bistro::environment("EUGENIX_BISTRO_LOD");
+            if (!lod.empty() && lod != "auto" && lod != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
+            _autoLod = lod != "off";
+
             std::vector<Bistro::Map> maps;
             EX_TRY(Bistro::read(directory, model, maps));
             _totalTriangles = uint32_t(model.indices.size() / 3);
+            EX_TRY(Bistro::packLods(model));
+            const auto lodBytes = (model.indices.size() - size_t(_totalTriangles) * 3) * sizeof(uint32_t);
+            std::printf("Bistro LOD indices | %.2f MiB extra\n", Bistro::VideoMemory::mib(lodBytes));
             _traffic = model.stats;
             const auto& [before, after] = _traffic;
             std::printf("Bistro meshopt %s | vertices %llu -> %llu | ACMR %.4f -> %.4f | "
@@ -166,6 +177,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 modeName(), _run.culling ? "on" : "off", _run.visibleParts,
                                 cameraParts().size(), _run.sceneDraws, _run.sceneTriangles,
                                 _run.rejectedPercent(_totalTriangles));
+                    std::printf("Bistro LOD %s | %.1f / %.1f / %.1f primitives | %.0f -> %.0f triangles | "
+                                "%.2f%% saved\n", _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1],
+                                _run.levels[2], _run.visibleTriangles, _run.sceneTriangles, _run.lodReduction());
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -214,8 +228,16 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
                     ImGui::Text("%s   %.1f / %zu visible", modeName(), _run.visibleParts,
                                 cameraParts().size());
-                    ImGui::Text("%.3f M triangles   %.1f%% rejected", _run.sceneTriangles / 1e6,
+                    ImGui::Text("%.3f M triangles   %.1f%% culled", _run.sceneTriangles / 1e6,
                                 _run.rejectedPercent(_totalTriangles));
+                    ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
+                                _run.levels[2]);
+                    ImGui::Text("LOD saved %.1f%% of visible triangles", _run.lodReduction());
+                    if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
+                    {
+                        _autoLod = !_autoLod;
+                        restart();
+                    }
                     if (!_run.culling)
                         ImGui::TextDisabled("Frustum culling was off (F10)");
                     if (ImGui::Button(_byMaterial ? "Benchmark primitives" : "Benchmark material groups"))
@@ -233,7 +255,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
-                ImGui::Text("Meshoptimizer   %s", _optimization);
+                ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 if (ImGui::TreeNode("Mesh traffic model"))
                 {
                     const auto& [before, after] = _traffic;
@@ -263,7 +285,7 @@ namespace Eugenix::Vulkan::Tutorial
             Params p{};
             mat4 toVulkan(1.f);
             toVulkan[2][2] = toVulkan[3][2] = .5f;
-            p.vp = perspectiveNO(radians(60.f), float(width()) / height(), .12f, 210.f) *
+            p.vp = perspectiveNO(radians(verticalFov), float(width()) / height(), .12f, 210.f) *
                    lookAtRH(eye, shot.focus, vec3(0, 1, 0));
             p.inverseVP = inverse(toVulkan * p.vp);
             p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
@@ -328,6 +350,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _lightingReady = true;
             }
 
+            const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
             const auto& parts = cameraParts();
             _queue.Begin(vec3(p.eye), parts.size(), Render::QueueSubmission::Direct,
                          {p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
@@ -354,16 +377,33 @@ namespace Eugenix::Vulkan::Tutorial
                 for (const auto& item : batch)
                 {
                     const auto& part = parts[item.dataIndex];
-                    if (count && first + count != part.first)
+                    visibility.visibleTriangles += part.count / 3;
+                    // In material mode a single coarse visibility test can cover many primitives.
+                    for (const auto& primitive :
+                         std::span(_primitives).subspan(part.primitiveStart, part.primitiveCount))
                     {
-                        drawIndexedBound(count, 1, first, 0);
-                        ++visibility.draws;
-                        count = 0;
+                        unsigned level = 0;
+                        if (_autoLod && primitive.lods.front().count)
+                        {
+                            const auto& box = primitive.bounds;
+                            const auto delta = glm::max(glm::abs(vec3(p.eye) - box.center) - box.extents, vec3(0));
+                            level = Geometry::SelectLod(primitive.lods, glm::length(delta), focalPixels,
+                                                        pixelBudget);
+                        }
+                        ++visibility.levels[level];
+                        const auto range = level ? primitive.lods[level - 1]
+                                                 : Geometry::LodRange{primitive.first, primitive.count};
+                        if (count && first + count != range.first)
+                        {
+                            drawIndexedBound(count, 1, first, 0);
+                            ++visibility.draws;
+                            count = 0;
+                        }
+                        if (!count)
+                            first = range.first;
+                        count += range.count;
+                        visibility.triangles += range.count / 3;
                     }
-                    if (!count)
-                        first = part.first;
-                    count += part.count;
-                    visibility.triangles += part.count / 3;
                 }
                 drawIndexedBound(count, 1, first, 0);
                 ++visibility.draws;
@@ -432,7 +472,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _totalTriangles{};
         const char* _optimization = "full";
         Geometry::MeshOptimizationStats _traffic;
-        bool _byMaterial{}, _lastCulling{};
+        bool _byMaterial{}, _lastCulling{}, _autoLod{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};

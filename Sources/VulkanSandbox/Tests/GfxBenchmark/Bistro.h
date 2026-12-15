@@ -4,6 +4,7 @@
 #include "Engine/Assets/Assimp.h"
 #include "Engine/Geometry/MeshBounds.h"
 #include "Engine/Geometry/MeshOptimizer.h"
+#include "Engine/Geometry/MeshLod.h"
 #include <assimp/config.h>
 #include <cstdlib>
 #include <execution>
@@ -46,6 +47,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         uint32_t material, first, count;
         Math::BoundingBox bounds;
+        uint32_t primitiveStart{}, primitiveCount{1};
+        Geometry::MeshLods lods{};
     };
 
     struct Model
@@ -55,6 +58,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
         std::vector<Part> primitives, groups;
+        std::array<std::vector<uint32_t>, std::tuple_size_v<Geometry::MeshLods>> lodIndices;
         std::vector<Material> materials;
     };
 
@@ -86,6 +90,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
     inline Result<> appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes)
     {
+        const auto primitiveStart = uint32_t(model.primitives.size());
         const auto groupStart = uint32_t(model.indices.size());
         std::optional<Geometry::MeshBounds> groupBounds;
         for (const auto* mesh : meshes)
@@ -103,6 +108,21 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return fail(ErrorKind::Asset, used.error());
             model.vertices.resize(base + *used);
 
+            Geometry::MeshLods lods{};
+            const auto generated = Geometry::GenerateLods(
+                std::span<const Assets::MeshVertex>(model.vertices).subspan(base),
+                std::span(model.indices).subspan(first),
+                model.optimization != Geometry::MeshOptimization::Disabled,
+                [&](size_t i, std::span<const uint32_t> indices, float error)
+                {
+                    auto& dst = model.lodIndices[i];
+                    lods[i] = {uint32_t(dst.size()), uint32_t(indices.size()), error};
+                    for (auto index : indices)
+                        dst.push_back(index + base);
+                });
+            if (!generated)
+                return fail(ErrorKind::Asset, generated.error());
+
             // Absolute indices let one indexed draw span adjacent primitives without repacking each frame.
             for (auto& index : std::span(model.indices).subspan(first))
                 index += base;
@@ -112,14 +132,40 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (!bounds)
                 return fail(ErrorKind::Asset, "Invalid Bistro primitive bounds");
 
-            model.primitives.push_back({material, first, mesh->mNumFaces * 3, bounds->box});
+            model.primitives.push_back({material, first, mesh->mNumFaces * 3, bounds->box,
+                                        uint32_t(model.primitives.size()), 1, lods});
             groupBounds = groupBounds ? Geometry::MergeBounds(*groupBounds, *bounds) : bounds;
             if (!groupBounds)
                 return fail(ErrorKind::Asset, "Invalid Bistro group bounds");
         }
 
         const auto count = uint32_t(model.indices.size()) - groupStart;
-        model.groups.push_back({material, groupStart, count, groupBounds->box});
+        model.groups.push_back({material, groupStart, count, groupBounds->box, primitiveStart,
+                                uint32_t(meshes.size())});
+        return {};
+    }
+
+    // Keep LOD0 contiguous for shadows, the reflection probe and the reference run.
+    // Pack the other levels in primitive order so adjacent draws can still merge.
+    inline Result<> packLods(Model& model)
+    {
+        size_t total = model.indices.size();
+        for (const auto& indices : model.lodIndices)
+            total += indices.size();
+        if (total > UINT32_MAX)
+            return fail(ErrorKind::Asset, "Bistro LOD index buffer too large");
+
+        model.indices.reserve(total);
+        for (size_t i = 0; i < model.lodIndices.size(); ++i)
+        {
+            const auto offset = uint32_t(model.indices.size());
+            auto& indices = model.lodIndices[i];
+            for (auto& part : model.primitives)
+                if (part.lods[i].count)
+                    part.lods[i].first += offset;
+            model.indices.insert(model.indices.end(), indices.begin(), indices.end());
+            std::vector<uint32_t>().swap(indices);
+        }
         return {};
     }
 

@@ -51,7 +51,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     // Only the camera pass. Exclude fullscreen triangles, the probe and the sun shadow.
     struct Visibility
     {
-        uint32_t triangles{}, draws{};
+        uint32_t triangles{}, draws{}, visibleTriangles{};
+        std::array<uint32_t, 3> levels{};
     };
 
     class Measurement
@@ -62,7 +63,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool finished{};
         double fps{}, gpu{}, cpu{}, triangles{}, draws{};
         std::array<double, samples> times{};
-        double visibleParts{}, sceneDraws{}, sceneTriangles{};
+        double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{};
+        std::array<double, 3> levels{};
         bool culling{};
         unsigned queries{};
         PassTimings passes;
@@ -94,6 +96,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             visibleParts += double(frame.queue.opaque);
             sceneDraws += camera.draws;
             sceneTriangles += camera.triangles;
+            visibleTriangles += camera.visibleTriangles;
+            for (size_t i = 0; i < levels.size(); ++i)
+                levels[i] += camera.levels[i];
             cpu += frame.cpuMs;
             triangles += double(frame.triangles);
             draws += frame.drawCalls;
@@ -105,6 +110,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             visibleParts /= samples;
             sceneDraws /= samples;
             sceneTriangles /= samples;
+            visibleTriangles /= samples;
+            for (auto& level : levels)
+                level /= samples;
             cpu /= samples;
             triangles /= samples;
             draws /= samples;
@@ -123,9 +131,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::fflush(stdout);
         }
 
-        double rejectedPercent(uint32_t totalTriangles) const
+        constexpr double rejectedPercent(uint32_t totalTriangles) const
         {
-            return totalTriangles ? (1.0 - sceneTriangles / totalTriangles) * 100.0 : 0.;
+            return totalTriangles ? (1.0 - visibleTriangles / totalTriangles) * 100.0 : 0.;
+        }
+
+        constexpr double lodReduction() const
+        {
+            return visibleTriangles ? (1.0 - sceneTriangles / visibleTriangles) * 100.0 : 0.;
         }
 
         double percentile(unsigned p) const
