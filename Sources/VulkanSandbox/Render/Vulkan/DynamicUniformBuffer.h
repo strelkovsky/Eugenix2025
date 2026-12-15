@@ -75,11 +75,12 @@ namespace Eugenix::Vulkan
     {
       public:
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                      const VkPhysicalDeviceLimits& limits, VkDeviceSize capacity)
+                      const VkPhysicalDeviceLimits& limits, VkDeviceSize capacity, bool addressable = false)
         {
             DynamicUniformLayout layout;
             EX_TRY(layout.init(limits, capacity));
-            EX_TRY(_buffer.init(device, memory, size_t(capacity), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
+            EX_TRY(_buffer.init(device, memory, size_t(capacity), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+                                    (addressable ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0)));
             _layout = layout;
             return {};
         }

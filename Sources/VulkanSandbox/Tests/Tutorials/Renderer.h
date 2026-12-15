@@ -10,7 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
-#include "DescriptorCache.h"
+#include "DescriptorHeaps.h"
 #include "TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
@@ -120,6 +120,27 @@ namespace Eugenix::Vulkan::Tutorial
         DynamicUniformSlice constants{};
         // Optional single-level view for the first sampled image (binding 5).
         uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
+
+        // Indices in DescriptorKey::images, starting at set 0 binding 5.
+        Texture* image(uint32_t index) const
+        {
+            if (index < textures.size())
+                return textures[index];
+            if (index == 6)
+                return cube;
+            if (index == 7)
+                return output;
+            return table[index - 8];
+        }
+
+        uint32_t mip(uint32_t index) const
+        {
+            if (index == 0)
+                return inputMip;
+            if (index == 7 && output && output->levels > 1)
+                return outputLevel;
+            return VK_REMAINING_MIP_LEVELS;
+        }
     };
 
     class Renderer : public VulkanSampleApp
@@ -137,7 +158,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> targetBuffer(size_t bytes)
         {
             auto& item = targetBuffers.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes,
+                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage()));
             return &item;
         }
         std::map<Program, VkPipeline> pipelines;
@@ -146,6 +168,8 @@ namespace Eugenix::Vulkan::Tutorial
         VkDescriptorSetLayout bindings{};
         std::vector<VkDescriptorPool> descriptorPools;
         DescriptorCache descriptorCache;
+        std::unique_ptr<DescriptorHeaps> heaps;
+
         TextureTable textureTable;
         std::deque<DynamicUniformBuffer> drawUniforms;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
@@ -157,6 +181,11 @@ namespace Eugenix::Vulkan::Tutorial
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
 
+        VkBufferUsageFlags addressUsage() const
+        {
+            return heaps ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0;
+        }
+
         Result<DynamicUniformSlice> writeUniforms(const void* data, size_t bytes)
         {
             auto& buffer = drawUniforms[_frameIndex];
@@ -167,7 +196,7 @@ namespace Eugenix::Vulkan::Tutorial
                 // Keep the existing lesson budget, including the direct instancing stress tests.
                 const auto stride = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 256);
                 const auto capacity = std::max<VkDeviceSize>(1024 * 1024, stride * maxDraws);
-                EX_TRY(buffer.init(_device, _deviceMemoryProperties, props.limits, capacity));
+                EX_TRY(buffer.init(_device, _deviceMemoryProperties, props.limits, capacity, heaps != nullptr));
             }
             return buffer.write(data, bytes);
         }
@@ -179,7 +208,7 @@ namespace Eugenix::Vulkan::Tutorial
                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
             auto& item = buffers.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage, initial));
+            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage | addressUsage(), initial));
             return &item;
         }
 
@@ -423,6 +452,9 @@ namespace Eugenix::Vulkan::Tutorial
             ci.pColorBlendState = &blend;
             ci.pDynamicState = &dyn;
             ci.layout = p.usesTextureTable ? textureTable.layout : layout;
+            VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
+            if (heaps)
+                heaps->configure(flags, ci, stages);
             auto status = vkCreateGraphicsPipelines(_device, {}, 1, &ci, nullptr, &result);
             EX_TRY(checkResult(status, "vkCreateGraphicsPipelines"));
             return result;

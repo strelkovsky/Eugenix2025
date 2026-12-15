@@ -20,6 +20,9 @@ namespace Eugenix::Vulkan::Tutorial
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
             _config.vulkan.memoryBudget = true;
+            _config.vulkan.descriptorHeap =
+                Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP") == "on" &&
+                Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP_EXTENSION") != "off";
             _config.vulkan.rayQuery = Bistro::environment("EUGENIX_BISTRO_RAY_QUERY") != "off";
             _config.vulkan.clusterAcceleration =
                 Bistro::environment("EUGENIX_BISTRO_CLAS_EXTENSION") != "off";
@@ -63,7 +66,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto& target = buffers.emplace_back();
             EX_TRY(target.init(_device, _deviceMemoryProperties, sizeof(T) * data.size(),
-                               VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage, nullptr, BufferMemory::DeviceLocal));
+                               VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage | addressUsage(), nullptr,
+                               BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
             vkGetBufferMemoryRequirements(_device, target.handle(), &requirements);
             _profiler.memory.geometry += requirements.size;
@@ -78,6 +82,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& target = buffers.emplace_back();
             EX_TRY(target.init(_device, _deviceMemoryProperties, slots * sizeof(VkDrawIndexedIndirectCommand),
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                   addressUsage() |
                                    (readback ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                                nullptr, BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
@@ -89,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareTextureTable()
         {
             constexpr uint32_t capacity = 512; // Bistro.frag
-            if (!TextureTable::supported(_physicalDevice, capacity))
+            if (!heaps && !TextureTable::supported(_physicalDevice, capacity))
                 return {};
 
             std::vector<Texture*> textures;
@@ -114,8 +119,14 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             EX_ASSIGN(_gpuMaterials, geometryBuffer(materials, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
-            EX_TRY(textureTable.init(_device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
-                                     repeatSampler, textures, capacity));
+            if (heaps)
+            {
+                EX_TRY(heaps->table(textures));
+                textureTable.size = uint32_t(textures.size());
+            }
+            else
+                EX_TRY(textureTable.init(_device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
+                                         repeatSampler, textures, capacity));
             _bindless.program.usesTextureTable = true;
             _depthOnly.program.usesTextureTable = true;
             std::printf("Bistro texture table | %u / %u maps | %zu materials\n", textureTable.size, capacity,
@@ -266,7 +277,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _canTrace = compute && _config.vulkan.rayQuery && _config.vulkan.descriptorIndexing &&
                         Bistro::RayScene::supported(_physicalDevice, _groups, *_city.streams[0], *_city.indices,
-                                                    _city.layout.strides[0], props.limits);
+                                                    _city.layout.strides[0], props.limits, heaps != nullptr);
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
             _canOmm = _canTrace && _config.vulkan.opacityMicromap;
             if (_omm && !_canOmm)
@@ -306,7 +317,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkFormatProperties format{};
             vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
             constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-            _canHiZ = textureTable.set && (format.optimalTilingFeatures & required) == required;
+            _canHiZ = textureTable.size && (format.optimalTilingFeatures & required) == required;
 
             const auto& limits = props.limits;
             if (_canHiZ && limits.maxComputeWorkGroupInvocations >= 256 &&
@@ -344,7 +355,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (wantsClusters)
                     std::printf("Bistro %s unavailable, using temporal\n", mode.c_str());
             }
-            else if ((mode == "bindless" || wantsPyramid) && textureTable.set)
+            else if ((mode == "bindless" || wantsPyramid) && textureTable.size)
             {
                 _submission = Submission::Bindless;
                 if (wantsPyramid)
@@ -381,7 +392,7 @@ namespace Eugenix::Vulkan::Tutorial
                 constexpr size_t prefix = sizeof(uvec4) + sizeof(Bistro::MeshCounters);
                 constexpr size_t stride = sizeof(VkDrawIndexedIndirectCommand);
                 const bool readback = _canTask || _canCountTriangles;
-                if (textureTable.set)
+                if (textureTable.size)
                 {
                     constexpr size_t meshSlots = (prefix + stride - 1) / stride;
                     EX_ASSIGN(slot.gathered, commandBuffer(capacity + (_drawMesh ? meshSlots : 1), readback));
@@ -504,6 +515,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto heap = Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP");
+            if (!heap.empty() && heap != "on" && heap != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DESCRIPTOR_HEAP must be on or off");
+            if (heaps)
+                std::printf("Bistro descriptor heaps on | %.2f MiB | %u rows/frame\n",
+                            Bistro::VideoMemory::mib(heaps->bytes()), maxDraws);
+            else
+                std::printf("Bistro descriptor sets%s\n", heap == "on" ? " | descriptor heaps unavailable" : "");
+
             const auto clas = Bistro::environment("EUGENIX_BISTRO_CLAS");
             if (!clas.empty() && clas != "on" && clas != "raw" && clas != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CLAS must be on, raw or off");
@@ -791,6 +811,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.finished)
                 {
                     refreshMemory();
+                    if (heaps)
+                        std::printf("Bistro descriptor heap peak | %u / %u rows\n", heaps->peakRows(),
+                                    maxDraws);
                     if (usesMeshlets())
                     {
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
@@ -1041,7 +1064,7 @@ namespace Eugenix::Vulkan::Tutorial
                         benchmarkButton(Submission::Mdi, "Benchmark fixed MDI");
                         if (_canCompact)
                             benchmarkButton(Submission::Compact, "Benchmark compact MDI");
-                        if (textureTable.set)
+                        if (textureTable.size)
                             benchmarkButton(Submission::Bindless, "Benchmark bindless");
                         if (_canHiZ)
                         {
@@ -1112,6 +1135,11 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
+                if (heaps)
+                    ImGui::Text("Descriptor heaps   %.2f MiB   peak %u / %u rows",
+                                Bistro::VideoMemory::mib(heaps->bytes()), heaps->peakRows(), maxDraws);
+                else
+                    ImGui::TextUnformatted("Descriptor sets");
                 ImGui::Text("Geometry   %s   %.1f ms", _geometryCache.status, _geometryCache.elapsedMs);
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
@@ -1754,7 +1782,7 @@ namespace Eugenix::Vulkan::Tutorial
                     return _rays->init(_device, _physicalDevice, _deviceMemoryProperties, Renderer::bindings,
                                        repeatSampler, _groups, _materials, *vertices, *_city.indices, stride,
                                        _frameIndex, _omm, _compactBlas,
-                                       _clas ? &_clusterGeometry : nullptr, _packClas);
+                                       _clas ? &_clusterGeometry : nullptr, _packClas, heaps.get());
                 };
                 auto initialized = createScene();
                 if (!initialized && _clas && initialized.error().result != VK_ERROR_DEVICE_LOST)

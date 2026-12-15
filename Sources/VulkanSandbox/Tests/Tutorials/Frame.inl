@@ -28,9 +28,14 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
     drawUniforms[_frameIndex].reset();
-    descriptorCache.reset();
-    EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
-                       "vkResetDescriptorPool"));
+    if (heaps)
+        heaps->begin(cmd, _frameIndex);
+    else
+    {
+        descriptorCache.reset();
+        EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
+                           "vkResetDescriptorPool"));
+    }
     EX_TRY(updateUi());
     EX_TRY(render());
     if (_maxGpuCheckpoints)
@@ -58,6 +63,7 @@ void releaseResources() final
         vkDestroyPipeline(_device, p, nullptr);
     releaseSample();
     textureTable.destroy(_device);
+    heaps.reset();
     vkDestroyPipelineLayout(_device, layout, nullptr);
     vkDestroyDescriptorSetLayout(_device, bindings, nullptr);
     vkDestroySampler(_device, repeatSampler, nullptr);

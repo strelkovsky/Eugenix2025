@@ -11,7 +11,7 @@ static constexpr VkDescriptorType descriptorType(uint32_t slot)
     return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 }
 
-Result<> createBindings()
+Result<> createSetBindings()
 {
     VkDescriptorSetLayoutBinding entries[15]{};
     for (uint32_t i = 0; i < 15; i++)
@@ -48,27 +48,55 @@ Result<> createBindings()
     for (auto& pool : descriptorPools)
         EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &pool),
                            "vkCreateDescriptorPool"));
+    return {};
+}
+
+Result<> createBindings()
+{
+    std::array<VkSamplerCreateInfo, 6> filters{};
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.maxLod = VK_LOD_CLAMP_NONE;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    filters[0] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &sampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    filters[1] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
     si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    filters[2] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &panoramaSampler), "vkCreateSampler"));
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    filters[3] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestSampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    filters[4] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestRepeatSampler), "vkCreateSampler"));
     si.compareEnable = true;
     si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
+    filters[5] = si;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &compareSampler), "vkCreateSampler"));
+    if (_config.vulkan.descriptorHeap)
+    {
+        heaps = std::make_unique<DescriptorHeaps>();
+        auto status = heaps->init(_device, _physicalDevice, _deviceMemoryProperties, frameCount(), maxDraws,
+                                  sizeof(Push), {sampler, repeatSampler, panoramaSampler, nearestSampler,
+                                                 nearestRepeatSampler, compareSampler}, filters);
+        if (!status)
+        {
+            if (status.error().result == VK_ERROR_DEVICE_LOST)
+                return status;
+            std::printf("Descriptor heaps unavailable (%s), using sets\n", status.error().message.c_str());
+            heaps.reset();
+        }
+    }
+    if (!heaps)
+        EX_TRY(createSetBindings());
     EX_ASSIGN(uniforms, frameStorage(sizeof(Scene)));
     return {};
 }
@@ -126,7 +154,7 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     uint32_t sampledImages = 0;
     for (uint32_t i = 5; i <= 12; i++)
     {
-        auto t = i == 12 ? in.output : i == 11 ? in.cube : in.textures[i - 5];
+        auto t = in.image(i - 5);
         if (!t)
             continue;
         if (i != 12)
@@ -138,15 +166,10 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             filter = t->repeat ? nearestRepeatSampler : nearestSampler;
         if (t->format == VK_FORMAT_D32_SFLOAT)
             filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
-        if (i == 12 && t->levels > 1 && in.outputLevel >= t->mipViews.size())
-            return fail(ErrorKind::InvalidState, "Invalid storage image mip level");
-        auto view = (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view;
-        if (i == 5 && in.inputMip != VK_REMAINING_MIP_LEVELS)
-        {
-            if (in.inputMip >= t->mipViews.size())
-                return fail(ErrorKind::InvalidState, "Invalid sampled mip level");
-            view = t->mipViews[in.inputMip];
-        }
+        const uint32_t mip = in.mip(i - 5);
+        if (mip != VK_REMAINING_MIP_LEVELS && mip >= t->mipViews.size())
+            return fail(ErrorKind::InvalidState, "Invalid descriptor mip level");
+        const auto view = mip == VK_REMAINING_MIP_LEVELS ? t->view : t->mipViews[mip];
         key.images[i - 5] = {i == 12 ? VK_NULL_HANDLE : filter, view, t->layout};
     }
     if (in.table[0])
@@ -159,6 +182,9 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
         }
         sampledImages += 4;
     }
+
+    if (heaps)
+        return heaps->bind(cmd, key, in);
 
     const bool enabled = _stats.descriptorCacheEnabled;
     VkDescriptorSet set = enabled ? descriptorCache.find(key) : VK_NULL_HANDLE;
@@ -183,7 +209,10 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
 
 void push(const Push& values)
 {
-    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
+    if (heaps)
+        heaps->push(cmd, 0, &values, sizeof(values));
+    else
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
 }
 
 Result<> draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
@@ -227,12 +256,15 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
         ShaderModule module;
         EX_TRY(module.load(_device, nullptr, fs::path(TUTORIAL_SPV) / (name + ".spv")));
         ci.stage.module = module.Get();
+        VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
+        if (heaps)
+            heaps->configure(flags, ci, {&ci.stage, 1});
         auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
         EX_TRY(checkResult(result, "vkCreateComputePipelines"));
     }
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
-    if (table)
+    if (table && !heaps)
     {
         table->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
         _stats.bindSet(table->size, 0);

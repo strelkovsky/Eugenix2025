@@ -251,6 +251,25 @@ if(BUILD_TESTING)
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
         endif()
 
+        add_test(NAME BistroDescriptorHeaps COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroDescriptorHeapsDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        add_test(NAME BistroDescriptorHeapsFallback COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set(heap_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_DESCRIPTOR_HEAP=on;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PACKING=full")
+        set(heap_result "Bistro descriptor heaps on.*600 frames.*Bistro descriptor heap peak [|] [1-9][0-9]* / [0-9]+ rows")
+        set_tests_properties(BistroDescriptorHeaps PROPERTIES
+            ENVIRONMENT "${heap_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "${heap_result}.*Bistro submission meshshader.*Bistro shading compute.*Bistro shadows checkerboard"
+            SKIP_REGULAR_EXPRESSION "descriptor heaps unavailable;Bistro (GPU indirect|meshshader|ray queries) unavailable")
+        set_tests_properties(BistroDescriptorHeapsDirect PROPERTIES
+            ENVIRONMENT "${heap_env};EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADING=forward;EUGENIX_BISTRO_SHADOWS=pcf;EUGENIX_BISTRO_RAY_QUERY=off;EUGENIX_BISTRO_MESH_SHADER=off"
+            PASS_REGULAR_EXPRESSION "${heap_result}.*Bistro submission direct.*Bistro shading forward.*Bistro shadows pcf"
+            SKIP_REGULAR_EXPRESSION "descriptor heaps unavailable")
+        set_tests_properties(BistroDescriptorHeapsFallback PROPERTIES
+            ENVIRONMENT "${heap_env};EUGENIX_BISTRO_DESCRIPTOR_HEAP_EXTENSION=off;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADOWS=pcf"
+            PASS_REGULAR_EXPRESSION "Bistro descriptor sets [|] descriptor heaps unavailable.*600 frames.*Bistro submission direct")
+        set_tests_properties(BistroDescriptorHeaps BistroDescriptorHeapsDirect BistroDescriptorHeapsFallback
+            PROPERTIES FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;[[]Error[]]" TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroBenchmark COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroBenchmark PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=mdi"

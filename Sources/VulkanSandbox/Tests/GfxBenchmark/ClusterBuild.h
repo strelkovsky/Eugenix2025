@@ -128,8 +128,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                              local));
             EX_TRY(positions.init(device, memory, VkDeviceSize(vertexCount) * 12, input | storage, nullptr,
                                   local));
-            EX_TRY(
-                remap.init(device, memory, data.remap.size() * sizeof(uint32_t), storage, data.remap.data()));
+            EX_TRY(remap.init(device, memory, data.remap.size() * sizeof(uint32_t), address | storage,
+                              data.remap.data()));
             EX_TRY(indices.init(device, memory, data.indices.size(), input, data.indices.data()));
             EX_TRY(descriptors.init(device, memory, sizeof(Triangle) * count, input));
             auto entries = descriptors.mapped<Triangle>();

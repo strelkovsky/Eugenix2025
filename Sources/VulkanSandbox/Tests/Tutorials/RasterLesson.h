@@ -214,7 +214,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(active, graphics(pipeline));
             bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
             EX_TRY(bind(inputs));
-            if (pipeline.usesTextureTable)
+            if (pipeline.usesTextureTable && !heaps)
             {
                 textureTable.bind(cmd);
                 _stats.bindSet(textureTable.size, 0);

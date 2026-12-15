@@ -20,6 +20,17 @@ namespace Eugenix::Vulkan
     class Texture
     {
       public:
+        VkImageViewCreateInfo viewDescription(uint32_t mip = VK_REMAINING_MIP_LEVELS) const
+        {
+            VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            info.image = image;
+            info.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            info.format = format;
+            const bool full = mip == VK_REMAINING_MIP_LEVELS;
+            info.subresourceRange = {aspect, full ? 0u : mip, full ? levels : 1u, 0, layers};
+            return info;
+        }
+
         // The swapchain owns both handles of the presentation target.
         Texture() = default;
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
@@ -72,11 +83,7 @@ namespace Eugenix::Vulkan
             EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
             _allocationBytes = req.size;
             EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
-            VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            viewInfo.image = image;
-            viewInfo.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
-            viewInfo.format = format;
-            viewInfo.subresourceRange = {aspect, 0, levels, 0, layers};
+            auto viewInfo = viewDescription();
             EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
             if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
             {

@@ -151,7 +151,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 info.scratchData.deviceAddress = (t.scratch.address() + mask) & ~mask;
             }
             EX_TRY(t.coverage.init(device, memory, coverageBytes,
-                                   VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
+                                   address | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                    nullptr, local));
             EX_TRY(t.counters.init(device, memory, 2 * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT));

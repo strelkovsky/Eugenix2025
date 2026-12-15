@@ -188,7 +188,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         VkDeviceSize clusterBytes{}, clusterPayload{};
 
         static bool supported(VkPhysicalDevice gpu, std::span<const Part> groups, const Buffer& vertices,
-                              const Buffer& indices, uint32_t stride, const VkPhysicalDeviceLimits& props)
+                              const Buffer& indices, uint32_t stride, const VkPhysicalDeviceLimits& props,
+                              bool useHeaps)
         {
             const auto caps = limits(gpu);
             VkFormatProperties format{};
@@ -199,13 +200,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return (format.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) &&
                    !groups.empty() && groups.size() <= capacity && groups.size() <= caps.maxGeometryCount &&
                    triangles <= caps.maxPrimitiveCount && caps.maxInstanceCount &&
-                   caps.maxPerStageDescriptorAccelerationStructures &&
-                   caps.maxDescriptorSetAccelerationStructures &&
                    vertices.size() <= props.maxStorageBufferRange &&
                    indices.size() <= props.maxStorageBufferRange &&
                    (stride != 16 ||
                     (vertices.size() / stride + 127) / 128 <= props.maxComputeWorkGroupCount[0]) &&
-                   TextureTable::supported(gpu, capacity + 1);
+                   (useHeaps || (caps.maxPerStageDescriptorAccelerationStructures &&
+                                 caps.maxDescriptorSetAccelerationStructures &&
+                                 TextureTable::supported(gpu, capacity + 1)));
         }
 
         ~RayScene()
@@ -226,7 +227,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                       VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
                       std::span<const Material> materials, const Buffer& vertices, const Buffer& indices,
                       uint32_t stride, uint32_t frame, bool enableOpacity, bool compactBlas,
-                      const ClusterGeometry* geometryData, bool packClusters)
+                      const ClusterGeometry* geometryData, bool packClusters, DescriptorHeaps* heaps)
         {
             device = logical;
             create = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -316,7 +317,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     starts.push_back(group.first);
                 }
                 EX_TRY(offsets.init(device, memory, starts.size() * sizeof(uint32_t),
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, starts.data()));
+                                    addressable | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, starts.data()));
                 EX_TRY(
                     allocate(temp->bottom, bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, memory));
             }
@@ -328,6 +329,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         double(temp->positions.size() + temp->scratch.size() +
                                (temp->clusters ? temp->clusters->temporaryBytes() : 0)) /
                             1048576.);
+            if (heaps)
+            {
+                VkAccelerationStructureDeviceAddressInfoKHR address{
+                    VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+                address.accelerationStructure = top.handle;
+                const auto tlas = getAddress(device, &address);
+                if (!tlas)
+                    return fail(ErrorKind::InvalidState, "No TLAS address for descriptor heap");
+                return heaps->table(textures, tlas);
+            }
             return table.init(device, base, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)}, sampler, textures,
                               capacity, top.handle);
         }

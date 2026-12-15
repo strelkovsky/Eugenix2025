@@ -107,6 +107,7 @@ namespace Eugenix::Vulkan
 		bool rayQuery{};
 		bool opacityMicromap{};
 		bool clusterAcceleration{};
+		bool descriptorHeap{};
 		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
@@ -541,6 +542,13 @@ namespace Eugenix::Vulkan
 				config.opacityMicromap = config.opacityMicromap && config.rayQuery &&
 					config.apiVersion >= VK_API_VERSION_1_3 && config.synchronization2 &&
 					extensionSupported2(extensions, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
+#ifdef VK_EXT_descriptor_heap
+				config.descriptorHeap = config.descriptorHeap && config.apiVersion >= VK_API_VERSION_1_3 &&
+					extensionSupported2(extensions, VK_KHR_MAINTENANCE_5_EXTENSION_NAME) &&
+					extensionSupported2(extensions, VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
+#else
+				config.descriptorHeap = false;
+#endif
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
@@ -676,14 +684,6 @@ namespace Eugenix::Vulkan
 				config.clusterAcceleration = config.clusterAcceleration && config.rayQuery && clusters.clusterAccelerationStructure;
 				if (config.rayQuery)
 				{
-					if (config.drawIndirectCount)
-						v12.bufferDeviceAddress = VK_TRUE;
-					else
-					{
-						address = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
-						address.bufferDeviceAddress = VK_TRUE;
-						chain(&address);
-					}
 					acceleration = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
 					acceleration.accelerationStructure = VK_TRUE;
 					chain(&acceleration);
@@ -703,6 +703,40 @@ namespace Eugenix::Vulkan
 					deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 					deviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 					deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+				}
+			}
+
+#ifdef VK_EXT_descriptor_heap
+			VkPhysicalDeviceDescriptorHeapFeaturesEXT heaps{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT };
+			VkPhysicalDeviceMaintenance5FeaturesKHR maintenance{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR };
+			if (config.descriptorHeap)
+			{
+				VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+				available.pNext = &heaps;
+				heaps.pNext = &maintenance;
+				maintenance.pNext = &address;
+				address.pNext = nullptr;
+				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
+				config.descriptorHeap = heaps.descriptorHeap && maintenance.maintenance5 && address.bufferDeviceAddress;
+				if (config.descriptorHeap)
+				{
+					heaps.descriptorHeapCaptureReplay = VK_FALSE;
+					chain(&heaps);
+					chain(&maintenance);
+					deviceExtensions.push_back(VK_KHR_MAINTENANCE_5_EXTENSION_NAME);
+					deviceExtensions.push_back(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME);
+				}
+			}
+#endif
+			if (config.rayQuery || config.descriptorHeap)
+			{
+				if (config.drawIndirectCount)
+					v12.bufferDeviceAddress = VK_TRUE;
+				else
+				{
+					address = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+					address.bufferDeviceAddress = VK_TRUE;
+					chain(&address);
 				}
 			}
 
