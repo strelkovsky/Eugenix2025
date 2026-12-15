@@ -174,6 +174,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resize() final
         {
+            if (heaps)
+                heaps->invalidate();
             targetBuffers.clear();
             while (images.size() > permanentImages)
                 images.pop_back();

@@ -8,6 +8,7 @@ namespace Eugenix::Vulkan
     enum class BufferMemory
     {
         HostCoherent,
+        HostCoherentDeviceLocal,
         DeviceLocal
     };
     class Buffer
@@ -30,10 +31,11 @@ namespace Eugenix::Vulkan
             this->buffer = buffer;
             VkMemoryRequirements requirements;
             vkGetBufferMemoryRequirements(device, buffer, &requirements);
-            const VkMemoryPropertyFlags flags =
-                placement == BufferMemory::DeviceLocal
-                    ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT
-                    : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+            VkMemoryPropertyFlags flags = 0;
+            if (placement != BufferMemory::HostCoherent)
+                flags |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+            if (placement != BufferMemory::DeviceLocal)
+                flags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             const VkMemoryAllocateFlags allocationFlags =
                 usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
             EX_ASSIGN(memory, allocateMemory(device, properties, requirements, flags, allocationFlags));

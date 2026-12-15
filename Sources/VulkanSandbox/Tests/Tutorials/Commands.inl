@@ -85,8 +85,9 @@ Result<> createBindings()
     {
         heaps = std::make_unique<DescriptorHeaps>();
         auto status = heaps->init(_device, _physicalDevice, _deviceMemoryProperties, frameCount(), maxDraws,
-                                  sizeof(Push), {sampler, repeatSampler, panoramaSampler, nearestSampler,
-                                                 nearestRepeatSampler, compareSampler}, filters);
+                                  sizeof(Push), cacheHeapDescriptors, preferLocalHeaps,
+                                  {sampler, repeatSampler, panoramaSampler, nearestSampler,
+                                   nearestRepeatSampler, compareSampler}, filters);
         if (!status)
         {
             if (status.error().result == VK_ERROR_DEVICE_LOST)

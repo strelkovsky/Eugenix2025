@@ -18,7 +18,8 @@ namespace Eugenix::Vulkan::Tutorial
         struct Indices
         {
             uint32_t row;
-            uint32_t sampler[8]; // 5..11 and 13
+            PersistentDescriptorCache::Samplers sampler; // 5..11 and 13
+            uint32_t uniformRow;                         // Only pushed with persistent caching.
         };
 
         struct Heap
@@ -26,13 +27,29 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer buffer;
             VkBindHeapInfoEXT info{VK_STRUCTURE_TYPE_BIND_HEAP_INFO_EXT};
             std::span<std::byte> mapped;
+            bool local{};
 
             Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkDeviceSize bytes,
-                          VkDeviceSize reserved, VkDeviceSize alignment)
+                          VkDeviceSize reserved, VkDeviceSize alignment, bool preferLocal)
             {
-                EX_TRY(buffer.init(device, memory, bytes + reserved + alignment - 1,
-                                   VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT |
-                                       VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT));
+                const auto size = bytes + reserved + alignment - 1;
+                constexpr auto usage =
+                    VK_BUFFER_USAGE_DESCRIPTOR_HEAP_BIT_EXT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+                if (preferLocal)
+                {
+                    Buffer candidate;
+                    auto result = candidate.init(device, memory, size, usage, nullptr,
+                                                 BufferMemory::HostCoherentDeviceLocal);
+                    if (result)
+                    {
+                        buffer.swap(candidate);
+                        local = true;
+                    }
+                    else if (result.error().result == VK_ERROR_DEVICE_LOST)
+                        return result;
+                }
+                if (!local)
+                    EX_TRY(buffer.init(device, memory, size, usage));
                 const auto address = buffer.address();
                 const auto pad = (alignment - address % alignment) % alignment;
                 info.heapRange = {address + pad, bytes + reserved};
@@ -52,6 +69,8 @@ namespace Eugenix::Vulkan::Tutorial
         PFN_vkCmdPushDataEXT pushData{};
         std::array<VkSampler, samplerCount> handles{};
         uint32_t stride{}, samplerStride{}, pushBytes{}, rows{}, first{}, used{}, peak{};
+        std::vector<PersistentDescriptorCache> caches;
+        PersistentDescriptorCache* cache{};
         VkDescriptorSetAndBindingMappingEXT entries[2][17]{};
         VkShaderDescriptorSetAndBindingMappingInfoEXT mappings[2]{};
 
@@ -77,6 +96,8 @@ namespace Eugenix::Vulkan::Tutorial
                 auto& src = item.sourceData.pushIndex;
                 src.heapOffset = (firstRow + (i == 14 ? 17 : i)) * stride;
                 src.pushOffset = pushBytes;
+                if (i == 0 && persistent())
+                    src.pushOffset += uint32_t(offsetof(Indices, uniformRow));
                 src.heapIndexStride = rowSize * stride;
                 src.heapArrayStride = stride;
                 if ((i >= 5 && i <= 11) || i == 13)
@@ -105,10 +126,50 @@ namespace Eugenix::Vulkan::Tutorial
             return {resources.mapped.data() + index * stride, stride};
         }
 
+        uint32_t indexBytes() const
+        {
+            return persistent() ? sizeof(Indices) : offsetof(Indices, uniformRow);
+        }
+
       public:
+        struct Stats
+        {
+            uint32_t binds{}, resourceHits{}, uniformHits{}, calls{}, writes{};
+
+            void add(const Stats& frame)
+            {
+                binds += frame.binds;
+                resourceHits += frame.resourceHits;
+                uniformHits += frame.uniformHits;
+                calls += frame.calls;
+                writes += frame.writes;
+            }
+        };
+
+        Stats stats{};
+
+        const char* memoryName() const
+        {
+            if (resources.local != samplers.local)
+                return resources.local ? "local resources, host samplers" : "host resources, local samplers";
+            return resources.local ? "local" : "host";
+        }
+
+        bool persistent() const
+        {
+            return !caches.empty();
+        }
+
+        void invalidate()
+        {
+            // Drop host keys only. Rewrites still wait for begin() on the relevant frame slot.
+            for (auto& slot : caches)
+                slot.invalidate();
+        }
+
         Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                      uint32_t frames, uint32_t maxDraws, uint32_t constants,
-                      const std::array<VkSampler, samplerCount>& filters,
+                      uint32_t frames, uint32_t maxDraws, uint32_t constants, bool cacheDescriptors,
+                      bool preferLocal, const std::array<VkSampler, samplerCount>& filters,
                       const std::array<VkSamplerCreateInfo, samplerCount>& descriptions)
         {
             device = logical;
@@ -128,10 +189,16 @@ namespace Eugenix::Vulkan::Tutorial
                       std::max(props.imageDescriptorAlignment, props.bufferDescriptorAlignment));
             const auto filter = align(props.samplerDescriptorSize, props.samplerDescriptorAlignment);
             const auto bytes = (firstRow + VkDeviceSize(rows) * frames * rowSize) * slot;
+            if (cacheDescriptors && constants + sizeof(Indices) <= props.maxPushDataSize)
+            {
+                caches.reserve(frames);
+                for (uint32_t i = 0; i < frames; ++i)
+                    caches.emplace_back(rows);
+            }
             if (bytes > UINT32_MAX ||
                 bytes + props.minResourceHeapReservedRange > props.maxResourceHeapSize ||
                 samplerCount * filter + props.minSamplerHeapReservedRange > props.maxSamplerHeapSize ||
-                constants + sizeof(Indices) > props.maxPushDataSize)
+                constants + indexBytes() > props.maxPushDataSize)
                 return fail(ErrorKind::Unsupported, "Descriptor heap or push data limits");
             stride = uint32_t(slot);
             samplerStride = uint32_t(filter);
@@ -148,9 +215,9 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Unsupported, "Missing descriptor heap entry points");
 
             EX_TRY(resources.init(device, memory, bytes, props.minResourceHeapReservedRange,
-                                  props.resourceHeapAlignment));
+                                  props.resourceHeapAlignment, preferLocal));
             EX_TRY(samplers.init(device, memory, samplerCount * filter, props.minSamplerHeapReservedRange,
-                                 props.samplerHeapAlignment));
+                                 props.samplerHeapAlignment, preferLocal));
             VkHostAddressRangeEXT targets[samplerCount]{};
             for (uint32_t i = 0; i < samplerCount; ++i)
                 targets[i] = {samplers.mapped.data() + i * filter, filter};
@@ -176,6 +243,12 @@ namespace Eugenix::Vulkan::Tutorial
             // Renderer has already waited for this frame slot's fence.
             first = frame * rows;
             used = 0;
+            stats = {};
+            if (persistent())
+            {
+                cache = &caches[frame];
+                cache->begin();
+            }
             bindSamplers(cmd, &samplers.info);
             bindResources(cmd, &resources.info);
         }
@@ -232,9 +305,27 @@ namespace Eugenix::Vulkan::Tutorial
             if (used == rows)
                 return fail(ErrorKind::InvalidState, "Per-frame descriptor heap exhausted");
             Indices indices{};
-            indices.row = first + used++;
+            const auto draw = used++;
             peak = std::max(peak, used);
-            const uint32_t base = firstRow + indices.row * rowSize;
+            ++stats.binds;
+            indices.row = indices.uniformRow = first + draw;
+            PersistentDescriptorCache::Match match{};
+            if (cache)
+            {
+                match = cache->resolve(key, draw, in.constants.dynamicOffset);
+                indices.row = first + match.row;
+                stats.resourceHits += match.resources;
+                stats.uniformHits += match.uniform;
+                if (match.resources)
+                    indices.sampler = *match.samplers;
+                if (match.resources && match.uniform)
+                {
+                    push(cmd, pushBytes, &indices, indexBytes());
+                    return {};
+                }
+            }
+
+            // The two parts occupy disjoint columns of the original heap, with no extra GPU allocation.
             VkResourceDescriptorInfoEXT descriptors[rowSize];
             VkHostAddressRangeEXT targets[rowSize];
             VkDeviceAddressRangeEXT addresses[6];
@@ -242,14 +333,17 @@ namespace Eugenix::Vulkan::Tutorial
             VkImageDescriptorInfoEXT images[12];
             uint32_t count = 0;
             auto add = [&](uint32_t slot, VkDescriptorType type) -> VkResourceDescriptorDataEXT& {
-                targets[count] = destination(base + slot);
+                const uint32_t row = slot == 0 ? indices.uniformRow : indices.row;
+                targets[count] = destination(firstRow + row * rowSize + slot);
                 auto& entry = descriptors[count++];
                 entry = {VK_STRUCTURE_TYPE_RESOURCE_DESCRIPTOR_INFO_EXT};
                 entry.type = type;
                 return entry.data;
             };
 
-            for (uint32_t i = 0; i < 6; ++i)
+            const uint32_t firstBuffer = match.uniform ? 1 : 0;
+            const uint32_t endBuffer = match.resources ? 1 : 6;
+            for (uint32_t i = firstBuffer; i < endBuffer; ++i)
             {
                 const auto& buffer = key.buffers[i];
                 if (!buffer.buffer)
@@ -265,7 +359,7 @@ namespace Eugenix::Vulkan::Tutorial
                 add(i == 5 ? 17 : i, type).pAddressRange = &addresses[i];
             }
 
-            for (uint32_t i = 0; i < 12; ++i)
+            for (uint32_t i = 0; !match.resources && i < 12; ++i)
             {
                 const auto& image = key.images[i];
                 if (!image.imageView)
@@ -283,9 +377,16 @@ namespace Eugenix::Vulkan::Tutorial
                     indices.sampler[i] = uint32_t(it - handles.begin());
                 }
             }
-            EX_TRY(checkResult(writeResources(device, count, descriptors, targets),
-                               "vkWriteResourceDescriptorsEXT"));
-            push(cmd, pushBytes, &indices, sizeof(indices));
+            if (count)
+            {
+                ++stats.calls;
+                stats.writes += count;
+                EX_TRY(checkResult(writeResources(device, count, descriptors, targets),
+                                   "vkWriteResourceDescriptorsEXT"));
+            }
+            if (cache && !match.resources)
+                *match.samplers = indices.sampler;
+            push(cmd, pushBytes, &indices, indexBytes());
             return {};
         }
     };

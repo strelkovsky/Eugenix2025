@@ -169,6 +169,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<VkDescriptorPool> descriptorPools;
         DescriptorCache descriptorCache;
         std::unique_ptr<DescriptorHeaps> heaps;
+        bool cacheHeapDescriptors{}, preferLocalHeaps{};
 
         TextureTable textureTable;
         std::deque<DynamicUniformBuffer> drawUniforms;

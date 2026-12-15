@@ -23,6 +23,8 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.descriptorHeap =
                 Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP") == "on" &&
                 Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP_EXTENSION") != "off";
+            cacheHeapDescriptors = Bistro::environment("EUGENIX_BISTRO_HEAP_CACHE") != "off";
+            preferLocalHeaps = Bistro::environment("EUGENIX_BISTRO_HEAP_MEMORY") == "local";
             _config.vulkan.rayQuery = Bistro::environment("EUGENIX_BISTRO_RAY_QUERY") != "off";
             _config.vulkan.clusterAcceleration =
                 Bistro::environment("EUGENIX_BISTRO_CLAS_EXTENSION") != "off";
@@ -518,9 +520,20 @@ namespace Eugenix::Vulkan::Tutorial
             const auto heap = Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP");
             if (!heap.empty() && heap != "on" && heap != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DESCRIPTOR_HEAP must be on or off");
+            const auto memory = Bistro::environment("EUGENIX_BISTRO_HEAP_MEMORY");
+            if (!memory.empty() && memory != "local" && memory != "host")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_HEAP_MEMORY must be local or host");
+            const auto cache = Bistro::environment("EUGENIX_BISTRO_HEAP_CACHE");
+            if (!cache.empty() && cache != "on" && cache != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_HEAP_CACHE must be on or off");
             if (heaps)
+            {
                 std::printf("Bistro descriptor heaps on | %.2f MiB | %u rows/frame\n",
                             Bistro::VideoMemory::mib(heaps->bytes()), maxDraws);
+                std::printf("Bistro heap memory %s\n", heaps->memoryName());
+                std::printf("Bistro persistent descriptor cache %s\n",
+                            heaps->persistent() ? "on" : cacheHeapDescriptors ? "unavailable" : "off");
+            }
             else
                 std::printf("Bistro descriptor sets%s\n", heap == "on" ? " | descriptor heaps unavailable" : "");
 
@@ -714,6 +727,7 @@ namespace Eugenix::Vulkan::Tutorial
             _run = {};
             _run.shading = _shading;
             resetHistory();
+            _heapStats = {};
             _profiler.reset();
             refreshMemory();
             _panelVisible = false;
@@ -732,6 +746,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             using Completion = Bistro::RayScene::Completion;
             const auto completed = _rays ? _rays->complete(_frameIndex) : Completion::None;
+            // Completed AS builds can release temporary storage buffers. Vulkan may recycle handles.
+            if (heaps && completed != Completion::None)
+                heaps->invalidate();
             if (completed == Completion::Compact)
                 _profiler.memory.lighting -= _rays->savedBytes;
             // Complete the same slot that was submitted, even if the UI has since changed the mode.
@@ -812,8 +829,14 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     refreshMemory();
                     if (heaps)
+                    {
                         std::printf("Bistro descriptor heap peak | %u / %u rows\n", heaps->peakRows(),
                                     maxDraws);
+                        std::printf("Bistro heap cache | %u binds | %u resource hits | %u UBO hits | "
+                                    "%u write calls | %u descriptors\n",
+                                    _heapStats.binds, _heapStats.resourceHits, _heapStats.uniformHits,
+                                    _heapStats.calls, _heapStats.writes);
+                    }
                     if (usesMeshlets())
                     {
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
@@ -1045,6 +1068,8 @@ namespace Eugenix::Vulkan::Tutorial
                                     kernels.erase(kernel);
                                 }
                                 _profiler.memory.lighting -= _rays->residentBytes();
+                                if (heaps)
+                                    heaps->invalidate();
                                 _rays.reset();
                             }
                             restart();
@@ -1136,8 +1161,16 @@ namespace Eugenix::Vulkan::Tutorial
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 if (heaps)
+                {
                     ImGui::Text("Descriptor heaps   %.2f MiB   peak %u / %u rows",
                                 Bistro::VideoMemory::mib(heaps->bytes()), heaps->peakRows(), maxDraws);
+                    const auto binds = std::max(1u, _heapStats.binds);
+                    ImGui::Text("Cache %s (%s)   resources %.1f%%   UBO %.1f%%",
+                                heaps->persistent() ? "on" : "off", heaps->memoryName(),
+                                100. * _heapStats.resourceHits / binds, 100. * _heapStats.uniformHits / binds);
+                    ImGui::Text("Measured   %u write calls   %u descriptors", _heapStats.calls,
+                                _heapStats.writes);
+                }
                 else
                     ImGui::TextUnformatted("Descriptor sets");
                 ImGui::Text("Geometry   %s   %.1f ms", _geometryCache.status, _geometryCache.elapsedMs);
@@ -1889,7 +1922,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> present() override
         {
-            return fullscreen("BistroAA.frag", {.textures = {result}});
+            EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}));
+            // Include the final FXAA bind, exclude warmup and preview frames.
+            if (heaps && _pending[_frameIndex] && _run.submitted > _run.warmup)
+                _heapStats.add(heaps->stats);
+            return {};
         }
 
         Result<> drawSample() override
@@ -1956,6 +1993,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        DescriptorHeaps::Stats _heapStats{};
         Submission _submission = Submission::Direct;
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
         int _triangleMode{};
