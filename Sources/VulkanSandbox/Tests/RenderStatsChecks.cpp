@@ -124,12 +124,12 @@ namespace
     constexpr bool checkBistroReduction()
     {
         Eugenix::Vulkan::Tutorial::Bistro::Measurement run;
-        if (run.rejectedPercent(0) != 0 || run.lodReduction() != 0)
+        if (run.rejectedPercent(0) != 0 || run.lodReduction(0) != 0)
             return false;
 
         run.visibleTriangles = 600;
         run.sceneTriangles = 450;
-        return run.rejectedPercent(1200) == 50 && run.lodReduction() == 25;
+        return run.rejectedPercent(1200) == 50 && run.lodReduction(1200) == 25;
     }
 
     constexpr bool checkIndirectCounters()
@@ -179,7 +179,7 @@ namespace
         run.saved = camera.saved;
         return frame.queue.culled == 3 && frame.queue.opaque == 6 && frame.triangles == 400 &&
                frame.instances == 4 && frame.draws == 12 && camera.depthTriangles == 50 &&
-               camera.hidden == 2 && run.rejectedPercent(1200) == 50 && run.lodReduction() == 25;
+               camera.hidden == 2 && run.rejectedPercent(1200) == 50 && run.lodReduction(1200) == 25;
     }
 
     constexpr bool checkTemporalCounters()
@@ -199,9 +199,29 @@ namespace
         return frame.queue.culled == 2 && frame.queue.opaque == 4 && groups.queue.opaque == 2 &&
                frame.triangles == 240 && frame.draws == 3 && camera.earlyTriangles == 180 &&
                camera.hidden == 1 && camera.levels[1] == 1 && camera.levels[2] == 1 &&
-               run.rejectedPercent(800) == 50 && run.lodReduction() > 29.99 && run.lodReduction() < 30.01;
+               run.rejectedPercent(800) == 50 && run.lodReduction(800) > 29.99 && run.lodReduction(800) < 30.01;
     }
 
+    constexpr bool checkMeshletCounters()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        // Two batches of the same material. Six selected clusters, two outside and one hidden.
+        constexpr uint32_t materials[] = {7, 7};
+        constexpr GroupSummary early[] = {{0, 100, {2, 0, 0}, 1}, {}};
+        constexpr GroupSummary late[] = {{160, 0, {}, 0, 0, 0, 3}, {240, 40, {0, 1, 0}, 1, 1, 60, 3}};
+        RenderStats frame;
+        auto camera = resolveIndirect(frame, late, false, 0, true, early, materials);
+        Measurement run;
+        run.candidates = camera.candidates;
+        run.sceneTriangles = camera.triangles;
+        run.visibleTriangles = camera.visibleTriangles;
+        run.saved = camera.saved;
+        return frame.queue.tested == 6 && frame.queue.culled == 2 && frame.queue.ordered.materials == 1 &&
+               frame.triangles == 140 && frame.draws == 2 && camera.earlyTriangles == 100 &&
+               run.rejectedPercent(1600) == 50 && run.lodReduction(1600) == 75;
+    }
+
+    static_assert(checkMeshletCounters());
     static_assert(checkTemporalCounters());
     static_assert(checkOcclusionCounters());
     static_assert(checkIndirectCounters());

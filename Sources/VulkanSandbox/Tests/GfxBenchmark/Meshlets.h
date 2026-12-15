@@ -1,0 +1,111 @@
+#pragma once
+
+#include "Indirect.h"
+#include <meshoptimizer.h>
+
+namespace Eugenix::Vulkan::Tutorial::Bistro
+{
+    // Match the MESHLETS storage layout of BistroCull.comp.
+    struct alignas(16) Meshlet
+    {
+        vec3 center;
+        uint32_t first;
+        vec3 extents;
+        uint32_t count;
+        uint32_t parent, level, wasVisible{}, reserved{};
+    };
+    static_assert(sizeof(Meshlet) == 48 && offsetof(Meshlet, first) == 12 && offsetof(Meshlet, count) == 28 &&
+                  offsetof(Meshlet, wasVisible) == 40);
+
+    struct MeshletData
+    {
+        static constexpr uint32_t maxVertices = 64, maxTriangles = 124, batchSize = 128;
+        std::vector<Meshlet> clusters;
+        std::vector<CullGroup> groups;
+        uint32_t batchCount{};
+        std::array<uint32_t, 3> levels{};
+
+        Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
+                       std::span<const Part> primitives, std::span<const Part> materials)
+        {
+            // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
+            // a vertex lookup table for one primitive, even when the global buffer is large.
+            std::vector<meshopt_Meshlet> descriptors;
+            std::vector<uint32_t> local, remap;
+            std::vector<unsigned char> triangles;
+            for (uint32_t material = 0; material < materials.size(); ++material)
+            {
+                const auto& group = materials[material];
+                const auto start = uint32_t(clusters.size());
+                for (uint32_t i = group.primitiveStart; i < group.primitiveStart + group.primitiveCount; ++i)
+                {
+                    const auto part = describePrimitive(primitives[i]);
+                    for (uint32_t level = 0; level < levels.size(); ++level)
+                    {
+                        const auto count = part.count[level];
+                        if (!count)
+                            continue;
+                        const auto first = part.first[level];
+                        if (count % 3 || size_t(first) + count > indices.size())
+                            return fail(ErrorKind::Asset, "Invalid Bistro meshlet index range");
+
+                        const auto source = indices.subspan(first, count);
+                        const auto [low, high] = std::ranges::minmax(source);
+                        if (high >= vertices.size())
+                            return fail(ErrorKind::Asset, "Invalid Bistro meshlet vertex");
+
+                        local.resize(count);
+                        std::ranges::transform(source, local.begin(), [low](uint32_t v) { return v - low; });
+                        remap.resize(count);
+                        triangles.resize(count);
+                        descriptors.resize(meshopt_buildMeshletsBound(count, maxVertices, maxTriangles));
+                        const auto size = meshopt_buildMeshletsScan(
+                            descriptors.data(), remap.data(), triangles.data(), local.data(), count,
+                            high - low + 1, maxVertices, maxTriangles);
+                        uint32_t consumed = 0;
+                        for (const auto& m : std::span(descriptors).first(size))
+                        {
+                            const auto ids = std::span(remap).subspan(m.vertex_offset, m.vertex_count);
+                            const auto bounds = Geometry::ComputeBounds(
+                                ids, [&](uint32_t v) { return vertices[low + v].position; });
+                            if (!bounds)
+                                return fail(ErrorKind::Asset, "Invalid Bistro meshlet bounds");
+
+                            // Validate that the original index range is exactly the meshlet, including
+                            // winding.
+                            const auto length = 3 * m.triangle_count;
+                            for (uint32_t k = 0; k < length; ++k)
+                            {
+                                const auto vertex = triangles[m.triangle_offset + k];
+                                if (vertex >= ids.size() || consumed + k >= count ||
+                                    ids[vertex] != local[consumed + k])
+                                    return fail(ErrorKind::Asset, "Bistro meshlet changed index order");
+                            }
+                            clusters.push_back({bounds->box.center, first + consumed, bounds->box.extents,
+                                                length, i, level});
+                            consumed += length;
+                        }
+                        if (consumed != count)
+                            return fail(ErrorKind::Asset, "Incomplete Bistro meshlet coverage");
+                        levels[level] += uint32_t(size);
+                    }
+                }
+                // Independent bounded batches prevent a large material from serializing all its work.
+                const auto end = uint32_t(clusters.size());
+                for (auto base = start; base < end; base += batchSize)
+                    groups.push_back({{}, {}, {base, std::min(end - base, batchSize), material, 0}});
+            }
+
+            // A single SSBO holds the batch table followed by the parent LOD data.
+            batchCount = uint32_t(groups.size());
+            for (auto& m : clusters)
+                m.parent += batchCount;
+            for (const auto& part : primitives)
+            {
+                const auto p = describePrimitive(part);
+                groups.push_back({p.centerError1, p.extentsError2, {p.count.y, p.count.z, 0, 0}});
+            }
+            return {};
+        }
+    };
+} // namespace Eugenix::Vulkan::Tutorial::Bistro

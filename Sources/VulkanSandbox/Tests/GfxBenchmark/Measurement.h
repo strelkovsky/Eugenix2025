@@ -62,28 +62,39 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Visibility
     {
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
-        uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{};
+        uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         std::array<uint32_t, 3> levels{};
     };
 
-    // A workgroup writes one of these per material using the std430 layout of BistroCull.comp.
+    // A workgroup writes one of these per material or meshlet batch using the std430 layout of BistroCull.comp.
     struct GroupSummary
     {
         uint32_t original{}, triangles{};
         std::array<uint32_t, 3> levels{};
-        uint32_t drawCount{}, hidden{}, saved{};
+        uint32_t drawCount{}, hidden{}, saved{}, candidates{};
     };
-    static_assert(sizeof(GroupSummary) == 32);
+    static_assert(sizeof(GroupSummary) == 36);
 
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
                                          bool byMaterial, size_t partCount, bool compact,
-                                         std::span<const GroupSummary> early = {})
+                                         std::span<const GroupSummary> early = {},
+                                         std::span<const uint32_t> batchMaterials = {})
     {
         Visibility camera;
         size_t materials = 0;
-        for (const auto& group : summaries)
+        uint32_t lastMaterial = UINT32_MAX;
+        for (size_t batch = 0; batch < summaries.size(); ++batch)
         {
-            materials += group.original != 0;
+            const auto& group = summaries[batch];
+            if (batchMaterials.empty())
+                materials += group.original != 0;
+            else if ((group.triangles || group.hidden || (!early.empty() && early[batch].triangles)) &&
+                     lastMaterial != batchMaterials[batch])
+            {
+                lastMaterial = batchMaterials[batch];
+                ++materials;
+            }
+            camera.candidates += group.candidates;
             camera.visibleTriangles += group.original;
             camera.triangles += group.triangles;
             camera.indirectCommands += group.drawCount;
@@ -111,8 +122,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         queue.opaque = byMaterial ? materials : primitives + camera.hidden;
         if (queue.frustumCulling)
         {
-            queue.tested = partCount;
-            queue.culled = partCount - queue.opaque;
+            queue.tested = batchMaterials.empty() ? partCount : camera.candidates;
+            queue.culled = queue.tested - queue.opaque;
         }
         queue.largestBatch = queue.opaque ? 1 : 0;
         queue.ordered = queue.submitted = {materials ? 1u : 0u, materials, queue.opaque, queue.opaque};
@@ -141,7 +152,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<double, samples> times{};
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
-        double hidden{}, saved{}, depthTriangles{}, earlyTriangles{};
+        double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         bool culling{}, temporal{};
         unsigned queries{};
         PassTimings passes;
@@ -178,6 +189,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             saved += camera.saved;
             depthTriangles += camera.depthTriangles;
             earlyTriangles += camera.earlyTriangles;
+            candidates += camera.candidates;
             visibleTriangles += camera.visibleTriangles;
             for (size_t i = 0; i < levels.size(); ++i)
                 levels[i] += camera.levels[i];
@@ -197,6 +209,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             saved /= samples;
             depthTriangles /= samples;
             earlyTriangles /= samples;
+            candidates /= samples;
             visibleTriangles /= samples;
             for (auto& level : levels)
                 level /= samples;
@@ -218,14 +231,23 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::fflush(stdout);
         }
 
-        constexpr double rejectedPercent(uint32_t totalTriangles) const
+        // Primitive mode tests the frustum before LOD selection. Meshlets select their
+        // parent's LOD first, then test the clusters. Exclude Hi-Z from both reductions.
+        static constexpr double reduction(double before, double after)
         {
-            return totalTriangles ? (1.0 - visibleTriangles / totalTriangles) * 100.0 : 0.;
+            return before ? (1.0 - after / before) * 100.0 : 0.;
         }
 
-        constexpr double lodReduction() const
+        constexpr double rejectedPercent(uint32_t totalTriangles) const
         {
-            return visibleTriangles ? (1.0 - (sceneTriangles + saved) / visibleTriangles) * 100.0 : 0.;
+            return candidates ? reduction(visibleTriangles, sceneTriangles + saved)
+                              : reduction(totalTriangles, visibleTriangles);
+        }
+
+        constexpr double lodReduction(uint32_t totalTriangles) const
+        {
+            return candidates ? reduction(totalTriangles, visibleTriangles)
+                              : reduction(visibleTriangles, sceneTriangles + saved);
         }
 
         double percentile(unsigned p) const

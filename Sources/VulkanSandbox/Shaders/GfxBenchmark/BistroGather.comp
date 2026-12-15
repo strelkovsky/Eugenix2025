@@ -52,7 +52,7 @@ void main()
     for (uint i = lane; i < count; i += gl_WorkGroupSize.x)
     {
         Command draw = source[groups[group].range.x + i];
-        draw.firstInstance = group;
+        draw.firstInstance = groups[group].range.z;
         destination[offset + i] = draw;
     }
     if (lane == 0 && group + 1 == gl_NumWorkGroups.x)
