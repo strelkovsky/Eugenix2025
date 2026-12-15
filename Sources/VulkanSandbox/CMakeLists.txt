@@ -118,6 +118,11 @@ if(BUILD_TESTING)
     target_link_libraries(DescriptorCacheChecks PRIVATE Vulkan::Headers)
     add_test(NAME DescriptorCache COMMAND DescriptorCacheChecks)
 
+    add_executable(DynamicUniformBufferChecks Tests/DynamicUniformBufferChecks.cpp)
+    target_compile_features(DynamicUniformBufferChecks PRIVATE cxx_std_23)
+    target_link_libraries(DynamicUniformBufferChecks PRIVATE Vulkan::Headers)
+    add_test(NAME DynamicUniformBuffer COMMAND DynamicUniformBufferChecks)
+
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${shaderDir}/lessons.glsl")
     file(STRINGS "${shaderDir}/lessons.glsl" tests REGEX "^const int ")
     foreach(entry IN LISTS tests)

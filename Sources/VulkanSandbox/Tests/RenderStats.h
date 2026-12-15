@@ -2,6 +2,7 @@
 
 #include "Engine/Render/RenderQueueStats.h"
 #include "Engine/Render/BindingCache.h"
+#include "Render/Vulkan/DynamicUniformBuffer.h"
 #include <cstdint>
 #include <optional>
 #include <vulkan/vulkan.h>
@@ -17,6 +18,7 @@ namespace Eugenix::Vulkan
         uint32_t drawCalls{}, draws{}, dispatches{}, passes{};
         uint64_t triangles{}, instances{};
         Render::BindingStats bindings;
+        DynamicUniformStats dynamicUniforms;
         bool descriptorCacheEnabled = true;
         uint32_t setAllocations{}, setUpdates{}, setHits{}, skippedSetBinds{};
         uint32_t descriptorSets{}, sampledImages{}, uniformBuffers{};

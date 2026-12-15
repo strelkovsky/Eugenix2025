@@ -13,6 +13,7 @@
 #include "DescriptorCache.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
+#include "Render/Vulkan/DynamicUniformBuffer.h"
 #include "Render/Vulkan/ShaderModule.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -111,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* output{};
         uint32_t outputLevel{};
         std::array<Texture*, 4> table{};
-        VkDescriptorBufferInfo constants{};
+        DynamicUniformSlice constants{};
     };
 
     class Renderer : public VulkanSampleApp
@@ -138,6 +139,7 @@ namespace Eugenix::Vulkan::Tutorial
         VkDescriptorSetLayout bindings{};
         std::vector<VkDescriptorPool> descriptorPools;
         DescriptorCache descriptorCache;
+        std::deque<DynamicUniformBuffer> drawUniforms;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
         uint32_t maxDraws = 512;
@@ -146,6 +148,21 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
+
+        Result<DynamicUniformSlice> writeUniforms(const void* data, size_t bytes)
+        {
+            auto& buffer = drawUniforms[_frameIndex];
+            if (!buffer.initialized())
+            {
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+                // Keep the existing lesson budget, including the direct instancing stress tests.
+                const auto stride = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 256);
+                const auto capacity = std::max<VkDeviceSize>(1024 * 1024, stride * maxDraws);
+                EX_TRY(buffer.init(_device, _deviceMemoryProperties, props.limits, capacity));
+            }
+            return buffer.write(data, bytes);
+        }
 
         Result<Buffer*> storage(size_t bytes, const void* initial = nullptr)
         {

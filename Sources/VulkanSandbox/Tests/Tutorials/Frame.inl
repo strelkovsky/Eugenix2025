@@ -16,6 +16,7 @@ Result<> initializeResources() final
     extent = _swapchain.Extent();
     screen.format = _swapchain.ImageFormat();
     screen.extent = extent;
+    drawUniforms.resize(frameCount());
     EX_TRY(createBindings());
     return prepare();
 }
@@ -26,11 +27,13 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     firstDispatch = true;
     debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
+    drawUniforms[_frameIndex].reset();
     descriptorCache.reset();
     EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
                        "vkResetDescriptorPool"));
     EX_TRY(updateUi());
     EX_TRY(render());
+    _stats.dynamicUniforms = drawUniforms[_frameIndex].stats();
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
     beginRendering({&screen}, nullptr, true);
     _ui.draw(cmd);
@@ -59,5 +62,6 @@ void releaseResources() final
     vkDestroySampler(_device, compareSampler, nullptr);
     images.clear();
     targetBuffers.clear();
+    drawUniforms.clear();
     buffers.clear();
 }

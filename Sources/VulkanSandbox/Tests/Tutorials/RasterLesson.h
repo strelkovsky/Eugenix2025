@@ -66,7 +66,6 @@ namespace Eugenix::Vulkan::Tutorial
             update(delta);
             EX_TRY(drawGui());
             EX_TRY(refreshTargets());
-            cursor = 0;
             bindings = {};
             boundMesh = nullptr;
             return {};
@@ -174,25 +173,6 @@ namespace Eugenix::Vulkan::Tutorial
                     bindings.textures[i] = pass.inputs.textures[i];
         }
 
-        Result<> storeParameters()
-        {
-            if (!constants)
-            {
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(_physicalDevice, &props);
-                alignment = size_t(props.limits.minUniformBufferOffsetAlignment);
-                EX_ASSIGN(constants,
-                          frameStorage(std::max(size_t(1024 * 1024),
-                                                size_t(maxDraws) * std::max(alignment, size_t(256)))));
-            }
-            cursor = (cursor + alignment - 1) & ~(alignment - 1);
-            if (cursor + parameterSize > constants->size())
-                return fail(ErrorKind::InvalidState, "Draw uniform buffer is full");
-            EX_TRY(constants->write(parameters, parameterSize, cursor));
-            bindings.constants = {constants->handle(), cursor, parameterSize};
-            cursor += parameterSize;
-            return {};
-        }
         template <class T> struct Kernel
         {
             const char* shader;
@@ -200,15 +180,13 @@ namespace Eugenix::Vulkan::Tutorial
         };
         template <class T> Result<> run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
         {
-            parameters = &kernel.params;
-            parameterSize = sizeof(T);
-            EX_TRY(storeParameters());
+            EX_ASSIGN(bindings.constants, writeUniforms(&kernel.params, sizeof(T)));
             EX_TRY(dispatch(kernel.shader, bindings, {}, x, y, z));
             return {};
         }
         Result<> bindDraw()
         {
-            EX_TRY(storeParameters());
+            EX_ASSIGN(bindings.constants, writeUniforms(parameters, parameterSize));
             Program pipeline = *active;
             pipeline.clockwise = true;
             if (boundMesh)
@@ -307,7 +285,6 @@ namespace Eugenix::Vulkan::Tutorial
         const Mesh* boundMesh{};
         const Program* active{};
         const void* parameters{};
-        Buffer* constants{};
-        size_t cursor{}, parameterSize{}, alignment{};
+        size_t parameterSize{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

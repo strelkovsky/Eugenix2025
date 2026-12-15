@@ -114,12 +114,8 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
 Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
 {
     DescriptorKey key;
-    key.buffers[0] = in.constants.buffer ? in.constants : uniforms->descriptor();
-    // RasterLesson already aligns and bounds-checks each slice of the per-frame UBO.
-    if (key.buffers[0].offset > UINT32_MAX)
-        return fail(ErrorKind::InvalidState, "Dynamic uniform offset exceeds 32 bits");
-    const auto offset = uint32_t(key.buffers[0].offset);
-    key.buffers[0].offset = 0;
+    key.buffers[0] = in.constants.descriptor.buffer ? in.constants.descriptor : uniforms->descriptor();
+    const uint32_t offset = in.constants.dynamicOffset;
     Buffer* sources[] = {in.vertices, in.instances, in.extra, in.auxiliary};
     for (uint32_t i = 0; i < 4; ++i)
         if (sources[i])

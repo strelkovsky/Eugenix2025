@@ -112,6 +112,18 @@ namespace Eugenix::Vulkan
                         ImGui::Text("Set binds      %9u", s.descriptorSets);
                     ImGui::Text("Sampled images %9u", s.sampledImages);
                     ImGui::Text("UBO binds      %9u", s.uniformBuffers);
+                    const auto& ubo = s.dynamicUniforms;
+                    if (ubo.capacity)
+                    {
+                        ImGui::Separator();
+                        ImGui::TextColored({0.52f, 0.85f, 1, 1}, "DYNAMIC UBO");
+                        ImGui::Text("Writes          %8u", ubo.writes);
+                        ImGui::Text("Alignment    %9u B", ubo.alignment);
+                        ImGui::Text("Data         %9u B", ubo.dataBytes);
+                        ImGui::Text("Padding      %9u B", ubo.paddingBytes);
+                        ImGui::Text("%.1f / %.0f KiB  %.1f%%", ubo.usedBytes() / 1024.0,
+                                    ubo.capacity / 1024.0, 100.0 * ubo.usedBytes() / ubo.capacity);
+                    }
                     if (s.queue.queues)
                     {
                         ImGui::Separator();
