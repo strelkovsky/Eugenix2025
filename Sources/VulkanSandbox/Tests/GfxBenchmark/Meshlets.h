@@ -12,7 +12,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t first;
         vec3 extents;
         uint32_t count;
-        uint32_t parent, level, wasVisible{}, reserved{};
+        uint32_t parent, level, wasVisible{}, dataOffset{};
     };
     static_assert(sizeof(Meshlet) == 48 && offsetof(Meshlet, first) == 12 && offsetof(Meshlet, count) == 28 &&
                   offsetof(Meshlet, wasVisible) == 40);
@@ -21,12 +21,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         static constexpr uint32_t maxVertices = 64, maxTriangles = 124, batchSize = 128;
         std::vector<Meshlet> clusters;
+        std::vector<uint32_t> words;
         std::vector<CullGroup> groups;
         uint32_t batchCount{};
         std::array<uint32_t, 3> levels{};
 
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
-                       std::span<const Part> primitives, std::span<const Part> materials)
+                       std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry)
         {
             // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
             // a vertex lookup table for one primitive, even when the global buffer is large.
@@ -83,6 +84,22 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             }
                             clusters.push_back({bounds->box.center, first + consumed, bounds->box.extents,
                                                 length, i, level});
+                            if (packGeometry)
+                            {
+                                // Bistro.mesh reads counts, global vertex IDs and one local triplet per word.
+                                if (words.size() > UINT32_MAX - 1 - m.vertex_count - m.triangle_count)
+                                    return fail(ErrorKind::Asset,
+                                                "Bistro meshlet data exceeds 32-bit offsets");
+                                clusters.back().dataOffset = uint32_t(words.size());
+                                words.push_back(m.vertex_count | (m.triangle_count << 8));
+                                for (auto id : ids)
+                                    words.push_back(low + id);
+                                for (uint32_t k = 0; k < length; k += 3)
+                                {
+                                    const auto* tri = triangles.data() + m.triangle_offset + k;
+                                    words.push_back(tri[0] | (tri[1] << 8) | (tri[2] << 16));
+                                }
+                            }
                             consumed += length;
                         }
                         if (consumed != count)

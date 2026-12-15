@@ -13,7 +13,12 @@ function(compile_stage name source)
         endif()
     endif()
     file(WRITE "${input}" "${source}")
-    execute_process(COMMAND "${GLSLC}" --target-env=vulkan1.3 -fauto-map-locations -O
+    # With SPIR-V 1.6 glslc emits LocalSizeId for the mesh stage, requiring maintenance4.
+    set(stageOptions)
+    if(name MATCHES "[.]mesh$")
+        set(stageOptions --target-spv=spv1.5)
+    endif()
+    execute_process(COMMAND "${GLSLC}" --target-env=vulkan1.3 ${stageOptions} -fauto-map-locations -O
                     "${input}" -o "${output}.tmp" COMMAND_ERROR_IS_FATAL ANY)
     file(RENAME "${output}.tmp" "${output}")
 endfunction()
@@ -99,7 +104,7 @@ endforeach()
 set(bistro "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/GfxBenchmark")
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
-foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.frag
+foreach(name IN ITEMS Bistro.vert Bistro.mesh Bistro.frag BistroShadow.vert BistroShadow.frag
                       BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
                       BistroReduce.comp BistroSpd.comp)
     file(READ "${bistro}/${name}" source)
@@ -116,6 +121,9 @@ foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.fra
         compile_stage("BistroProbe.frag" "${capture}")
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS\n#define DEPTH_ONLY" depth "${source}")
         compile_stage("BistroDepth.frag" "${depth}")
+    elseif(name STREQUAL "BistroGather.comp")
+        string(REPLACE "#version 460" "#version 460\n#define MESH_SHADER" mesh "${source}")
+        compile_stage("BistroMeshGather.comp" "${mesh}")
     elseif(name STREQUAL "BistroCull.comp")
         string(REPLACE "#version 460" "#version 460\n#define COMPACT_DRAWS" compact "${source}")
         compile_stage("BistroCompact.comp" "${compact}")
@@ -134,6 +142,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.fra
         foreach(variant IN ITEMS compact early late spd)
             string(REPLACE "#version 460" "#version 460\n#define MESHLETS" clusters "${${variant}}")
             compile_stage("BistroMeshlets_${variant}.comp" "${clusters}")
+            string(REPLACE "#version 460" "#version 460\n#define MESH_SHADER" mesh "${clusters}")
+            compile_stage("BistroMesh_${variant}.comp" "${mesh}")
         endforeach()
     endif()
 endforeach()

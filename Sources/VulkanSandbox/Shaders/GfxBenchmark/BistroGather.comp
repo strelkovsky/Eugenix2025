@@ -27,7 +27,15 @@ struct Command
 
 layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
 layout(std430, binding = 2) readonly buffer LocalCommands { Command source[]; };
+#ifdef MESH_SHADER
+layout(std430, binding = 3) writeonly buffer MeshStream
+{
+    uvec4 header;
+    uvec2 visible[];
+};
+#else
 layout(std430, binding = 3) writeonly buffer GlobalCommands { Command destination[]; };
+#endif
 
 shared uint offset;
 
@@ -52,9 +60,22 @@ void main()
     for (uint i = lane; i < count; i += gl_WorkGroupSize.x)
     {
         Command draw = source[groups[group].range.x + i];
+#ifdef MESH_SHADER
+        visible[offset + i] = uvec2(draw.firstIndex, groups[group].range.z);
+#else
         draw.firstInstance = groups[group].range.z;
         destination[offset + i] = draw;
+#endif
     }
     if (lane == 0 && group + 1 == gl_NumWorkGroups.x)
-        destination[capacity].indexCount = offset + count;
+    {
+        uint n = offset + count;
+#ifdef MESH_SHADER
+        // VkDrawMeshTasksIndirectCommandEXT at byte zero. Split large lists across rows.
+        uint rows = max(1u, (n + 65534u) / 65535u);
+        header = uvec4((n + rows - 1) / rows, rows, 1, n);
+#else
+        destination[capacity].indexCount = n;
+#endif
+    }
 }

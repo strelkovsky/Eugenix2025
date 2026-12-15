@@ -194,7 +194,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_ASSIGN(inputs.constants, writeUniforms(parameters, parameterSize));
             pipeline.clockwise = true;
-            if (boundMesh)
+            if (boundMesh && !pipeline.meshShader)
             {
                 pipeline.vertexLayout = boundMesh->layout;
                 for (uint32_t i = 0; i < boundMesh->streams.size(); ++i)

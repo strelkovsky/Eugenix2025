@@ -1,0 +1,55 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#include "Bistro.glsl"
+
+layout(local_size_x = 32) in;
+layout(triangles, max_vertices = 64, max_primitives = 124) out;
+
+// Assets::MeshVertex is two consecutive vec4s, without std430 vec3 padding.
+layout(std430, binding = 2) readonly buffer Vertices { vec4 vertices[]; };
+layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
+layout(std430, binding = 4) readonly buffer MeshStream
+{
+    uvec4 header; // Indirect command xyz, followed by the unpadded meshlet count.
+    uvec2 visible[];
+};
+
+layout(location = 0) out vec3 world[];
+layout(location = 1) out vec3 geometric[];
+layout(location = 2) out vec2 uv[];
+layout(location = 3) flat out uint materialIndex[];
+
+void main()
+{
+    uint index = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    if (index >= header.w)
+        return;
+
+    uvec2 entry = visible[index];
+    uint start = entry.x;
+    uint counts = words[start++];
+    uint vertexCount = counts & 255u;
+    uint triangleCount = counts >> 8;
+    SetMeshOutputsEXT(vertexCount, triangleCount);
+
+    uint lane = gl_LocalInvocationID.x;
+    for (uint i = lane; i < vertexCount; i += gl_WorkGroupSize.x)
+    {
+        uint address = 2 * words[start + i];
+        vec4 a = vertices[address];
+        vec4 b = vertices[address + 1];
+        world[i] = a.xyz;
+        geometric[i] = vec3(a.w, b.xy);
+        uv[i] = b.zw;
+        materialIndex[i] = entry.y;
+        vec4 clip = vp * vec4(a.xyz, 1);
+        clip.z = .5 * (clip.z + clip.w);
+        gl_MeshVerticesEXT[i].gl_Position = clip;
+    }
+
+    for (uint i = lane; i < triangleCount; i += gl_WorkGroupSize.x)
+    {
+        uint packed = words[start + vertexCount + i];
+        gl_PrimitiveTriangleIndicesEXT[i] = uvec3(packed, packed >> 8, packed >> 16) & 255u;
+    }
+}

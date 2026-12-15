@@ -216,7 +216,13 @@ namespace
         run.sceneTriangles = camera.triangles;
         run.visibleTriangles = camera.visibleTriangles;
         run.saved = camera.saved;
-        return frame.queue.tested == 6 && frame.queue.culled == 2 && frame.queue.ordered.materials == 1 &&
+        constexpr GroupSummary meshEarly[] = {{0, 100, {2, 0, 0}, 2}, {}};
+        RenderStats single, temporal;
+        auto full = resolveIndirect(single, meshEarly, false, 0, true, {}, materials, true);
+        auto split = resolveIndirect(temporal, late, false, 0, true, meshEarly, materials, true);
+        return full.indirectCommands == 1 && split.indirectCommands == 2 && temporal.draws == 2 &&
+               temporal.triangles == frame.triangles && split.levels == camera.levels &&
+               frame.queue.tested == 6 && frame.queue.culled == 2 && frame.queue.ordered.materials == 1 &&
                frame.triangles == 140 && frame.draws == 2 && camera.earlyTriangles == 100 &&
                run.rejectedPercent(1600) == 50 && run.lodReduction(1600) == 75;
     }

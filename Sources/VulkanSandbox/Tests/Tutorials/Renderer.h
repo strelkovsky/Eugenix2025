@@ -93,6 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
         float lineWidth = 1;
         bool bias{};
         bool usesTextureTable{};
+        bool meshShader{};
         VkPrimitiveTopology inputTopology() const
         {
             return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
@@ -295,7 +296,7 @@ namespace Eugenix::Vulkan::Tutorial
                 stages.push_back(stage);
                 return {};
             };
-            EX_TRY(add(VK_SHADER_STAGE_VERTEX_BIT, p.vertex));
+            EX_TRY(add(p.meshShader ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, p.vertex));
             if (!p.patch.empty())
             {
                 EX_TRY(add(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, p.patch + ".tesc"));
@@ -403,9 +404,9 @@ namespace Eugenix::Vulkan::Tutorial
             ci.pNext = &rendering;
             ci.stageCount = uint32_t(stages.size());
             ci.pStages = stages.data();
-            ci.pVertexInputState = &vi;
-            ci.pInputAssemblyState = &ia;
-            ci.pTessellationState = &tess;
+            ci.pVertexInputState = p.meshShader ? nullptr : &vi;
+            ci.pInputAssemblyState = p.meshShader ? nullptr : &ia;
+            ci.pTessellationState = p.meshShader ? nullptr : &tess;
             ci.pViewportState = &vp;
             ci.pRasterizationState = &raster;
             ci.pMultisampleState = &ms;

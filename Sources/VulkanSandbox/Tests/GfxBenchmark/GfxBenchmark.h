@@ -18,6 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.memoryBudget = true;
             _config.vulkan.optionalMultiDrawIndirect = true;
             _config.vulkan.descriptorIndexing = true;
+            _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints;
             // First frame also records the directional shadow and all six reflection faces.
             maxDraws = 1200;
@@ -101,21 +102,59 @@ namespace Eugenix::Vulkan::Tutorial
                                      repeatSampler, textures, capacity));
             _bindless.program.usesTextureTable = true;
             _depthOnly.program.usesTextureTable = true;
-            std::printf("Bistro texture table | %u / %u maps | %zu materials\n",
-                        textureTable.size, capacity, materials.size());
+            std::printf("Bistro texture table | %u / %u maps | %zu materials\n", textureTable.size, capacity,
+                        materials.size());
+            return {};
+        }
+
+        Result<> prepareMeshShader(const Bistro::MeshletData& data, const VkPhysicalDeviceLimits& limits)
+        {
+            if (!_config.vulkan.meshShader ||
+                data.words.size() > limits.maxStorageBufferRange / sizeof(uint32_t) ||
+                _city.streams[0]->size() > limits.maxStorageBufferRange)
+                return {};
+
+            VkPhysicalDeviceMeshShaderPropertiesEXT mesh{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
+            VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+            props.pNext = &mesh;
+            vkGetPhysicalDeviceProperties2(_physicalDevice, &props);
+
+            // Match the row split in BistroGather.comp, including possible padding on the final row.
+            const auto count = data.clusters.size();
+            const auto rows = (count + 65534) / 65535;
+            if (mesh.maxMeshWorkGroupCount[0] < std::min<size_t>(count, 65535) ||
+                mesh.maxMeshWorkGroupCount[1] < rows || mesh.maxMeshWorkGroupTotalCount < count + rows - 1 ||
+                mesh.maxMeshWorkGroupInvocations < 32 || mesh.maxMeshWorkGroupSize[0] < 32 ||
+                mesh.maxMeshOutputVertices < data.maxVertices ||
+                mesh.maxMeshOutputPrimitives < data.maxTriangles)
+                return {};
+
+            _drawMesh = reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(
+                vkGetDeviceProcAddr(_device, "vkCmdDrawMeshTasksIndirectEXT"));
+            if (!_drawMesh)
+                return {};
+
+            EX_ASSIGN(_meshData, geometryBuffer(data.words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            _meshSurface.program.usesTextureTable = true;
+            _meshSurface.program.meshShader = true;
+            std::printf("Bistro mesh shader | VK_EXT_mesh_shader | 32 lanes | %.2f MiB geometry\n",
+                        Bistro::VideoMemory::mib(_meshData->size()));
             return {};
         }
 
         Result<> prepareMeshlets(const Bistro::Model& model, const VkPhysicalDeviceLimits& limits)
         {
             Bistro::MeshletData data;
-            EX_TRY(data.build(model.vertices, model.indices, _primitives, _groups));
+            EX_TRY(
+                data.build(model.vertices, model.indices, _primitives, _groups, _config.vulkan.meshShader));
             const size_t count = data.clusters.size();
             if (!count || count > _maxIndirectCount || data.batchCount > limits.maxComputeWorkGroupCount[0] ||
                 count > limits.maxStorageBufferRange / sizeof(Bistro::Meshlet) ||
                 data.groups.size() > limits.maxStorageBufferRange / sizeof(Bistro::CullGroup))
                 return {};
 
+            EX_TRY(prepareMeshShader(data, limits));
             EX_ASSIGN(_meshletGroups, geometryBuffer(data.groups, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             EX_ASSIGN(_meshlets, geometryBuffer(data.clusters, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             _meshletCount = uint32_t(count);
@@ -136,10 +175,11 @@ namespace Eugenix::Vulkan::Tutorial
 
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
             if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact" &&
-                mode != "bindless" && mode != "hiz" && mode != "temporal" && mode != "meshlets")
+                mode != "bindless" && mode != "hiz" && mode != "temporal" && mode != "meshlets" &&
+                mode != "meshshader")
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless, hiz, "
-                            "temporal or meshlets");
+                            "temporal, meshlets or meshshader");
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -183,14 +223,21 @@ namespace Eugenix::Vulkan::Tutorial
             if (_canHiZ)
                 EX_TRY(prepareMeshlets(model, limits));
 
-            const bool wantsPyramid = mode == "hiz" || mode == "temporal" || mode == "meshlets";
-            if (mode == "meshlets" && _meshlets)
+            const bool wantsClusters = mode == "meshlets" || mode == "meshshader";
+            const bool wantsPyramid = mode == "hiz" || mode == "temporal" || wantsClusters;
+            if (mode == "meshshader" && _drawMesh)
+                _submission = Submission::MeshShader;
+            else if (wantsClusters && _meshlets)
+            {
                 _submission = Submission::Meshlets;
+                if (mode == "meshshader")
+                    std::puts("Bistro meshshader unavailable, using meshlets");
+            }
             else if (wantsPyramid && _canHiZ)
             {
                 _submission = mode == "hiz" ? Submission::HiZ : Submission::Temporal;
-                if (mode == "meshlets")
-                    std::puts("Bistro meshlets unavailable, using temporal");
+                if (wantsClusters)
+                    std::printf("Bistro %s unavailable, using temporal\n", mode.c_str());
             }
             else if ((mode == "bindless" || wantsPyramid) && textureTable.set)
             {
@@ -280,7 +327,12 @@ namespace Eugenix::Vulkan::Tutorial
                         model.primitives.size(), model.groups.size(), maps.size());
             using V = Assets::MeshVertex;
             Buffer* vb{};
-            EX_ASSIGN(vb, geometryBuffer(model.vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
+            static_assert(sizeof(V) == 32 && offsetof(V, position) == 0 && offsetof(V, normal) == 12 &&
+                          offsetof(V, uv) == 24);
+            VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+            if (_config.vulkan.meshShader)
+                usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+            EX_ASSIGN(vb, geometryBuffer(model.vertices, usage));
             EX_ASSIGN(_city.indices, geometryBuffer(model.indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
             EX_TRY(_city.vertices(0, vb, sizeof(V)));
             _city.attribute(0, 3, offsetof(V, position));
@@ -367,8 +419,9 @@ namespace Eugenix::Vulkan::Tutorial
                     std::span<const uint32_t> materials;
                     if (slot.meshlets)
                         materials = _batchMaterials;
-                    auto camera = Bistro::resolveIndirect(frame, slot.results.first(batches), slot.byMaterial,
-                                                          parts, slot.compact, early, materials);
+                    auto camera =
+                        Bistro::resolveIndirect(frame, slot.results.first(batches), slot.byMaterial, parts,
+                                                slot.compact, early, materials, slot.meshShader);
                     if (slot.hiz)
                         Bistro::resolveDepth(frame, camera, slot.earlyResults.first(batches));
                     if (auto& pending = _pending[_frameIndex])
@@ -390,7 +443,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.finished)
                 {
                     refreshMemory();
-                    if (_submission == Submission::Meshlets)
+                    if (usesMeshlets())
                     {
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
                                     "%.0f outside | %.0f rendered triangles\n", _run.culling ? "on" : "off",
@@ -418,9 +471,10 @@ namespace Eugenix::Vulkan::Tutorial
                                     _run.hidden, _run.saved, _run.depthTriangles, _run.saved - _run.depthTriangles);
                     if (_run.temporal)
                         std::printf("Bistro temporal on | %.0f early | %.0f late | %.1f hidden | "
-                                    "%.0f triangles skipped\n", _run.earlyTriangles,
-                                    _run.sceneTriangles - _run.earlyTriangles, _run.hidden, _run.saved);
-                    else if (_submission == Submission::Temporal || _submission == Submission::Meshlets)
+                                    "%.0f triangles skipped\n",
+                                    _run.earlyTriangles, _run.sceneTriangles - _run.earlyTriangles,
+                                    _run.hidden, _run.saved);
+                    else if (_submission == Submission::Temporal || usesMeshlets())
                         std::puts("Bistro temporal off | single pass");
                     if (_run.culling && usesPyramid())
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
@@ -437,7 +491,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         const std::vector<Bistro::Part>& cameraParts() const
         {
-            return _byMaterial && _submission != Submission::Meshlets ? _groups : _primitives;
+            return _byMaterial && !usesMeshlets() ? _groups : _primitives;
         }
 
         const char* modeName() const
@@ -482,7 +536,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
                                     _run.percentile(99));
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
-                    const bool clusters = _submission == Submission::Meshlets;
+                    const bool clusters = usesMeshlets();
                     if (clusters)
                         ImGui::Text("Meshlets   %.1f / %.1f in frustum", _run.visibleParts, _run.candidates);
                     else
@@ -518,6 +572,8 @@ namespace Eugenix::Vulkan::Tutorial
                             benchmarkButton(Submission::Temporal, "Benchmark temporal Hi-Z");
                             if (_meshlets)
                                 benchmarkButton(Submission::Meshlets, "Benchmark meshlets");
+                            if (_drawMesh)
+                                benchmarkButton(Submission::MeshShader, "Benchmark mesh shaders");
                         }
                     }
                     if (_canSpd && usesPyramid() &&
@@ -533,7 +589,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (!_run.culling)
                         ImGui::TextDisabled("Frustum culling was off (F10)");
-                    if (_submission != Submission::Meshlets &&
+                    if (!usesMeshlets() &&
                         ImGui::Button(_byMaterial ? "Benchmark primitives" : "Benchmark material groups"))
                     {
                         _byMaterial = !_byMaterial;
@@ -627,10 +683,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool usesMeshlets() const
+        {
+            return _submission == Submission::Meshlets || _submission == Submission::MeshShader;
+        }
+
         bool usesPyramid() const
         {
-            return _submission == Submission::HiZ || _submission == Submission::Temporal ||
-                   _submission == Submission::Meshlets;
+            return _submission == Submission::HiZ || _submission == Submission::Temporal || usesMeshlets();
         }
 
         bool useSpd() const
@@ -648,7 +708,9 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0, 0, 0, 0);
             begin({_hdr}, _depth, load);
             bindings.cube = _probe;
-            auto& surface = usesBindless() ? _bindless : _surface;
+            auto& surface = _submission == Submission::MeshShader ? _meshSurface
+                            : usesBindless()                      ? _bindless
+                                                                  : _surface;
             use(surface);
             surface.params = p;
         }
@@ -805,7 +867,8 @@ namespace Eugenix::Vulkan::Tutorial
                     frustum.debug->Record(mat4(1), part.bounds,
                                           Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
             }
-            slot.meshlets = _submission == Submission::Meshlets;
+            slot.meshlets = usesMeshlets();
+            slot.meshShader = _submission == Submission::MeshShader;
             slot.byMaterial = _byMaterial && !slot.meshlets;
             slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
@@ -816,7 +879,9 @@ namespace Eugenix::Vulkan::Tutorial
 
             if (slot.temporal)
             {
-                _cull.shader = slot.meshlets ? "BistroMeshlets_early.comp" : "BistroEarly.comp";
+                _cull.shader = slot.meshShader ? "BistroMesh_early.comp"
+                               : slot.meshlets ? "BistroMeshlets_early.comp"
+                                               : "BistroEarly.comp";
                 EX_TRY(drawStream(p, slot, visibility, Stream::Early));
                 end();
                 sample(_depth);
@@ -824,14 +889,18 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(buildPyramid());
                 EX_TRY(gpuCheckpoint(cmd));
 
-                // Reuse the two command buffers only after the early indirect read. The second
-                // rendering scope loads the colour attachment written by the first one.
-                barrier(VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                        VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
-                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-                if (slot.meshlets)
+                // Mesh workgroups still read the visible list after the indirect command is fetched.
+                barrier(
+                    VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
+                        (slot.meshShader ? VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT : 0),
+                    VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
+                        (slot.meshShader ? VK_ACCESS_2_SHADER_READ_BIT : 0),
+                    VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                    VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                if (slot.meshShader)
+                    _cull.shader = useSpd() ? "BistroMesh_spd.comp" : "BistroMesh_late.comp";
+                else if (slot.meshlets)
                     _cull.shader = useSpd() ? "BistroMeshlets_spd.comp" : "BistroMeshlets_late.comp";
                 else
                     _cull.shader = useSpd() ? "BistroLateSpd.comp" : "BistroLate.comp";
@@ -840,7 +909,9 @@ namespace Eugenix::Vulkan::Tutorial
             else
             {
                 EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
-                if (slot.meshlets)
+                if (slot.meshShader)
+                    _cull.shader = "BistroMesh_compact.comp";
+                else if (slot.meshlets)
                     _cull.shader = "BistroMeshlets_compact.comp";
                 else if (slot.hiz)
                     _cull.shader = useSpd() ? "BistroHiZSpd.comp" : "BistroHiZ.comp";
@@ -878,6 +949,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(run(_cull, batches));
             if (bindless)
             {
+                _gather.shader = slot.meshShader ? "BistroMeshGather.comp" : "BistroGather.comp";
                 _gather.params = uvec4(capacity, 0, 0, 0);
                 bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
                 EX_TRY(run(_gather, batches));
@@ -892,10 +964,19 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 bindings.vertices = _gpuMaterials;
                 bindings.textures[4] = _shadow;
+                if (slot.meshShader)
+                {
+                    bindings.instances = _city.streams[0];
+                    bindings.extra = _meshData;
+                    bindings.auxiliary = slot.gathered;
+                }
                 EX_TRY(bindDraw());
                 const auto commands = slot.gathered->handle();
-                vkCmdDrawIndexedIndirectCount(cmd, commands, 0, commands, VkDeviceSize(capacity) * stride,
-                                              capacity, stride);
+                if (slot.meshShader)
+                    _drawMesh(cmd, commands, 0, 1, sizeof(VkDrawMeshTasksIndirectCommandEXT));
+                else
+                    vkCmdDrawIndexedIndirectCount(cmd, commands, 0, commands, VkDeviceSize(capacity) * stride,
+                                                  capacity, stride);
                 ++visibility.draws;
                 ++_stats.drawCalls;
                 return {};
@@ -1030,7 +1111,8 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};
-        Buffer *_meshletGroups{}, *_meshlets{};
+        Buffer *_meshletGroups{}, *_meshlets{}, *_meshData{};
+        PFN_vkCmdDrawMeshTasksIndirectEXT _drawMesh{};
         uint32_t _meshletCount{};
         std::vector<uint32_t> _batchMaterials;
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
@@ -1055,6 +1137,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
         Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
+        Pass<Params> _meshSurface{{"Bistro.mesh", "BistroBindless.frag"}};
         Pass<Params> _bindless{{"BistroBindless.vert", "BistroBindless.frag"}};
         Pass<Params> _depthOnly{{"BistroBindless.vert", "BistroDepth.frag"}};
         Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};

@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
                                          bool byMaterial, size_t partCount, bool compact,
                                          std::span<const GroupSummary> early = {},
-                                         std::span<const uint32_t> batchMaterials = {})
+                                         std::span<const uint32_t> batchMaterials = {}, bool meshShader = false)
     {
         Visibility camera;
         size_t materials = 0;
@@ -113,6 +113,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 camera.levels[i] += group.levels[i];
         }
         const auto primitives = camera.levels[0] + camera.levels[1] + camera.levels[2];
+        // For mesh draws each local entry is a workgroup. Gather emits one command per pass.
+        if (meshShader)
+            camera.indirectCommands = early.empty() ? 1u : 2u;
         frame.triangles += camera.triangles;
         frame.draws += camera.indirectCommands;
         frame.instances += compact ? camera.indirectCommands : primitives;

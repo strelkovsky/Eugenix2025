@@ -13,13 +13,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Bindless,
         HiZ,
         Temporal,
-        Meshlets
+        Meshlets,
+        MeshShader
     };
 
     constexpr const char* submissionName(Submission mode)
     {
         switch (mode)
         {
+        case Submission::MeshShader:
+            return "meshshader";
         case Submission::Meshlets:
             return "meshlets";
         case Submission::Temporal:
@@ -93,6 +96,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::span<const GroupSummary> results;
         Buffer *occluders{}, *earlyCounters{};
         std::span<const GroupSummary> earlyResults;
-        bool pending{}, byMaterial{}, compact{}, hiz{}, temporal{}, meshlets{};
+        bool pending{}, byMaterial{}, compact{}, hiz{}, temporal{}, meshlets{}, meshShader{};
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

@@ -279,6 +279,22 @@ if(BUILD_TESTING)
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshlets) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroMeshShader COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroMeshShader PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PYRAMID=mips"
+            PASS_REGULAR_EXPRESSION "Bistro meshlet culling on .* [1-9][0-9]* outside [|] [1-9][0-9]* rendered triangles.*Bistro temporal on [|] [1-9][0-9]* early [|] [1-9][0-9]* late [|] [1-9][0-9]*[.][0-9]+ hidden.*Bistro submission meshshader [|] 2[.]0 camera calls [|] 2[.]0 indirect commands"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroMeshShaderFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroMeshShaderFallback PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_MESH_SHADER=off"
+            PASS_REGULAR_EXPRESSION "Bistro meshshader unavailable, using meshlets.*Bistro submission meshlets [|] 2[.]0 camera calls"
+            SKIP_REGULAR_EXPRESSION "Bistro GPU indirect unavailable;Bistro meshshader unavailable, using (temporal|bindless|compact|mdi)"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh shader [|]"
+            TIMEOUT 180 RUN_SERIAL TRUE)
     endif()
 
     # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.
