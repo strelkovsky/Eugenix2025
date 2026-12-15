@@ -6,6 +6,9 @@
 
 #ifdef BINDLESS
 layout(location = 3) flat in uint materialIndex;
+#ifdef TASK_SHADER
+layout(location = 4) flat in uint singleSided;
+#endif
 struct Material
 {
     uvec4 maps;
@@ -86,6 +89,11 @@ vec3 lanterns(vec3 n)
 void main()
 {
 #ifdef BINDLESS
+#ifdef TASK_SHADER
+    // Same per-triangle reference for mixed-facing clusters and disabled cone tests.
+    if (singleSided != 0 && !gl_FrontFacing)
+        discard;
+#endif
     vec4 flags = materials[materialIndex].flags;
 #else
     vec4 flags = material;

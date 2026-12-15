@@ -1,0 +1,62 @@
+#version 460
+#extension GL_EXT_mesh_shader : require
+#include "Bistro.glsl"
+
+layout(local_size_x = 32) in;
+layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
+layout(std430, binding = 4) buffer TaskStream
+{
+    uvec4 header;
+    uvec4 rejected[2]; // LOD 0/1/2 meshlets and triangles, separately for early and late.
+    uvec2 visible[];
+};
+
+struct Payload { uvec2 entries[32]; };
+taskPayloadSharedEXT Payload payload;
+shared uint mask;
+
+bool backFacing(uint start)
+{
+    // meshopt_computeMeshletBounds stores a perspective cone just before the counts.
+    vec3 apex = uintBitsToFloat(uvec3(words[start - 7], words[start - 6], words[start - 5]));
+    vec3 axis = uintBitsToFloat(uvec3(words[start - 4], words[start - 3], words[start - 2]));
+    float cutoff = uintBitsToFloat(words[start - 1]);
+    vec3 delta = apex - eye.xyz;
+    return dot(delta, axis) > cutoff * length(delta) + 1e-5;
+}
+
+void main()
+{
+    uint lane = gl_LocalInvocationID.x;
+    if (lane == 0)
+        mask = 0;
+    barrier();
+
+    uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
+    uint index = group * 32 + lane;
+    uint bit = 1u << lane;
+    uvec2 entry;
+    if (index < header.w)
+    {
+        entry = visible[index];
+        uint counts = words[entry.x];
+        bool singleSided = (counts & (1u << 18)) != 0 ||
+                           (material.y != 0 && (counts & (1u << 19)) != 0);
+        if (singleSided)
+            entry.y |= 0x80000000u;
+        if (singleSided && material.x != 0 && (counts & (1u << 20)) != 0 && backFacing(entry.x))
+        {
+            uint pass = uint(material.z);
+            atomicAdd(rejected[pass][(counts >> 16) & 3u], 1u);
+            atomicAdd(rejected[pass].w, (counts >> 8) & 255u);
+        }
+        else
+            atomicOr(mask, bit);
+    }
+    barrier();
+
+    // Stable compaction also works when a workgroup spans multiple subgroups.
+    if ((mask & bit) != 0)
+        payload.entries[bitCount(mask & (bit - 1))] = entry;
+    EmitMeshTasksEXT(bitCount(mask), 1, 1);
+}

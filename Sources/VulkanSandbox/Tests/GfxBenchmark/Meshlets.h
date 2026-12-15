@@ -2,6 +2,7 @@
 
 #include "Indirect.h"
 #include <meshoptimizer.h>
+#include <bit>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -23,11 +24,33 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<Meshlet> clusters;
         std::vector<uint32_t> words;
         std::vector<CullGroup> groups;
-        uint32_t batchCount{};
+        uint32_t batchCount{}, coneCount{}, singleSidedCones{};
         std::array<uint32_t, 3> levels{};
 
+        // The task shader reads optional cone data immediately before the counts word.
+        uint32_t packCone(const Material& material, const meshopt_Bounds& bounds)
+        {
+            if (material.foliage || material.glass)
+                return 0;
+            uint32_t flags = 1u << 19; // Eligible for the explicit single-sided experiment.
+            if (!material.doubleSided)
+                flags |= 1u << 18;
+            if (!(bounds.cone_cutoff >= 0.f && bounds.cone_cutoff < 1.f))
+                return flags;
+
+            for (float v : bounds.cone_apex)
+                words.push_back(std::bit_cast<uint32_t>(v));
+            for (float v : bounds.cone_axis)
+                words.push_back(std::bit_cast<uint32_t>(v));
+            words.push_back(std::bit_cast<uint32_t>(bounds.cone_cutoff));
+            ++coneCount;
+            singleSidedCones += !material.doubleSided;
+            return flags | (1u << 20);
+        }
+
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
-                       std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry)
+                       std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
+                       std::span<const Material> coneMaterials)
         {
             // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
             // a vertex lookup table for one primitive, even when the global buffer is large.
@@ -87,11 +110,20 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             if (packGeometry)
                             {
                                 // Bistro.mesh reads counts, global vertex IDs and one local triplet per word.
-                                if (words.size() > UINT32_MAX - 1 - m.vertex_count - m.triangle_count)
+                                if (words.size() > UINT32_MAX - 8 - m.vertex_count - m.triangle_count)
                                     return fail(ErrorKind::Asset,
                                                 "Bistro meshlet data exceeds 32-bit offsets");
+                                uint32_t header = m.vertex_count | (m.triangle_count << 8) | (level << 16);
+                                if (!coneMaterials.empty())
+                                {
+                                    const auto cone = meshopt_computeMeshletBounds(
+                                        ids.data(), triangles.data() + m.triangle_offset, m.triangle_count,
+                                        &vertices[low].position.x, high - low + 1,
+                                        sizeof(Assets::MeshVertex));
+                                    header |= packCone(coneMaterials[group.material], cone);
+                                }
                                 clusters.back().dataOffset = uint32_t(words.size());
-                                words.push_back(m.vertex_count | (m.triangle_count << 8));
+                                words.push_back(header);
                                 for (auto id : ids)
                                     words.push_back(low + id);
                                 for (uint32_t k = 0; k < length; k += 3)

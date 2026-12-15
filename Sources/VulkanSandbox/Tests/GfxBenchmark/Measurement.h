@@ -62,6 +62,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Visibility
     {
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
+        uint32_t coneRejected{}, coneTriangles{};
         uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         std::array<uint32_t, 3> levels{};
     };
@@ -133,6 +134,29 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return camera;
     }
 
+    struct ConeCounts
+    {
+        uint32_t lod0{}, lod1{}, lod2{}, triangles{};
+    };
+    static_assert(sizeof(ConeCounts) == 16);
+
+    // Counters from both task passes arrive after the frame fence. Frustum/Hi-Z totals
+    // are measured before cone rejection, while actual mesh work excludes rejected clusters.
+    constexpr void resolveCones(RenderStats& frame, Visibility& camera, std::span<const ConeCounts> rejected)
+    {
+        camera.earlyTriangles -= rejected[0].triangles;
+        for (const auto& pass : rejected)
+        {
+            camera.coneRejected += pass.lod0 + pass.lod1 + pass.lod2;
+            camera.coneTriangles += pass.triangles;
+            camera.levels[0] -= pass.lod0;
+            camera.levels[1] -= pass.lod1;
+            camera.levels[2] -= pass.lod2;
+        }
+        camera.triangles -= camera.coneTriangles;
+        frame.triangles -= camera.coneTriangles;
+    }
+
     constexpr void resolveDepth(RenderStats& frame, Visibility& camera,
                                 std::span<const GroupSummary> summaries)
     {
@@ -155,6 +179,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<double, samples> times{};
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
+        double coneRejected{}, coneTriangles{};
         double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         bool culling{}, temporal{};
         unsigned queries{};
@@ -188,6 +213,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneDraws += camera.draws;
             indirectCommands += camera.indirectCommands;
             sceneTriangles += camera.triangles;
+            coneRejected += camera.coneRejected;
+            coneTriangles += camera.coneTriangles;
             hidden += camera.hidden;
             saved += camera.saved;
             depthTriangles += camera.depthTriangles;
@@ -208,6 +235,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneDraws /= samples;
             indirectCommands /= samples;
             sceneTriangles /= samples;
+            coneRejected /= samples;
+            coneTriangles /= samples;
             hidden /= samples;
             saved /= samples;
             depthTriangles /= samples;
@@ -243,14 +272,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         constexpr double rejectedPercent(uint32_t totalTriangles) const
         {
-            return candidates ? reduction(visibleTriangles, sceneTriangles + saved)
+            return candidates ? reduction(visibleTriangles, sceneTriangles + saved + coneTriangles)
                               : reduction(totalTriangles, visibleTriangles);
         }
 
         constexpr double lodReduction(uint32_t totalTriangles) const
         {
             return candidates ? reduction(totalTriangles, visibleTriangles)
-                              : reduction(visibleTriangles, sceneTriangles + saved);
+                              : reduction(visibleTriangles, sceneTriangles + saved + coneTriangles);
         }
 
         double percentile(unsigned p) const

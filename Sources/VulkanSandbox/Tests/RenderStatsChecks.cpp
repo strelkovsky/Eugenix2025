@@ -220,6 +220,13 @@ namespace
         RenderStats single, temporal;
         auto full = resolveIndirect(single, meshEarly, false, 0, true, {}, materials, true);
         auto split = resolveIndirect(temporal, late, false, 0, true, meshEarly, materials, true);
+        constexpr ConeCounts cones[] = {{1, 0, 0, 30}, {0, 1, 0, 40}};
+        auto culled = split;
+        auto after = temporal;
+        resolveCones(after, culled, cones);
+        if (culled.coneRejected != 2 || culled.coneTriangles != 70 || culled.earlyTriangles != 70 ||
+            culled.triangles != 70 || after.triangles != 70 || culled.levels[0] != 1 || culled.levels[1] != 0)
+            return false;
         return full.indirectCommands == 1 && split.indirectCommands == 2 && temporal.draws == 2 &&
                temporal.triangles == frame.triangles && split.levels == camera.levels &&
                frame.queue.tested == 6 && frame.queue.culled == 2 && frame.queue.ordered.materials == 1 &&

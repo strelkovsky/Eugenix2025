@@ -19,6 +19,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.optionalMultiDrawIndirect = true;
             _config.vulkan.descriptorIndexing = true;
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
+            _config.vulkan.taskShader = Bistro::environment("EUGENIX_BISTRO_TASK_SHADER") != "off";
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints;
             // First frame also records the directional shadow and all six reflection faces.
             maxDraws = 1200;
@@ -58,11 +59,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         using Submission = Bistro::Submission;
 
-        Result<Buffer*> commandBuffer(size_t slots)
+        Result<Buffer*> commandBuffer(size_t slots, bool readback = false)
         {
             auto& target = buffers.emplace_back();
             EX_TRY(target.init(_device, _deviceMemoryProperties, slots * sizeof(VkDrawIndexedIndirectCommand),
-                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                               VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                   (readback ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                                nullptr, BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
             vkGetBufferMemoryRequirements(_device, target.handle(), &requirements);
@@ -138,6 +140,24 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_meshData, geometryBuffer(data.words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             _meshSurface.program.usesTextureTable = true;
             _meshSurface.program.meshShader = true;
+
+            const auto tasks = (count + 31) / 32;
+            const auto taskRows = (tasks + 65534) / 65535;
+            _canTask = _config.vulkan.taskShader && mesh.maxTaskWorkGroupInvocations >= 32 &&
+                       mesh.maxTaskWorkGroupSize[0] >= 32 && mesh.maxTaskPayloadSize >= 256 &&
+                       mesh.maxTaskSharedMemorySize >= 4 && mesh.maxTaskPayloadAndSharedMemorySize >= 260 &&
+                       mesh.maxTaskWorkGroupCount[0] >= std::min<size_t>(tasks, 65535) &&
+                       mesh.maxTaskWorkGroupCount[1] >= taskRows &&
+                       mesh.maxTaskWorkGroupTotalCount >= tasks + taskRows - 1 &&
+                       mesh.maxMeshWorkGroupCount[0] >= 32 && mesh.maxMeshWorkGroupTotalCount >= 32;
+            if (_canTask)
+            {
+                _taskSurface.program.usesTextureTable = true;
+                _taskSurface.program.meshShader = true;
+                _taskSurface.program.task = "Bistro.task";
+                std::printf("Bistro task shader | 32 lanes | %u material cones | %u experimental cones\n",
+                            data.singleSidedCones, data.coneCount);
+            }
             std::printf("Bistro mesh shader | VK_EXT_mesh_shader | 32 lanes | %.2f MiB geometry\n",
                         Bistro::VideoMemory::mib(_meshData->size()));
             return {};
@@ -146,8 +166,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareMeshlets(const Bistro::Model& model, const VkPhysicalDeviceLimits& limits)
         {
             Bistro::MeshletData data;
-            EX_TRY(
-                data.build(model.vertices, model.indices, _primitives, _groups, _config.vulkan.meshShader));
+            std::span<const Bistro::Material> coneMaterials;
+            if (_config.vulkan.taskShader)
+                coneMaterials = _materials;
+            EX_TRY(data.build(model.vertices, model.indices, _primitives, _groups, _config.vulkan.meshShader,
+                              coneMaterials));
             const size_t count = data.clusters.size();
             if (!count || count > _maxIndirectCount || data.batchCount > limits.maxComputeWorkGroupCount[0] ||
                 count > limits.maxStorageBufferRange / sizeof(Bistro::Meshlet) ||
@@ -173,13 +196,21 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PYRAMID must be mips or spd");
             _requestSpd = pyramid == "spd";
 
+            const auto cones = Bistro::environment("EUGENIX_BISTRO_CONES");
+            if (!cones.empty() && cones != "materials" && cones != "off" && cones != "single" &&
+                cones != "reference")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_CONES must be materials, off, single or reference");
+            _testCones = cones != "off" && cones != "reference";
+            _forceSingle = cones == "single" || cones == "reference";
+
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
             if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact" &&
                 mode != "bindless" && mode != "hiz" && mode != "temporal" && mode != "meshlets" &&
-                mode != "meshshader")
+                mode != "meshshader" && mode != "taskshader")
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless, hiz, "
-                            "temporal, meshlets or meshshader");
+                            "temporal, meshlets, meshshader or taskshader");
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -223,15 +254,22 @@ namespace Eugenix::Vulkan::Tutorial
             if (_canHiZ)
                 EX_TRY(prepareMeshlets(model, limits));
 
-            const bool wantsClusters = mode == "meshlets" || mode == "meshshader";
+            const bool wantsMesh = mode == "meshshader" || mode == "taskshader";
+            const bool wantsClusters = mode == "meshlets" || wantsMesh;
             const bool wantsPyramid = mode == "hiz" || mode == "temporal" || wantsClusters;
-            if (mode == "meshshader" && _drawMesh)
+            if (mode == "taskshader" && _canTask)
+                _submission = Submission::TaskShader;
+            else if (wantsMesh && _drawMesh)
+            {
                 _submission = Submission::MeshShader;
+                if (mode == "taskshader")
+                    std::puts("Bistro taskshader unavailable, using meshshader");
+            }
             else if (wantsClusters && _meshlets)
             {
                 _submission = Submission::Meshlets;
-                if (mode == "meshshader")
-                    std::puts("Bistro meshshader unavailable, using meshlets");
+                if (wantsMesh)
+                    std::printf("Bistro %s unavailable, using meshlets\n", mode.c_str());
             }
             else if (wantsPyramid && _canHiZ)
             {
@@ -272,8 +310,18 @@ namespace Eugenix::Vulkan::Tutorial
             for (auto& slot : _indirectFrames)
             {
                 EX_ASSIGN(slot.commands, commandBuffer(slots));
+                // The task stream needs a 16-byte indirect header and two 16-byte counters
+                // before the visible list. Three indexed command slots cover this prefix.
                 if (textureTable.set)
-                    EX_ASSIGN(slot.gathered, commandBuffer(capacity + 1));
+                    EX_ASSIGN(slot.gathered, commandBuffer(capacity + (_canTask ? 3 : 1), _canTask));
+                if (_canTask)
+                {
+                    auto& counters = buffers.emplace_back();
+                    EX_TRY(counters.init(_device, _deviceMemoryProperties, 2 * sizeof(Bistro::ConeCounts),
+                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+                    slot.coneCounters = &counters;
+                    EX_ASSIGN(slot.coneResults, counters.mapped<Bistro::ConeCounts>());
+                }
                 if (_canHiZ)
                 {
                     EX_ASSIGN(slot.occluders, commandBuffer(_primitives.size()));
@@ -422,6 +470,8 @@ namespace Eugenix::Vulkan::Tutorial
                     auto camera =
                         Bistro::resolveIndirect(frame, slot.results.first(batches), slot.byMaterial, parts,
                                                 slot.compact, early, materials, slot.meshShader);
+                    if (slot.taskShader)
+                        Bistro::resolveCones(frame, camera, slot.coneResults);
                     if (slot.hiz)
                         Bistro::resolveDepth(frame, camera, slot.earlyResults.first(batches));
                     if (auto& pending = _pending[_frameIndex])
@@ -446,9 +496,12 @@ namespace Eugenix::Vulkan::Tutorial
                     if (usesMeshlets())
                     {
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
-                                    "%.0f outside | %.0f rendered triangles\n", _run.culling ? "on" : "off",
-                                    _run.visibleParts, _run.candidates, _run.visibleTriangles,
-                                    _run.visibleTriangles - _run.sceneTriangles - _run.saved, _run.sceneTriangles);
+                                    "%.0f outside | %.0f rendered triangles\n",
+                                    _run.culling ? "on" : "off", _run.visibleParts, _run.candidates,
+                                    _run.visibleTriangles,
+                                    _run.visibleTriangles - _run.sceneTriangles - _run.saved -
+                                        _run.coneTriangles,
+                                    _run.sceneTriangles);
                         std::printf("Bistro LOD %s | %.1f / %.1f / %.1f rendered meshlets | %.2f%% saved\n",
                                     _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1], _run.levels[2],
                                     _run.lodReduction(_totalTriangles));
@@ -476,6 +529,11 @@ namespace Eugenix::Vulkan::Tutorial
                                     _run.hidden, _run.saved);
                     else if (_submission == Submission::Temporal || usesMeshlets())
                         std::puts("Bistro temporal off | single pass");
+                    if (_submission == Submission::TaskShader)
+                        std::printf(
+                            "Bistro cones %s | %.1f rejected | %.0f triangles skipped | %.1f emitted\n",
+                            coneMode(), _run.coneRejected, _run.coneTriangles,
+                            _run.levels[0] + _run.levels[1] + _run.levels[2]);
                     if (_run.culling && usesPyramid())
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
                                     useSpd() ? 1u : _pyramid->levels);
@@ -574,7 +632,18 @@ namespace Eugenix::Vulkan::Tutorial
                                 benchmarkButton(Submission::Meshlets, "Benchmark meshlets");
                             if (_drawMesh)
                                 benchmarkButton(Submission::MeshShader, "Benchmark mesh shaders");
+                            if (_canTask)
+                                benchmarkButton(Submission::TaskShader, "Benchmark task shaders");
                         }
+                    }
+                    if (_submission == Submission::TaskShader)
+                    {
+                        ImGui::Text("Cones %s | %.1f rejected | %.0f tris", coneMode(), _run.coneRejected,
+                                    _run.coneTriangles);
+                        if (ImGui::Checkbox("Cone culling", &_testCones))
+                            restart();
+                        if (ImGui::Checkbox("Force single-sided (experiment)", &_forceSingle))
+                            restart();
                     }
                     if (_canSpd && usesPyramid() &&
                         ImGui::Button(useSpd() ? "Benchmark per-mip Hi-Z" : "Benchmark single-pass Hi-Z"))
@@ -683,9 +752,19 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        const char* coneMode() const
+        {
+            if (!_run.culling)
+                return "disabled";
+            if (_forceSingle)
+                return _testCones ? "single" : "reference";
+            return _testCones ? "materials" : "off";
+        }
+
         bool usesMeshlets() const
         {
-            return _submission == Submission::Meshlets || _submission == Submission::MeshShader;
+            return _submission == Submission::Meshlets || _submission == Submission::MeshShader ||
+                   _submission == Submission::TaskShader;
         }
 
         bool usesPyramid() const
@@ -708,11 +787,16 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0, 0, 0, 0);
             begin({_hdr}, _depth, load);
             bindings.cube = _probe;
-            auto& surface = _submission == Submission::MeshShader ? _meshSurface
+            auto& surface = _submission == Submission::TaskShader   ? _taskSurface
+                            : _submission == Submission::MeshShader ? _meshSurface
                             : usesBindless()                      ? _bindless
                                                                   : _surface;
             use(surface);
             surface.params = p;
+            // Bindless shading gets material flags from the table. The task stage uses these
+            // spare uniforms for cone tests, the material override and the early/late counter index.
+            if (_submission == Submission::TaskShader)
+                surface.params.material = vec4(_testCones && _cull.params.culling, _forceSingle, load, 0);
         }
 
         Result<> drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
@@ -868,7 +952,8 @@ namespace Eugenix::Vulkan::Tutorial
                                           Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
             }
             slot.meshlets = usesMeshlets();
-            slot.meshShader = _submission == Submission::MeshShader;
+            slot.taskShader = _submission == Submission::TaskShader;
+            slot.meshShader = _submission == Submission::MeshShader || slot.taskShader;
             slot.byMaterial = _byMaterial && !slot.meshlets;
             slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
@@ -892,9 +977,11 @@ namespace Eugenix::Vulkan::Tutorial
                 // Mesh workgroups still read the visible list after the indirect command is fetched.
                 barrier(
                     VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT |
-                        (slot.meshShader ? VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT : 0),
+                        (slot.meshShader ? VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT : 0) |
+                        (slot.taskShader ? VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT : 0),
                     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
-                        (slot.meshShader ? VK_ACCESS_2_SHADER_READ_BIT : 0),
+                        (slot.meshShader ? VK_ACCESS_2_SHADER_READ_BIT : 0) |
+                        (slot.taskShader ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -949,8 +1036,10 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(run(_cull, batches));
             if (bindless)
             {
-                _gather.shader = slot.meshShader ? "BistroMeshGather.comp" : "BistroGather.comp";
-                _gather.params = uvec4(capacity, 0, 0, 0);
+                _gather.shader = slot.taskShader   ? "BistroTaskGather.comp"
+                                 : slot.meshShader ? "BistroMeshGather.comp"
+                                                   : "BistroGather.comp";
+                _gather.params = uvec4(capacity, stream == Stream::Late, 0, 0);
                 bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
                 EX_TRY(run(_gather, batches));
             }
@@ -1045,6 +1134,18 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(drawDirect(p, focalPixels, visibility));
             }
             end();
+            if (_submission == Submission::TaskShader)
+            {
+                // Both pass counters follow the indirect header. Read only after this slot's fence.
+                auto& slot = _indirectFrames[_frameIndex];
+                barrier(VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
+                        VK_ACCESS_2_TRANSFER_READ_BIT);
+                const VkBufferCopy copy{sizeof(uvec4), 0, slot.coneCounters->size()};
+                vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.coneCounters->handle(), 1, &copy);
+                barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            }
             sample(_hdr);
             sample(_depth);
             return {};
@@ -1108,6 +1209,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Submission _submission = Submission::Direct;
+        bool _canTask{}, _testCones{}, _forceSingle{};
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};
@@ -1137,6 +1239,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
         Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
+        Pass<Params> _taskSurface{{"BistroTask.mesh", "BistroTask.frag"}};
         Pass<Params> _meshSurface{{"Bistro.mesh", "BistroBindless.frag"}};
         Pass<Params> _bindless{{"BistroBindless.vert", "BistroBindless.frag"}};
         Pass<Params> _depthOnly{{"BistroBindless.vert", "BistroDepth.frag"}};

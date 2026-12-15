@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Material
     {
         Texture *albedo{}, *normal{}, *properties{}, *emission{};
-        bool foliage{}, glass{};
+        bool foliage{}, glass{}, doubleSided{};
     };
 
     struct Part
@@ -206,6 +206,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto& source = *scene.mMaterials[i];
             auto& target = model.materials[i];
             const std::string name = source.GetName().C_Str();
+            int twoSided{};
+            source.Get(AI_MATKEY_TWOSIDED, twoSided);
+            target.doubleSided = twoSided != 0;
             target.foliage = name.contains("DoubleSided");
             target.glass = name.contains("Glass");
             aiString base, normal, emission;

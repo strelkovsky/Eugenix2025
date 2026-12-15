@@ -101,6 +101,7 @@ namespace Eugenix::Vulkan
 		bool cleanupPartialInit{};
 		bool descriptorIndexing{};
 		bool meshShader{};
+		bool taskShader{};
 		bool memoryBudget{};
 		VkPhysicalDeviceFeatures features{};
 
@@ -521,6 +522,7 @@ namespace Eugenix::Vulkan
 				}
 				config.meshShader = config.meshShader && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);
+				config.taskShader = config.meshShader && config.taskShader;
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
@@ -639,11 +641,17 @@ namespace Eugenix::Vulkan
 				available.pNext = &mesh;
 				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
 				config.meshShader = mesh.meshShader == VK_TRUE;
+				config.taskShader = config.taskShader && config.meshShader && mesh.taskShader &&
+					available.features.vertexPipelineStoresAndAtomics;
 				if (config.meshShader)
 				{
-					// Request only the mesh stage, independently of task shaders and mesh queries.
 					mesh = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
 					mesh.meshShader = VK_TRUE;
+					if (config.taskShader)
+					{
+						mesh.taskShader = VK_TRUE;
+						deviceFeatures.features.vertexPipelineStoresAndAtomics = VK_TRUE;
+					}
 					chain(&mesh);
 					deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
 				}

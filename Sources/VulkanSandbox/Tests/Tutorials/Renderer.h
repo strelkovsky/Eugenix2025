@@ -94,6 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool bias{};
         bool usesTextureTable{};
         bool meshShader{};
+        std::string task;
         VkPrimitiveTopology inputTopology() const
         {
             return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
@@ -296,6 +297,8 @@ namespace Eugenix::Vulkan::Tutorial
                 stages.push_back(stage);
                 return {};
             };
+            if (!p.task.empty())
+                EX_TRY(add(VK_SHADER_STAGE_TASK_BIT_EXT, p.task));
             EX_TRY(add(p.meshShader ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, p.vertex));
             if (!p.patch.empty())
             {

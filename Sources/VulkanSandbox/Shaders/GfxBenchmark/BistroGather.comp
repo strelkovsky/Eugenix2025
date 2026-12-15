@@ -7,6 +7,9 @@ layout(local_size_x = 64) in;
 layout(std140, binding = 0) uniform Gather
 {
     uint capacity;
+#ifdef TASK_SHADER
+    uint latePass;
+#endif
 };
 
 struct Group
@@ -31,6 +34,9 @@ layout(std430, binding = 2) readonly buffer LocalCommands { Command source[]; };
 layout(std430, binding = 3) writeonly buffer MeshStream
 {
     uvec4 header;
+#ifdef TASK_SHADER
+    uvec4 rejected[2];
+#endif
     uvec2 visible[];
 };
 #else
@@ -72,8 +78,18 @@ void main()
         uint n = offset + count;
 #ifdef MESH_SHADER
         // VkDrawMeshTasksIndirectCommandEXT at byte zero. Split large lists across rows.
-        uint rows = max(1u, (n + 65534u) / 65535u);
-        header = uvec4((n + rows - 1) / rows, rows, 1, n);
+#ifdef TASK_SHADER
+        uint work = (n + 31u) / 32u;
+        if (latePass == 0)
+        {
+            rejected[0] = uvec4(0);
+            rejected[1] = uvec4(0);
+        }
+#else
+        uint work = n;
+#endif
+        uint rows = max(1u, (work + 65534u) / 65535u);
+        header = uvec4((work + rows - 1) / rows, rows, 1, n);
 #else
         destination[capacity].indexCount = n;
 #endif

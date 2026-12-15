@@ -8,11 +8,17 @@ layout(triangles, max_vertices = 64, max_primitives = 124) out;
 // Assets::MeshVertex is two consecutive vec4s, without std430 vec3 padding.
 layout(std430, binding = 2) readonly buffer Vertices { vec4 vertices[]; };
 layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
+#ifdef TASK_SHADER
+struct Payload { uvec2 entries[32]; };
+taskPayloadSharedEXT Payload payload;
+layout(location = 4) flat out uint singleSided[];
+#else
 layout(std430, binding = 4) readonly buffer MeshStream
 {
     uvec4 header; // Indirect command xyz, followed by the unpadded meshlet count.
     uvec2 visible[];
 };
+#endif
 
 layout(location = 0) out vec3 world[];
 layout(location = 1) out vec3 geometric[];
@@ -21,15 +27,19 @@ layout(location = 3) flat out uint materialIndex[];
 
 void main()
 {
+#ifdef TASK_SHADER
+    uvec2 entry = payload.entries[gl_WorkGroupID.x];
+#else
     uint index = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
     if (index >= header.w)
         return;
 
     uvec2 entry = visible[index];
+#endif
     uint start = entry.x;
     uint counts = words[start++];
     uint vertexCount = counts & 255u;
-    uint triangleCount = counts >> 8;
+    uint triangleCount = (counts >> 8) & 255u;
     SetMeshOutputsEXT(vertexCount, triangleCount);
 
     uint lane = gl_LocalInvocationID.x;
@@ -41,7 +51,12 @@ void main()
         world[i] = a.xyz;
         geometric[i] = vec3(a.w, b.xy);
         uv[i] = b.zw;
+#ifdef TASK_SHADER
+        singleSided[i] = entry.y >> 31;
+        materialIndex[i] = entry.y & 0x7fffffffu;
+#else
         materialIndex[i] = entry.y;
+#endif
         vec4 clip = vp * vec4(a.xyz, 1);
         clip.z = .5 * (clip.z + clip.w);
         gl_MeshVerticesEXT[i].gl_Position = clip;
