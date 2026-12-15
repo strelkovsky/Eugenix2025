@@ -1,0 +1,66 @@
+#version 460
+#include "BistroGBuffer.glsl"
+#include "BistroShadowHistory.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std140, binding = 0) uniform Reprojection
+{
+    mat4 inverseVP;
+    mat4 previousVP;
+};
+layout(binding = 9) uniform sampler2D noisy;
+layout(binding = 10) uniform sampler2D previous;
+layout(binding = 12, rgba16f) uniform writeonly image2D accumulated;
+
+// Bistro is static. World position plus the previous camera is sufficient for motion.
+// Reject individual taps before interpolation at disocclusions and silhouettes.
+vec2 reproject(vec4 clip, vec3 normal, ivec2 size)
+{
+    if (clip.w <= 0.0 || any(greaterThan(abs(clip.xyz), vec3(clip.w))))
+        return vec2(0);
+
+    vec2 pixel = (clip.xy / clip.w * .5 + .5) * vec2(size) - .5;
+    ivec2 base = ivec2(floor(pixel));
+    vec2 f = fract(pixel);
+    vec2 sum = vec2(0);
+    float weight = 0.0;
+    for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x)
+    {
+        ivec2 at = base + ivec2(x, y);
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+            continue;
+        vec4 old = texelFetch(previous, at, 0);
+        if (old.y <= 0.0 || abs(old.y - clip.w) > .003 * clip.w + .003 ||
+            dot(normal, receiverNormal(old)) < .93)
+            continue;
+        float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+        sum += w * vec2(old.x, sampleCount(old));
+        weight += w;
+    }
+    return weight > .2 ? sum / weight : vec2(0);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(accumulated);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    float z = texelFetch(depthMap, pixel, 0).r;
+    if (z >= 1.0)
+    {
+        imageStore(accumulated, pixel, vec4(1, 0, 0, 0));
+        return;
+    }
+
+    vec2 uv = (vec2(pixel) + .5) / vec2(size);
+    vec4 world = inverseVP * vec4(uv * 2.0 - 1.0, z, 1);
+    float depth = 1.0 / world.w;
+    uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).ba * 255.0));
+    vec2 history = reproject(previousVP * (world * depth), geometricNormal(high), size);
+    float count = min(round(history.y) + 1.0, 16.0);
+    float mean = mix(history.x, texelFetch(noisy, pixel, 0).r, 1.0 / count);
+    imageStore(accumulated, pixel, packShadow(mean, depth, vec2(high >> 2), count));
+}

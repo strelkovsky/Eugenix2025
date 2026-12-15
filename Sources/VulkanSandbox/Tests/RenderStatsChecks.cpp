@@ -102,7 +102,7 @@ namespace
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
         // A 32-bit counter rolls over inside the second interval.
         const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12, 14, 16};
-        double intervals[PassTimings::names.size() - 2]{};
+        double intervals[PassTimings::count(false, false, false)]{};
         const auto total = GpuTimestamps::split(ticks, intervals, 32, 500'000);
         PassTimings passes;
         passes.add(intervals);
@@ -119,12 +119,18 @@ namespace
         constexpr double traced[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
         rays.add(traced);
         rays.add(split);
-        return rays.frames == 1 && rays.deferred && rays.rays && rays.average(3) == 4 &&
-               rays.average(4) == 5 && rays.average(9) == 10 && passes.frames == 2 && sum == total &&
-               total == 10 && passes.average(1) == 2 &&
-               !passes.deferred && passes.average(3) == 0 && passes.average(4) == 0 && passes.average(5) == 1 &&
-               deferred.deferred && deferred.frames == 1 && deferred.average(3) == 0 && deferred.average(4) == 4 &&
-               deferred.average(5) == 5 && deferred.average(9) == 9;
+        PassTimings soft;
+        constexpr double filtered[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        soft.add(filtered);
+        soft.add(traced);
+        return soft.frames == 1 && soft.filtered && soft.average(3) == 4 && soft.average(4) == 5 &&
+               soft.average(5) == 6 && soft.average(10) == 11 &&
+               rays.frames == 1 && rays.deferred && rays.rays && !rays.filtered && rays.average(3) == 4 &&
+               rays.average(4) == 0 && rays.average(5) == 5 && rays.average(10) == 10 &&
+               passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2 &&
+               !passes.deferred && passes.average(5) == 0 && passes.average(6) == 1 &&
+               deferred.deferred && deferred.frames == 1 && deferred.average(3) == 0 &&
+               deferred.average(4) == 0 && deferred.average(5) == 4 && deferred.average(10) == 9;
     }
 
     constexpr bool checkLocalMemory()

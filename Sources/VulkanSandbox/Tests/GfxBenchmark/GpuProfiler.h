@@ -72,10 +72,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             _showLive = false;
         }
 
-        void sample(std::span<const double> intervals)
+        void sample(std::span<const double> intervals, size_t expected)
         {
-            if (intervals.size() >= PassTimings::startupCount &&
-                PassTimings::validCount(intervals.size() - PassTimings::startupCount))
+            // Forward + startup and steady-state soft shadows both have eleven intervals.
+            if (intervals.size() == expected + PassTimings::startupCount)
             {
                 // Initial uploads, the sun shadow and all probe faces are recorded only once.
                 _startup = std::array<double, PassTimings::startupCount>{};

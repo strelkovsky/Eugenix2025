@@ -542,9 +542,10 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto shadows = Bistro::environment("EUGENIX_BISTRO_SHADOWS");
-            if (!shadows.empty() && shadows != "pcf" && shadows != "ray")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADOWS must be pcf or ray");
-            _rayEnabled = shadows == "ray";
+            if (!shadows.empty() && shadows != "pcf" && shadows != "ray" && shadows != "soft")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADOWS must be pcf, ray or soft");
+            _soft = shadows == "soft";
+            _rayEnabled = shadows == "ray" || _soft;
 
             const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
             if (shading == "compute")
@@ -615,7 +616,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> resizeSample() override
         {
             _gbuffer = {};
-            _sunMask = nullptr;
+            _sunMask = _filteredMask = nullptr;
+            _shadowHistory = {};
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
@@ -660,6 +662,17 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool softShadows() const
+        {
+            return _rayEnabled && _soft;
+        }
+
+        void resetHistory()
+        {
+            _historyValid = false;
+            _shadowFrame = 0;
+        }
+
         void restart()
         {
             _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" : "Bistro.frag";
@@ -669,7 +682,7 @@ namespace Eugenix::Vulkan::Tutorial
             _inspect = 0;
             _run = {};
             _run.shading = _shading;
-            _historyValid = false;
+            resetHistory();
             _profiler.reset();
             refreshMemory();
             _panelVisible = false;
@@ -722,7 +735,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Ignore slots submitted before a resize or a manual restart.
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
-            _profiler.sample(intervals);
+            _profiler.sample(intervals, Bistro::PassTimings::count(usesGBuffer(), _rayEnabled, _soft));
             if (_pending[_frameIndex])
             {
                 _run.complete(frame, extent, intervals, *_pending[_frameIndex]);
@@ -797,8 +810,12 @@ namespace Eugenix::Vulkan::Tutorial
                                     group, group, grid.width, grid.height);
                     }
                     std::printf("Bistro shadows %s | AS %.2f MiB | mask %.2f MiB\n",
-                                _rayEnabled ? "ray" : "pcf", Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
+                                softShadows() ? "soft" : _rayEnabled ? "ray" : "pcf",
+                                Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
+                    if (softShadows())
+                        std::printf("Bistro denoise | %.2f deg radius | 16 samples max | 5x5 | %.2f MiB extra\n",
+                                    _sunRadius, Bistro::VideoMemory::mib(filterBytes()));
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -907,10 +924,21 @@ namespace Eugenix::Vulkan::Tutorial
                             restart();
                         if (!_canTrace)
                             ImGui::TextDisabled("Ray queries unavailable");
+                        if (_rayEnabled && ImGui::Checkbox("Soft shadows", &_soft))
+                            restart();
+                        if (softShadows())
+                        {
+                            if (ImGui::SliderFloat("Sun radius", &_sunRadius, .1f, 2.f, "%.2f deg",
+                                                   ImGuiSliderFlags_AlwaysClamp))
+                                _shadowFrame = 0;
+                            if (ImGui::IsItemDeactivatedAfterEdit())
+                                restart();
+                        }
                         static constexpr const char* views[] = {
                             "Lit", "Albedo", "Shading normal", "Geometric normal", "Roughness / metal",
-                            "Emission", "Foliage / glass", "Sun visibility"};
-                        ImGui::Combo("G-Buffer", &_inspect, views, IM_ARRAYSIZE(views));
+                            "Emission", "Foliage / glass", "Sun visibility", "Raw shadow rays"};
+                        const int count = softShadows() ? IM_ARRAYSIZE(views) : IM_ARRAYSIZE(views) - 1;
+                        ImGui::Combo("G-Buffer", &_inspect, views, count);
                     }
                     if (!_indirectFrames.empty())
                     {
@@ -980,7 +1008,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     ImGui::Checkbox("Pause camera", &_paused);
                     if (ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f))
-                        _historyValid = false;
+                        resetHistory();
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
@@ -998,7 +1026,10 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                     ImGui::Text("Shading   %s", usesGBuffer() ? "Deferred / 12 B per pixel" : "Forward");
-                ImGui::Text("Sun shadows   %s", _rayEnabled ? "Ray query" : "PCF 3x3");
+                ImGui::Text("Sun shadows   %s",
+                            softShadows() ? "Soft + denoise" : _rayEnabled ? "Ray query" : "PCF 3x3");
+                if (_filteredMask)
+                    ImGui::Text("Shadow filter   %.2f MiB", Bistro::VideoMemory::mib(filterBytes()));
                 if (_rays)
                     ImGui::Text("BLAS + TLAS %.2f MiB", Bistro::VideoMemory::mib(_rays->bytes));
                 ImGui::Text("Packing %s | %u B/vertex | %.2f MiB saved", _packing.c_str(),
@@ -1524,6 +1555,57 @@ namespace Eugenix::Vulkan::Tutorial
             _rays.reset();
         }
 
+        Result<Texture*> shadowTarget(VkFormat format)
+        {
+            auto* target = &images.emplace_back();
+            EX_TRY(target->init(_device, _deviceMemoryProperties, extent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
+                                BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
+            target->nearest = true;
+            _profiler.memory.targets += target->allocationBytes();
+            return target;
+        }
+
+        VkDeviceSize filterBytes() const
+        {
+            return _filteredMask->allocationBytes() + _shadowHistory[0]->allocationBytes() +
+                   _shadowHistory[1]->allocationBytes();
+        }
+
+        Result<> denoiseShadows(const Params& p)
+        {
+            if (!_filteredMask)
+            {
+                for (auto& target : _shadowHistory)
+                    EX_ASSIGN(target, shadowTarget(hdr));
+                EX_ASSIGN(_filteredMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
+            }
+
+            // The graphics queue orders the history across frames, independent of the frame slot.
+            // Never bind an uninitialized image on a cut or after recreating the targets.
+            auto* current = _shadowHistory[_shadowFrame & 1];
+            auto* previous = _shadowFrame ? _shadowHistory[(_shadowFrame & 1) ^ 1] : _sunMask;
+            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            struct Reprojection
+            {
+                mat4 inverseVP, previousVP;
+            };
+            const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
+            current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = {nullptr, _gbuffer[1], nullptr, _depth, _sunMask, previous},
+                        .output = current};
+            EX_TRY(run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height));
+            sample(current);
+
+            // Only the temporal result feeds the next frame, avoiding repeated spatial blur.
+            _filteredMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            Inputs spatial{.textures = {nullptr, nullptr, nullptr, nullptr, current}, .output = _filteredMask};
+            EX_TRY(dispatch("BistroShadowSpatial.comp", spatial, {}, grid.width, grid.height));
+            sample(_filteredMask);
+            _previousVP = p.vp;
+            ++_shadowFrame;
+            return {};
+        }
+
         Result<> traceShadows(const Params& p)
         {
             const auto stride = _city.layout.strides[0];
@@ -1545,30 +1627,31 @@ namespace Eugenix::Vulkan::Tutorial
                 _rays->record(cmd, [this](auto... args) { barrier(args...); });
             }
             if (!_sunMask)
-            {
-                _sunMask = &images.emplace_back();
-                EX_TRY(_sunMask->init(_device, _deviceMemoryProperties, extent, VK_FORMAT_R32_SFLOAT, 1,
-                                      VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Synchronization2,
-                                      VK_IMAGE_USAGE_STORAGE_BIT));
-                _sunMask->nearest = true;
-                _profiler.memory.targets += _sunMask->allocationBytes();
-            }
+                EX_ASSIGN(_sunMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
 
+            Push sampling{};
+            if (softShadows())
+            {
+                // Additive R2 sequence with a separate per-pixel rotation in BistroRay.comp.
+                sampling.params = vec4(std::tan(radians(_sunRadius)), fract(.7548776662466927 * _shadowFrame),
+                                       fract(.5698402909980533 * _shadowFrame), 0.f);
+            }
             _sunMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             Inputs inputs{.vertices = &_rays->offsets, .instances = vertices, .extra = _city.indices,
                           .textures = {nullptr, _gbuffer[1], nullptr, _depth}, .output = _sunMask};
             EX_ASSIGN(inputs.constants, writeUniforms(&p, sizeof(p)));
-            EX_TRY(dispatch(packed ? "BistroRay_vertices.comp" : "BistroRay.comp", inputs, {},
+            EX_TRY(dispatch(packed ? "BistroRay_vertices.comp" : "BistroRay.comp", inputs, sampling,
                             (extent.width + 7) / 8, (extent.height + 7) / 8, 1, &_rays->table));
             sample(_sunMask);
             return {};
         }
 
-        std::array<Texture*, 6> lightingInputs(Params& p) const
+        std::array<Texture*, 6> lightingInputs(Params& p, bool raw = false) const
         {
             // Only the direct sun term sees the visibility mask. Air and probe retain the light-space map.
             p.sun.w = _rayEnabled ? 1.f : 0.f;
-            return {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _rayEnabled ? _sunMask : _shadow};
+            auto* mask = softShadows() && !raw ? _filteredMask : _sunMask;
+            return {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _rayEnabled ? mask : _shadow};
         }
 
         Result<> lightGBuffer(Params p)
@@ -1602,7 +1685,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Start each shot in the original draw order. A cut has no useful temporal coherence.
             const float cursor = (_run.finished ? _preview : _run.position()) * std::size(shots);
             if (_lastShot != size_t(cursor))
-                _historyValid = false;
+                resetHistory();
             _lastShot = size_t(cursor);
             const auto p = camera(cursor);
             Bistro::Visibility visibility;
@@ -1615,6 +1698,11 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     EX_TRY(traceShadows(p));
                     EX_TRY(gpuCheckpoint(cmd));
+                    if (softShadows())
+                    {
+                        EX_TRY(denoiseShadows(p));
+                        EX_TRY(gpuCheckpoint(cmd));
+                    }
                 }
                 EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
@@ -1634,7 +1722,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 auto view = p;
                 view.settings.w = float(_inspect);
-                const auto inputs = lightingInputs(view);
+                const auto inputs = lightingInputs(view, _inspect == 8);
                 EX_TRY(screenPass(_inspector, view, color, inputs));
             }
             else
@@ -1688,9 +1776,13 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 4> _bloom{};
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
-        bool _canTrace{}, _rayEnabled{};
+        bool _canTrace{}, _rayEnabled{}, _soft{};
+        float _sunRadius = .5f;
+        uint32_t _shadowFrame{};
+        mat4 _previousVP{1.f};
+        std::array<Texture*, 2> _shadowHistory{};
         std::unique_ptr<Bistro::RayScene> _rays;
-        Texture* _sunMask{};
+        Texture *_sunMask{}, *_filteredMask{};
         uint32_t _maxLightGroup{};
         int _inspect{};
         Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};

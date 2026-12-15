@@ -1,0 +1,60 @@
+#version 460
+#include "BistroGBuffer.glsl"
+#include "BistroShadowHistory.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 9) uniform sampler2D accumulated;
+layout(binding = 12, r32f) uniform writeonly image2D filtered;
+
+// One 8x8 group shares a two-pixel border. Decode each normal once per tile.
+shared vec4 receivers[144];
+shared vec2 values[144];
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(filtered);
+    ivec2 origin = ivec2(gl_WorkGroupID.xy) * 8 - 2;
+    for (int i = int(gl_LocalInvocationIndex); i < 144; i += 64)
+    {
+        ivec2 at = origin + ivec2(i % 12, i / 12);
+        vec4 tap = vec4(0);
+        if (all(greaterThanEqual(at, ivec2(0))) && all(lessThan(at, size)))
+            tap = texelFetch(accumulated, at, 0);
+        receivers[i] = vec4(receiverNormal(tap), tap.y);
+        values[i] = vec2(tap.x, sampleCount(tap));
+    }
+    barrier();
+
+    // Out-of-bounds lanes must take part in the load and barrier above.
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    ivec2 local = ivec2(gl_LocalInvocationID.xy) + 2;
+    int index = local.y * 12 + local.x;
+    vec4 center = receivers[index];
+    if (center.w == 0.0)
+    {
+        imageStore(filtered, pixel, vec4(1));
+        return;
+    }
+
+    // Bilateral 5x5 filter. Trust a stable contact edge more than a fresh single ray.
+    float confidence = smoothstep(1.0, 12.0, values[index].y);
+    float sum = 0.0, weight = 0.0;
+    for (int y = -2; y <= 2; ++y)
+    for (int x = -2; x <= 2; ++x)
+    {
+        int i = index + y * 12 + x;
+        vec4 tap = receivers[i];
+        float dz = abs(tap.w - center.w) / (.003 * center.w + .003);
+        if (tap.w <= 0.0 || dz > 3.0)
+            continue;
+        float normalWeight = smoothstep(.85, .99, dot(center.xyz, tap.xyz));
+        float delta = values[i].x - values[index].x;
+        float w = normalWeight * exp2(-.45 * float(x*x + y*y) - dz*dz - 7.0 * confidence * delta*delta);
+        sum += w * values[i].x;
+        weight += w;
+    }
+    imageStore(filtered, pixel, vec4(sum / max(weight, .0001)));
+}
