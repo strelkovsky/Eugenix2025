@@ -11,7 +11,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct VideoMemory
     {
         DeviceLocalMemory local;
-        VkDeviceSize maps{}, geometry{}, lighting{}, targets{};
+        VkDeviceSize maps{}, geometry{}, lighting{}, targets{}, gbuffer{};
 
         static double mib(VkDeviceSize bytes)
         {
@@ -55,6 +55,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             ImGui::Text("Bistro resources       %.1f MiB", mib(total()));
             ImGui::Text("Textures %.1f   Geometry %.1f MiB", mib(maps), mib(geometry));
             ImGui::Text("Lighting %.1f   Targets  %.1f MiB", mib(lighting), mib(targets));
+            if (gbuffer)
+                ImGui::Text("  G-Buffer %.1f MiB (included in targets)", mib(gbuffer));
         }
     };
 
@@ -72,7 +74,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         void sample(std::span<const double> intervals)
         {
-            if (intervals.size() == PassTimings::names.size() + PassTimings::startupCount)
+            if (intervals.size() >= PassTimings::startupCount &&
+                PassTimings::validCount(intervals.size() - PassTimings::startupCount))
             {
                 // Initial uploads, the sun shadow and all probe faces are recorded only once.
                 _startup = std::array<double, PassTimings::startupCount>{};
@@ -111,6 +114,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(.91f, .65f, .29f, 1));
                     for (size_t i = 0; i < timings.names.size(); ++i)
                     {
+                        if (!timings.deferred && i == PassTimings::lighting)
+                            continue;
                         const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
                         ImGui::TableNextColumn();
                         ImGui::TextUnformatted(timings.label(i, run.temporal));

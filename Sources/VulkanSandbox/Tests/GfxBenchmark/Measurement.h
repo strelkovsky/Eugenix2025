@@ -11,22 +11,33 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 {
     struct PassTimings
     {
-        static constexpr std::array names = {"Depth prepass",      "Hi-Z build",
-                                             "Geometry + lighting", "SSAO + atmosphere",
-                                             "Bloom (4 levels)",    "Composite + tone map",
-                                             "FXAA + debug",        "ImGui + transition"};
+        static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
+                                             "Deferred lighting", "SSAO + atmosphere", "Bloom (4 levels)",
+                                             "Composite + tone map", "FXAA + debug", "ImGui + transition"};
+        static constexpr unsigned lighting = 3;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1;
 
         std::array<double, names.size()> sums{};
         unsigned frames{};
+        bool deferred{};
+
+        static constexpr bool validCount(size_t count)
+        {
+            return count == names.size() || count == names.size() - 1;
+        }
 
         constexpr void add(std::span<const double> intervals)
         {
-            if (intervals.size() != sums.size())
+            if (!validCount(intervals.size()))
                 return;
-            for (size_t i = 0; i < sums.size(); ++i)
-                sums[i] += intervals[i];
+            // Forward does not record a redundant timestamp for the standalone lighting pass.
+            const bool separate = intervals.size() == names.size();
+            if (frames && separate != deferred)
+                return;
+            deferred = separate;
+            for (size_t i = 0; i < intervals.size(); ++i)
+                sums[i + (!deferred && i >= lighting ? 1 : 0)] += intervals[i];
             ++frames;
         }
 
@@ -35,8 +46,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return frames ? sums[i] / frames : 0.;
         }
 
-        static constexpr const char* label(size_t index, bool temporal)
+        constexpr const char* label(size_t index, bool temporal) const
         {
+            if (deferred && index == 0 && temporal)
+                return "Early G-Buffer";
+            if (deferred && index == 2)
+                return temporal ? "Late G-Buffer" : "G-Buffer";
             if (temporal && index == 0)
                 return "Early geometry";
             if (temporal && index == 2)
@@ -53,7 +68,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             std::printf("Bistro GPU passes (%u frames)", frames);
             for (size_t i = 0; i < names.size(); ++i)
-                std::printf(" | %s %.4f ms", label(i, temporal), average(i));
+                if (deferred || i != lighting)
+                    std::printf(" | %s %.4f ms", label(i, temporal), average(i));
             std::puts("");
         }
     };

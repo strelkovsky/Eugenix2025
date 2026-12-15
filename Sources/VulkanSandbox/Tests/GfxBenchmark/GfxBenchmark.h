@@ -504,6 +504,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
+            if (!shading.empty() && shading != "forward" && shading != "deferred")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADING must be forward or deferred");
+            _deferred = shading == "deferred";
+
             const auto directory = Bistro::directory();
             std::printf("Loading Bistro from %s\n", directory.string().c_str());
             Bistro::Model model;
@@ -561,6 +566,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            _gbuffer = {};
+            _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
             _pyramid = _atlas = nullptr;
@@ -584,8 +591,28 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> prepareGBuffer()
+        {
+            // Like the optional Hi-Z targets, these live until the next resize.
+            if (!_deferred || _gbuffer.front())
+                return {};
+            for (auto& target : _gbuffer)
+            {
+                EX_ASSIGN(target, texture(extent, VK_FORMAT_R8G8B8A8_UNORM));
+                target->nearest = true;
+                _profiler.memory.gbuffer += target->allocationBytes();
+            }
+            _profiler.memory.targets += _profiler.memory.gbuffer;
+            return {};
+        }
+
         void restart()
         {
+            _surface.program.fragment = _deferred ? "BistroGBuffer.frag" : "Bistro.frag";
+            _bindless.program.fragment = _deferred ? "BistroBindlessGBuffer.frag" : "BistroBindless.frag";
+            _meshSurface.program.fragment = _bindless.program.fragment;
+            _taskSurface.program.fragment = _deferred ? "BistroTaskGBuffer.frag" : "BistroTask.frag";
+            _inspect = 0;
             _run = {};
             _historyValid = false;
             _profiler.reset();
@@ -703,6 +730,9 @@ namespace Eugenix::Vulkan::Tutorial
                                     useSpd() ? 1u : _pyramid->levels);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
+                    std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
+                                _deferred ? "deferred" : "forward", _deferred ? 12u : 0u,
+                                Bistro::VideoMemory::mib(_profiler.memory.gbuffer));
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -780,6 +810,17 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_submission != Submission::Direct)
                         ImGui::Text("Commands %.1f   |   Camera calls %.1f", _run.indirectCommands,
                                     _run.sceneDraws);
+                    if (ImGui::Button(_deferred ? "Benchmark forward" : "Benchmark deferred"))
+                    {
+                        _deferred = !_deferred;
+                        restart();
+                    }
+                    if (_deferred)
+                    {
+                        static constexpr const char* views[] = {"Lit", "Albedo", "Shading normal",
+                            "Geometric normal", "Roughness / metal", "Emission", "Foliage / glass"};
+                        ImGui::Combo("G-Buffer", &_inspect, views, IM_ARRAYSIZE(views));
+                    }
                     if (!_indirectFrames.empty())
                     {
                         benchmarkButton(Submission::Direct, "Benchmark direct");
@@ -859,6 +900,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
+                ImGui::Text("Shading   %s", _deferred ? "Deferred / 12 B per pixel" : "Forward");
                 ImGui::Text("Packing %s | %u B/vertex | %.2f MiB saved", _packing.c_str(),
                             _city.layout.strides[0],
                             Bistro::VideoMemory::mib(_vertexSavings + _meshletSavings));
@@ -977,7 +1019,10 @@ namespace Eugenix::Vulkan::Tutorial
         void beginCity(const Params& p, bool load = false)
         {
             clearColor(0, 0, 0, 0);
-            begin({_hdr}, _depth, load);
+            if (_deferred)
+                begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
+            else
+                begin({_hdr}, _depth, load);
             bindings.cube = _probe;
             auto& surface = _submission == Submission::TaskShader   ? _taskSurface
                             : _submission == Submission::MeshShader ? _meshSurface
@@ -1347,17 +1392,24 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
-            sample(_hdr);
+            if (_deferred)
+            {
+                for (auto* target : _gbuffer)
+                    sample(target);
+            }
+            else
+                sample(_hdr);
             sample(_depth);
             return {};
         }
 
         Result<> screenPass(Pass<Params>& pass, const Params& p, Texture* target,
-                            std::array<Texture*, 6> inputs)
+                            std::array<Texture*, 6> inputs, Texture* cube = nullptr)
         {
             begin({target});
             bindings = {};
             bindings.textures = inputs;
+            bindings.cube = cube;
             select(_quad);
             use(pass);
             pass.params = p;
@@ -1386,8 +1438,15 @@ namespace Eugenix::Vulkan::Tutorial
             _lastShot = size_t(cursor);
             const auto p = camera(cursor);
             Bistro::Visibility visibility;
+            EX_TRY(prepareGBuffer());
             EX_TRY(renderCity(p, visibility));
-            EX_TRY(gpuCheckpoint(cmd)); // Geometry + lighting
+            EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
+            if (_deferred)
+            {
+                EX_TRY(screenPass(_lighting, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _shadow},
+                                  _probe));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
             EX_TRY(gpuCheckpoint(cmd)); // SSAO and scattering share the same fragment shader.
             auto source = _hdr;
@@ -1399,7 +1458,14 @@ namespace Eugenix::Vulkan::Tutorial
                 source = level;
             }
             EX_TRY(gpuCheckpoint(cmd)); // Bloom pyramid
-            EX_TRY(screenPass(_post, p, color, {_hdr, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
+            if (_deferred && _run.finished && _inspect)
+            {
+                auto view = p;
+                view.settings.w = float(_inspect);
+                EX_TRY(screenPass(_inspector, view, color, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth}));
+            }
+            else
+                EX_TRY(screenPass(_post, p, color, {_hdr, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
             EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
             {
@@ -1447,6 +1513,9 @@ namespace Eugenix::Vulkan::Tutorial
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
+        std::array<Texture*, 3> _gbuffer{};
+        bool _deferred{};
+        int _inspect{};
         Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
         Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
@@ -1454,6 +1523,8 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _meshSurface{{"Bistro.mesh", "BistroBindless.frag"}};
         Pass<Params> _bindless{{"BistroBindless.vert", "BistroBindless.frag"}};
         Pass<Params> _depthOnly{{"BistroBindless.vert", "BistroDepth.frag"}};
+        Pass<Params> _lighting{{"screen.vert", "BistroDeferred.frag"}};
+        Pass<Params> _inspector{{"screen.vert", "BistroInspect.frag"}};
         Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};

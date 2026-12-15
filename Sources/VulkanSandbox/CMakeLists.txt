@@ -331,6 +331,21 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroDeferredDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroDeferredDirect PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"
+            PASS_REGULAR_EXPRESSION "600 frames.*Bistro submission direct.*Bistro shading deferred [|] 12 bytes/pixel [|] [1-9][0-9]*[.][0-9]+ MiB"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroDeferredMesh COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroDeferredMesh PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_LOD=auto"
+            PASS_REGULAR_EXPRESSION "600 frames.*Bistro temporal on.*Bistro submission meshshader.*Bistro shading deferred [|] 12 bytes/pixel"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroTriangleCulling COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroTriangleCulling PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TRIANGLES=stats;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_LOD=auto"

@@ -88,7 +88,7 @@ namespace
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
         // A 32-bit counter rolls over inside the second interval.
         const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12, 14, 16};
-        double intervals[PassTimings::names.size()]{};
+        double intervals[PassTimings::names.size() - 1]{};
         const auto total = GpuTimestamps::split(ticks, intervals, 32, 500'000);
         PassTimings passes;
         passes.add(intervals);
@@ -97,7 +97,14 @@ namespace
         double sum = 0;
         for (size_t i = 0; i < passes.names.size(); ++i)
             sum += passes.average(i);
-        return passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2;
+        PassTimings deferred;
+        constexpr double split[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+        deferred.add(split);
+        deferred.add(intervals); // Do not mix recording layouts after a mode switch.
+        return passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2 &&
+               !passes.deferred && passes.average(3) == 0 && passes.average(4) == 1 &&
+               deferred.deferred && deferred.frames == 1 && deferred.average(3) == 4 &&
+               deferred.average(4) == 5 && deferred.average(8) == 9;
     }
 
     constexpr bool checkLocalMemory()
