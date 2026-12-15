@@ -7,6 +7,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct CookOptions
     {
         Geometry::MeshOptimization optimization;
+        IndexFilter filter;
         bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
 
@@ -24,10 +25,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> quantize()
         {
-            vec3 maxAbs(0.f);
-            for (const auto& v : model.vertices)
-                maxAbs = glm::max(maxAbs, glm::abs(v.position));
-            const Bistro::VertexCodec codec(maxAbs);
+            if (!model.grid)
+            {
+                vec3 maxAbs(0.f);
+                for (const auto& v : model.vertices)
+                    maxAbs = glm::max(maxAbs, glm::abs(v.position));
+                model.grid.emplace(maxAbs);
+            }
+            const auto& codec = *model.grid;
             positionStep = codec.step;
             packed.reserve(model.vertices.size());
             for (auto& v : model.vertices)
@@ -62,7 +67,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Result<> cook(const fs::path& directory, const CookOptions& options)
         {
             model.optimization = options.optimization;
-            EX_TRY(read(directory, model));
+            model.filter = options.filter;
+            EX_TRY(read(directory, model, options.packVertices));
             triangles = uint32_t(model.indices.size() / 3);
             EX_TRY(packLods(model));
             if (options.packVertices)

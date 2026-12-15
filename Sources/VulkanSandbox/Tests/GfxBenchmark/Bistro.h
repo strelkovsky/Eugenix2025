@@ -2,7 +2,7 @@
 
 #include "../Tutorials/RasterLesson.h"
 #include "Dds.h"
-#include "Engine/Assets/Assimp.h"
+#include "IndexFilter.h"
 #include "Engine/Geometry/MeshBounds.h"
 #include "Engine/Geometry/MeshOptimizer.h"
 #include "Engine/Geometry/MeshLod.h"
@@ -62,6 +62,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Geometry::MeshOptimization optimization = Geometry::MeshOptimization::CacheAndFetch;
         Geometry::MeshOptimizationStats stats;
+        IndexFilter filter = IndexFilter::Off;
+        IndexFilterStats filtering;
+        std::optional<VertexCodec> grid; // Cooking only. The cache stores the final position step.
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
         std::vector<Part> primitives, groups;
@@ -107,6 +110,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto first = uint32_t(model.indices.size());
             Assets::AppendMesh(*mesh, model.vertices, model.indices, [](auto v) { return v; });
 
+            const auto count = filterIndices(std::span(model.vertices).subspan(base),
+                                             std::span(model.indices).subspan(first), model.filter,
+                                             model.filtering, model.grid ? &*model.grid : nullptr);
+            model.indices.resize(first + count);
+            if (!count)
+            {
+                model.vertices.resize(base);
+                continue;
+            }
+
             // A primitive owns its vertex range here. Optimize before converting to global indices
             // so reordering never crosses a culling or material boundary.
             const auto used = Geometry::OptimizeMesh(std::span(model.vertices).subspan(base),
@@ -135,12 +148,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (auto& index : std::span(model.indices).subspan(first))
                 index += base;
 
-            const auto bounds = Geometry::ComputeBounds(std::span(model.vertices).subspan(base),
-                                                        &Assets::MeshVertex::position);
+            // Cache-only and disabled optimization may retain unused vertices.
+            const bool unused = count != mesh->mNumFaces * 3 &&
+                                model.optimization != Geometry::MeshOptimization::CacheAndFetch;
+            const auto bounds =
+                unused ? Geometry::ComputeBounds(std::span(model.indices).subspan(first),
+                                                 [&](uint32_t id) { return model.vertices[id].position; })
+                       : Geometry::ComputeBounds(std::span(model.vertices).subspan(base),
+                                                 &Assets::MeshVertex::position);
             if (!bounds)
                 return fail(ErrorKind::Asset, "Invalid Bistro primitive bounds");
 
-            model.primitives.push_back({material, first, mesh->mNumFaces * 3, bounds->box,
+            model.primitives.push_back({material, first, uint32_t(count), bounds->box,
                                         uint32_t(model.primitives.size()), 1, lods});
             groupBounds = groupBounds ? Geometry::MergeBounds(*groupBounds, *bounds) : bounds;
             if (!groupBounds)
@@ -148,8 +167,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         const auto count = uint32_t(model.indices.size()) - groupStart;
-        model.groups.push_back({material, groupStart, count, groupBounds->box, primitiveStart,
-                                uint32_t(meshes.size())});
+        if (count)
+            model.groups.push_back({material, groupStart, count, groupBounds->box, primitiveStart,
+                                    uint32_t(model.primitives.size()) - primitiveStart});
         return {};
     }
 
@@ -177,7 +197,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> read(const fs::path& directory, Model& model)
+    inline Result<> read(const fs::path& directory, Model& model, bool packVertices)
     {
         Assimp::Importer importer;
         // PreTransformVertices still bakes the node transforms, but must not merge distant meshes.
@@ -190,6 +210,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         model.sources.resize(scene.mNumMaterials);
         MaterialMeshes groups(scene.mNumMaterials);
         EX_TRY(collectMeshes(scene, *scene.mRootNode, groups));
+        // Freeze the grid before filtering so dropping a vertex cannot change quantization later.
+        const bool filterPacked = packVertices && model.filter == IndexFilter::Position;
+        vec3 maxAbs(0.f);
         size_t vertexCount = 0, indexCount = 0;
         for (const auto& group : groups)
         {
@@ -197,11 +220,23 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 vertexCount += mesh->mNumVertices;
                 indexCount += 3ull * mesh->mNumFaces;
+                if (filterPacked)
+                {
+                    for (unsigned i = 0; i < mesh->mNumVertices; ++i)
+                    {
+                        const auto& p = mesh->mVertices[i];
+                        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+                            return fail(ErrorKind::Asset, "Non-finite Bistro position");
+                        maxAbs = glm::max(maxAbs, glm::abs(vec3(p.x, p.y, p.z)));
+                    }
+                }
             }
         }
         if (!indexCount || vertexCount > UINT32_MAX || indexCount > UINT32_MAX)
             return fail(ErrorKind::Asset, "Invalid Bistro geometry size");
 
+        if (filterPacked)
+            model.grid.emplace(maxAbs);
         model.vertices.reserve(vertexCount);
         model.indices.reserve(indexCount);
         model.primitives.reserve(scene.mNumMeshes);
@@ -210,7 +245,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             if (groups[i].empty())
                 continue;
+            const auto previous = model.groups.size();
             EX_TRY(appendGroup(model, i, groups[i]));
+            if (model.groups.size() == previous)
+                continue;
 
             const auto& source = *scene.mMaterials[i];
             auto& target = model.materials[i];
@@ -235,6 +273,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (source.GetTexture(aiTextureType_EMISSIVE, 0, &emission) == AI_SUCCESS)
                 files.emission = emission.C_Str();
         }
+        if (model.groups.empty())
+            return fail(ErrorKind::Asset, "Bistro index filtering removed all triangles");
         return {};
     }
 

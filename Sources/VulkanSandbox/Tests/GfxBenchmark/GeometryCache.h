@@ -205,6 +205,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     a.doubleSided = (flags & 4) != 0;
                 }
             }
+            // Only new filtered keys carry the counters. Preserve unfiltered v1 payloads.
+            if (m.filter != IndexFilter::Off && !io.value(m.filtering))
+                return false;
             return io.value(scene.triangles) && io.value(scene.positionStep) && io.value(scene.maxError) &&
                    io.value(m.stats) && io.array(m.groups) && io.array(m.primitives) &&
                    io.template array<Codec::Vertex>(m.vertices) &&
@@ -297,6 +300,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Reader reader{payload};
             CookedScene decoded;
             decoded.model.optimization = options.optimization;
+            decoded.model.filter = options.filter;
             if (!transfer(reader, decoded) || !reader.data.empty() || !valid(decoded, options))
                 return false;
             scene = std::move(decoded);
@@ -352,9 +356,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             "EUGENIX_BISTRO_GEOMETRY_CACHE must be off, on or rebuild");
             const auto start = steady_clock::now();
             Cache::Header key;
+            if (options.filter != IndexFilter::Off)
+                key.version = 2;
             key.options = uint32_t(options.optimization) | (options.packVertices << 2) |
                           (options.packMeshlets << 3) | (options.meshShader << 4) |
-                          (options.taskShader << 5) | (options.clusters << 6);
+                          (options.taskShader << 5) | (options.clusters << 6) |
+                          (uint32_t(options.filter) << 7);
             const bool enabled = mode == "on" || mode == "rebuild";
             const bool available = enabled && Cache::fingerprint(directory, key.source);
             fs::path path;

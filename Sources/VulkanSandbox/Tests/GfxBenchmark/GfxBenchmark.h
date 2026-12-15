@@ -596,6 +596,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else if (!mode.empty() && mode != "full")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHOPT must be off, cache or full");
+
+            const auto filter = Bistro::environment("EUGENIX_BISTRO_INDEX_FILTER");
+            if (filter == "exact")
+                model.filter = Bistro::IndexFilter::Exact;
+            else if (filter == "position")
+                model.filter = Bistro::IndexFilter::Position;
+            else if (!filter.empty() && filter != "off")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_INDEX_FILTER must be off, exact or position");
+            _indexFilter = filter.empty() ? "off" : filter;
+
             const auto lod = Bistro::environment("EUGENIX_BISTRO_LOD");
             if (!lod.empty() && lod != "auto" && lod != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
@@ -610,7 +621,7 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
-            const Bistro::CookOptions options{model.optimization, compress, _packMeshlets,
+            const Bistro::CookOptions options{model.optimization, model.filter, compress, _packMeshlets,
                                               _config.vulkan.meshShader, _config.vulkan.taskShader,
                                               _config.vulkan.clusterAcceleration};
             EX_TRY(_geometryCache.prepare(directory, options, cooked));
@@ -618,6 +629,11 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
+            _filtering = model.filtering;
+            std::printf("Bistro index filter %s | %u -> %u triangles | %u degenerate | %u duplicates | "
+                        "%u primitives changed | %u empty\n",
+                        _indexFilter.c_str(), _totalTriangles + _filtering.removed(), _totalTriangles,
+                        _filtering.degenerate, _filtering.duplicates, _filtering.affected, _filtering.empty);
             const auto lodBytes = (model.indices.size() - size_t(_totalTriangles) * 3) * sizeof(uint32_t);
             std::printf("Bistro LOD indices | %.2f MiB extra\n", Bistro::VideoMemory::mib(lodBytes));
             _traffic = model.stats;
@@ -1194,6 +1210,11 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
+                ImGui::Text("Index filter %s   %u -> %u triangles", _indexFilter.c_str(),
+                            _totalTriangles + _filtering.removed(), _totalTriangles);
+                if (_filtering.removed())
+                    ImGui::Text("Removed %u degenerate / %u duplicate   %u primitives changed",
+                                _filtering.degenerate, _filtering.duplicates, _filtering.affected);
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
                 if (const auto group = Bistro::lightingGroup(_shading))
                 {
@@ -2056,6 +2077,8 @@ namespace Eugenix::Vulkan::Tutorial
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";
         Geometry::MeshOptimizationStats _traffic;
+        std::string _indexFilter;
+        Bistro::IndexFilterStats _filtering;
         Bistro::GeometryCache _geometryCache;
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};

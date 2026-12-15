@@ -39,10 +39,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     (1.f - std::abs(n.x)) * (n.y < 0.f ? -1.f : 1.f)};
         }
 
+        glm::uvec3 positionKey(glm::vec3 position) const
+        {
+            return glm::uvec3(glm::clamp(glm::round(position / step), -float(bias), float(bias)) + float(bias));
+        }
+
         glm::uvec4 encode(glm::vec3 position, glm::vec3 normal, glm::vec2 uv) const
         {
-            const auto q =
-                glm::uvec3(glm::clamp(glm::round(position / step), -float(bias), float(bias)) + float(bias));
+            const auto q = positionKey(position);
             // X and Y use the low 21 bits. Z spans the next 10 and 11 bits respectively.
             glm::uvec4 v(q.x | ((q.z & 1023u) << 21), q.y | ((q.z >> 10) << 21), packUV(uv.x), packUV(uv.y));
             const float length = glm::dot(glm::abs(normal), glm::vec3(1.f));
