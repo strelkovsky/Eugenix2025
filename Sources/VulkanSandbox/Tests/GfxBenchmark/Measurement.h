@@ -9,6 +9,42 @@
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
+    enum class Shading
+    {
+        Forward,
+        Deferred,
+        Compute,
+        Compute16
+    };
+
+    constexpr const char* shadingName(Shading mode)
+    {
+        switch (mode)
+        {
+        case Shading::Compute:
+            return "compute";
+        case Shading::Compute16:
+            return "compute16";
+        case Shading::Deferred:
+            return "deferred";
+        default:
+            return "forward";
+        }
+    }
+
+    constexpr uint32_t lightingGroup(Shading mode)
+    {
+        return mode == Shading::Compute16 ? 16u : mode == Shading::Compute ? 8u : 0u;
+    }
+
+    constexpr VkExtent2D lightingGrid(VkExtent2D size, Shading mode)
+    {
+        const auto group = lightingGroup(mode);
+        if (!group || !size.width || !size.height)
+            return {};
+        return {1 + (size.width - 1) / group, 1 + (size.height - 1) / group};
+    }
+
     struct PassTimings
     {
         static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
@@ -46,8 +82,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return frames ? sums[i] / frames : 0.;
         }
 
-        constexpr const char* label(size_t index, bool temporal) const
+        constexpr const char* label(size_t index, bool temporal, Shading shading) const
         {
+            if (index == lighting && lightingGroup(shading))
+                return "Compute lighting";
             if (deferred && index == 0 && temporal)
                 return "Early G-Buffer";
             if (deferred && index == 2)
@@ -59,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return names[index];
         }
 
-        void print(bool temporal) const
+        void print(bool temporal, Shading shading) const
         {
             if (!frames)
             {
@@ -69,7 +107,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::printf("Bistro GPU passes (%u frames)", frames);
             for (size_t i = 0; i < names.size(); ++i)
                 if (deferred || i != lighting)
-                    std::printf(" | %s %.4f ms", label(i, temporal), average(i));
+                    std::printf(" | %s %.4f ms", label(i, temporal, shading), average(i));
             std::puts("");
         }
     };
@@ -220,6 +258,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         bool culling{}, temporal{};
         unsigned queries{};
+        Shading shading{};
         PassTimings passes;
 
         float position() const
@@ -301,7 +340,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             percentile(99), queries);
             }
             std::puts("");
-            passes.print(temporal);
+            passes.print(temporal, shading);
             std::fflush(stdout);
         }
 

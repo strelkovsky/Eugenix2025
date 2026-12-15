@@ -83,6 +83,20 @@ namespace
     static_assert(nonListFrame().sampledImages == 4);
     static_assert(nonListFrame().uniformBuffers == 3);
 
+    constexpr bool checkLightingGrid()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        const auto full = lightingGrid({1920, 1080}, Shading::Compute);
+        const auto padded = lightingGrid({1920, 1080}, Shading::Compute16);
+        const auto odd = lightingGrid({1023, 511}, Shading::Compute16);
+        const auto tiny = lightingGrid({1, 1}, Shading::Compute);
+        return full.width == 240 && full.height == 135 && padded.width == 120 && padded.height == 68 &&
+               odd.width == 64 && odd.height == 32 && tiny.width == 1 && tiny.height == 1 &&
+               lightingGrid({0, 1}, Shading::Compute).height == 0 &&
+               lightingGrid({1, 1}, Shading::Forward).width == 0 &&
+               lightingGrid({1, 1}, Shading::Deferred).width == 0;
+    }
+
     constexpr bool checkPassTimings()
     {
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
@@ -257,6 +271,7 @@ namespace
     static_assert(checkIndirectCounters());
     static_assert(checkBistroReduction());
     static_assert(checkPassTimings());
+    static_assert(checkLightingGrid());
     static_assert(checkLocalMemory());
 
     // Non-unit timestampPeriod, wraparound and high bits outside timestampValidBits.

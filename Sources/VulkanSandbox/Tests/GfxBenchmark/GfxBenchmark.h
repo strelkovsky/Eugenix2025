@@ -33,6 +33,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        using Shading = Bistro::Shading;
+
         struct alignas(16) Params
         {
             mat4 vp, inverseVP, lightVP;
@@ -254,8 +256,22 @@ namespace Eugenix::Vulkan::Tutorial
             vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, nullptr);
             std::vector<VkQueueFamilyProperties> families(count);
             vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, families.data());
-            if (!_config.vulkan.features.multiDrawIndirect ||
-                !(families[*_queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT) ||
+            // Direct draws can still use compute lighting without multiDrawIndirect or bindless textures.
+            const bool compute = (families[*_queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+            if (compute)
+            {
+                const auto& limits = props.limits;
+                _maxLightGroup = limits.maxComputeWorkGroupInvocations >= 256 &&
+                                 limits.maxComputeWorkGroupSize[0] >= 16 &&
+                                 limits.maxComputeWorkGroupSize[1] >= 16 ? 16u : 8u;
+            }
+            if (Bistro::lightingGroup(_shading) > _maxLightGroup)
+            {
+                _shading = compute ? Shading::Compute : Shading::Deferred;
+                std::printf("Bistro compute lighting unavailable at requested size, using %s\n",
+                            Bistro::shadingName(_shading));
+            }
+            if (!_config.vulkan.features.multiDrawIndirect || !compute ||
                 _groups.size() > props.limits.maxComputeWorkGroupCount[0] ||
                 _primitives.size() > props.limits.maxStorageBufferRange / sizeof(Bistro::CullPrimitive))
             {
@@ -505,9 +521,15 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
-            if (!shading.empty() && shading != "forward" && shading != "deferred")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADING must be forward or deferred");
-            _deferred = shading == "deferred";
+            if (shading == "compute")
+                _shading = Shading::Compute;
+            else if (shading == "compute16")
+                _shading = Shading::Compute16;
+            else if (shading == "deferred")
+                _shading = Shading::Deferred;
+            else if (!shading.empty() && shading != "forward")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_SHADING must be forward, deferred, compute or compute16");
 
             const auto directory = Bistro::directory();
             std::printf("Loading Bistro from %s\n", directory.string().c_str());
@@ -591,10 +613,15 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool usesGBuffer() const
+        {
+            return _shading != Shading::Forward;
+        }
+
         Result<> prepareGBuffer()
         {
             // Like the optional Hi-Z targets, these live until the next resize.
-            if (!_deferred || _gbuffer.front())
+            if (!usesGBuffer() || _gbuffer.front())
                 return {};
             for (auto& target : _gbuffer)
             {
@@ -608,12 +635,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         void restart()
         {
-            _surface.program.fragment = _deferred ? "BistroGBuffer.frag" : "Bistro.frag";
-            _bindless.program.fragment = _deferred ? "BistroBindlessGBuffer.frag" : "BistroBindless.frag";
+            _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" : "Bistro.frag";
+            _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" : "BistroBindless.frag";
             _meshSurface.program.fragment = _bindless.program.fragment;
-            _taskSurface.program.fragment = _deferred ? "BistroTaskGBuffer.frag" : "BistroTask.frag";
+            _taskSurface.program.fragment = usesGBuffer() ? "BistroTaskGBuffer.frag" : "BistroTask.frag";
             _inspect = 0;
             _run = {};
+            _run.shading = _shading;
             _historyValid = false;
             _profiler.reset();
             refreshMemory();
@@ -731,8 +759,14 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
-                                _deferred ? "deferred" : "forward", _deferred ? 12u : 0u,
+                                Bistro::shadingName(_shading), usesGBuffer() ? 12u : 0u,
                                 Bistro::VideoMemory::mib(_profiler.memory.gbuffer));
+                    if (const auto group = Bistro::lightingGroup(_shading))
+                    {
+                        const auto grid = Bistro::lightingGrid(extent, _shading);
+                        std::printf("Bistro compute lighting | %ux%u local | %ux%u groups | 1 dispatch\n",
+                                    group, group, grid.width, grid.height);
+                    }
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -810,12 +844,31 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_submission != Submission::Direct)
                         ImGui::Text("Commands %.1f   |   Camera calls %.1f", _run.indirectCommands,
                                     _run.sceneDraws);
-                    if (ImGui::Button(_deferred ? "Benchmark forward" : "Benchmark deferred"))
+                    if (ImGui::Button(usesGBuffer() ? "Benchmark forward" : "Benchmark deferred"))
                     {
-                        _deferred = !_deferred;
+                        _shading = usesGBuffer() ? Shading::Forward : Shading::Deferred;
                         restart();
                     }
-                    if (_deferred)
+                    if (_maxLightGroup)
+                    {
+                        ImGui::SameLine();
+                        const bool compute = Bistro::lightingGroup(_shading) != 0;
+                        if (ImGui::Button(compute ? "Benchmark deferred" : "Benchmark compute"))
+                        {
+                            _shading = compute ? Shading::Deferred : Shading::Compute;
+                            restart();
+                        }
+                        if (compute && _maxLightGroup >= 16)
+                        {
+                            bool large = _shading == Shading::Compute16;
+                            if (ImGui::Checkbox("16x16 lighting groups", &large))
+                            {
+                                _shading = large ? Shading::Compute16 : Shading::Compute;
+                                restart();
+                            }
+                        }
+                    }
+                    if (usesGBuffer())
                     {
                         static constexpr const char* views[] = {"Lit", "Albedo", "Shading normal",
                             "Geometric normal", "Roughness / metal", "Emission", "Foliage / glass"};
@@ -900,7 +953,13 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
-                ImGui::Text("Shading   %s", _deferred ? "Deferred / 12 B per pixel" : "Forward");
+                if (const auto group = Bistro::lightingGroup(_shading))
+                {
+                    const auto grid = Bistro::lightingGrid(extent, _shading);
+                    ImGui::Text("Compute lighting %ux%u | %ux%u groups", group, group, grid.width, grid.height);
+                }
+                else
+                    ImGui::Text("Shading   %s", usesGBuffer() ? "Deferred / 12 B per pixel" : "Forward");
                 ImGui::Text("Packing %s | %u B/vertex | %.2f MiB saved", _packing.c_str(),
                             _city.layout.strides[0],
                             Bistro::VideoMemory::mib(_vertexSavings + _meshletSavings));
@@ -1019,7 +1078,7 @@ namespace Eugenix::Vulkan::Tutorial
         void beginCity(const Params& p, bool load = false)
         {
             clearColor(0, 0, 0, 0);
-            if (_deferred)
+            if (usesGBuffer())
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
             else
                 begin({_hdr}, _depth, load);
@@ -1392,7 +1451,7 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
-            if (_deferred)
+            if (usesGBuffer())
             {
                 for (auto* target : _gbuffer)
                     sample(target);
@@ -1419,6 +1478,22 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> lightGBuffer(const Params& p)
+        {
+            const std::array<Texture*, 6> inputs = {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _shadow};
+            if (_shading == Shading::Deferred)
+                return screenPass(_lighting, p, _hdr, inputs, _probe);
+
+            const auto grid = Bistro::lightingGrid(extent, _shading);
+            const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
+            // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
+            _hdr->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = inputs, .cube = _probe, .output = _hdr};
+            EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
+            sample(_hdr);
+            return {};
+        }
+
         Result<> present() override
         {
             return fullscreen("BistroAA.frag", {.textures = {result}});
@@ -1441,10 +1516,9 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(prepareGBuffer());
             EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
-            if (_deferred)
+            if (usesGBuffer())
             {
-                EX_TRY(screenPass(_lighting, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _shadow},
-                                  _probe));
+                EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
@@ -1458,7 +1532,7 @@ namespace Eugenix::Vulkan::Tutorial
                 source = level;
             }
             EX_TRY(gpuCheckpoint(cmd)); // Bloom pyramid
-            if (_deferred && _run.finished && _inspect)
+            if (usesGBuffer() && _run.finished && _inspect)
             {
                 auto view = p;
                 view.settings.w = float(_inspect);
@@ -1514,7 +1588,8 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
         std::array<Texture*, 3> _gbuffer{};
-        bool _deferred{};
+        Shading _shading{};
+        uint32_t _maxLightGroup{};
         int _inspect{};
         Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};

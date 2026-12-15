@@ -1,0 +1,22 @@
+#version 460
+#include "Bistro.glsl"
+#include "BistroGBuffer.glsl"
+#include "BistroLighting.glsl"
+#include "BistroDeferred.glsl"
+
+#ifndef GROUP_SIZE
+#define GROUP_SIZE 8
+#endif
+layout(local_size_x = GROUP_SIZE, local_size_y = GROUP_SIZE) in;
+layout(binding = 12, rgba16f) uniform writeonly image2D hdrOutput;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(hdrOutput);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    vec2 uv = (vec2(pixel) + 0.5) / vec2(size);
+    imageStore(hdrOutput, pixel, resolveBistro(pixel, uv));
+}

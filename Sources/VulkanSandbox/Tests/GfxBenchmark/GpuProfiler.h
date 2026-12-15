@@ -118,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             continue;
                         const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(timings.label(i, run.temporal));
+                        ImGui::TextUnformatted(timings.label(i, run.temporal, run.shading));
                         ImGui::TableNextColumn();
                         ImGui::Text("%.3f ms", timings.average(i));
                         ImGui::TableNextColumn();

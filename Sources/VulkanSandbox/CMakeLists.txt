@@ -331,6 +331,22 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroComputeLighting PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"
+            PASS_REGULAR_EXPRESSION "600 frames.*Bistro submission direct.*Bistro shading compute [|] 12 bytes/pixel.*Bistro compute lighting [|] 8x8 local [|] [1-9][0-9]*x[1-9][0-9]* groups [|] 1 dispatch"
+            SKIP_REGULAR_EXPRESSION "Bistro compute lighting unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroComputeLighting16 COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroComputeLighting16 PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADING=compute16;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_LOD=auto"
+            PASS_REGULAR_EXPRESSION "600 frames.*Bistro temporal on.*Bistro submission meshshader.*Bistro shading compute16 [|] 12 bytes/pixel.*Bistro compute lighting [|] 16x16 local [|] [1-9][0-9]*x[1-9][0-9]* groups [|] 1 dispatch"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|compute lighting) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroDeferredDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroDeferredDirect PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"

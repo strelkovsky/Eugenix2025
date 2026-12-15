@@ -13,7 +13,7 @@ float visibility(vec3 world, vec3 n)
     float lit = 0.0;
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
-            lit += step(p.z - bias, texture(shadowMap, st + vec2(i, j) * texel).r);
+            lit += step(p.z - bias, textureLod(shadowMap, st + vec2(i, j) * texel, 0.0).r);
     return mix(.55, lit / 9.0, inside);
 }
 
@@ -34,7 +34,7 @@ vec3 lanterns(vec3 world, vec3 n)
     return vec3(4.0, 1.57, .41) * irradiance;
 }
 
-// Both camera paths and the street probe use the same material response.
+// All camera paths and the street probe use the same material response.
 vec4 shadeBistro(vec3 world, vec3 v, vec3 g, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
 {
     vec3 l = sun.xyz;
@@ -60,7 +60,7 @@ vec4 shadeBistro(vec3 world, vec3 v, vec3 g, vec3 n, vec3 base, vec2 rm, vec3 em
 #ifndef CAPTURE_STREET
     // A single, static street probe is most useful on the windows and polished metal.
     vec3 r = reflect(-v, n);
-    vec4 environment = texture(street, r);
+    vec4 environment = textureLod(street, r, 0.0);
     vec3 reflected = mix(sky(r), environment.rgb, environment.a);
     float glass = flags.y * (.31 + .45 * pow(1.0 - nv, 3.0));
     indirect += reflected * (vec3(glass) + f0 * (1.0 - rough) * rm.y * .65);
