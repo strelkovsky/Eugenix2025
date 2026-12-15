@@ -36,34 +36,40 @@ namespace Eugenix::Sandbox::Scenes::Blending
                                                      glm::vec3(0.5f, 0, -0.6f)};
 
     inline void BuildQueue(Render::RenderQueue& queue, glm::vec3 eye, float time,
-                           std::span<const Light> lights)
+                           std::span<const Light> lights, const Render::QueueFrustum& frustum = {})
     {
         using Render::RenderLayer;
-        queue.Begin(eye, cubePositions.size() + 2 + lights.size() + windows.size());
+        queue.Begin(eye, cubePositions.size() + 2 + lights.size() + windows.size(),
+                    Render::QueueSubmission::Direct, frustum);
+        const Math::BoundingBox cube{{}, glm::vec3(0.5f)};
 
         for (std::size_t i = 0; i < cubePositions.size(); ++i)
-            queue.Submit({RenderLayer::Opaque, Lit, Container, Cube, CubeModel(i, time)});
+            queue.SubmitBounded({RenderLayer::Opaque, Lit, Container, Cube, CubeModel(i, time)}, cube);
 
+        // The imported multi-mesh suit has no shared bounds. Keep it visible.
         queue.Submit({.pipeline = Lit,
                       .material = Suit,
                       .mesh = Nanosuit,
                       .model = glm::scale(glm::mat4(1), glm::vec3(0.1f)),
                       .batchable = false});
-        queue.Submit({RenderLayer::Opaque, Lit, Metal, Floor});
+        queue.SubmitBounded({RenderLayer::Opaque, Lit, Metal, Floor},
+                            Math::BoundingBox{{0, -0.5f, 0}, {5, 0, 5}});
 
         for (const auto& light : lights)
         {
             if (light.type != LightType::Point)
                 continue;
             const auto model = glm::scale(glm::translate(glm::mat4(1), light.position), glm::vec3(0.2f));
-            queue.Submit({RenderLayer::Opaque, Unlit, Lamp, Cube, model, glm::vec4(light.diffuse, 1)});
+            queue.SubmitBounded({RenderLayer::Opaque, Unlit, Lamp, Cube, model, glm::vec4(light.diffuse, 1)},
+                                cube);
         }
 
         for (const auto& origin : windows)
         {
             const auto center = origin + glm::vec3(0.5f, 0, 0);
             const auto model = glm::scale(glm::translate(glm::mat4(1), center), glm::vec3(0.5f));
-            queue.Submit({RenderLayer::Transparent, Alpha, Window, Pane, model}, origin);
+            queue.SubmitBounded({RenderLayer::Transparent, Alpha, Window, Pane, model},
+                                Math::BoundingBox{{}, {1, 1, 0}}, origin);
         }
     }
 } // namespace Eugenix::Sandbox::Scenes::Blending

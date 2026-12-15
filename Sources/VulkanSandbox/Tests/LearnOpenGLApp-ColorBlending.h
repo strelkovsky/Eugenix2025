@@ -26,7 +26,8 @@ namespace Eugenix::Vulkan::Tutorial
             namespace Scene = Sandbox::Scenes::Blending;
 
             EX_TRY(updateLights());
-            Scene::BuildQueue(_queue, vec3(scene.eye), elapsed, lights);
+            Scene::BuildQueue(_queue, vec3(scene.eye), elapsed, lights,
+                              {scene.vp, Math::Frustum::NearZO, _stats.queue.frustumCulling});
             const auto order = enabled ? Render::TransparentOrder::BackToFront
                                        : Render::TransparentOrder::Submission;
 

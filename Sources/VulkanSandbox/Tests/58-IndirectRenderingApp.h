@@ -42,22 +42,28 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            const auto viewProjection =
+                perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
+                _camera.CalculateViewMatrix();
+
             _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_stats.queue,
-                         _settings.indirect);
+                         _settings.indirect,
+                         {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
+
+            clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             if (_batch.count == 0)
+            {
+                // Still clear the target when the entire grid leaves the frustum.
+                start();
+                end();
                 return {};
+            }
 
             EX_TRY(_objects->write(_batch.objects.data(), _batch.count * sizeof(_batch.objects[0])));
             if (_settings.indirect)
                 EX_TRY(_drawCommands->write(_batch.commands.data(), _batch.count * sizeof(_batch.commands[0])));
 
-            clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             start();
-
-            const auto viewProjection =
-                perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
-                _camera.CalculateViewMatrix();
-
             bindings.vertices = _objects;
             use(_program);
             _program.params.viewProjection = viewProjection;

@@ -34,6 +34,8 @@ namespace Eugenix::Sandbox::UI
     inline void DrawQueueStats(const Render::RenderQueueStats& stats, double sortUs)
     {
         ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER QUEUE x%zu", stats.queues);
+        ImGui::Text("Frustum cull  %3s  [F10]", stats.frustumCulling ? "ON" : "OFF");
+        ImGui::Text("Culled / tested %3zu/%4zu", stats.culled, stats.tested);
         ImGui::Text("Opaque sort   %3s   [F6]", stats.sortOpaque ? "ON" : "OFF");
         ImGui::Text("CPU sort      %7.2f us", sortUs);
         ImGui::Text("Opaque / alpha %4zu / %zu", stats.opaque, stats.transparent);
@@ -84,6 +86,8 @@ namespace Eugenix::Sandbox::UI
                 stats.sortOpaque = !stats.sortOpaque;
             if (stats.supportsInstancing && ImGui::IsKeyPressed(ImGuiKey_F9, false))
                 stats.autoInstance = !stats.autoInstance;
+            if (stats.queues && ImGui::IsKeyPressed(ImGuiKey_F10, false))
+                stats.frustumCulling = !stats.frustumCulling;
             if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
                 bindings.enabled = !bindings.enabled;
         }

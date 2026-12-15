@@ -67,9 +67,9 @@ namespace Eugenix::Sandbox::Simulation::Indirect
     {
         constexpr float center = float(gridSide - 1) * 0.5f;
         static const std::array<glm::vec4, 4> palette = {{{0.24f, 0.62f, 0.92f, 1.0f},
-                                                         {0.95f, 0.51f, 0.20f, 1.0f},
-                                                         {0.38f, 0.78f, 0.45f, 1.0f},
-                                                         {0.77f, 0.45f, 0.80f, 1.0f}}};
+                                                          {0.95f, 0.51f, 0.20f, 1.0f},
+                                                          {0.38f, 0.78f, 0.45f, 1.0f},
+                                                          {0.77f, 0.45f, 0.80f, 1.0f}}};
         const int x = index % gridSide;
         const int z = index / gridSide;
         const float phase = time * 0.7f + float(index) * 0.17f;
@@ -87,24 +87,30 @@ namespace Eugenix::Sandbox::Simulation::Indirect
         int count{};
 
         void Build(glm::vec3 eye, float time, int requested, Render::RenderQueueStats* stats = nullptr,
-                   bool multiDraw = false)
+                   bool multiDraw = false, const Render::QueueFrustum& frustum = {})
         {
             // The slider selects the first N grid cells, not the first N sorted objects.
-            count = std::clamp(requested, 0, maxDraws);
-            _queue.Begin(eye, maxDraws, multiDraw ? Render::QueueSubmission::MultiDraw
-                                                   : Render::QueueSubmission::Direct);
-            for (int i = 0; i < count; ++i)
+            const int candidates = std::clamp(requested, 0, maxDraws);
+            _queue.Begin(eye, maxDraws,
+                         multiDraw ? Render::QueueSubmission::MultiDraw : Render::QueueSubmission::Direct,
+                         frustum);
+            const Math::BoundingBox cube{{}, glm::vec3(0.5f)};
+            const Math::BoundingBox pyramid{{0, 0.1f, 0}, glm::vec3(0.6f)};
+            for (int i = 0; i < candidates; ++i)
             {
                 const auto object = ObjectAt(i, time);
-                _queue.Submit({.mesh = i % 2 == 0 ? Cube : Pyramid, .model = object.model, .color = object.color});
+                const bool isCube = i % 2 == 0;
+                _queue.SubmitBounded(
+                    {.mesh = isCube ? Cube : Pyramid, .model = object.model, .color = object.color},
+                    isCube ? cube : pyramid);
             }
 
             // gl_DrawID and directObjectIndex both address the packed, sorted array.
             int slot = 0;
             for (const auto group : _queue.Batches({}, stats))
             {
-                const auto command = group.front().mesh == Cube ? DrawCommand{36, 1, 0, 0, 0}
-                                                                : DrawCommand{18, 1, 36, 8, 0};
+                const auto command =
+                    group.front().mesh == Cube ? DrawCommand{36, 1, 0, 0, 0} : DrawCommand{18, 1, 36, 8, 0};
                 for (const auto& item : group)
                 {
                     commands[slot] = command;
@@ -112,6 +118,7 @@ namespace Eugenix::Sandbox::Simulation::Indirect
                     ++slot;
                 }
             }
+            count = slot;
         }
 
       private:

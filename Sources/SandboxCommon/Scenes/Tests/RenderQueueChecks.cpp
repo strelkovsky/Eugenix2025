@@ -371,6 +371,72 @@ namespace
             check(!PackInstances(batch, InstanceLayout::Deferred, instances), "Single direct draw");
     }
 
+    void checkCulling()
+    {
+        using namespace Sandbox::Scenes;
+        const QueueFrustum clipped{glm::mat4(1), Math::Frustum::NearNO, true};
+        RenderQueue queue;
+        RenderQueueStats stats;
+        QueuePBRGrid(queue, {}, clipped);
+        const auto center = queue.Sorted(stats);
+        check(center.size() == 1 && center.front().dataIndex == 24 && stats.tested == 49 &&
+                  stats.culled == 48 && stats.opaque == 1 && stats.largestBatch == 1 &&
+                  stats.potentialDrawSavings == 0,
+              "Cull before sorting and grouping PBR");
+
+        QueuePBRGrid(queue, {}, {glm::mat4(1), Math::Frustum::NearNO, false});
+        check(queue.Sorted(stats).size() == 49 && stats.tested == 49 && stats.culled == 48 &&
+                  stats.opaque == 50 && stats.queues == 2,
+              "Reset frustum on Begin and sum across passes");
+
+        stats = {};
+        Blending::BuildQueue(queue, {0, 0, 4}, 0, {}, clipped);
+        const auto items = queue.Sorted(stats);
+        check(
+            stats.tested == 16 && stats.tested + 1 == stats.culled + items.size() &&
+                std::ranges::any_of(items, [](const auto& item) { return item.mesh == Blending::Nanosuit; }),
+            "Keep unbounded model and count only tested objects");
+        check(stats.transparent == 3 && items.size() >= 3 && items[items.size() - 3].model[3].z == -.48f &&
+                  items[items.size() - 2].model[3].z == -.6f && items.back().model[3].z == .7f,
+              "Surviving panes use original sort origins");
+
+        namespace Indirect = Sandbox::Simulation::Indirect;
+        Indirect::DrawBatch reference, batch;
+        const auto vp = glm::scale(glm::mat4(1), glm::vec3(.2f));
+        for (bool sort : {false, true})
+        {
+            RenderQueueStats all{.sortOpaque = sort};
+            reference.Build({}, 0.f, 73, &all);
+            for (bool multi : {false, true})
+            {
+                RenderQueueStats visible{.sortOpaque = sort};
+                batch.Build({}, 0.f, 73, &visible, multi, {vp, Math::Frustum::NearNO, true});
+                check(batch.count > 0 && batch.count < 73 && visible.tested == 73 &&
+                          batch.count + visible.culled == 73 && visible.opaque == std::size_t(batch.count),
+                      "Compact only the requested prefix");
+                int source = 0;
+                for (int i = 0; i < batch.count; ++i)
+                {
+                    while (source < reference.count &&
+                           reference.objects[source].model != batch.objects[i].model)
+                        ++source;
+                    check(source < reference.count &&
+                              batch.commands[i].count == reference.commands[source].count &&
+                              batch.objects[i].color == reference.objects[source].color,
+                          "Draw ID still matches the packed mesh and color");
+                    ++source;
+                }
+            }
+        }
+
+        stats = {};
+        const auto away = glm::translate(glm::mat4(1), glm::vec3(100, 0, 0));
+        batch.Build({}, 0.f, 100, &stats, true, {away, Math::Frustum::NearNO, true});
+        check(!batch.count && stats.tested == 100 && stats.culled == 100 && !stats.ordered.batches &&
+                  !stats.opaque && !stats.potentialDrawSavings,
+              "Fully culled frame clears previous commands");
+    }
+
     void checkIndirect()
     {
         namespace Indirect = Sandbox::Simulation::Indirect;
@@ -503,6 +569,7 @@ int main(int argc, char** argv)
     checkDeferred();
     checkPBR();
     checkInstances();
+    checkCulling();
     checkIndirect();
     if (!failures && argc == 2 && std::string_view(argv[1]) == "--benchmark")
         benchmarkScenes();

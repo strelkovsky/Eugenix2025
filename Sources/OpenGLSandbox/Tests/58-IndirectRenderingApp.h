@@ -97,11 +97,6 @@ namespace Eugenix
         {
             using namespace Render;
 
-            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_queueStats,
-                         _settings.indirect);
-            if (_batch.count == 0)
-                return;
-
             OpenGL::Commands::Viewport(0, 0, width(), height());
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LESS);
@@ -117,6 +112,12 @@ namespace Eugenix
                 0.1f,
                 100.0f
             ) * _camera.CalculateViewMatrix();
+
+            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_queueStats,
+                         _settings.indirect,
+                         {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
+            if (_batch.count == 0)
+                return;
 
             _objects.Update({ _batch.objects.data(), _batch.count * sizeof(_batch.objects[0]) });
             glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, _objects.NativeHandle());

@@ -110,7 +110,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _checkerTexture;
             select(_meshVao);
             const float angle = _time * 0.35f;
-            Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
+            Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle,
+                                                {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
             EX_TRY(drawQueue(_geometryProgram, _geometryQueue, _indexCount));
 
             clearColor(0, 0, 0, 0);

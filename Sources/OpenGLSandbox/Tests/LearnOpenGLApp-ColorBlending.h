@@ -76,16 +76,19 @@ namespace Eugenix
             namespace Scene = Sandbox::Scenes::Blending;
             using namespace Render;
 
-            Scene::BuildQueue(_queue, _camera.Position(), static_cast<float>(glfwGetTime()), lights);
+            const auto view = _camera.View();
+            const auto projection = glm::perspective(glm::radians(45.0f), float(width()) / height(), 0.1f, 100.0f);
+            Scene::BuildQueue(_queue, _camera.Position(), static_cast<float>(glfwGetTime()), lights,
+                              {projection * view, Math::Frustum::NearNO, _queueStats.frustumCulling});
             const auto order = _sortPanes ? TransparentOrder::BackToFront : TransparentOrder::Submission;
 
             OpenGL::Commands::Viewport(0, 0, width(), height());
             OpenGL::Commands::Clear(ClearFlags::Color | ClearFlags::Depth);
             OpenGL::Pipeline::Disable(PipelineFeature::Blend);
 
-            const auto view = _camera.View();
-            const auto projection = glm::perspective(glm::radians(45.0f), float(width()) / height(), 0.1f, 100.0f);
             prepareLighting(view, projection);
+            // The first visible object can be the suit or floor when all containers are culled.
+            _defaultSampler.Bind(0);
 
             const RenderItem* previous = nullptr;
             for (const auto batch : _queue.Batches(_queueStats, order))
@@ -141,7 +144,6 @@ namespace Eugenix
             case Scene::Container:
                 _cubeDiffuseTexture.Bind();
                 _cubeSpecularTexture.Bind(1);
-                _defaultSampler.Bind(0);
                 _cubeVao.Bind(&_stateCache);
                 break;
             case Scene::Suit:

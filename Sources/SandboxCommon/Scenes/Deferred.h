@@ -16,14 +16,16 @@ namespace Eugenix::Sandbox::Scenes
                           Box({0.3f, -0.65f, 1.3f}, glm::vec3(0.55f), {0.72f, 0.40f, 0.78f}, angle * 0.5f)};
     }
 
-    inline void QueueDeferredScene(Render::RenderQueue& queue, glm::vec3 eye, float angle, float orangeAngle)
+    inline void QueueDeferredScene(Render::RenderQueue& queue, glm::vec3 eye, float angle, float orangeAngle,
+                                   const Render::QueueFrustum& frustum = {})
     {
         const auto objects = DeferredScene(angle, orangeAngle);
-        queue.Begin(eye, objects.size());
+        queue.Begin(eye, objects.size(), Render::QueueSubmission::Direct, frustum);
 
         // One cube mesh and checker material, with a different tint per instance.
         for (const auto& object : objects)
-            queue.Submit({.model = object.model, .color = glm::vec4(object.color, 1.0f)});
+            queue.SubmitBounded({.model = object.model, .color = glm::vec4(object.color, 1.0f)},
+                                Math::BoundingBox{{}, glm::vec3(1)});
     }
 
     struct PointLight

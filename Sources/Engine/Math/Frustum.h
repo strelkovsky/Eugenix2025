@@ -1,6 +1,6 @@
 #pragma once
 
-#include <glm/glm.hpp>
+#include "Bounds.h"
 #include <array>
 #include <cmath>
 #include <optional>
@@ -37,6 +37,31 @@ namespace Eugenix::Math::Frustum
             if (glm::dot(glm::vec3(plane), center) + plane.w < -radius)
                 return false;
 
+        return true;
+    }
+
+    inline float ProjectedRadius(const BoundingBox& box, const glm::vec3& direction)
+    {
+        return glm::dot(glm::abs(direction), box.extents);
+    }
+
+    inline float ProjectedRadius(const BoundingSphere& sphere, const glm::vec3& direction)
+    {
+        return sphere.radius * glm::length(direction);
+    }
+
+    // Project local bounds on each plane normal. Moving the normal into mesh space
+    // also handles non-uniform scale, reflections and shear without inverting the model.
+    inline bool Visible(const Planes& planes, const glm::mat4& model, const auto& bounds)
+    {
+        const auto center = model * glm::vec4(bounds.center, 1);
+        const auto toLocal = glm::transpose(glm::mat3(model));
+        for (const auto& plane : planes)
+        {
+            const float distance = glm::dot(plane, center);
+            if (distance < 0 && distance < -ProjectedRadius(bounds, toLocal * glm::vec3(plane)))
+                return false;
+        }
         return true;
     }
 

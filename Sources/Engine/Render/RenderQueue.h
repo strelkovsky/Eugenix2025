@@ -1,10 +1,12 @@
 #pragma once
 
+#include "Engine/Math/Frustum.h"
 #include "RenderSortKey.h"
 #include "RenderQueueStats.h"
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <ranges>
 #include <vector>
 
@@ -16,15 +18,30 @@ namespace Eugenix::Render
         MultiDraw
     };
 
+    struct QueueFrustum
+    {
+        std::optional<Math::Frustum::Planes> planes;
+
+        QueueFrustum() = default;
+
+        QueueFrustum(const glm::mat4& viewProjection, float nearClip, bool enabled)
+        {
+            if (enabled)
+                planes = Math::Frustum::ExtractPlanes(viewProjection, nearClip);
+        }
+    };
+
     // One queue per camera and pass. Only keys move during sorting.
     class RenderQueue
     {
       public:
         void Begin(glm::vec3 eye, std::size_t expectedCount = 0,
-                   QueueSubmission submission = QueueSubmission::Direct)
+                   QueueSubmission submission = QueueSubmission::Direct, const QueueFrustum& frustum = {})
         {
             _eye = eye;
             _submission = submission;
+            _frustum = frustum;
+            _tested = _culled = 0;
             _transparent = 0;
             _items.clear();
             _keys.clear();
@@ -42,6 +59,26 @@ namespace Eugenix::Render
         void Submit(const RenderItem& item)
         {
             Submit(item, glm::vec3(item.model[3]));
+        }
+
+        // Reject before allocating a slot or building a sort key. Unbounded draws use Submit.
+        void SubmitBounded(const RenderItem& item, const auto& bounds, glm::vec3 sortOrigin)
+        {
+            if (_frustum.planes)
+            {
+                ++_tested;
+                if (!Math::Frustum::Visible(*_frustum.planes, item.model, bounds))
+                {
+                    ++_culled;
+                    return;
+                }
+            }
+            Submit(item, sortOrigin);
+        }
+
+        void SubmitBounded(const RenderItem& item, const auto& bounds)
+        {
+            SubmitBounded(item, bounds, glm::vec3(item.model[3]));
         }
 
         // Consume this view before modifying or sorting the queue again.
@@ -67,6 +104,8 @@ namespace Eugenix::Render
             if (stats)
             {
                 ++stats->queues;
+                stats->tested += _tested;
+                stats->culled += _culled;
                 stats->transparent += _transparent;
                 stats->opaque += _items.size() - _transparent;
                 const RenderItem* previous = nullptr;
@@ -130,6 +169,8 @@ namespace Eugenix::Render
         }
 
         QueueSubmission _submission = QueueSubmission::Direct;
+        QueueFrustum _frustum;
+        std::size_t _tested{}, _culled{};
         std::size_t _transparent{};
         glm::vec3 _eye{};
         std::vector<RenderItem> _items;

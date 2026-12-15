@@ -164,7 +164,8 @@ namespace Eugenix
             _program.SetUniform("displayMode", _settings.displayMode);
             _array.Bind(&_stateCache);
 
-            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
+            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition(),
+                                          {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
             Tutorial::DrawQueue(_program, _sphereQueue, _indexCount, _queueStats,
                                 _sceneInstances, Sandbox::Scenes::InstanceLayout::PBR);
         }

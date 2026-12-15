@@ -247,6 +247,7 @@ namespace Eugenix::Vulkan
             _stats = {};
             _stats.queue.sortOpaque = _panel.sortOpaque;
             _stats.queue.autoInstance = _panel.autoInstance;
+            _stats.queue.frustumCulling = _panel.frustumCulling;
             _stats.descriptorCacheEnabled = _panel.descriptorCacheEnabled;
             const auto start = std::chrono::steady_clock::now();
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));

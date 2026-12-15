@@ -167,7 +167,8 @@ namespace Eugenix
             _meshVao.Bind(&_stateCache);
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
-                                                _angle, -_angle * 0.7f);
+                                                _angle, -_angle * 0.7f,
+                                                {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
             Tutorial::DrawQueue(_geometryProgram, _geometryQueue, _indexCount, _queueStats,
                                 _sceneInstances, Sandbox::Scenes::InstanceLayout::Deferred);
 

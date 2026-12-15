@@ -75,14 +75,16 @@ namespace Eugenix::Sandbox::Scenes
         return grid;
     }
 
-    inline void QueuePBRGrid(Render::RenderQueue& queue, glm::vec3 eye)
+    inline void QueuePBRGrid(Render::RenderQueue& queue, glm::vec3 eye,
+                             const Render::QueueFrustum& frustum = {})
     {
         const auto& grid = PBRGrid();
-        queue.Begin(eye, grid.size());
+        queue.Begin(eye, grid.size(), Render::QueueSubmission::Direct, frustum);
         for (uint32_t i = 0; i < grid.size(); ++i)
         {
             // Spheres in one row share metallic. Roughness varies per sphere.
-            queue.Submit({.material = i / pbrGridSide, .model = grid[i].model, .dataIndex = i});
+            queue.SubmitBounded({.material = i / pbrGridSide, .model = grid[i].model, .dataIndex = i},
+                                Math::BoundingSphere{{}, 1.f});
         }
     }
 

@@ -43,7 +43,8 @@ namespace
         for (size_t face = 0; face < vp.size(); ++face)
         {
             check(near(TexelDirection(face, 1, 1, 3), axes[face]), "Cubemap layer order");
-            check(near(TexelDirection(face, 2, 0, 4), glm::normalize(rays[face])), "Cubemap texel orientation");
+            check(near(TexelDirection(face, 2, 0, 4), glm::normalize(rays[face])),
+                  "Cubemap texel orientation");
             check(near(project(vp[face], eye + rays[face]), {s, t, -1}), "Point shadow near plane and UV");
             check(near(project(vp[face], eye + 10.f * axes[face]), {0, 0, 1}), "Point shadow far plane");
         }
@@ -76,14 +77,37 @@ namespace
             check(!SphereVisible(planes, {3, 0, -2}, .6f), "Outside side plane");
             check(SphereVisible(planes, {3, 0, -2}, .8f), "Intersects side plane");
 
+            const Math::BoundingBox box{{}, vec3(.5f)};
+            const Math::BoundingSphere sphere{{}, .5f};
+            const auto tangent = glm::translate(glm::mat4(1), vec3(0, 0, -.5f));
+            check(Visible(planes, tangent, box) && Visible(planes, tangent, sphere),
+                  "Keep bounds touching the near plane");
+            const auto behind = glm::translate(glm::mat4(1), vec3(0, 0, 2));
+            check(!Visible(planes, behind, box) && !Visible(planes, behind, sphere),
+                  "Reject local bounds behind camera");
+
             const auto corners = WorldCorners(projection, nearClip);
             check(corners && near(corners->front(), {-1, -1, -1}) && near(corners->back(), {9, 9, -9}),
                   "World corners and clip depth");
         }
 
+        const auto planes = ExtractPlanes(glm::mat4(1), NearNO);
+        const Math::BoundingBox thin{{0, 1, 0}, {.1f, 1, .1f}};
+        const auto displaced = glm::translate(glm::mat4(1), vec3(4, 0, 0));
+        const auto rotated = glm::rotate(displaced, glm::radians(90.f), vec3(0, 0, 1));
+        const auto model = glm::scale(rotated, vec3(-1, 2, .5f));
+        check(!Visible(planes, displaced, thin) && Visible(planes, model, thin),
+              "Rotated non-uniform box with offset center");
+        glm::mat4 shear = glm::translate(glm::mat4(1), vec3(2.3f, 0, 0));
+        shear[1].x = 1;
+        check(Visible(planes, shear, Math::BoundingSphere{{}, 1.f}) &&
+                  !Visible(planes, shear, Math::BoundingSphere{{}, .8f}),
+              "Projected sphere radius under shear");
+
         glm::mat4 invalid(1);
         invalid[0][0] = std::numeric_limits<float>::quiet_NaN();
-        check(!WorldCorners(glm::mat4(0), NearNO) && !WorldCorners(invalid, NearZO), "Invalid view projection");
+        check(!WorldCorners(glm::mat4(0), NearNO) && !WorldCorners(invalid, NearZO),
+              "Invalid view projection");
     }
 
     void checkCascades()

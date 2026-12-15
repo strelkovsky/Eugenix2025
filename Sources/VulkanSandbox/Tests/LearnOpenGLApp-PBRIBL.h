@@ -123,7 +123,8 @@ namespace Eugenix::Vulkan::Tutorial
             _program.params.displayMode = _settings.displayMode;
             select(_array);
 
-            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
+            Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition(),
+                                          {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
             EX_TRY(drawQueue(_program, _sphereQueue, _indexCount));
 
             end();

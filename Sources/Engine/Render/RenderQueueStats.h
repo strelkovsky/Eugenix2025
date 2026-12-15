@@ -15,6 +15,8 @@ namespace Eugenix::Render
     {
         bool sortOpaque = true;
         bool autoInstance = true;
+        bool frustumCulling = true;
+        std::size_t tested{}, culled{};
         bool supportsInstancing{};
         std::size_t queues{}, opaque{}, transparent{}, moved{};
         RenderQueueRuns submitted, ordered;

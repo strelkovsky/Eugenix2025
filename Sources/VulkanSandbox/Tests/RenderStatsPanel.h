@@ -12,6 +12,7 @@ namespace Eugenix::Vulkan
         bool visible = true;
         bool sortOpaque = true;
         bool autoInstance = true;
+        bool frustumCulling = true;
         bool cacheEnabled = true;
         bool descriptorCacheEnabled = true;
 
@@ -21,6 +22,7 @@ namespace Eugenix::Vulkan
             // Compare completed frames only. An older frame can still be in flight after a mode change.
             if (_latest && (_latest->queue.sortOpaque != frame.queue.sortOpaque ||
                             _latest->queue.autoInstance != frame.queue.autoInstance ||
+                            _latest->queue.frustumCulling != frame.queue.frustumCulling ||
                             _latest->bindings.enabled != frame.bindings.enabled ||
                             _latest->descriptorCacheEnabled != frame.descriptorCacheEnabled))
             {
@@ -71,11 +73,17 @@ namespace Eugenix::Vulkan
                 descriptorCacheEnabled = !descriptorCacheEnabled;
             if (_latest && _latest->queue.supportsInstancing && ImGui::IsKeyPressed(ImGuiKey_F9, false))
                 autoInstance = !autoInstance;
+            if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F10, false))
+                frustumCulling = !frustumCulling;
             if (!visible)
                 return;
 
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12, 10});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6);
+            // Leave room for the queue counters at the default 1024 x 768 resolution.
+            const bool showQueue = _latest && _latest->queue.queues;
+            if (showQueue)
+                ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {ImGui::GetStyle().ItemSpacing.x, 2.f});
             if (Sandbox::UI::BeginStatsOverlay("##RenderStats"))
             {
                 ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER STATS");
@@ -128,7 +136,7 @@ namespace Eugenix::Vulkan
                         ImGui::Text("%.1f / %.0f KiB  %.1f%%", ubo.usedBytes() / 1024.0,
                                     ubo.capacity / 1024.0, 100.0 * ubo.usedBytes() / ubo.capacity);
                     }
-                    if (s.queue.queues)
+                    if (showQueue)
                     {
                         ImGui::Separator();
                         Sandbox::UI::DrawQueueStats(s.queue, _sort);
@@ -136,7 +144,7 @@ namespace Eugenix::Vulkan
                 }
             }
             ImGui::End();
-            ImGui::PopStyleVar(2);
+            ImGui::PopStyleVar(showQueue ? 3 : 2);
         }
 
       private:
