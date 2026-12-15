@@ -1,17 +1,18 @@
 #pragma once
 
-#include "Bistro.h"
+#include "RayLod.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
-    // One four-state level-2 micromap for the contiguous LOD0 range. The bake reads
+    // One four-state level-2 micromap for the selected ray ranges. The bake reads
     // the same GPU vertex stream and albedo mip as the ray query candidate shader.
     class OpacityMicromap
     {
         static constexpr auto format = VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
         static constexpr uint32_t level = 2;
         static constexpr uint32_t headerBytes = (2 + 256) * sizeof(uint32_t);
-        static_assert(sizeof(VkMicromapTriangleEXT) == 8 && format == 2 && offsetof(Push, mode) == 96);
+        static_assert(sizeof(VkMicromapTriangleEXT) == 8 && format == 2 &&
+                      offsetof(Push, params) == 80 && offsetof(Push, mode) == 96);
 
         struct Temporary
         {
@@ -56,13 +57,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return discardable ? 0 : allocation;
         }
 
-        const auto* link(size_t group) const
+        const auto* link(size_t range) const
         {
-            return &temp->links[group];
+            return &temp->links[range];
         }
 
         Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                      std::span<const Part> groups, std::span<const Material> materials)
+                      std::span<const Part> groups, std::span<const Material> materials,
+                      std::span<const RayRange> ranges)
         {
             device = logical;
             const auto create =
@@ -90,16 +92,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
             uint32_t triangles = 0;
             VkDeviceSize tiles = 0;
-            for (const auto& group : groups)
+            for (const auto& range : ranges)
             {
-                if (group.first != 3ull * triangles || group.count % 3 || !group.count ||
-                    (group.count / 3 + 63) / 64 > limits.maxComputeWorkGroupCount[0])
-                    return fail(ErrorKind::Unsupported, "OMM needs contiguous LOD0 triangles");
-                triangles += group.count / 3;
-                const auto size = materials[group.material].albedo->extent;
+                if ((range.count / 3 + 63) / 64 > limits.maxComputeWorkGroupCount[0])
+                    return fail(ErrorKind::Unsupported, "OMM range exceeds dispatch limit");
+                triangles += range.count / 3;
+                const auto size = materials[groups[range.group].material].albedo->extent;
                 tiles = std::max(tiles, VkDeviceSize((size.width + 3) / 4) * ((size.height + 3) / 4));
             }
-            const auto dataBytes = (4ull * triangles + 127) & ~127ull;
+            // Both addresses in VkMicromapBuildInfoEXT must be 256-byte aligned.
+            constexpr VkDeviceSize alignment = 256;
+            const auto dataBytes = (4ull * triangles + alignment - 1) & ~(alignment - 1);
             const auto inputBytes = dataBytes + sizeof(VkMicromapTriangleEXT) * triangles;
             const auto coverageBytes = headerBytes + tiles * sizeof(uint32_t);
             if (!triangles || triangles > UINT32_MAX / 16 || inputBytes > limits.maxStorageBufferRange ||
@@ -141,7 +144,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 nullptr, local));
             info.data.deviceAddress = t.input.address();
             info.triangleArray.deviceAddress = info.data.deviceAddress + dataBytes;
-            if (info.data.deviceAddress % 128)
+            if (info.data.deviceAddress % alignment)
                 return fail(ErrorKind::Unsupported, "Unaligned micromap input");
             if (sizes.buildScratchSize)
             {
@@ -157,16 +160,19 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             EX_TRY(t.counters.init(device, memory, 2 * sizeof(uint32_t), VK_BUFFER_USAGE_TRANSFER_DST_BIT));
             temporaryBytes = inputBytes + coverageBytes + t.scratch.size() + (discardable ? allocation : 0);
 
-            t.usages.resize(groups.size());
-            t.links.resize(groups.size());
-            for (size_t i = 0; i < groups.size(); ++i)
+            // Source indices may jump between LODs. OMM descriptors are packed in BLAS order.
+            uint32_t base = 0;
+            t.usages.resize(ranges.size());
+            t.links.resize(ranges.size());
+            for (size_t i = 0; i < ranges.size(); ++i)
             {
-                t.usages[i] = {groups[i].count / 3, level, format};
+                t.usages[i] = {ranges[i].count / 3, level, format};
                 auto& attachment = t.links[i];
                 attachment.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT;
                 attachment.micromap = handle;
                 attachment.indexType = VK_INDEX_TYPE_NONE_KHR;
-                attachment.baseTriangle = groups[i].first / 3;
+                attachment.baseTriangle = base;
+                base += t.usages[i].count;
                 attachment.usageCountsCount = 1;
                 attachment.pUsageCounts = &t.usages[i];
             }
@@ -175,7 +181,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         template <class Dispatch, class Barrier>
         Result<> record(VkCommandBuffer cmd, std::span<const Part> groups,
-                        std::span<const Material> materials, Buffer* vertices, Buffer* indices, bool packed,
+                        std::span<const Material> materials, std::span<const RayRange> ranges,
+                        Buffer* vertices, Buffer* indices, bool packed,
                         Dispatch dispatch, Barrier barrier)
         {
             auto& t = *temp;
@@ -183,22 +190,24 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                     VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-            for (size_t i = 0; i < groups.size(); ++i)
+            for (size_t i = 0; i < ranges.size(); ++i)
             {
-                const auto& group = groups[i];
-                auto* albedo = materials[group.material].albedo;
+                const auto& range = ranges[i];
+                auto* albedo = materials[groups[range.group].material].albedo;
                 Push push{};
-                push.mode = ivec4(group.first / 3, group.count / 3, t.descriptorWord, uint32_t(i));
+                push.params.x = std::bit_cast<float>(range.first);
+                push.mode = ivec4(t.links[i].baseTriangle, range.count / 3, t.descriptorWord, range.group);
                 Inputs inputs{.vertices = &t.coverage,
                               .instances = vertices,
                               .extra = indices,
                               .auxiliary = &t.input,
                               .textures = {albedo}};
                 // dispatch() orders each reuse of the tile buffer and the material summary.
-                EX_TRY(dispatch("BistroOpacityTiles.comp", inputs, push, (albedo->extent.width + 31) / 32,
-                                (albedo->extent.height + 31) / 32));
+                if (!i || range.group != ranges[i - 1].group)
+                    EX_TRY(dispatch("BistroOpacityTiles.comp", inputs, push, (albedo->extent.width + 31) / 32,
+                                    (albedo->extent.height + 31) / 32));
                 EX_TRY(dispatch(packed ? "BistroOpacityBake_vertices.comp" : "BistroOpacityBake.comp", inputs,
-                                push, (group.count / 3 + 63) / 64, 1));
+                                push, (range.count / 3 + 63) / 64, 1));
             }
             VkBufferCopy copy{0, 0, t.counters.size()};
             vkCmdCopyBuffer(cmd, t.coverage.handle(), t.counters.handle(), 1, &copy);

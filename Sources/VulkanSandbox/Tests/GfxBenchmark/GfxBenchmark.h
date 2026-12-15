@@ -38,7 +38,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
             _config.vulkan.taskShader = Bistro::environment("EUGENIX_BISTRO_TASK_SHADER") != "off";
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 2; // Optional OMM bake, then AS build
-            // Shadow, six probe faces and two extra OMM dispatches per material on the first frame.
+            // OMM needs one tile dispatch per material and one bake per contiguous ray range.
             maxDraws = 1200 + (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
         }
 
@@ -278,10 +278,14 @@ namespace Eugenix::Vulkan::Tutorial
                                  limits.maxComputeWorkGroupSize[1] >= 16 ? 16u : 8u;
             }
             _canTrace = compute && _config.vulkan.rayQuery && _config.vulkan.descriptorIndexing &&
-                        Bistro::RayScene::supported(_physicalDevice, _groups, *_city.streams[0], *_city.indices,
-                                                    _city.layout.strides[0], props.limits, heaps != nullptr);
+                        Bistro::RayScene::supported(_physicalDevice, _groups, _rayLod, *_city.streams[0],
+                                                    *_city.indices, _city.layout.strides[0], props.limits,
+                                                    heaps != nullptr);
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
-            _canOmm = _canTrace && _config.vulkan.opacityMicromap;
+            // Reserve seven material passes (sun and probe), the camera and post-processing.
+            const auto bakeDraws = _groups.size() + _rayLod.ranges.size();
+            _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
+                      7 * _groups.size() + 256 + bakeDraws <= maxDraws;
             if (_omm && !_canOmm)
             {
                 _omm = false;
@@ -604,6 +608,8 @@ namespace Eugenix::Vulkan::Tutorial
                                               _config.vulkan.meshShader, _config.vulkan.taskShader,
                                               _config.vulkan.clusterAcceleration};
             EX_TRY(_geometryCache.prepare(directory, options, cooked));
+            if (_config.vulkan.rayQuery)
+                EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
             const auto lodBytes = (model.indices.size() - size_t(_totalTriangles) * 3) * sizeof(uint32_t);
@@ -1186,6 +1192,14 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                     ImGui::Text("Shading   %s", usesGBuffer() ? "Deferred / 12 B per pixel" : "Forward");
                 ImGui::Text("Sun shadows   %s", shadowMode());
+                if (_rayEnabled && _rays)
+                {
+                    ImGui::Text("RT LOD %s   %u triangles   %.2f%% saved", _rayLod.adaptive ? "auto" : "off",
+                                _rayLod.triangles, _rayLod.saved(_totalTriangles));
+                    if (_rayLod.adaptive)
+                        ImGui::Text("Error %.5g   LOD 0 / 1 / 2   %u / %u / %u", _rayLod.budget,
+                                    _rayLod.levels[0], _rayLod.levels[1], _rayLod.levels[2]);
+                }
                 if (_rayEnabled && _rays && _rays->opacity)
                 {
                     const auto& map = *_rays->opacity;
@@ -1813,8 +1827,8 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _rays = std::make_unique<Bistro::RayScene>();
                     return _rays->init(_device, _physicalDevice, _deviceMemoryProperties, Renderer::bindings,
-                                       repeatSampler, _groups, _materials, *vertices, *_city.indices, stride,
-                                       _frameIndex, _omm, _compactBlas,
+                                       repeatSampler, _groups, _materials, _rayLod.ranges,
+                                       *vertices, *_city.indices, stride, _frameIndex, _omm, _compactBlas,
                                        _clas ? &_clusterGeometry : nullptr, _packClas, heaps.get());
                 };
                 auto initialized = createScene();
@@ -1836,7 +1850,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _profiler.memory.lighting += _rays->residentBytes();
                 if (_rays->opacity)
                 {
-                    EX_TRY(_rays->opacity->record(cmd, _groups, _materials, vertices, _city.indices, packed,
+                    EX_TRY(_rays->opacity->record(cmd, _groups, _materials, _rayLod.ranges,
+                                                  vertices, _city.indices, packed,
                                                   [this](const char* name, const Inputs& in, const Push& push,
                                                          uint32_t x, uint32_t y)
                                                   { return dispatch(name, in, push, x, y); },
@@ -2029,6 +2044,7 @@ namespace Eugenix::Vulkan::Tutorial
         const char* _optimization = "full";
         Geometry::MeshOptimizationStats _traffic;
         Bistro::GeometryCache _geometryCache;
+        Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};

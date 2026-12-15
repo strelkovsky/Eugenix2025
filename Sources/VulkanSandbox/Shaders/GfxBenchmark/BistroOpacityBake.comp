@@ -52,9 +52,10 @@ void main()
     uint bits = flags == 2u ? 0x55555555u : 0u;
     if (flags == 3u)
     {
-        vec2 a = vertexUV(3u * id);
-        vec2 du = (vertexUV(3u * id + 1u) - a) * .25;
-        vec2 dv = (vertexUV(3u * id + 2u) - a) * .25;
+        uint first = firstIndex + 3u * local;
+        vec2 a = vertexUV(first);
+        vec2 du = (vertexUV(first + 1u) - a) * .25;
+        vec2 dv = (vertexUV(first + 2u) - a) * .25;
         for (int i = 0; i < 16; ++i)
         {
             ivec3 cell = cells[i];

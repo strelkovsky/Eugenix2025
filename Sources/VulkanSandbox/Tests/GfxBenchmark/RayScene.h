@@ -5,7 +5,7 @@
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
-    // One static LOD0 BLAS for the whole street, independent of camera culling and draw submission.
+    // One static BLAS for the whole street, independent of camera culling and draw submission.
     class RayScene
     {
         static constexpr uint32_t capacity = 256; // BistroRay.comp
@@ -187,19 +187,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t clusterCount{};
         VkDeviceSize clusterBytes{}, clusterPayload{};
 
-        static bool supported(VkPhysicalDevice gpu, std::span<const Part> groups, const Buffer& vertices,
-                              const Buffer& indices, uint32_t stride, const VkPhysicalDeviceLimits& props,
-                              bool useHeaps)
+        static bool supported(VkPhysicalDevice gpu, std::span<const Part> groups, const RayLod& lod,
+                              const Buffer& vertices, const Buffer& indices, uint32_t stride,
+                              const VkPhysicalDeviceLimits& props, bool useHeaps)
         {
             const auto caps = limits(gpu);
             VkFormatProperties format{};
             vkGetPhysicalDeviceFormatProperties(gpu, VK_FORMAT_R32G32B32_SFLOAT, &format);
-            uint64_t triangles = 0;
-            for (const auto& group : groups)
-                triangles += group.count / 3;
             return (format.bufferFeatures & VK_FORMAT_FEATURE_ACCELERATION_STRUCTURE_VERTEX_BUFFER_BIT_KHR) &&
-                   !groups.empty() && groups.size() <= capacity && groups.size() <= caps.maxGeometryCount &&
-                   triangles <= caps.maxPrimitiveCount && caps.maxInstanceCount &&
+                   !groups.empty() && groups.size() <= capacity && lod.ranges.size() <= caps.maxGeometryCount &&
+                   lod.ranges.size() <= props.maxStorageBufferRange / sizeof(glm::uvec2) &&
+                   lod.triangles <= caps.maxPrimitiveCount && caps.maxInstanceCount &&
                    vertices.size() <= props.maxStorageBufferRange &&
                    indices.size() <= props.maxStorageBufferRange &&
                    (stride != 16 ||
@@ -225,7 +223,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
-                      std::span<const Material> materials, const Buffer& vertices, const Buffer& indices,
+                      std::span<const Material> materials, std::span<const RayRange> ranges,
+                      const Buffer& vertices, const Buffer& indices,
                       uint32_t stride, uint32_t frame, bool enableOpacity, bool compactBlas,
                       const ClusterGeometry* geometryData, bool packClusters, DescriptorHeaps* heaps)
         {
@@ -268,7 +267,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (!geometryData && enableOpacity)
             {
                 opacity = std::make_unique<OpacityMicromap>();
-                EX_TRY(opacity->init(device, gpu, memory, groups, materials));
+                EX_TRY(opacity->init(device, gpu, memory, groups, materials, ranges));
             }
             std::vector<Texture*> textures;
             for (const auto& group : groups)
@@ -307,16 +306,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 triangles.vertexData.deviceAddress =
                     stride == 16 ? temp->positions.address() : vertices.address();
                 const auto indexBase = indices.address();
-                std::vector<uint32_t> starts;
-                for (const auto& group : groups)
+                std::vector<glm::uvec2> starts;
+                for (const auto& range : ranges)
                 {
                     // Unknown microtriangles still use the same exact alpha test as the baseline.
                     triangles.pNext = opacity ? opacity->link(starts.size()) : nullptr;
-                    triangles.indexData.deviceAddress = indexBase + sizeof(uint32_t) * group.first;
-                    temp->bottom.append(geometry, group.count / 3);
-                    starts.push_back(group.first);
+                    triangles.indexData.deviceAddress = indexBase + sizeof(uint32_t) * range.first;
+                    temp->bottom.append(geometry, range.count / 3);
+                    starts.emplace_back(range.first, range.group);
                 }
-                EX_TRY(offsets.init(device, memory, starts.size() * sizeof(uint32_t),
+                EX_TRY(offsets.init(device, memory, starts.size() * sizeof(glm::uvec2),
                                     addressable | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, starts.data()));
                 EX_TRY(
                     allocate(temp->bottom, bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, memory));
@@ -324,7 +323,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             EX_TRY(prepareTop(bottom.handle, gpu, memory));
             bytes = bottom.allocation + top.allocation + clusterBytes;
             std::printf("Bistro ray scene | %zu geometries | %s %.2f MiB | temporary %.2f MiB\n",
-                        groups.size(), clusterCount ? "CLAS + CBLAS + TLAS" : "BLAS + TLAS",
+                        clusterCount ? groups.size() : ranges.size(),
+                        clusterCount ? "CLAS + CBLAS + TLAS" : "BLAS + TLAS",
                         double(bytes) / 1048576.,
                         double(temp->positions.size() + temp->scratch.size() +
                                (temp->clusters ? temp->clusters->temporaryBytes() : 0)) /

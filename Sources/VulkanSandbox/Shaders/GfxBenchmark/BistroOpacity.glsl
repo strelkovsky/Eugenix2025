@@ -9,7 +9,8 @@ layout(std430, binding = 1) buffer Coverage
 layout(binding = 5) uniform sampler2D albedo;
 layout(push_constant) uniform Bake
 {
-    layout(offset = 96) uvec4 job; // LOD0 triangle base, count, descriptor word offset, material group.
+    layout(offset = 80) uint firstIndex;
+    layout(offset = 96) uvec4 job; // Packed output triangle base, count, descriptor word offset, material group.
 };
 
 ivec2 tileCount()

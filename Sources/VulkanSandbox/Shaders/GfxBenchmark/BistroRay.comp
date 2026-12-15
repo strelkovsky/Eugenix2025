@@ -9,7 +9,7 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 #ifndef CLUSTER_RAYS
-layout(std430, binding = 1) readonly buffer Groups { uint first[]; };
+layout(std430, binding = 1) readonly buffer Groups { uvec2 ranges[]; };
 #endif
 #include "BistroRayUV.glsl"
 layout(binding = 12, r32f) uniform writeonly image2D mask;
@@ -46,13 +46,14 @@ float sunlight(vec3 world, vec3 geometric, vec3 direction)
         if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
             continue;
 
-        // Geometry index selects the material in both layouts. The primitive index
+        // KHR geometries map to material slots via the range table. The primitive index
         // is local to the cluster for CLAS, or to the whole geometry for KHR BLAS.
         uint group = uint(rayQueryGetIntersectionGeometryIndexEXT(query, false));
 #ifdef CLUSTER_RAYS
         uint base = uint(rayQueryGetIntersectionClusterIdNV(query, false));
 #else
-        uint base = first[group];
+        uint base = ranges[group].x;
+        group = ranges[group].y;
 #endif
         uint i = base + 3u * uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false));
         vec2 b = rayQueryGetIntersectionBarycentricsEXT(query, false);

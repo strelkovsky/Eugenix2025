@@ -4,7 +4,7 @@
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
-    // One CLAS per LOD0 meshlet. A single cluster BLAS references the complete street.
+    // One CLAS per selected meshlet. A single cluster BLAS references the complete street.
     // The build inputs and address list are only needed until the submission fence.
     class ClusterBuild
     {
@@ -136,7 +136,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (!entries)
                 return std::unexpected(entries.error());
             const auto ib = indices.address(), vb = positions.address();
-            VkDeviceSize base = 0;
+            VkDeviceSize base = 0, indexBase = 0;
             for (size_t i = 0; i < count; ++i)
             {
                 const auto& range = data.ranges[i];
@@ -149,7 +149,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 item.vertexCount = range.vertexCount;
                 item.indexType = VK_CLUSTER_ACCELERATION_STRUCTURE_INDEX_FORMAT_8BIT_NV;
                 item.vertexBufferStride = 12;
-                item.indexBuffer = ib + range.first;
+                item.indexBuffer = ib + indexBase;
+                indexBase += 3 * range.triangleCount;
                 item.vertexBuffer = vb + base * 12;
                 base += range.vertexCount;
             }

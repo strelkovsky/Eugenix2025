@@ -468,6 +468,27 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS built")
         set_tests_properties(BistroClas BistroClasRaw BistroClasFallback PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroRayLodClas COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroRayLodOmm COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroRayLodDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set(ray_lod_env "EUGENIX_BISTRO_RT_LOD=auto;EUGENIX_BISTRO_RT_LOD_ERROR=0.01")
+        set(ray_lod_result "Bistro RT LOD auto [|] error 0[.]01 [|] [1-9][0-9]* / [1-9][0-9]* / [1-9][0-9]* primitives .* [1-9][0-9.]*% saved")
+        set_tests_properties(BistroRayLodClas PROPERTIES
+            ENVIRONMENT "${clas_env};${ray_lod_env};EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*${clas_built}.*Bistro CLAS moved .*600 frames.*Bistro shadows checkerboard.*Bistro CLAS on"
+            SKIP_REGULAR_EXPRESSION "Bistro CLAS unavailable;Bistro ray queries unavailable")
+        set_tests_properties(BistroRayLodOmm PROPERTIES
+            ENVIRONMENT "${blas_compute};${ray_lod_env};EUGENIX_BISTRO_CLAS=off;EUGENIX_BISTRO_OMM=on"
+            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*Bistro OMM bake.*${blas_result}.*Bistro shadows checkerboard.*Bistro OMM on.*Bistro BLAS compaction on"
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable;Bistro OMM unavailable;Bistro BLAS compaction skipped [|] no (size|allocation) reduction")
+        set_tests_properties(BistroRayLodDirect PROPERTIES
+            ENVIRONMENT "${clas_env};${ray_lod_env};EUGENIX_BISTRO_CLAS_EXTENSION=off;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_LOD=off"
+            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*Bistro ray scene.*600 frames.*Bistro submission direct.*Bistro shadows ray"
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable")
+        set_tests_properties(BistroRayLodClas BistroRayLodOmm BistroRayLodDirect PROPERTIES
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed;Bistro OMM initialization failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"
