@@ -11,6 +11,7 @@ FetchContent_Declare(glfw
     URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
     URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01)
 FetchContent_MakeAvailable(glfw)
+include(Meshoptimizer.cmake)
 
 set(BULLET_PHYSICS_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../bullet")
 file(STRINGS "${BULLET_PHYSICS_SOURCE_DIR}/VERSION" BULLET_VERSION LIMIT_COUNT 1)
@@ -46,5 +47,6 @@ add_custom_target(sandbox_dependencies
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:freetype>" "${bundle}/lib/freetype.lib"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_LINKER_FILE:assimp>" "${bundle}/lib/assimp-vc143-mt.lib"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:assimp>" "${bundle}/bin"
-    DEPENDS glfw LinearMath BulletCollision freetype assimp
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:meshoptimizer>" "${bundle}/lib/meshoptimizer.lib"
+    DEPENDS glfw LinearMath BulletCollision freetype assimp meshoptimizer
     VERBATIM)
