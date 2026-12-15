@@ -10,13 +10,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Direct,
         Mdi,
         Compact,
-        Bindless
+        Bindless,
+        HiZ
     };
 
     constexpr const char* submissionName(Submission mode)
     {
         switch (mode)
         {
+        case Submission::HiZ:
+            return "hiz";
         case Submission::Bindless:
             return "bindless";
         case Submission::Compact:
@@ -47,6 +50,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         vec4 eyeFocal{};
         float pixelBudget{};
         uint32_t culling{}, byMaterial{};
+        alignas(16) mat4 vp{1};
+        vec4 viewport{};
     };
 
     struct alignas(16) CullGroup
@@ -61,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uvec4 first, count;
     };
 
-    static_assert(sizeof(CullCamera) == 128 && offsetof(CullCamera, pixelBudget) == 112);
+    static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
     static_assert(sizeof(CullGroup) == 48 && sizeof(CullPrimitive) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
@@ -79,6 +84,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Buffer *commands{}, *counters{}, *gathered{};
         std::span<const GroupSummary> results;
-        bool pending{}, byMaterial{}, compact{};
+        Buffer *occluders{}, *depthCounters{};
+        std::span<const GroupSummary> depthResults;
+        bool pending{}, byMaterial{}, compact{}, hiz{};
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

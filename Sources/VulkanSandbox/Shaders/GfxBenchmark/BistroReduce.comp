@@ -1,0 +1,24 @@
+#version 460
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 5) uniform sampler2D sourceDepth;
+layout(r32f, binding = 12) writeonly uniform image2D destination;
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(destination);
+    if (any(greaterThanEqual(cell, size)))
+        return;
+
+    // Standard LESS depth. A single uncovered sample must keep the entire cell open.
+    // Later mip extents round down, so the final cell may need a third row or column.
+    ivec2 inputSize = textureSize(sourceDepth, 0);
+    ivec2 first = cell * 2;
+    ivec2 end = mix(first + 2, inputSize, equal(cell, size - 1));
+    float farthest = 0.0;
+    for (int y = first.y; y < end.y; ++y)
+        for (int x = first.x; x < end.x; ++x)
+            farthest = max(farthest, texelFetch(sourceDepth, ivec2(x, y), 0).r);
+    imageStore(destination, cell, vec4(farthest));
+}

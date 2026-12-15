@@ -10,6 +10,10 @@ layout(std140, binding = 0) uniform Camera
     float pixelBudget;
     uint culling;
     uint byMaterial;
+#ifdef HIZ
+    mat4 vp;
+    vec4 viewport;
+#endif
 };
 
 struct Group
@@ -43,6 +47,8 @@ struct Summary
     uint triangles;
     uint levels[3];
     uint drawCount;
+    uint hidden;
+    uint saved;
 };
 
 layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
@@ -53,6 +59,11 @@ layout(std430, binding = 4) writeonly buffer Statistics { Summary summaries[]; }
 shared uint original;
 shared uint triangles;
 shared uint levels[3];
+#ifdef HIZ
+shared uint hidden;
+shared uint saved;
+layout(binding = 5) uniform sampler2D pyramid;
+#endif
 
 #ifdef COMPACT_DRAWS
 shared uvec2 ranges[64];
@@ -82,6 +93,47 @@ uint selectLod(Primitive p)
     return p.centerError1.w * eyeFocal.w <= limit ? 1 : 0;
 }
 
+#ifdef HIZ
+bool occluded(Primitive p)
+{
+    vec2 lo = vec2(1);
+    vec2 hi = vec2(-1);
+    float nearest = 1.0;
+    for (int i = 0; i < 8; ++i)
+    {
+        vec3 signCorner = vec3((i & 1) != 0 ? 1 : -1, (i & 2) != 0 ? 1 : -1, (i & 4) != 0 ? 1 : -1);
+        vec3 position = p.centerError1.xyz + signCorner * p.extentsError2.xyz;
+        vec4 clip = vp * vec4(position, 1);
+        // Keep boxes intersecting the near plane, including boxes containing the camera.
+        if (clip.w <= 0.0 || clip.z <= -clip.w)
+            return false;
+        vec3 ndc = clip.xyz / clip.w;
+        lo = min(lo, ndc.xy);
+        hi = max(hi, ndc.xy);
+        nearest = min(nearest, ndc.z * 0.5 + 0.5);
+    }
+
+    // Expand by a pixel to cover rounding at projected edges. The Vulkan viewport is positive.
+    ivec2 last = ivec2(viewport.xy) - 1;
+    ivec2 a = max(ivec2(floor((lo * 0.5 + 0.5) * viewport.xy)) - 1, ivec2(0));
+    ivec2 b = min(ivec2(ceil((hi * 0.5 + 0.5) * viewport.xy)), last);
+    if (any(greaterThan(a, b)))
+        return false;
+
+    // Mip zero covers 2x2 full-resolution pixels. Odd trailing cells belong to the last texel.
+    int span = max(b.x - a.x, b.y - a.y) + 1;
+    int mip = clamp(findMSB(span) - 2, 0, textureQueryLevels(pyramid) - 1);
+    ivec2 limit = textureSize(pyramid, mip) - 1;
+    a = min(a >> (mip + 1), limit);
+    b = min(b >> (mip + 1), limit);
+    for (int y = a.y; y <= b.y; ++y)
+        for (int x = a.x; x <= b.x; ++x)
+            if (nearest <= texelFetch(pyramid, ivec2(x, y), mip).r + 0.00001)
+                return false;
+    return true;
+}
+#endif
+
 Command makeDraw(uint index, bool keepGroup, bool testGroup)
 {
     Primitive p = primitives[index];
@@ -89,10 +141,28 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
         return Command(0, 0, 0, 0, 0);
 
     uint level = selectLod(p);
+#ifdef OCCLUDERS
+    // Prefer large, inexpensive surfaces. Use the same LOD and alpha test as the colour pass.
+    vec3 e = p.extentsError2.xyz;
+    if (max(max(e.x * e.y, e.y * e.z), e.z * e.x) < 1.0 || p.count[level] > 256 * 3)
+        return Command(0, 0, 0, 0, 0);
+#endif
     atomicAdd(original, p.count.x / 3);
+#ifdef HIZ
+    if (occluded(p))
+    {
+        atomicAdd(hidden, 1);
+        atomicAdd(saved, p.count[level] / 3);
+        return Command(0, 0, 0, 0, 0);
+    }
+#endif
     atomicAdd(triangles, p.count[level] / 3);
     atomicAdd(levels[level], 1);
+#ifdef OCCLUDERS
+    return Command(p.count[level], 1, p.first[level], 0, gl_WorkGroupID.x);
+#else
     return Command(p.count[level], 1, p.first[level], 0, 0);
+#endif
 }
 
 void main()
@@ -103,6 +173,9 @@ void main()
     if (lane == 0)
     {
         original = triangles = 0;
+#ifdef HIZ
+        hidden = saved = 0;
+#endif
         levels[0] = levels[1] = levels[2] = 0;
     }
     barrier();
@@ -160,6 +233,13 @@ void main()
 #endif
     if (lane == 0)
     {
+#ifdef HIZ
+        summaries[material].hidden = hidden;
+        summaries[material].saved = saved;
+#else
+        summaries[material].hidden = 0;
+        summaries[material].saved = 0;
+#endif
         summaries[material].drawCount = drawCount;
         summaries[material].original = original;
         summaries[material].triangles = triangles;

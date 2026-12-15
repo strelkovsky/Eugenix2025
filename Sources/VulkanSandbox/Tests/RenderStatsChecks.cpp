@@ -87,7 +87,7 @@ namespace
     {
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
         // A 32-bit counter rolls over inside the second interval.
-        const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12};
+        const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12, 14, 16};
         double intervals[PassTimings::names.size()]{};
         const auto total = GpuTimestamps::split(ticks, intervals, 32, 500'000);
         PassTimings passes;
@@ -97,7 +97,7 @@ namespace
         double sum = 0;
         for (size_t i = 0; i < passes.names.size(); ++i)
             sum += passes.average(i);
-        return passes.frames == 2 && sum == total && total == 8 && passes.average(1) == 2;
+        return passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2;
     }
 
     constexpr bool checkLocalMemory()
@@ -164,6 +164,25 @@ namespace
         return uncull.queue.tested == 0 && uncull.queue.culled == 0;
     }
 
+    constexpr bool checkOcclusionCounters()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        // Six primitives pass the frustum, two are hidden, four merge into three draws.
+        constexpr GroupSummary surface[] = {{600, 350, {2, 1, 1}, 3, 2, 100}};
+        constexpr GroupSummary depth[] = {{200, 50, {1, 0, 0}, 9}};
+        RenderStats frame;
+        auto camera = resolveIndirect(frame, surface, false, 9, true);
+        resolveDepth(frame, camera, depth);
+        Measurement run;
+        run.sceneTriangles = camera.triangles;
+        run.visibleTriangles = camera.visibleTriangles;
+        run.saved = camera.saved;
+        return frame.queue.culled == 3 && frame.queue.opaque == 6 && frame.triangles == 400 &&
+               frame.instances == 4 && frame.draws == 12 && camera.depthTriangles == 50 &&
+               camera.hidden == 2 && run.rejectedPercent(1200) == 50 && run.lodReduction() == 25;
+    }
+
+    static_assert(checkOcclusionCounters());
     static_assert(checkIndirectCounters());
     static_assert(checkBistroReduction());
     static_assert(checkPassTimings());

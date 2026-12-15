@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
                       VkFormat format, uint32_t layers = 1,
                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
-                      BarrierMode mode = BarrierMode::Synchronization2)
+                      BarrierMode mode = BarrierMode::Synchronization2, VkImageUsageFlags extraUsage = 0)
         {
             if (this->device || image)
                 return fail(ErrorKind::InvalidState, "Texture already initialized");
@@ -64,6 +64,7 @@ namespace Eugenix::Vulkan
                 ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
             if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
                 ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            ci.usage |= extraUsage;
             EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
             VkMemoryRequirements req;
             vkGetImageMemoryRequirements(device, image, &req);

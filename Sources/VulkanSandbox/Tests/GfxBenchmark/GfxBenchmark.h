@@ -100,6 +100,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(textureTable.init(_device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
                                      repeatSampler, textures, capacity));
             _bindless.program.usesTextureTable = true;
+            _depthOnly.program.usesTextureTable = true;
             std::printf("Bistro texture table | %u / %u maps | %zu materials\n",
                         textureTable.size, capacity, materials.size());
             return {};
@@ -109,9 +110,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
             if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact" &&
-                mode != "bindless")
+                mode != "bindless" && mode != "hiz")
                 return fail(ErrorKind::Initialization,
-                            "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact or bindless");
+                            "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless or hiz");
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -137,9 +138,20 @@ namespace Eugenix::Vulkan::Tutorial
                 _config.vulkan.features.drawIndirectFirstInstance && _primitives.size() <= _maxIndirectCount)
                 EX_TRY(prepareTextureTable());
 
-            if (mode == "bindless" && textureTable.set)
+            VkFormatProperties format{};
+            vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            _canHiZ = textureTable.set && (format.optimalTilingFeatures & required) == required;
+
+            if (mode == "hiz" && _canHiZ)
+                _submission = Submission::HiZ;
+            else if ((mode == "bindless" || mode == "hiz") && textureTable.set)
+            {
                 _submission = Submission::Bindless;
-            else if (mode == "bindless" || mode == "compact" || mode == "mdi")
+                if (mode == "hiz")
+                    std::puts("Bistro hiz unavailable, using bindless");
+            }
+            else if (mode == "hiz" || mode == "bindless" || mode == "compact" || mode == "mdi")
             {
                 _submission = mode != "mdi" && _canCompact ? Submission::Compact : Submission::Mdi;
                 if (mode != Bistro::submissionName(_submission))
@@ -166,6 +178,12 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(slot.commands, commandBuffer(slots));
                 if (textureTable.set)
                     EX_ASSIGN(slot.gathered, commandBuffer(_primitives.size() + 1));
+                if (_canHiZ)
+                {
+                    EX_ASSIGN(slot.occluders, commandBuffer(_primitives.size()));
+                    EX_ASSIGN(slot.depthCounters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
+                    EX_ASSIGN(slot.depthResults, slot.depthCounters->mapped<Bistro::GroupSummary>());
+                }
                 EX_ASSIGN(slot.counters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
                 EX_ASSIGN(slot.results, slot.counters->mapped<Bistro::GroupSummary>());
             }
@@ -245,6 +263,16 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
+            if (_canHiZ)
+            {
+                const VkExtent2D half{(extent.width + 1) / 2, (extent.height + 1) / 2};
+                const auto levels = std::bit_width(std::max(half.width, half.height));
+                _pyramid = &images.emplace_back();
+                EX_TRY(_pyramid->init(_device, _deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT, 1,
+                                      VK_SAMPLE_COUNT_1_BIT, levels, BarrierMode::Synchronization2,
+                                      VK_IMAGE_USAGE_STORAGE_BIT));
+                _pyramid->nearest = true;
+            }
             auto size = extent;
             for (auto& level : _bloom)
             {
@@ -256,6 +284,8 @@ namespace Eugenix::Vulkan::Tutorial
             auto& targets = _profiler.memory.targets;
             targets = color->allocationBytes() + depth->allocationBytes() + _hdr->allocationBytes() +
                       _depth->allocationBytes() + _air->allocationBytes();
+            if (_pyramid)
+                targets += _pyramid->allocationBytes();
             for (const auto* level : _bloom)
                 targets += level->allocationBytes();
             restart();
@@ -290,6 +320,8 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto parts = slot.byMaterial ? _groups.size() : _primitives.size();
                     auto camera = Bistro::resolveIndirect(frame, slot.results, slot.byMaterial, parts,
                                                           slot.compact);
+                    if (slot.hiz)
+                        Bistro::resolveDepth(frame, camera, slot.depthResults);
                     if (auto& pending = _pending[_frameIndex])
                     {
                         camera.draws = pending->draws;
@@ -316,7 +348,12 @@ namespace Eugenix::Vulkan::Tutorial
                                 _run.rejectedPercent(_totalTriangles));
                     std::printf("Bistro LOD %s | %.1f / %.1f / %.1f primitives | %.0f -> %.0f triangles | "
                                 "%.2f%% saved\n", _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1],
-                                _run.levels[2], _run.visibleTriangles, _run.sceneTriangles, _run.lodReduction());
+                                _run.levels[2], _run.visibleTriangles, _run.sceneTriangles + _run.saved,
+                                _run.lodReduction());
+                    if (_submission == Submission::HiZ)
+                        std::printf("Bistro Hi-Z %s | %.1f hidden | %.0f triangles skipped | %.0f depth "
+                                    "triangles | %.0f net saved\n", _run.culling ? "on" : "off",
+                                    _run.hidden, _run.saved, _run.depthTriangles, _run.saved - _run.depthTriangles);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     _profiler.memory.print();
@@ -381,6 +418,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
                                 _run.levels[2]);
                     ImGui::Text("LOD saved %.1f%% of visible triangles", _run.lodReduction());
+                    if (_submission == Submission::HiZ)
+                    {
+                        ImGui::Text("Hi-Z   %.1f hidden   |   %.0f tris skipped", _run.hidden, _run.saved);
+                        ImGui::Text("Depth pass %.0f tris   |   Net %.0f", _run.depthTriangles,
+                                    _run.saved - _run.depthTriangles);
+                    }
                     if (_submission != Submission::Direct)
                         ImGui::Text("Commands %.1f   |   Camera calls %.1f", _run.indirectCommands,
                                     _run.sceneDraws);
@@ -392,6 +435,8 @@ namespace Eugenix::Vulkan::Tutorial
                             benchmarkButton(Submission::Compact, "Benchmark compact MDI");
                         if (textureTable.set)
                             benchmarkButton(Submission::Bindless, "Benchmark bindless");
+                        if (_canHiZ)
+                            benchmarkButton(Submission::HiZ, "Benchmark bindless + Hi-Z");
                     }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
@@ -417,7 +462,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
-                if (_submission == Submission::Bindless)
+                if (usesBindless())
                     ImGui::Text("Texture table   %u maps / %zu materials", textureTable.size, _groups.size());
                 if (ImGui::TreeNode("Mesh traffic model"))
                 {
@@ -491,12 +536,17 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool usesBindless() const
+        {
+            return _submission == Submission::Bindless || _submission == Submission::HiZ;
+        }
+
         void beginCity(const Params& p)
         {
             clearColor(0, 0, 0, 0);
             begin({_hdr}, _depth);
             bindings.cube = _probe;
-            auto& surface = _submission == Submission::Bindless ? _bindless : _surface;
+            auto& surface = usesBindless() ? _bindless : _surface;
             use(surface);
             surface.params = p;
         }
@@ -559,6 +609,58 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> drawOccluders(const Params& p, Bistro::IndirectFrame& slot)
+        {
+            _occluders.params = _cull.params;
+            bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
+                        .auxiliary = slot.depthCounters};
+            EX_TRY(run(_occluders, uint32_t(_groups.size())));
+
+            begin({}, _depth);
+            bindings = {.vertices = _gpuMaterials};
+            use(_depthOnly);
+            _depthOnly.params = p;
+            EX_TRY(bindDraw());
+            vkCmdDrawIndexedIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
+                                     sizeof(VkDrawIndexedIndirectCommand));
+            ++_stats.drawCalls;
+            end();
+            sample(_depth);
+            return {};
+        }
+
+        Result<> buildPyramid()
+        {
+            _pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            auto size = _pyramid->extent;
+            for (uint32_t level = 0; level < _pyramid->levels; ++level)
+            {
+                // Use disjoint views. Each dispatch publishes its writes to the next level.
+                Inputs inputs{};
+                inputs.textures[0] = level ? _pyramid : _depth;
+                if (level)
+                    inputs.inputMip = level - 1;
+                inputs.output = _pyramid;
+                inputs.outputLevel = level;
+                EX_TRY(dispatch("BistroReduce.comp", inputs, {}, (size.width + 7) / 8,
+                                (size.height + 7) / 8));
+                size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
+            }
+            sample(_pyramid);
+            return {};
+        }
+
+        Result<> prepareDepth(const Params& p, Bistro::IndirectFrame* slot)
+        {
+            if (slot)
+                EX_TRY(drawOccluders(p, *slot));
+            EX_TRY(gpuCheckpoint(cmd));
+            if (slot)
+                EX_TRY(buildPyramid());
+            EX_TRY(gpuCheckpoint(cmd));
+            return {};
+        }
+
         Result<> drawIndirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
             auto& slot = _indirectFrames[_frameIndex];
@@ -571,13 +673,18 @@ namespace Eugenix::Vulkan::Tutorial
                     frustum.debug->Record(mat4(1), part.bounds,
                                           Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
             }
-            const bool bindless = _submission == Submission::Bindless;
+            const bool bindless = usesBindless();
             const bool compact = bindless || _submission == Submission::Compact;
-            _cull.shader = compact ? "BistroCompact.comp" : "BistroCull.comp";
+            slot.hiz = _submission == Submission::HiZ && frustum.cull;
+            _cull.shader = slot.hiz ? "BistroHiZ.comp" : compact ? "BistroCompact.comp" : "BistroCull.comp";
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
-                            _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(_byMaterial)};
+                            _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(_byMaterial),
+                            p.vp, vec4(float(width()), float(height()), 0, 0)};
+            EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.commands,
                         .auxiliary = slot.counters};
+            if (slot.hiz)
+                bindings.textures[0] = _pyramid;
             // Renderer::dispatch publishes compute writes to subsequent indirect reads.
             EX_TRY(run(_cull, uint32_t(_groups.size())));
             if (bindless)
@@ -666,7 +773,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (_submission != Submission::Direct)
                 EX_TRY(drawIndirect(p, focalPixels, visibility));
             else
+            {
+                EX_TRY(prepareDepth(p, nullptr));
                 EX_TRY(drawDirect(p, focalPixels, visibility));
+            }
             end();
             sample(_hdr);
             sample(_depth);
@@ -726,12 +836,14 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Submission _submission = Submission::Direct;
-        bool _canCompact{};
+        bool _canCompact{}, _canHiZ{};
         uint32_t _maxIndirectCount{};
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;
         Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
         Kernel<uvec4> _gather{"BistroGather.comp"};
+        Kernel<Bistro::CullCamera> _occluders{"BistroOccluders.comp"};
+        Texture* _pyramid{};
 
         Mesh _city, _quad;
         std::vector<Bistro::Material> _materials;
@@ -747,6 +859,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
         Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> _bindless{{"BistroBindless.vert", "BistroBindless.frag"}};
+        Pass<Params> _depthOnly{{"BistroBindless.vert", "BistroDepth.frag"}};
         Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};

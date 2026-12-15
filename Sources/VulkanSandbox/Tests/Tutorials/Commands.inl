@@ -140,9 +140,14 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
         if (i == 12 && t->levels > 1 && in.outputLevel >= t->mipViews.size())
             return fail(ErrorKind::InvalidState, "Invalid storage image mip level");
-        key.images[i - 5] = {i == 12 ? VK_NULL_HANDLE : filter,
-                             (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view,
-                             t->layout};
+        auto view = (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view;
+        if (i == 5 && in.inputMip != VK_REMAINING_MIP_LEVELS)
+        {
+            if (in.inputMip >= t->mipViews.size())
+                return fail(ErrorKind::InvalidState, "Invalid sampled mip level");
+            view = t->mipViews[in.inputMip];
+        }
+        key.images[i - 5] = {i == 12 ? VK_NULL_HANDLE : filter, view, t->layout};
     }
     if (in.table[0])
     {

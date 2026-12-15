@@ -11,7 +11,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 {
     struct PassTimings
     {
-        static constexpr std::array names = {"Geometry + lighting", "SSAO + atmosphere",
+        static constexpr std::array names = {"Depth prepass",      "Hi-Z build",
+                                             "Geometry + lighting", "SSAO + atmosphere",
                                              "Bloom (4 levels)",    "Composite + tone map",
                                              "FXAA + debug",        "ImGui + transition"};
         static constexpr unsigned startupCount = 3;
@@ -52,6 +53,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Visibility
     {
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
+        uint32_t hidden{}, saved{}, depthTriangles{};
         std::array<uint32_t, 3> levels{};
     };
 
@@ -60,9 +62,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         uint32_t original{}, triangles{};
         std::array<uint32_t, 3> levels{};
-        uint32_t drawCount{};
+        uint32_t drawCount{}, hidden{}, saved{};
     };
-    static_assert(sizeof(GroupSummary) == 24);
+    static_assert(sizeof(GroupSummary) == 32);
 
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
                                          bool byMaterial, size_t partCount, bool compact)
@@ -75,6 +77,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             camera.visibleTriangles += group.original;
             camera.triangles += group.triangles;
             camera.indirectCommands += group.drawCount;
+            camera.hidden += group.hidden;
+            camera.saved += group.saved;
             for (size_t i = 0; i < camera.levels.size(); ++i)
                 camera.levels[i] += group.levels[i];
         }
@@ -84,7 +88,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         frame.instances += compact ? camera.indirectCommands : primitives;
         auto& queue = frame.queue;
         ++queue.queues;
-        queue.opaque = byMaterial ? materials : primitives;
+        // Queue counters describe frustum rejection only. Hi-Z is measured after LOD selection.
+        queue.opaque = byMaterial ? materials : primitives + camera.hidden;
         if (queue.frustumCulling)
         {
             queue.tested = partCount;
@@ -93,6 +98,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         queue.largestBatch = queue.opaque ? 1 : 0;
         queue.ordered = queue.submitted = {materials ? 1u : 0u, materials, queue.opaque, queue.opaque};
         return camera;
+    }
+
+    constexpr void resolveDepth(RenderStats& frame, Visibility& camera,
+                                std::span<const GroupSummary> summaries)
+    {
+        for (const auto& group : summaries)
+        {
+            camera.depthTriangles += group.triangles;
+            frame.triangles += group.triangles;
+            frame.draws += group.drawCount;
+            frame.instances += group.levels[0] + group.levels[1] + group.levels[2];
+        }
     }
 
     class Measurement
@@ -105,6 +122,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<double, samples> times{};
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
+        double hidden{}, saved{}, depthTriangles{};
         bool culling{};
         unsigned queries{};
         PassTimings passes;
@@ -137,6 +155,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneDraws += camera.draws;
             indirectCommands += camera.indirectCommands;
             sceneTriangles += camera.triangles;
+            hidden += camera.hidden;
+            saved += camera.saved;
+            depthTriangles += camera.depthTriangles;
             visibleTriangles += camera.visibleTriangles;
             for (size_t i = 0; i < levels.size(); ++i)
                 levels[i] += camera.levels[i];
@@ -152,6 +173,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneDraws /= samples;
             indirectCommands /= samples;
             sceneTriangles /= samples;
+            hidden /= samples;
+            saved /= samples;
+            depthTriangles /= samples;
             visibleTriangles /= samples;
             for (auto& level : levels)
                 level /= samples;
@@ -180,7 +204,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         constexpr double lodReduction() const
         {
-            return visibleTriangles ? (1.0 - sceneTriangles / visibleTriangles) * 100.0 : 0.;
+            return visibleTriangles ? (1.0 - (sceneTriangles + saved) / visibleTriangles) * 100.0 : 0.;
         }
 
         double percentile(unsigned p) const

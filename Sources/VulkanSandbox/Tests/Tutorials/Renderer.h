@@ -115,6 +115,8 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t outputLevel{};
         std::array<Texture*, 4> table{};
         DynamicUniformSlice constants{};
+        // Optional single-level view for the first sampled image (binding 5).
+        uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
     };
 
     class Renderer : public VulkanSampleApp

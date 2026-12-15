@@ -31,6 +31,13 @@ layout(binding = 11) uniform samplerCube street;
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 geometric;
 layout(location = 2) in vec2 uv;
+#ifdef DEPTH_ONLY
+void main()
+{
+    if (texture(albedo, uv).a < .38)
+        discard;
+}
+#else
 layout(location = 0) out vec4 radiance;
 
 float visibility(vec3 n)
@@ -124,3 +131,4 @@ void main()
 #endif
     radiance = vec4(direct + indirect + 6.0 * emissive * vec3(1, .71, .40), 1.0);
 }
+#endif
