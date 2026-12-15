@@ -46,7 +46,14 @@ namespace Eugenix::Sandbox::UI
         ImGui::Text("Mesh        %4zu -> %4zu", a.meshes, b.meshes);
         ImGui::Text("Batches     %4zu -> %4zu", a.batches, b.batches);
         ImGui::Text("Largest batch  %9zu", stats.largestBatch);
-        ImGui::Text("Est. fewer calls %7zu", stats.potentialDrawSavings);
+        if (stats.supportsInstancing)
+        {
+            ImGui::Text("Instancing    %3s   [F9]", stats.autoInstance ? "ON" : "OFF");
+            ImGui::Text("Groups / items %4zu/%4zu", stats.instancedDraws, stats.instancedItems);
+            ImGui::Text("Saved / possible %3zu/%3zu", stats.savedDraws(), stats.potentialDrawSavings);
+        }
+        else
+            ImGui::Text("Est. fewer calls %7zu", stats.potentialDrawSavings);
     }
 
     // Standalone overlay for samples without the Vulkan command counters.
@@ -75,6 +82,8 @@ namespace Eugenix::Sandbox::UI
             }
             if (stats.queues && ImGui::IsKeyPressed(ImGuiKey_F6, false))
                 stats.sortOpaque = !stats.sortOpaque;
+            if (stats.supportsInstancing && ImGui::IsKeyPressed(ImGuiKey_F9, false))
+                stats.autoInstance = !stats.autoInstance;
             if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
                 bindings.enabled = !bindings.enabled;
         }

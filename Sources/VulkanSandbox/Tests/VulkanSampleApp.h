@@ -246,6 +246,7 @@ namespace Eugenix::Vulkan
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             _stats = {};
             _stats.queue.sortOpaque = _panel.sortOpaque;
+            _stats.queue.autoInstance = _panel.autoInstance;
             _stats.descriptorCacheEnabled = _panel.descriptorCacheEnabled;
             const auto start = std::chrono::steady_clock::now();
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));

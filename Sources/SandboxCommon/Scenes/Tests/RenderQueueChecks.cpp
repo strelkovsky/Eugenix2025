@@ -2,6 +2,7 @@
 #include "SandboxCommon/Scenes/ColorBlending.h"
 #include "SandboxCommon/Scenes/Deferred.h"
 #include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/Scenes/SceneInstances.h"
 #include "SandboxCommon/Simulation/Indirect.h"
 
 #include <algorithm>
@@ -315,6 +316,61 @@ namespace
         }
     }
 
+    void checkInstances()
+    {
+        using namespace Sandbox::Scenes;
+        RenderQueue queue;
+        RenderQueueStats stats;
+        std::array<SceneInstance, instanceCapacity> instances;
+        QueueDeferredScene(queue, {0, 3.5f, 9}, 1, -1);
+        for (const auto batch : queue.Batches(stats))
+        {
+            check(batch.size() == 4 && PackInstances(batch, InstanceLayout::Deferred, instances),
+                  "One instanced G-buffer draw");
+            for (std::size_t i = 0; i < batch.size(); ++i)
+                check(instances[i].model == batch[i].model && instances[i].attributes == batch[i].color,
+                      "Deferred tint stays with its transform");
+        }
+
+        for (bool sort : {false, true})
+        {
+            stats = {.sortOpaque = sort};
+            QueuePBRGrid(queue, {8, 0, 22});
+            std::size_t first = 0;
+            for (const auto batch : queue.Batches(stats))
+            {
+                auto remaining = std::span(instances).subspan(first);
+                check(PackInstances(batch, InstanceLayout::PBR, remaining), "PBR batch fits");
+                for (std::size_t i = 0; i < batch.size(); ++i)
+                {
+                    const auto& sphere = PBRGrid()[batch[i].dataIndex];
+                    const auto& value = instances[first + i];
+                    check(value.model == sphere.model && value.attributes.x == sphere.metallic &&
+                              value.attributes.y == sphere.roughness,
+                          "Preserve PBR data at base instance");
+                }
+                first += batch.size();
+                ++stats.instancedDraws;
+                stats.instancedItems += batch.size();
+            }
+            check(first == 49 && stats.instancedDraws == 7 && stats.savedDraws() == 42 &&
+                      stats.savedDraws() == stats.potentialDrawSavings,
+                  "PBR draw savings with either sort mode");
+        }
+
+        const auto first = instances.front();
+        QueueDeferredScene(queue, {}, 1, -1);
+        for (const auto batch : queue.Batches())
+            check(!PackInstances(batch, InstanceLayout::Deferred, std::span(instances).first(3)) &&
+                      instances.front().model == first.model,
+                  "No partial writes on overflow");
+
+        queue.Begin({});
+        queue.Submit({});
+        for (const auto batch : queue.Batches())
+            check(!PackInstances(batch, InstanceLayout::Deferred, instances), "Single direct draw");
+    }
+
     void checkIndirect()
     {
         namespace Indirect = Sandbox::Simulation::Indirect;
@@ -446,6 +502,7 @@ int main(int argc, char** argv)
     checkScene();
     checkDeferred();
     checkPBR();
+    checkInstances();
     checkIndirect();
     if (!failures && argc == 2 && std::string_view(argv[1]) == "--benchmark")
         benchmarkScenes();

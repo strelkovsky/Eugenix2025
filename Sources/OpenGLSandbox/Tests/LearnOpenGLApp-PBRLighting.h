@@ -20,24 +20,6 @@
 
 namespace Eugenix::LearnPBRLighting
 {
-    inline constexpr std::string_view vertex = R"glsl(
-#version 460 core
-layout(location = 0) in vec3 position;
-layout(location = 1) in vec3 normal;
-uniform mat4 model;
-uniform mat4 viewProjection;
-out vec3 worldPosition;
-out vec3 worldNormal;
-
-void main()
-{
-    vec4 world = model * vec4(position, 1.0);
-    worldPosition = world.xyz;
-    worldNormal = transpose(inverse(mat3(model))) * normal;
-    gl_Position = viewProjection * world;
-}
-)glsl";
-
     inline constexpr std::string_view fragment = R"glsl(
 #version 460 core
 in vec3 worldPosition;
@@ -46,8 +28,8 @@ uniform vec3 cameraPosition;
 uniform vec3 albedo;
 uniform vec3 lightPosition;
 uniform float lightIntensity;
-uniform float metallic;
-uniform float roughness;
+flat in float metallic;
+flat in float roughness;
 uniform float exposure;
 uniform int displayMode;
 out vec4 color;
@@ -107,7 +89,7 @@ namespace Eugenix
     protected:
         bool onInit() override
         {
-            _program = MakeShaderProgram(LearnPBRLighting::vertex, LearnPBRLighting::fragment);
+            _program = MakeShaderProgram(Tutorial::pbrVertex, LearnPBRLighting::fragment);
             if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
                                           _array, _vertices, _indices, _indexCount))
                 return false;
@@ -156,7 +138,8 @@ namespace Eugenix
             _array.Bind(&_stateCache);
 
             Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
-            Tutorial::DrawPBRGrid(_program, _sphereQueue, _indexCount, _queueStats);
+            Tutorial::DrawQueue(_program, _sphereQueue, _indexCount, _queueStats,
+                                _sceneInstances, Sandbox::Scenes::InstanceLayout::PBR);
         }
 
         void onDebugUI() override
@@ -166,6 +149,7 @@ namespace Eugenix
 
         void onCleanup() override
         {
+            _sceneInstances.Destroy();
             _array.Destroy();
             _vertices.Destroy();
             _indices.Destroy();
@@ -185,6 +169,7 @@ namespace Eugenix
         Render::OpenGL::ShaderProgram _program;
         Sandbox::UI::PBRLightingSettings _settings;
         Render::RenderQueue _sphereQueue;
+        Render::OpenGL::Buffer _sceneInstances;
         uint32_t _indexCount{};
         float _time{};
     };

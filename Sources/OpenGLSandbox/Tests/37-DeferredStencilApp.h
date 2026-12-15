@@ -140,7 +140,8 @@ namespace Eugenix
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind(&_stateCache);
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
-            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
+            Tutorial::DrawQueue(_geometryProgram, _geometryQueue, _indexCount, _queueStats,
+                                _sceneInstances, Sandbox::Scenes::InstanceLayout::Deferred);
 
             // The lighting framebuffer shares geometry depth/stencil but has its own color texture.
             _gBuffer.BindForLighting(); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);
@@ -199,6 +200,7 @@ namespace Eugenix
         }
         void onCleanup() override
         {
+            _sceneInstances.Destroy();
             _gBuffer.Destroy(); _meshVao.Destroy(); _screenVao.Destroy(); _sphereVao.Destroy();
             _vertexBuffer.Destroy(); _indexBuffer.Destroy(); _sphereVertices.Destroy(); _sphereIndices.Destroy();
             _checkerTexture.Destroy(); _geometryProgram.Destroy(); _directionalProgram.Destroy(); _pointProgram.Destroy();
@@ -219,6 +221,7 @@ namespace Eugenix
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _directionalProgram, _pointProgram, _stencilProgram, _presentProgram;
         Render::RenderQueue _geometryQueue;
+        Render::OpenGL::Buffer _sceneInstances;
         uint32_t _indexCount{}, _sphereIndexCount{};
         float _time{0.35f};
         Sandbox::UI::DeferredLightingSettings _settings;

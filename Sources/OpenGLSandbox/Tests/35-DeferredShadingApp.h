@@ -27,15 +27,23 @@ namespace Eugenix::Deferred35
 layout(location = 0) in vec3 position;
 layout(location = 1) in vec3 normal;
 layout(location = 2) in vec2 uv;
+struct Instance { mat4 model; vec4 attributes; };
+layout(std430, binding = 2) readonly buffer InstanceData { Instance instances[]; };
+uniform bool useInstances;
+uniform vec3 tint;
+flat out vec3 instanceTint;
 uniform mat4 world;
 uniform mat4 viewProjection;
 out vec3 worldPosition;
 out vec3 worldNormal;
 out vec2 texCoord;
 void main() {
-    vec4 p = world * vec4(position, 1.0);
+    int index = gl_BaseInstance + gl_InstanceID;
+    mat4 transform = useInstances ? instances[index].model : world;
+    instanceTint = useInstances ? instances[index].attributes.rgb : tint;
+    vec4 p = transform * vec4(position, 1.0);
     worldPosition = p.xyz;
-    worldNormal = transpose(inverse(mat3(world))) * normal;
+    worldNormal = transpose(inverse(mat3(transform))) * normal;
     texCoord = uv;
     gl_Position = viewProjection * p;
 }
@@ -48,14 +56,14 @@ in vec3 worldPosition;
 in vec3 worldNormal;
 in vec2 texCoord;
 uniform sampler2D albedoTexture;
-uniform vec3 tint;
+flat in vec3 instanceTint;
 layout(location = 0) out vec4 outPosition;
 layout(location = 1) out vec4 outAlbedo;
 layout(location = 2) out vec4 outNormal;
 layout(location = 3) out vec2 outUV;
 void main() {
     outPosition = vec4(worldPosition, 1.0);
-    outAlbedo = vec4(texture(albedoTexture, texCoord).rgb * tint, 1.0);
+    outAlbedo = vec4(texture(albedoTexture, texCoord).rgb * instanceTint, 1.0);
     outNormal = vec4(normalize(worldNormal), 1.0);
     outUV = texCoord;
 }
@@ -160,7 +168,8 @@ namespace Eugenix
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f);
-            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
+            Tutorial::DrawQueue(_geometryProgram, _geometryQueue, _indexCount, _queueStats,
+                                _sceneInstances, Sandbox::Scenes::InstanceLayout::Deferred);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST);
@@ -192,6 +201,7 @@ namespace Eugenix
 
         void onCleanup() override
         {
+            _sceneInstances.Destroy();
             _gBuffer.Destroy(); _meshVao.Destroy(); _screenVao.Destroy();
             _vertexBuffer.Destroy(); _indexBuffer.Destroy(); _checkerTexture.Destroy();
             _geometryProgram.Destroy(); _displayProgram.Destroy();
@@ -205,6 +215,7 @@ namespace Eugenix
         Render::OpenGL::Texture2D _checkerTexture;
         Render::OpenGL::ShaderProgram _geometryProgram, _displayProgram;
         Render::RenderQueue _geometryQueue;
+        Render::OpenGL::Buffer _sceneInstances;
         uint32_t _indexCount{};
         float _angle{0.35f};
         Sandbox::UI::DeferredShadingSettings _settings;

@@ -71,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
             select(_array);
 
             Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
-            EX_TRY(drawPBRGrid(_program, _sphereQueue, _indexCount));
+            EX_TRY(drawQueue(_program, _sphereQueue, _indexCount));
 
             end();
             return {};

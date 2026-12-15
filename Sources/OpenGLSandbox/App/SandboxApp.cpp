@@ -111,7 +111,7 @@ namespace Eugenix
 			glfwPollEvents();
 			if (_width <= 0 || _height <= 0) { glfwWaitEvents(); lastTime = Time::Clock::now(); continue; }
 
-			_queueStats = { .sortOpaque = _queueStats.sortOpaque };
+			_queueStats = { .sortOpaque = _queueStats.sortOpaque, .autoInstance = _queueStats.autoInstance };
 			onUpdate(deltaTime.count());
 			_stateCache.BeginFrame();
 			onRender();

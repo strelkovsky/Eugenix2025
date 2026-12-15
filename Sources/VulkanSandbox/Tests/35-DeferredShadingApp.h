@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f);
-            EX_TRY(drawDeferredScene(_geometryProgram, _geometryQueue, _indexCount));
+            EX_TRY(drawQueue(_geometryProgram, _geometryQueue, _indexCount));
 
             clearColor(0.055f, 0.07f, 0.10f, 1.0f);
 

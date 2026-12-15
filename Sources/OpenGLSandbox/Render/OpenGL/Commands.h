@@ -43,9 +43,9 @@ namespace Eugenix::Render::OpenGL::Commands
 	}
 
 	inline void DrawIndexedInstanced(PrimitiveType primitiveType, uint32_t indicesCount,
-		DataType indexType, uint32_t instanceCount)
+		DataType indexType, uint32_t instanceCount, uint32_t firstInstance = 0)
 	{
-		glDrawElementsInstanced(to_opengl_type(primitiveType), indicesCount,
-			to_opengl_type(indexType), nullptr, static_cast<GLsizei>(instanceCount));
+		glDrawElementsInstancedBaseInstance(to_opengl_type(primitiveType), indicesCount,
+			to_opengl_type(indexType), nullptr, static_cast<GLsizei>(instanceCount), firstInstance);
 	}
 } // Eugenix::Render::Opengl

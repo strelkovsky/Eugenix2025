@@ -3,7 +3,7 @@
 #include "SampleApp.h"
 #include "Engine/Render/RenderQueue.h"
 #include "SandboxCommon/Scenes/Object.h"
-#include "SandboxCommon/Scenes/Lighting.h"
+#include "SandboxCommon/Scenes/SceneInstances.h"
 #include <span>
 #include "Engine/Geometry/VertexFormats.h"
 #include "SandboxCommon/Camera/LessonCamera.h"
@@ -66,6 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
             update(delta);
             EX_TRY(drawGui());
             EX_TRY(refreshTargets());
+            instanceCursor = 0;
             bindings = {};
             boundMesh = nullptr;
             return {};
@@ -186,8 +187,12 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Result<> bindDraw()
         {
-            EX_ASSIGN(bindings.constants, writeUniforms(parameters, parameterSize));
-            Program pipeline = *active;
+            return bindDraw(*active, bindings);
+        }
+
+        Result<> bindDraw(Program pipeline, Inputs& inputs)
+        {
+            EX_ASSIGN(inputs.constants, writeUniforms(parameters, parameterSize));
             pipeline.clockwise = true;
             if (boundMesh)
             {
@@ -203,7 +208,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkPipeline active{};
             EX_ASSIGN(active, graphics(pipeline));
             bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
-            EX_TRY(bind(bindings));
+            EX_TRY(bind(inputs));
             return {};
         }
         Result<> vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
@@ -226,30 +231,58 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawDeferredScene(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
+        Result<> drawQueue(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
         {
-            for (const auto batch : queue.Batches(_stats.queue))
-            {
-                for (const auto& item : batch)
-                {
-                    pass.params.world = item.model;
-                    pass.params.tint = glm::vec3(item.color);
-                    EX_TRY(indexed(indexCount));
-                }
-            }
-            return {};
-        }
+            using namespace Sandbox::Scenes;
+            using Params = decltype(pass.params);
+            static_assert(offsetof(Params, viewProjection) == 64, "SceneInstances.vert layout");
+            constexpr bool deferred = requires { pass.params.tint; };
+            constexpr auto layout = deferred ? InstanceLayout::Deferred : InstanceLayout::PBR;
+            auto& stats = _stats.queue;
+            stats.supportsInstancing = true;
 
-        Result<> drawPBRGrid(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
-        {
-            const auto& grid = Sandbox::Scenes::PBRGrid();
-            for (const auto batch : queue.Batches(_stats.queue))
+            std::array<SceneInstance, instanceCapacity> instances;
+            for (const auto batch : queue.Batches(stats))
             {
-                pass.params.metallic = grid[batch.front().dataIndex].metallic;
+                if (stats.autoInstance &&
+                    PackInstances(batch, layout, std::span(instances).subspan(instanceCursor)))
+                {
+                    if (!sceneInstances)
+                        EX_ASSIGN(sceneInstances, frameStorage(sizeof(instances)));
+
+                    // Each draw references its own slice until the frame completes.
+                    const auto count = uint32_t(batch.size());
+                    EX_TRY(sceneInstances->write(instances.data() + instanceCursor,
+                                                 count * sizeof(SceneInstance),
+                                                 instanceCursor * sizeof(SceneInstance)));
+                    Program variant = pass.program;
+                    variant.vertex = deferred ? "SceneDeferred.vert" : "ScenePBR.vert";
+                    variant.fragment = deferred ? "SceneDeferred.frag" : "Scene" + pass.program.fragment;
+                    auto inputs = bindings;
+                    inputs.instances = sceneInstances;
+                    EX_TRY(bindDraw(std::move(variant), inputs));
+                    vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, instanceCursor);
+                    _stats.draw(indexCount, count, pass.program.inputTopology());
+                    instanceCursor += count;
+                    ++stats.instancedDraws;
+                    stats.instancedItems += count;
+                    continue;
+                }
+
                 for (const auto& item : batch)
                 {
-                    pass.params.model = item.model;
-                    pass.params.roughness = grid[item.dataIndex].roughness;
+                    if constexpr (deferred)
+                    {
+                        pass.params.world = item.model;
+                        pass.params.tint = glm::vec3(item.color);
+                    }
+                    else
+                    {
+                        const auto& sphere = PBRGrid()[item.dataIndex];
+                        pass.params.model = item.model;
+                        pass.params.metallic = sphere.metallic;
+                        pass.params.roughness = sphere.roughness;
+                    }
                     EX_TRY(indexed(indexCount));
                 }
             }
@@ -287,6 +320,8 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         bool keys[GLFW_KEY_LAST + 1]{}, buttons[GLFW_MOUSE_BUTTON_LAST + 1]{};
+        Buffer* sceneInstances{};
+        uint32_t instanceCursor{};
         const Mesh* boundMesh{};
         const Program* active{};
         const void* parameters{};

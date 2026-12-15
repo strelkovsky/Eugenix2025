@@ -11,6 +11,7 @@ namespace Eugenix::Vulkan
       public:
         bool visible = true;
         bool sortOpaque = true;
+        bool autoInstance = true;
         bool cacheEnabled = true;
         bool descriptorCacheEnabled = true;
 
@@ -19,6 +20,7 @@ namespace Eugenix::Vulkan
         {
             // Compare completed frames only. An older frame can still be in flight after a mode change.
             if (_latest && (_latest->queue.sortOpaque != frame.queue.sortOpaque ||
+                            _latest->queue.autoInstance != frame.queue.autoInstance ||
                             _latest->bindings.enabled != frame.bindings.enabled ||
                             _latest->descriptorCacheEnabled != frame.descriptorCacheEnabled))
             {
@@ -67,6 +69,8 @@ namespace Eugenix::Vulkan
                 cacheEnabled = !cacheEnabled;
             if (_latest && _latest->setAllocations && ImGui::IsKeyPressed(ImGuiKey_F8, false))
                 descriptorCacheEnabled = !descriptorCacheEnabled;
+            if (_latest && _latest->queue.supportsInstancing && ImGui::IsKeyPressed(ImGuiKey_F9, false))
+                autoInstance = !autoInstance;
             if (!visible)
                 return;
 
