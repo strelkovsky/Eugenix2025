@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Render/RenderQueueStats.h"
 #include <cstdint>
 #include <optional>
 #include <vulkan/vulkan.h>
@@ -9,6 +10,7 @@ namespace Eugenix::Vulkan
     // Timings include the overlay. Counters describe only commands issued by the sample.
     struct RenderStats
     {
+        Render::RenderQueueStats queue;
         double cpuMs{};
         std::optional<double> gpuMs;
         uint32_t drawCalls{}, draws{}, dispatches{}, passes{};

@@ -183,7 +183,7 @@ namespace Eugenix
             _array.Bind();
 
             Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition());
-            Tutorial::DrawPBRGrid(_program, _sphereQueue, _indexCount);
+            Tutorial::DrawPBRGrid(_program, _sphereQueue, _indexCount, _queueStats);
         }
 
         void onDebugUI() override

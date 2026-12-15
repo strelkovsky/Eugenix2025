@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 #include "RenderStats.h"
+#include "SandboxCommon/UI/RenderQueuePanel.h"
 
 namespace Eugenix::Vulkan
 {
@@ -9,11 +10,20 @@ namespace Eugenix::Vulkan
     {
       public:
         bool visible = true;
+        bool sortOpaque = true;
 
         // Publish counts for the last completed submission. Average timings to keep them readable.
         void publish(const RenderStats& frame)
         {
+            // Compare completed frames only. An older frame can still be in flight after F6.
+            if (_latest && _latest->queue.sortOpaque != frame.queue.sortOpaque)
+            {
+                _hasInterval = false;
+                _nextRefresh = _cpuSum = _gpuSum = _sortSum = 0;
+                _cpuCount = _gpuCount = 0;
+            }
             _latest = frame;
+            _sortSum += frame.queue.sortUs;
             _cpuSum += frame.cpuMs;
             ++_cpuCount;
             if (frame.gpuMs)
@@ -28,6 +38,7 @@ namespace Eugenix::Vulkan
             if (!_hasInterval || now >= _nextRefresh)
             {
                 _cpu = _cpuSum / _cpuCount;
+                _sort = _sortSum / _cpuCount;
                 if (_gpuCount)
                     _gpu = _gpuSum / _gpuCount;
                 else
@@ -36,7 +47,7 @@ namespace Eugenix::Vulkan
             if (now >= _nextRefresh)
             {
                 _hasInterval = true;
-                _cpuSum = _gpuSum = 0;
+                _cpuSum = _gpuSum = _sortSum = 0;
                 _cpuCount = _gpuCount = 0;
                 _nextRefresh = now + 0.25;
             }
@@ -46,19 +57,14 @@ namespace Eugenix::Vulkan
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 visible = !visible;
+            if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F6, false))
+                sortOpaque = !sortOpaque;
             if (!visible)
                 return;
 
-            const auto& viewport = *ImGui::GetMainViewport();
-            ImGui::SetNextWindowPos({viewport.WorkPos.x + viewport.WorkSize.x - 12, viewport.WorkPos.y + 12},
-                                    ImGuiCond_Always, {1, 0});
-            ImGui::SetNextWindowBgAlpha(0.86f);
-            constexpr auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoFocusOnAppearing;
             ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {12, 10});
             ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6);
-            if (ImGui::Begin("##RenderStats", nullptr, flags))
+            if (Sandbox::UI::BeginStatsOverlay("##RenderStats"))
             {
                 ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER STATS");
                 ImGui::SameLine(158);
@@ -89,6 +95,11 @@ namespace Eugenix::Vulkan
                     ImGui::Text("Set binds      %9u", s.descriptorSets);
                     ImGui::Text("Sampled images %9u", s.sampledImages);
                     ImGui::Text("UBO binds      %9u", s.uniformBuffers);
+                    if (s.queue.queues)
+                    {
+                        ImGui::Separator();
+                        Sandbox::UI::DrawQueueStats(s.queue, _sort);
+                    }
                 }
             }
             ImGui::End();
@@ -99,7 +110,7 @@ namespace Eugenix::Vulkan
         std::optional<RenderStats> _latest;
         std::optional<double> _gpu;
         bool _hasInterval{};
-        double _cpu{}, _nextRefresh{}, _cpuSum{}, _gpuSum{};
+        double _sort{}, _sortSum{}, _cpu{}, _nextRefresh{}, _cpuSum{}, _gpuSum{};
         uint32_t _cpuCount{}, _gpuCount{};
     };
 } // namespace Eugenix::Vulkan

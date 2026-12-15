@@ -88,7 +88,7 @@ namespace Eugenix
             prepareLighting(view, projection);
 
             const RenderItem* previous = nullptr;
-            for (const auto& item : _queue.Sorted(order))
+            for (const auto& item : _queue.Sorted(_queueStats, order))
             {
                 if (!previous || previous->pipeline != item.pipeline)
                 {

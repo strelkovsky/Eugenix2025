@@ -23,9 +23,9 @@ namespace Eugenix::Tutorial
     }
 
     inline void DrawDeferredScene(Render::OpenGL::ShaderProgram& program, Render::RenderQueue& queue,
-                                  uint32_t indexCount)
+                                  uint32_t indexCount, Render::RenderQueueStats& stats)
     {
-        for (const auto& item : queue.Sorted())
+        for (const auto& item : queue.Sorted(stats))
         {
             program.SetUniform("world", item.model);
             program.SetUniform("tint", glm::vec3(item.color));
@@ -35,11 +35,11 @@ namespace Eugenix::Tutorial
     }
 
     inline void DrawPBRGrid(Render::OpenGL::ShaderProgram& program, Render::RenderQueue& queue,
-                            uint32_t indexCount)
+                            uint32_t indexCount, Render::RenderQueueStats& stats)
     {
         const auto& grid = Sandbox::Scenes::PBRGrid();
         const Render::RenderItem* previous = nullptr;
-        for (const auto& item : queue.Sorted())
+        for (const auto& item : queue.Sorted(stats))
         {
             const auto& sphere = grid[item.dataIndex];
             if (!previous || previous->material != item.material)

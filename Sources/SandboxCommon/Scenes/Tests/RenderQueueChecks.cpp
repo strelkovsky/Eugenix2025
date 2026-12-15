@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdio>
 #include <limits>
+#include <string_view>
 
 namespace
 {
@@ -82,6 +83,56 @@ namespace
         queue.Submit(item(1, alpha, 1, 2, 3, 10), {0, 0, 1});
         queue.Submit(item(2, alpha, 1, 2, 3, 2), {0, 0, 2});
         expect(queue, std::array{1, 2}, "Camera position is refreshed each frame");
+    }
+
+    void checkStats()
+    {
+        constexpr auto opaque = RenderLayer::Opaque;
+        constexpr auto alpha = RenderLayer::Transparent;
+        RenderQueue queue;
+        RenderQueueStats stats;
+        queue.Begin({});
+        check(queue.Sorted(stats).empty() && stats.queues == 1 && !stats.submitted.meshes &&
+                  !stats.ordered.meshes && stats.sortUs == 0,
+              "Empty pass adds no runs or sort cost");
+
+        queue.Submit(item(0, opaque, 1, 2, 3, 1));
+        queue.Submit(item(1, opaque, 0, 0, 0, 2));
+        queue.Submit(item(2, opaque, 1, 2, 3, 3));
+        const auto sorted = queue.Sorted(stats);
+        check(sorted.front().color.x == 1 && stats.moved == 2 && stats.opaque == 3 && !stats.transparent,
+              "Moved counts changed slots, not sort swaps");
+        check(stats.submitted.pipelines == 3 && stats.submitted.materials == 3 &&
+                  stats.submitted.meshes == 3 && stats.ordered.pipelines == 2 &&
+                  stats.ordered.materials == 2 && stats.ordered.meshes == 2,
+              "Count each consecutive resource ID independently");
+
+        RenderQueueStats off{.sortOpaque = false};
+        const auto original = queue.Sorted(off);
+        check(original[0].color.x == 0 && original[1].color.x == 1 && off.ordered.meshes == 3 && !off.moved &&
+                  off.sortUs == 0,
+              "Bypass restores original order even after sorting");
+
+        queue.Begin({});
+        queue.Submit(item(0, opaque, 1, 2, 3, 0));
+        check(queue.Sorted(stats).size() == 1 && stats.queues == 3 && stats.opaque == 4 &&
+                  stats.ordered.pipelines == 3 && stats.submitted.meshes == 4 && stats.moved == 2,
+              "Passes cannot merge identical first and last IDs");
+
+        queue.Begin({});
+        queue.Submit(item(0, alpha, 2, 0, 0, 1));
+        queue.Submit(item(1, opaque, 1, 0, 0, 0));
+        queue.Submit(item(2, opaque, 0, 0, 0, 0));
+        queue.Submit(item(3, alpha, 2, 0, 0, 3));
+        off = {.sortOpaque = false};
+        const auto mixed = queue.Sorted(off);
+        check(mixed[0].color.x == 1 && mixed[1].color.x == 2 && mixed[2].color.x == 3 &&
+                  mixed[3].color.x == 0 && off.transparent == 2 && off.opaque == 2 &&
+                  off.ordered.materials == 1 && off.ordered.meshes == 1 && off.ordered.pipelines == 3,
+              "F6 preserves layer order and alpha depth sorting");
+        const auto unsortedAlpha = queue.Sorted(off, TransparentOrder::Submission);
+        check(unsortedAlpha[2].color.x == 0 && unsortedAlpha[3].color.x == 3,
+              "Independent transparent ordering with opaque sorting disabled");
     }
 
     void checkScene()
@@ -205,7 +256,11 @@ namespace
         {
             constexpr float time = 0.75f;
             const glm::vec3 eye(0, 13, 23);
-            batch.Build(eye, time, requested);
+            RenderQueueStats stats;
+            batch.Build(eye, time, requested, &stats);
+            check(stats.submitted.meshes == std::size_t(batch.count) &&
+                      stats.ordered.meshes == std::size_t(std::min(batch.count, 2)),
+                  "Indirect mesh runs collapse to at most two");
             const int count = std::clamp(requested, 0, Indirect::maxDraws);
             check(batch.count == count, "Active indirect prefix");
             std::array<bool, Indirect::maxDraws> seen{};
@@ -238,16 +293,82 @@ namespace
                 check(distance >= lastDistance, "Front to back within each indirect mesh");
                 lastDistance = distance;
             }
+
+            RenderQueueStats off{.sortOpaque = false};
+            batch.Build(eye, time, requested, &off);
+            check(off.ordered.meshes == stats.submitted.meshes && off.moved == 0, "Indirect baseline");
+            for (int i = 0; i < count; ++i)
+                check(batch.commands[i].count == (i % 2 == 0 ? 36u : 18u) &&
+                          batch.objects[i].model == Indirect::ObjectAt(i, time).model,
+                      "Unsorted indirect draws match the original grid");
         }
+    }
+
+    // Rebuild every frame. Sorting an already sorted vector would measure a different workload.
+    void benchmark(const char* name, auto build)
+    {
+        for (bool enabled : {false, true})
+        {
+            constexpr int warmup = 100;
+            std::array<double, 5000> times{};
+            RenderQueueStats stats;
+            for (int i = -warmup; i < int(times.size()); ++i)
+            {
+                stats = {.sortOpaque = enabled};
+                build(stats);
+                if (i >= 0)
+                    times[i] = stats.sortUs;
+            }
+
+            std::ranges::sort(times);
+            const auto& a = stats.submitted;
+            const auto& b = stats.ordered;
+            std::printf("%-10s %-3s  sort us p50 %.2f p95 %.2f  pipeline %zu->%zu  material %zu->%zu  mesh "
+                        "%zu->%zu\n",
+                        name, enabled ? "on" : "off", times[times.size() / 2], times[times.size() * 95 / 100],
+                        a.pipelines, b.pipelines, a.materials, b.materials, a.meshes, b.meshes);
+        }
+    }
+
+    void benchmarkScenes()
+    {
+        RenderQueue queue;
+        benchmark("Deferred",
+                  [&](RenderQueueStats& stats)
+                  {
+                      Sandbox::Scenes::QueueDeferredScene(queue, {0, 3.5f, 9}, 1, -1);
+                      (void)queue.Sorted(stats);
+                  });
+        benchmark("PBR",
+                  [&](RenderQueueStats& stats)
+                  {
+                      Sandbox::Scenes::QueuePBRGrid(queue, {0, 0, 22});
+                      (void)queue.Sorted(stats);
+                  });
+        Sandbox::Simulation::Indirect::DrawBatch batch;
+        benchmark("Indirect", [&](RenderQueueStats& stats) { batch.Build({0, 13, 23}, 0.75f, 100, &stats); });
+
+        std::array<Sandbox::Light, 4> lights{};
+        for (auto& light : lights)
+            light.type = Sandbox::LightType::Point;
+        benchmark("Blending",
+                  [&](RenderQueueStats& stats)
+                  {
+                      Blending::BuildQueue(queue, {0, 0, 4}, 0.5f, lights);
+                      (void)queue.Sorted(stats);
+                  });
     }
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     checkOrdering();
+    checkStats();
     checkScene();
     checkDeferred();
     checkPBR();
     checkIndirect();
+    if (!failures && argc == 2 && std::string_view(argv[1]) == "--benchmark")
+        benchmarkScenes();
     return failures == 0 ? 0 : 1;
 }

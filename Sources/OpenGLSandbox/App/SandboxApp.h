@@ -7,6 +7,7 @@
 #include <GLFW/glfw3.h>
 
 #include "Render/RenderCaps.h"
+#include "Engine/Render/RenderQueueStats.h"
 
 constexpr auto DEFAULT_WIDTH = 1024;
 constexpr auto DEFAULT_HEIGHT = 768;
@@ -22,6 +23,8 @@ namespace Eugenix
 		int Run();
 
 	protected:
+		Render::RenderQueueStats _queueStats;
+
 		virtual bool onInit() { return true; }
 		virtual void onUpdate(float deltaTime) { }
 		virtual void onRender() { }

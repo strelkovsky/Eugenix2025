@@ -36,7 +36,7 @@ namespace Eugenix::Render
                     index};
         }
 
-        bool Before(const RenderSortKey& other, TransparentOrder order) const
+        bool Before(const RenderSortKey& other, TransparentOrder order, bool sortOpaque = true) const
         {
             if (layer != other.layer)
                 return layer == RenderLayer::Opaque;
@@ -47,6 +47,9 @@ namespace Eugenix::Render
                     return distanceSquared > other.distanceSquared;
                 return index < other.index;
             }
+
+            if (!sortOpaque)
+                return index < other.index;
 
             return std::tie(pipeline, material, mesh, distanceSquared, index) <
                    std::tie(other.pipeline, other.material, other.mesh, other.distanceSquared, other.index);

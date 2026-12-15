@@ -160,7 +160,7 @@ namespace Eugenix
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f);
-            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount);
+            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             glDisable(GL_DEPTH_TEST);

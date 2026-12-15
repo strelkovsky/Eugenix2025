@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
             alpha.depthWrite = false;
 
             begin({color}, depth);
-            for (const auto& item : _queue.Sorted(order))
+            for (const auto& item : _queue.Sorted(_stats.queue, order))
             {
                 switch (item.material)
                 {

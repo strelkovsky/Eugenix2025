@@ -105,7 +105,7 @@ namespace Eugenix
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
-            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount);
+            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
 
             glBindFramebuffer(GL_FRAMEBUFFER, 0); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);
             glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);

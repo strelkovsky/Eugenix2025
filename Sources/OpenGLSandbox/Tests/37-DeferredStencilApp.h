@@ -140,7 +140,7 @@ namespace Eugenix
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind();
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle);
-            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount);
+            Tutorial::DrawDeferredScene(_geometryProgram, _geometryQueue, _indexCount, _queueStats);
 
             // The lighting framebuffer shares geometry depth/stencil but has its own color texture.
             _gBuffer.BindForLighting(); glDepthMask(GL_FALSE); glDisable(GL_DEPTH_TEST);

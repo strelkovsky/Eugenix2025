@@ -225,6 +225,7 @@ namespace Eugenix::Vulkan
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             _stats = {};
+            _stats.queue.sortOpaque = _panel.sortOpaque;
             const auto start = std::chrono::steady_clock::now();
             EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
             _timestamps.begin(frame.commands, _frameIndex);

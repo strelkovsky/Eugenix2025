@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
-            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount);
+            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_stats.queue);
             if (_batch.count == 0)
                 return {};
 
