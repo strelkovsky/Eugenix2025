@@ -1,0 +1,101 @@
+#version 460
+#extension GL_KHR_memory_scope_semantics : require
+#include "BistroAtlas.glsl"
+
+// Reduce 64x64 depth samples per workgroup. The last group reduces up to 64x64 tile maxima.
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding = 5) uniform sampler2D sourceDepth;
+layout(r32f, binding = 12) writeonly uniform image2D atlas;
+layout(std430, binding = 1) coherent buffer Scratch
+{
+    uint completed;
+    float maxima[];
+};
+
+shared float tile[256];
+shared uint lastGroup;
+
+float maximum(vec4 v)
+{
+    return max(max(v.x, v.y), max(v.z, v.w));
+}
+
+void storeDepth(ivec2 base, int level, ivec2 p, float depth)
+{
+    ivec2 size = ((base - 1) >> level) + 1;
+    if (all(lessThan(p, size)) && level <= findMSB(max(base.x, base.y) - 1) + 1)
+        imageStore(atlas, levelOrigin(base, level) + p, vec4(depth));
+}
+
+float readTile(ivec2 p)
+{
+    ivec2 size = ivec2(gl_NumWorkGroups.xy);
+    p = min(p, size - 1);
+    return maxima[p.y * size.x + p.x];
+}
+
+float reduceQuad(ivec2 p, bool tail)
+{
+    if (tail)
+        return maximum(vec4(readTile(p), readTile(p + ivec2(1, 0)),
+                            readTile(p + ivec2(0, 1)), readTile(p + 1)));
+
+    // Clamp-to-edge repeats the last sample for a partial quad.
+    vec2 uv = vec2(p + 1) / vec2(textureSize(sourceDepth, 0));
+    return maximum(textureGather(sourceDepth, uv));
+}
+
+void reduceBlock(ivec2 base, ivec2 group, int firstLevel, bool tail)
+{
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    ivec2 cell = group * 16 + local;
+    float depth = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        ivec2 p = cell * 2 + ivec2(i & 1, i >> 1);
+        float value = reduceQuad(p * 2, tail);
+        storeDepth(base, firstLevel, p, value);
+        depth = max(depth, value);
+    }
+    storeDepth(base, firstLevel + 1, cell, depth);
+
+    // Keep each partial result at its top-left lane. A lane never overwrites a neighbour's input.
+    uint lane = gl_LocalInvocationIndex;
+    tile[lane] = depth;
+    for (int step = 1; step <= 4; ++step)
+    {
+        barrier();
+        if (all(equal(local & ((1 << step) - 1), ivec2(0))))
+        {
+            uint dx = 1u << (step - 1);
+            uint dy = dx * 16;
+            depth = maximum(vec4(depth, tile[lane + dx], tile[lane + dy], tile[lane + dx + dy]));
+            tile[lane] = depth;
+            storeDepth(base, firstLevel + 1 + step, cell >> step, depth);
+        }
+    }
+}
+
+void main()
+{
+    ivec2 base = (textureSize(sourceDepth, 0) + 1) / 2;
+    reduceBlock(base, ivec2(gl_WorkGroupID.xy), 0, false);
+    uint groups = gl_NumWorkGroups.x * gl_NumWorkGroups.y;
+    if (groups == 1)
+        return;
+
+    if (gl_LocalInvocationIndex == 0)
+    {
+        // Publish this tile before signalling completion. No group spins waiting for another.
+        maxima[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = tile[0];
+        uint previous = atomicAdd(completed, 1u, gl_ScopeDevice, gl_StorageSemanticsBuffer,
+                                  gl_SemanticsAcquireRelease);
+        lastGroup = uint(previous == groups - 1);
+        if (lastGroup != 0)
+            atomicExchange(completed, 0u);
+    }
+    controlBarrier(gl_ScopeWorkgroup, gl_ScopeWorkgroup, gl_StorageSemanticsShared | gl_StorageSemanticsBuffer,
+                   gl_SemanticsAcquireRelease);
+    if (lastGroup != 0)
+        reduceBlock(base, ivec2(0), 6, true);
+}

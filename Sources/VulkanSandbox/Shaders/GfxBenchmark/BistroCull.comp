@@ -1,4 +1,7 @@
 #version 460
+#ifdef SPD
+#include "BistroAtlas.glsl"
+#endif
 
 // One workgroup per material, with a fixed output region shared by both submission modes.
 layout(local_size_x = 64) in;
@@ -128,10 +131,23 @@ bool occluded(Primitive p)
 
     // Mip zero covers 2x2 full-resolution pixels. Odd trailing cells belong to the last texel.
     int span = max(b.x - a.x, b.y - a.y) + 1;
+#ifdef SPD
+    ivec2 base = (ivec2(viewport.xy) + 1) / 2;
+    int mip = clamp(findMSB(span) - 2, 0, findMSB(max(base.x, base.y)));
+    // A standard mip folds the odd tail into its final cell. Include the separate
+    // atlas edge cell whenever that last cell participates in the query.
+    ivec2 limit = max(base >> mip, ivec2(1)) - 1;
+    ivec2 origin = levelOrigin(base, mip);
+    a = min(a >> (mip + 1), limit) + origin;
+    b >>= mip + 1;
+    b = mix(b, (base - 1) >> mip, greaterThanEqual(b, limit)) + origin;
+    mip = 0;
+#else
     int mip = clamp(findMSB(span) - 2, 0, textureQueryLevels(pyramid) - 1);
     ivec2 limit = textureSize(pyramid, mip) - 1;
     a = min(a >> (mip + 1), limit);
     b = min(b >> (mip + 1), limit);
+#endif
     for (int y = a.y; y <= b.y; ++y)
         for (int x = a.x; x <= b.x; ++x)
             if (nearest <= texelFetch(pyramid, ivec2(x, y), mip).r + 0.00001)

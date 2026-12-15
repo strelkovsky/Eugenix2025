@@ -250,7 +250,7 @@ if(BUILD_TESTING)
 
         add_test(NAME BistroHiZ COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroHiZ PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=hiz"
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=hiz;EUGENIX_BISTRO_PYRAMID=mips"
             PASS_REGULAR_EXPRESSION "Bistro Hi-Z on [|] [1-9][0-9]*[.][0-9]+ hidden [|] [1-9][0-9]* triangles skipped [|] [1-9][0-9]* depth triangles.*Bistro submission hiz [|] 1[.]0 camera calls"
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|hiz) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
@@ -258,9 +258,17 @@ if(BUILD_TESTING)
 
         add_test(NAME BistroTemporal COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroTemporal PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=temporal"
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=temporal;EUGENIX_BISTRO_PYRAMID=mips"
             PASS_REGULAR_EXPRESSION "Bistro temporal on [|] [1-9][0-9]* early [|] [1-9][0-9]* late [|] [1-9][0-9]*[.][0-9]+ hidden.*Bistro submission temporal [|] 2[.]0 camera calls"
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|temporal) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroSpd COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroSpd PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=temporal;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "Bistro temporal on [|] [1-9][0-9]* early [|] [1-9][0-9]* late [|] [1-9][0-9]*[.][0-9]+ hidden.*Bistro pyramid spd [|] dispatches 1.*Bistro submission temporal [|] 2[.]0 camera calls"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|temporal|spd) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
     endif()

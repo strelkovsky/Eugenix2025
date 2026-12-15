@@ -108,6 +108,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareIndirect()
         {
+            const auto pyramid = Bistro::environment("EUGENIX_BISTRO_PYRAMID");
+            if (!pyramid.empty() && pyramid != "mips" && pyramid != "spd")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PYRAMID must be mips or spd");
+            _requestSpd = pyramid == "spd";
+
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
             if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact" &&
                 mode != "bindless" && mode != "hiz" && mode != "temporal")
@@ -142,6 +147,16 @@ namespace Eugenix::Vulkan::Tutorial
             vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
             constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
             _canHiZ = textureTable.set && (format.optimalTilingFeatures & required) == required;
+
+            const auto& limits = props.limits;
+            if (_canHiZ && limits.maxComputeWorkGroupInvocations >= 256 &&
+                limits.maxComputeWorkGroupSize[0] >= 16 && limits.maxComputeWorkGroupSize[1] >= 16 &&
+                limits.maxComputeSharedMemorySize >= 2048)
+            {
+                // One completion counter and one maximum per tile. The last workgroup resets the counter.
+                const std::vector<uint32_t> zeros(1 + 64 * 64, 0);
+                EX_ASSIGN(_spdScratch, geometryBuffer(zeros, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            }
 
             const bool wantsPyramid = mode == "hiz" || mode == "temporal";
             if (wantsPyramid && _canHiZ)
@@ -264,16 +279,10 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
-            if (_canHiZ)
-            {
-                const VkExtent2D half{(extent.width + 1) / 2, (extent.height + 1) / 2};
-                const auto levels = std::bit_width(std::max(half.width, half.height));
-                _pyramid = &images.emplace_back();
-                EX_TRY(_pyramid->init(_device, _deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT, 1,
-                                      VK_SAMPLE_COUNT_1_BIT, levels, BarrierMode::Synchronization2,
-                                      VK_IMAGE_USAGE_STORAGE_BIT));
-                _pyramid->nearest = true;
-            }
+            _pyramid = _atlas = nullptr;
+            _canSpd = _spdScratch && extent.width <= 4096 && extent.height <= 4096;
+            if (_requestSpd && !_canSpd)
+                std::puts("Bistro spd unavailable, using mips");
             auto size = extent;
             for (auto& level : _bloom)
             {
@@ -285,8 +294,6 @@ namespace Eugenix::Vulkan::Tutorial
             auto& targets = _profiler.memory.targets;
             targets = color->allocationBytes() + depth->allocationBytes() + _hdr->allocationBytes() +
                       _depth->allocationBytes() + _air->allocationBytes();
-            if (_pyramid)
-                targets += _pyramid->allocationBytes();
             for (const auto* level : _bloom)
                 targets += level->allocationBytes();
             restart();
@@ -365,6 +372,9 @@ namespace Eugenix::Vulkan::Tutorial
                                     _run.sceneTriangles - _run.earlyTriangles, _run.hidden, _run.saved);
                     else if (_submission == Submission::Temporal)
                         std::puts("Bistro temporal off | single pass");
+                    if (_run.culling && usesPyramid())
+                        std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
+                                    useSpd() ? 1u : _pyramid->levels);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     _profiler.memory.print();
@@ -454,6 +464,12 @@ namespace Eugenix::Vulkan::Tutorial
                             benchmarkButton(Submission::Temporal, "Benchmark temporal Hi-Z");
                         }
                     }
+                    if (_canSpd && usesPyramid() &&
+                        ImGui::Button(useSpd() ? "Benchmark per-mip Hi-Z" : "Benchmark single-pass Hi-Z"))
+                    {
+                        _requestSpd = !_requestSpd;
+                        restart();
+                    }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
                         _autoLod = !_autoLod;
@@ -479,6 +495,8 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
+                if (usesPyramid())
+                    ImGui::Text("Pyramid   %s", useSpd() ? "Single pass (SPD)" : "Per mip");
                 if (usesBindless())
                     ImGui::Text("Texture table   %u maps / %zu materials", textureTable.size, _groups.size());
                 if (ImGui::TreeNode("Mesh traffic model"))
@@ -552,10 +570,19 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool usesPyramid() const
+        {
+            return _submission == Submission::HiZ || _submission == Submission::Temporal;
+        }
+
+        bool useSpd() const
+        {
+            return _canSpd && _requestSpd;
+        }
+
         bool usesBindless() const
         {
-            return _submission == Submission::Bindless || _submission == Submission::HiZ ||
-                   _submission == Submission::Temporal;
+            return _submission == Submission::Bindless || usesPyramid();
         }
 
         void beginCity(const Params& p, bool load = false)
@@ -646,8 +673,38 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        // Allocate on first use during warmup, and retain both targets when switching in the panel.
+        Result<> preparePyramid()
+        {
+            auto& target = useSpd() ? _atlas : _pyramid;
+            if (target)
+                return {};
+
+            const VkExtent2D half{(extent.width + 1) / 2, (extent.height + 1) / 2};
+            const auto levels = std::bit_width(std::max(half.width, half.height));
+            const VkExtent2D atlas{half.width + (half.width + 1) / 2, half.height + levels};
+            target = &images.emplace_back();
+            EX_TRY(target->init(_device, _deviceMemoryProperties, useSpd() ? atlas : half, VK_FORMAT_R32_SFLOAT,
+                                1, VK_SAMPLE_COUNT_1_BIT, useSpd() ? 1u : levels,
+                                BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
+            target->nearest = true;
+            _profiler.memory.targets += target->allocationBytes();
+            return {};
+        }
+
         Result<> buildPyramid()
         {
+            EX_TRY(preparePyramid());
+            if (useSpd())
+            {
+                _atlas->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+                Inputs inputs{.vertices = _spdScratch, .textures = {_depth}, .output = _atlas};
+                EX_TRY(dispatch("BistroSpd.comp", inputs, {}, (extent.width + 63) / 64,
+                                (extent.height + 63) / 64));
+                sample(_atlas);
+                return {};
+            }
+
             _pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             auto size = _pyramid->extent;
             for (uint32_t level = 0; level < _pyramid->levels; ++level)
@@ -715,15 +772,16 @@ namespace Eugenix::Vulkan::Tutorial
                         VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                         VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                             VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-                _cull.shader = "BistroLate.comp";
+                _cull.shader = useSpd() ? "BistroLateSpd.comp" : "BistroLate.comp";
                 EX_TRY(drawStream(p, slot, visibility, Stream::Late));
             }
             else
             {
                 EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
-                _cull.shader = slot.hiz       ? "BistroHiZ.comp"
-                               : slot.compact ? "BistroCompact.comp"
-                                              : "BistroCull.comp";
+                if (slot.hiz)
+                    _cull.shader = useSpd() ? "BistroHiZSpd.comp" : "BistroHiZ.comp";
+                else
+                    _cull.shader = slot.compact ? "BistroCompact.comp" : "BistroCull.comp";
                 EX_TRY(drawStream(p, slot, visibility, Stream::Single));
             }
             if (!_run.finished)
@@ -747,7 +805,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.commands,
                         .auxiliary = stream == Stream::Early ? slot.earlyCounters : slot.counters};
             if (slot.hiz || stream == Stream::Late)
-                bindings.textures[0] = _pyramid;
+                bindings.textures[0] = useSpd() ? _atlas : _pyramid;
             // Renderer::dispatch publishes compute writes to subsequent indirect reads.
             EX_TRY(run(_cull, uint32_t(_groups.size())));
             if (bindless)
@@ -909,7 +967,9 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
         Kernel<uvec4> _gather{"BistroGather.comp"};
         Kernel<Bistro::CullCamera> _occluders{"BistroOccluders.comp"};
-        Texture* _pyramid{};
+        Texture *_pyramid{}, *_atlas{};
+        Buffer* _spdScratch{};
+        bool _canSpd{}, _requestSpd{};
 
         Mesh _city, _quad;
         std::vector<Bistro::Material> _materials;
