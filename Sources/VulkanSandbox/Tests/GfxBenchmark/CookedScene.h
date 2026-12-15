@@ -8,6 +8,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Geometry::MeshOptimization optimization;
         IndexFilter filter;
+        Geometry::LodErrorMode lodError;
         bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
 
@@ -68,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             model.optimization = options.optimization;
             model.filter = options.filter;
-            EX_TRY(read(directory, model, options.packVertices));
+            EX_TRY(read(directory, model, options.packVertices, options.lodError));
             triangles = uint32_t(model.indices.size() / 3);
             EX_TRY(packLods(model));
             if (options.packVertices)

@@ -612,6 +612,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
             _autoLod = lod != "off";
 
+            const auto errorMode = Bistro::environment("EUGENIX_BISTRO_LOD_ERROR_MODE");
+            if (errorMode.empty() || errorMode == "standard")
+                _lodError = Geometry::LodErrorMode::Standard;
+            else if (errorMode == "clamped")
+                _lodError = Geometry::LodErrorMode::Clamped;
+            else
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_LOD_ERROR_MODE must be standard or clamped");
+
             _packing = Bistro::environment("EUGENIX_BISTRO_PACKING");
             if (_packing.empty())
                 _packing = "off";
@@ -621,14 +630,27 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
-            const Bistro::CookOptions options{model.optimization, model.filter, compress, _packMeshlets,
-                                              _config.vulkan.meshShader, _config.vulkan.taskShader,
-                                              _config.vulkan.clusterAcceleration};
+            const Bistro::CookOptions options{model.optimization, model.filter, _lodError, compress,
+                                              _packMeshlets, _config.vulkan.meshShader,
+                                              _config.vulkan.taskShader, _config.vulkan.clusterAcceleration};
             EX_TRY(_geometryCache.prepare(directory, options, cooked));
             if (_config.vulkan.rayQuery)
                 EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
+            // Count generated levels on both import and cache hits, independently of camera selection.
+            std::array<uint32_t, 2> lodTriangles{};
+            _lodPrimitives = {};
+            for (const auto& part : model.primitives)
+            {
+                for (size_t i = 0; i < part.lods.size(); ++i)
+                {
+                    _lodPrimitives[i] += part.lods[i].count != 0;
+                    lodTriangles[i] += part.lods[i].count / 3;
+                }
+            }
+            std::printf("Bistro LOD error %s | LOD1 / LOD2 | %u / %u primitives | %u / %u triangles\n",
+                        lodErrorName(), _lodPrimitives[0], _lodPrimitives[1], lodTriangles[0], lodTriangles[1]);
             _filtering = model.filtering;
             std::printf("Bistro index filter %s | %u -> %u triangles | %u degenerate | %u duplicates | "
                         "%u primitives changed | %u empty\n",
@@ -965,6 +987,11 @@ namespace Eugenix::Vulkan::Tutorial
             return _byMaterial && !usesMeshlets() ? _groups : _primitives;
         }
 
+        const char* lodErrorName() const
+        {
+            return _lodError == Geometry::LodErrorMode::Clamped ? "clamped" : "standard";
+        }
+
         const char* modeName() const
         {
             return _byMaterial ? "Material groups" : "Primitives";
@@ -1210,6 +1237,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
+                ImGui::Text("LOD error %s   LOD1 / LOD2   %u / %u primitives", lodErrorName(),
+                            _lodPrimitives[0], _lodPrimitives[1]);
                 ImGui::Text("Index filter %s   %u -> %u triangles", _indexFilter.c_str(),
                             _totalTriangles + _filtering.removed(), _totalTriangles);
                 if (_filtering.removed())
@@ -2076,6 +2105,8 @@ namespace Eugenix::Vulkan::Tutorial
         vec3 _positionStep{1.f};
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";
+        Geometry::LodErrorMode _lodError = Geometry::LodErrorMode::Standard;
+        std::array<uint32_t, 2> _lodPrimitives{};
         Geometry::MeshOptimizationStats _traffic;
         std::string _indexFilter;
         Bistro::IndexFilterStats _filtering;

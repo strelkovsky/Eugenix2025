@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <vector>
 
 namespace
 {
@@ -17,6 +18,27 @@ namespace
         {
             std::fprintf(stderr, "%s\n", message);
             ++failures;
+        }
+    }
+
+    void checkGrid(std::span<const uint32_t> indices, size_t cells)
+    {
+        const size_t stride = cells + 1;
+        std::vector<bool> used(stride * stride);
+        for (auto index : indices)
+        {
+            if (index >= used.size())
+            {
+                check(false, "Grid index out of bounds");
+                return;
+            }
+            used[index] = true;
+        }
+        for (size_t i = 0; i < used.size(); ++i)
+        {
+            const size_t x = i % stride, y = i / stride;
+            if (x == 0 || x == cells || y == 0 || y == cells)
+                check(used[i], "Grid lost a locked border");
         }
     }
 
@@ -56,18 +78,48 @@ int main()
                                "LOD count did not decrease");
                          check(std::isfinite(error) && error >= 0, "Invalid LOD error");
                          previous = indices.size();
-                         for (auto vertex : indices)
-                             check(vertex < vertices.size(), "Invalid LOD index");
-                         for (uint32_t v = 0; v < vertices.size(); ++v)
-                             if (v % 13 == 0 || v % 13 == 12 || v / 13 == 0 || v / 13 == 12)
-                                 check(std::find(indices.begin(), indices.end(), v) != indices.end(),
-                                       "Lost locked border");
+                         checkGrid(indices, 12);
                      });
     check(generated && emitted == 2, "Expected two simplifications of the grid");
     const auto unexpected = [](auto, auto, auto) { check(false, "Unexpected LOD output"); };
     check(GenerateLods(vertices, std::span(source.indices).first(3), false, unexpected).has_value(),
           "Small primitive rejected");
     check(!GenerateLods(vertices, {}, false, unexpected), "Empty LOD mesh accepted");
+
+    // Alternating UVs make the attribute cost dominate on an otherwise flat grid.
+    // The pinned meshoptimizer should recover useful LODs while keeping the perimeter locked.
+    constexpr size_t cells = 64, stride = cells + 1;
+    auto tiled = CreatePlane(2, 2, cells, cells);
+    if (!tiled)
+        return 1;
+    for (size_t i = 0; i < tiled->vertices.size(); ++i)
+    {
+        const size_t x = i % stride, y = i / stride;
+        tiled->vertices[i].uv = {float(x % 2) * 32.f, float(y % 2) * 32.f};
+    }
+
+    auto simplify = [&](LodErrorMode mode)
+    {
+        size_t best = tiled->indices.size();
+        const auto reduced = GenerateLods(
+            std::span<const Vertex>(tiled->vertices), tiled->indices, false,
+            [&](size_t, std::span<const uint32_t> indices, float error)
+            {
+                check(!indices.empty() && indices.size() < best && indices.size() % 3 == 0,
+                      "Invalid simplified grid");
+                check(std::isfinite(error) && error >= 0.f && error <= .1f, "Invalid grid error");
+                best = indices.size();
+                checkGrid(indices, cells);
+            },
+            mode);
+        check(reduced.has_value(), "UV grid simplification failed");
+        return best / 3;
+    };
+    const auto standard = simplify(LodErrorMode::Standard);
+    const auto clamped = simplify(LodErrorMode::Clamped);
+    std::printf("UV grid | %zu original | %zu standard | %zu clamped triangles\n",
+                tiled->indices.size() / 3, standard, clamped);
+    check(clamped < standard, "Clamping did not reduce the high-variance UV grid");
 
     MeshLods lods{{{123, 300, .01f}, {423, 150, .04f}}};
     check(SelectLod(lods, 0, 1000, 1) == 0 && SelectLod(lods, 9, 1000, 1) == 0 &&

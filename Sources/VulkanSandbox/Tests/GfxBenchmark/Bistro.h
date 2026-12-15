@@ -99,7 +99,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes)
+    inline Result<> appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes,
+                                Geometry::LodErrorMode lodError)
     {
         const auto primitiveStart = uint32_t(model.primitives.size());
         const auto groupStart = uint32_t(model.indices.size());
@@ -140,7 +141,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     lods[i] = {uint32_t(dst.size()), uint32_t(indices.size()), error};
                     for (auto index : indices)
                         dst.push_back(index + base);
-                });
+                },
+                lodError);
             if (!generated)
                 return fail(ErrorKind::Asset, generated.error());
 
@@ -197,7 +199,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> read(const fs::path& directory, Model& model, bool packVertices)
+    inline Result<> read(const fs::path& directory, Model& model, bool packVertices,
+                         Geometry::LodErrorMode lodError)
     {
         Assimp::Importer importer;
         // PreTransformVertices still bakes the node transforms, but must not merge distant meshes.
@@ -246,7 +249,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (groups[i].empty())
                 continue;
             const auto previous = model.groups.size();
-            EX_TRY(appendGroup(model, i, groups[i]));
+            EX_TRY(appendGroup(model, i, groups[i], lodError));
             if (model.groups.size() == previous)
                 continue;
 

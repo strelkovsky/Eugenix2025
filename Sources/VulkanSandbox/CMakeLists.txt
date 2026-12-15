@@ -531,6 +531,20 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed;Bistro OMM initialization failed"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set(clamped_result "Bistro LOD error clamped [|] LOD1 / LOD2 [|] [1-9][0-9]* / [1-9][0-9]* primitives")
+        set_tests_properties(BistroClampedLod PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_LOD_ERROR_MODE=clamped;EUGENIX_BISTRO_SHADOWS=pcf"
+            PASS_REGULAR_EXPRESSION "${clamped_result}.*600 frames.*Bistro LOD auto .*Bistro submission direct")
+        set_tests_properties(BistroClampedLodRay PROPERTIES
+            ENVIRONMENT "${clas_env};${filter_env};EUGENIX_BISTRO_LOD_ERROR_MODE=clamped;EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*${clamped_result}.*Bistro index filter position.*${clas_built}.*600 frames.*Bistro LOD auto .*Bistro shadows checkerboard.*Bistro CLAS on"
+            SKIP_REGULAR_EXPRESSION "Bistro CLAS unavailable;Bistro ray queries unavailable")
+        set_tests_properties(BistroClampedLod BistroClampedLodRay PROPERTIES
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"

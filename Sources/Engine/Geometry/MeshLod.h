@@ -20,6 +20,12 @@ namespace Eugenix::Geometry
 
     using MeshLods = std::array<LodRange, 2>;
 
+    enum class LodErrorMode
+    {
+        Standard,
+        Clamped
+    };
+
     // Returns 0 for the original mesh. The caller supplies distance to the closest point of its bounds.
     inline unsigned SelectLod(const MeshLods& lods, float distance, float focalPixels, float pixelBudget)
     {
@@ -37,9 +43,9 @@ namespace Eugenix::Geometry
     // Generate independent index lists from LOD0. All levels share the original vertices.
     // The callback consumes local indices immediately, before the scratch buffer is reused.
     template <class Vertex>
-    [[nodiscard]] std::expected<void, const char*> GenerateLods(std::span<const Vertex> vertices,
-                                                                std::span<const uint32_t> indices,
-                                                                bool optimizeCache, auto emit)
+    [[nodiscard]] std::expected<void, const char*> GenerateLods(
+        std::span<const Vertex> vertices, std::span<const uint32_t> indices, bool optimizeCache, auto emit,
+        LodErrorMode mode = LodErrorMode::Standard)
     {
         static_assert(offsetof(Vertex, position) == 0 && sizeof(Vertex) <= 256 && sizeof(Vertex) % 4 == 0);
         static_assert(offsetof(Vertex, uv) == offsetof(Vertex, normal) + 3 * sizeof(float));
@@ -58,6 +64,11 @@ namespace Eugenix::Geometry
         if (!(scale > 0 && std::isfinite(scale)))
             return {};
 
+        // Clamp the attribute contribution during edge ranking, not the reported LOD error.
+        unsigned options = meshopt_SimplifyLockBorder;
+        if (mode == LodErrorMode::Clamped)
+            options |= meshopt_SimplifyErrorClamped;
+
         constexpr float weights[] = {.1f, .1f, .1f, 1.f, 1.f}; // Normals and UVs.
         std::vector<uint32_t> scratch(indices.size());
         size_t previous = indices.size();
@@ -68,7 +79,7 @@ namespace Eugenix::Geometry
             const auto count = meshopt_simplifyWithAttributes(
                 scratch.data(), indices.data(), indices.size(), positions, vertices.size(), sizeof(Vertex),
                 &vertices.front().normal.x, sizeof(Vertex), weights, std::size(weights), nullptr, target,
-                .05f, meshopt_SimplifyLockBorder, &error);
+                .05f, options, &error);
             // Topology and seams can prevent reaching the target. Avoid storing near duplicates.
             if (!count || count > previous - previous / 10 || !std::isfinite(error))
                 break;

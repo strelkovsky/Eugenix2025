@@ -361,7 +361,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             key.options = uint32_t(options.optimization) | (options.packVertices << 2) |
                           (options.packMeshlets << 3) | (options.meshShader << 4) |
                           (options.taskShader << 5) | (options.clusters << 6) |
-                          (uint32_t(options.filter) << 7);
+                          (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9);
             const bool enabled = mode == "on" || mode == "rebuild";
             const bool available = enabled && Cache::fingerprint(directory, key.source);
             fs::path path;

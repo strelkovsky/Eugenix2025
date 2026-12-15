@@ -7,10 +7,10 @@ import sys
 import tempfile
 
 
-def run(folder, expected, mode="on", packing="full", filtering="off"):
+def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
-               EUGENIX_BISTRO_INDEX_FILTER=filtering,
+               EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_MESHOPT="full",
                EUGENIX_BISTRO_SUBMISSION="meshshader", EUGENIX_BISTRO_SHADOWS="pcf")
     app = subprocess.run([sys.argv[1], "81", "--frames", "4"], env=env, timeout=90,
@@ -21,7 +21,7 @@ def run(folder, expected, mode="on", packing="full", filtering="off"):
             any(error in log for error in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]"))):
         raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
     return [line for line in log.splitlines() if line.startswith(
-        ("Bistro |", "Bistro index filter ", "Bistro meshopt ", "Bistro meshlets |",
+        ("Bistro |", "Bistro LOD error ", "Bistro index filter ", "Bistro meshopt ", "Bistro meshlets |",
          "Bistro packing ", "Bistro LOD indices"))]
 
 
@@ -51,8 +51,13 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
                 not any(line.startswith(f"Bistro index filter {filtering} |") for line in filtered) or
                 run(root, "hit", filtering=filtering) != filtered):
             raise RuntimeError(f"Incorrect cache entry for {filtering} filtering")
+    clamped = run(root, "miss", lod_error="clamped")
+    if (len(list(root.glob("*.cache"))) != 5 or
+            not any(line.startswith("Bistro LOD error clamped |") for line in clamped) or
+            run(root, "hit", lod_error="clamped") != clamped):
+        raise RuntimeError("Clamped simplification shared or lost its cache entry")
     if run(root, "hit") != baseline:
-        raise RuntimeError("Filtering changed the reference cache")
+        raise RuntimeError("A cooking variant changed the reference cache")
 
     # A file in place of the cache directory must not prevent rendering.
     run(original, "bypass")
