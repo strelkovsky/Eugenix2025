@@ -388,6 +388,32 @@ if(BUILD_TESTING)
         set_tests_properties(BistroOpacityMicromap BistroOpacityMicromapDirect BistroOpacityMicromapFallback
             PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroBlasCompaction COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroBlasCompactionDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        add_test(NAME BistroBlasCompactionOmm COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroBlasCompactionFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set(blas_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_BLAS_COMPACTION=on;EUGENIX_BISTRO_TEXTURES=full")
+        set(blas_compute "${blas_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd")
+        set(blas_result "Bistro BLAS compacted .* saved [0-9.]+ MiB.*600 frames")
+        set_tests_properties(BistroBlasCompaction PROPERTIES
+            ENVIRONMENT "${blas_compute};EUGENIX_BISTRO_OMM=off"
+            PASS_REGULAR_EXPRESSION "${blas_result}.*Bistro shadows checkerboard.*Bistro OMM off.*Bistro BLAS compaction on")
+        set_tests_properties(BistroBlasCompactionOmm PROPERTIES
+            ENVIRONMENT "${blas_compute};EUGENIX_BISTRO_OMM=on"
+            PASS_REGULAR_EXPRESSION "Bistro OMM bake.*${blas_result}.*Bistro shadows checkerboard.*Bistro OMM on.*Bistro BLAS compaction on")
+        set_tests_properties(BistroBlasCompactionDirect PROPERTIES
+            ENVIRONMENT "${blas_env};EUGENIX_BISTRO_OMM=off;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_PACKING=off"
+            PASS_REGULAR_EXPRESSION "${blas_result}.*Bistro submission direct.*Bistro shadows ray.*Bistro BLAS compaction on")
+        set_tests_properties(BistroBlasCompaction BistroBlasCompactionDirect BistroBlasCompactionOmm PROPERTIES
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable;Bistro OMM unavailable;Bistro BLAS compaction skipped [|] no (size|allocation) reduction"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro OMM initialization failed")
+        set_tests_properties(BistroBlasCompactionFallback PROPERTIES
+            ENVIRONMENT "${blas_env};EUGENIX_BISTRO_OMM=off;EUGENIX_BISTRO_RAY_QUERY=off;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_SHADING=deferred"
+            PASS_REGULAR_EXPRESSION "Bistro ray queries unavailable.*600 frames.*Bistro shadows pcf .*Bistro BLAS compaction off"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro BLAS compacted;Bistro ray scene")
+        set_tests_properties(BistroBlasCompaction BistroBlasCompactionDirect BistroBlasCompactionOmm
+            BistroBlasCompactionFallback PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"

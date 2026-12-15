@@ -30,7 +30,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.descriptorIndexing = true;
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
             _config.vulkan.taskShader = Bistro::environment("EUGENIX_BISTRO_TASK_SHADER") != "off";
-            _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 1; // Optional OMM bake
+            _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 1; // OMM bake or compact copy
             // Shadow, six probe faces and two extra OMM dispatches per material on the first frame.
             maxDraws = 1200 + (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
         }
@@ -548,6 +548,10 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto compact = Bistro::environment("EUGENIX_BISTRO_BLAS_COMPACTION");
+            if (!compact.empty() && compact != "on" && compact != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BLAS_COMPACTION must be on or off");
+            _compactBlas = compact == "on";
             const auto opacity = Bistro::environment("EUGENIX_BISTRO_OMM");
             if (!opacity.empty() && opacity != "on" && opacity != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_OMM must be on or off");
@@ -558,7 +562,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_SHADOWS must be pcf, ray, soft or checkerboard");
             _soft = shadows == "soft" || _checkerboard;
-            _rayEnabled = shadows == "ray" || _soft || (_omm && shadows.empty());
+            _rayEnabled = shadows == "ray" || _soft || ((_omm || _compactBlas) && shadows.empty());
 
             const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
             if (shading == "compute")
@@ -726,7 +730,10 @@ namespace Eugenix::Vulkan::Tutorial
 
         void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
-            auto* baked = _rays ? _rays->complete(_frameIndex) : nullptr;
+            using Completion = Bistro::RayScene::Completion;
+            const auto completed = _rays ? _rays->complete(_frameIndex) : Completion::None;
+            if (completed == Completion::Compact)
+                _profiler.memory.lighting -= _rays->savedBytes;
             // Complete the same slot that was submitted, even if the UI has since changed the mode.
             if (!_indirectFrames.empty())
             {
@@ -763,15 +770,24 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             const auto passes = Bistro::PassTimings::common + usesGBuffer() + _rayEnabled + softShadows() +
                                 checkerboardShadows();
-            // The one-time bake precedes the shadow pass, also when rebuilding from ImGui.
-            if (baked)
+            // Bake and compact copy precede the shadow pass in separate warmup frames.
+            if (completed != Completion::None)
             {
                 const bool startup = intervals.size() == passes + 1 + Bistro::PassTimings::startupCount;
                 if (startup || intervals.size() == passes + 1)
                 {
                     const auto first = startup ? Bistro::PassTimings::startupCount : 0;
-                    baked->bakeMs = intervals[first + Bistro::PassTimings::shadows];
-                    std::printf("Bistro GPU OMM bake | %.3f ms\n", *baked->bakeMs);
+                    const double ms = intervals[first + Bistro::PassTimings::shadows];
+                    if (completed == Completion::Bake)
+                    {
+                        _rays->opacity->bakeMs = ms;
+                        std::printf("Bistro GPU OMM bake | %.3f ms\n", ms);
+                    }
+                    else
+                    {
+                        _rays->compactMs = ms;
+                        std::printf("Bistro GPU BLAS copy + TLAS | %.3f ms\n", ms);
+                    }
                 }
                 if (startup)
                     _profiler.sample(intervals, passes + 1);
@@ -856,6 +872,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
                     std::printf("Bistro OMM %s\n", _rayEnabled && _omm ? "on" : "off");
+                    std::printf("Bistro BLAS compaction %s\n",
+                                _rayEnabled && _rays && _rays->savedBytes ? "on" : "off");
                     if (softShadows())
                         std::printf("Bistro denoise | %.2f deg radius | 16 samples max | 5x5 | %.2f MiB extra\n",
                                     _sunRadius, Bistro::VideoMemory::mib(filterBytes()));
@@ -985,9 +1003,12 @@ namespace Eugenix::Vulkan::Tutorial
                             if (ImGui::Checkbox("Checkerboard shadows", &_checkerboard))
                                 restart();
                         }
-                        if (_rayEnabled && _canOmm && ImGui::Checkbox("Opacity micromaps", &_omm))
+                        bool rebuild = _rayEnabled && _canOmm && ImGui::Checkbox("Opacity micromaps", &_omm);
+                        if (_rayEnabled && ImGui::Checkbox("BLAS compaction", &_compactBlas))
+                            rebuild = true;
+                        if (rebuild)
                         {
-                            // A different micromap attachment requires a new BLAS. The panel is shown
+                            // Both options change the initial BLAS build. The panel is shown
                             // after measurement, before recording this frame or resetting its fence.
                             EX_TRY(waitForFrames());
                             if (_rays)
@@ -1113,7 +1134,17 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_filteredMask)
                     ImGui::Text("Shadow filter   %.2f MiB", Bistro::VideoMemory::mib(filterBytes()));
                 if (_rays)
+                {
                     ImGui::Text("BLAS + TLAS %.2f MiB", Bistro::VideoMemory::mib(_rays->bytes));
+                    if (_rays->savedBytes)
+                    {
+                        ImGui::Text("BLAS saved %.2f MiB", Bistro::VideoMemory::mib(_rays->savedBytes));
+                        if (_rays->compactMs)
+                            ImGui::Text("BLAS copy + TLAS   %.3f ms GPU (once)", *_rays->compactMs);
+                    }
+                    else if (_compactBlas)
+                        ImGui::TextDisabled("BLAS kept at original size");
+                }
                 ImGui::Text("Packing %s | %u B/vertex | %.2f MiB saved", _packing.c_str(),
                             _city.layout.strides[0],
                             Bistro::VideoMemory::mib(_vertexSavings + _meshletSavings));
@@ -1705,7 +1736,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _rays = std::make_unique<Bistro::RayScene>();
                     return _rays->init(_device, _physicalDevice, _deviceMemoryProperties, Renderer::bindings,
                                        repeatSampler, _groups, _materials, *vertices, *_city.indices, stride,
-                                       _frameIndex, _omm);
+                                       _frameIndex, _omm, _compactBlas);
                 };
                 auto initialized = createScene();
                 if (!initialized && _omm && initialized.error().result != VK_ERROR_DEVICE_LOST)
@@ -1733,6 +1764,14 @@ namespace Eugenix::Vulkan::Tutorial
                                uint32_t((vertices->size() / stride + 127) / 128)));
                 }
                 _rays->record(cmd, [this](auto... args) { barrier(args...); });
+            }
+            else if (_compactBlas)
+            {
+                bool copied{};
+                EX_ASSIGN(copied, _rays->compact(cmd, _physicalDevice, _deviceMemoryProperties, _frameIndex,
+                                                [this](auto... args) { barrier(args...); }));
+                if (copied)
+                    EX_TRY(gpuCheckpoint(cmd));
             }
             if (!_sunMask)
                 EX_ASSIGN(_sunMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
@@ -1895,7 +1934,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
         bool _canTrace{}, _rayEnabled{}, _soft{}, _checkerboard{};
-        bool _canOmm{}, _omm{};
+        bool _canOmm{}, _omm{}, _compactBlas{};
         float _sunRadius = .5f;
         uint32_t _shadowFrame{};
         mat4 _previousVP{1.f};
