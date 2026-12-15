@@ -16,7 +16,8 @@ layout(std140, binding = 0) uniform Camera
     uint historyValid;
 #ifdef HIZ
     mat4 vp;
-    vec4 viewport;
+    ivec2 viewport;
+    int hizMode; // 0: legacy scan, 1: coarse 2x2, 2: adaptive 2x2.
 #endif
 };
 
@@ -139,17 +140,46 @@ bool occluded(vec3 center, vec3 extents)
     }
 
     // Expand by a pixel to cover rounding at projected edges. The Vulkan viewport is positive.
-    ivec2 last = ivec2(viewport.xy) - 1;
-    ivec2 a = max(ivec2(floor((lo * 0.5 + 0.5) * viewport.xy)) - 1, ivec2(0));
-    ivec2 b = min(ivec2(ceil((hi * 0.5 + 0.5) * viewport.xy)), last);
+    ivec2 last = viewport - 1;
+    ivec2 a = max(ivec2(floor((lo * 0.5 + 0.5) * vec2(viewport))) - 1, ivec2(0));
+    ivec2 b = min(ivec2(ceil((hi * 0.5 + 0.5) * vec2(viewport))), last);
     if (any(greaterThan(a, b)))
         return false;
 
-    // Mip zero covers 2x2 full-resolution pixels. Odd trailing cells belong to the last texel.
+    // Inclusive pixel bounds. Level zero already covers 2x2 full-resolution pixels.
     int span = max(b.x - a.x, b.y - a.y) + 1;
+    ivec2 base = (viewport + 1) / 2;
+    int lastMip = findMSB(max(base.x, base.y));
+    if (hizMode != 0)
+    {
+        // ceil(log2(span)) - 1 covers the span with one cell width. An unaligned
+        // rectangle can straddle two cells. Try one finer level only if it still fits.
+        int mip = clamp(findMSB(span - 1), 0, lastMip);
+        if (hizMode == 2 && mip > 0 && all(lessThanEqual((b >> mip) - (a >> mip), ivec2(1))))
+            --mip;
+        a >>= mip + 1;
+        b >>= mip + 1;
 #ifdef SPD
-    ivec2 base = (ivec2(viewport.xy) + 1) / 2;
-    int mip = clamp(findMSB(span) - 2, 0, findMSB(max(base.x, base.y)));
+        // The atlas stores the odd trailing cell separately, with ceil-sized levels.
+        ivec2 origin = levelOrigin(base, mip);
+        a += origin;
+        b += origin;
+        mip = 0;
+#else
+        // Standard mips fold an odd tail into the final texel instead.
+        ivec2 limit = max(base >> mip, ivec2(1)) - 1;
+        a = min(a, limit);
+        b = min(b, limit);
+#endif
+        float d00 = texelFetch(pyramid, a, mip).r;
+        float d10 = texelFetch(pyramid, ivec2(b.x, a.y), mip).r;
+        float d01 = texelFetch(pyramid, ivec2(a.x, b.y), mip).r;
+        float d11 = texelFetch(pyramid, b, mip).r;
+        return nearest > max(max(d00, d10), max(d01, d11)) + 0.00001;
+    }
+
+    int mip = clamp(findMSB(span) - 2, 0, lastMip);
+#ifdef SPD
     // A standard mip folds the odd tail into its final cell. Include the separate
     // atlas edge cell whenever that last cell participates in the query.
     ivec2 limit = max(base >> mip, ivec2(1)) - 1;
@@ -159,8 +189,7 @@ bool occluded(vec3 center, vec3 extents)
     b = mix(b, (base - 1) >> mip, greaterThanEqual(b, limit)) + origin;
     mip = 0;
 #else
-    int mip = clamp(findMSB(span) - 2, 0, textureQueryLevels(pyramid) - 1);
-    ivec2 limit = textureSize(pyramid, mip) - 1;
+    ivec2 limit = max(base >> mip, ivec2(1)) - 1;
     a = min(a >> (mip + 1), limit);
     b = min(b >> (mip + 1), limit);
 #endif

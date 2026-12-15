@@ -66,7 +66,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         float pixelBudget{};
         uint32_t culling{}, byMaterial{}, historyValid{};
         alignas(16) mat4 vp{1};
-        vec4 viewport{};
+        alignas(16) ivec2 viewport{};
+        int32_t hizMode{};
     };
 
     struct alignas(16) CullGroup
@@ -83,6 +84,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
     static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
     static_assert(offsetof(CullCamera, historyValid) == 124);
+    static_assert(offsetof(CullCamera, viewport) == 192 && offsetof(CullCamera, hizMode) == 200);
     static_assert(sizeof(CullGroup) == 48 && sizeof(CullPrimitive) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 

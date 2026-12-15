@@ -240,6 +240,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PYRAMID must be mips or spd");
             _requestSpd = pyramid == "spd";
 
+            const auto mip = Bistro::environment("EUGENIX_BISTRO_HIZ_MIP");
+            if (!mip.empty() && mip != "legacy" && mip != "coarse" && mip != "adaptive")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_HIZ_MIP must be legacy, coarse or adaptive");
+            _hizMode = mip == "adaptive" ? 2 : mip == "coarse" ? 1 : 0;
+
             const auto triangles = Bistro::environment("EUGENIX_BISTRO_TRIANGLES");
             if (!triangles.empty() && triangles != "off" && triangles != "on" && triangles != "stats")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TRIANGLES must be off, on or stats");
@@ -896,8 +902,11 @@ namespace Eugenix::Vulkan::Tutorial
                         }
                     }
                     if (_run.culling && usesPyramid())
+                    {
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
                                     useSpd() ? 1u : _pyramid->levels);
+                        std::printf("Bistro Hi-Z mip %s\n", hizModes[_hizMode]);
+                    }
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1142,6 +1151,8 @@ namespace Eugenix::Vulkan::Tutorial
                         _requestSpd = !_requestSpd;
                         restart();
                     }
+                    if (usesPyramid() && ImGui::Combo("Hi-Z mip", &_hizMode, hizModes, IM_ARRAYSIZE(hizModes)))
+                        restart();
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
                         _autoLod = !_autoLod;
@@ -1537,7 +1548,7 @@ namespace Eugenix::Vulkan::Tutorial
             slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && frustum.cull;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(slot.byMaterial),
-                            uint32_t(_historyValid), p.vp, vec4(float(width()), float(height()), 0, 0)};
+                            uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode};
 
             if (slot.temporal)
             {
@@ -2011,6 +2022,8 @@ namespace Eugenix::Vulkan::Tutorial
         DescriptorHeaps::Stats _heapStats{};
         Submission _submission = Submission::Direct;
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
+        static constexpr const char* hizModes[] = {"legacy", "coarse", "adaptive"};
+        int _hizMode{};
         int _triangleMode{};
         float _pixelPad{};
         bool _canCountTriangles{};
