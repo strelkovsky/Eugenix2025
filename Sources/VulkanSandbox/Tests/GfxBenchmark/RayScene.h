@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Bistro.h"
+#include "OpacityMicromap.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -89,6 +89,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
       public:
         static constexpr VkBufferUsageFlags input =
             addressable | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+        std::unique_ptr<OpacityMicromap> opacity;
         TextureTable table;
         Buffer offsets;
         VkDeviceSize bytes{};
@@ -128,7 +129,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
                       std::span<const Material> materials, const Buffer& vertices, const Buffer& indices,
-                      uint32_t stride, uint32_t frame)
+                      uint32_t stride, uint32_t frame, bool enableOpacity)
         {
             device = logical;
             create = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -146,6 +147,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
             temp = std::make_unique<Temporary>();
             temp->frame = frame;
+            if (enableOpacity)
+            {
+                opacity = std::make_unique<OpacityMicromap>();
+                EX_TRY(opacity->init(device, gpu, memory, groups, materials));
+            }
             VkAccelerationStructureGeometryKHR geometry{
                 VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
             geometry.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
@@ -166,7 +172,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::vector<uint32_t> starts;
             for (const auto& group : groups)
             {
-                // Leave geometry non-opaque so the shader can alpha-test each candidate.
+                // Unknown microtriangles still use the same exact alpha test as the baseline.
+                triangles.pNext = opacity ? opacity->link(textures.size()) : nullptr;
                 triangles.indexData.deviceAddress = indexBase + sizeof(uint32_t) * group.first;
                 temp->bottom.append(geometry, group.count / 3);
                 starts.push_back(group.first);
@@ -209,6 +216,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                               capacity, top.handle);
         }
 
+        VkDeviceSize residentBytes() const
+        {
+            return bytes + (opacity ? opacity->residentBytes() : 0);
+        }
+
         Buffer& positions()
         {
             return temp->positions;
@@ -233,10 +245,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             barrier(stage, write, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read);
         }
 
-        void complete(uint32_t frame)
+        OpacityMicromap* complete(uint32_t frame)
         {
             if (temp && frame == temp->frame)
+            {
+                if (opacity)
+                    opacity->complete();
                 temp.reset();
+                return opacity.get();
+            }
+            return nullptr;
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

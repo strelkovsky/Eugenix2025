@@ -332,7 +332,7 @@ if(BUILD_TESTING)
             TIMEOUT 180 RUN_SERIAL TRUE)
 
         function(add_bistro_shadow_tests name mode)
-            set(env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADOWS=${mode}")
+            set(env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_OMM=off;EUGENIX_BISTRO_SHADOWS=${mode}")
             set(expected "Bistro shadows ${mode}")
             if(NOT mode STREQUAL "ray")
                 string(APPEND expected ".*Bistro denoise [|] 0[.]50 deg radius [|] 16 samples max [|] 5x5")
@@ -365,6 +365,28 @@ if(BUILD_TESTING)
         add_bistro_shadow_tests(BistroRayShadows ray)
         add_bistro_shadow_tests(BistroSoftShadows soft)
         add_bistro_shadow_tests(BistroCheckerboardShadows checkerboard)
+
+        add_test(NAME BistroOpacityMicromap COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroOpacityMicromapDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        add_test(NAME BistroOpacityMicromapFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set(omm_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_OMM=on")
+        set(omm_bake "Bistro OMM bake [|] [1-9][0-9]* opaque [|] [0-9]+ transparent [|] [1-9][0-9]* unknown")
+        set_tests_properties(BistroOpacityMicromap PROPERTIES
+            ENVIRONMENT "${omm_env};EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "${omm_bake}.*600 frames.*Bistro shading compute .*Bistro shadows checkerboard.*Bistro OMM on")
+        set_tests_properties(BistroOpacityMicromapDirect PROPERTIES
+            ENVIRONMENT "${omm_env};EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_TEXTURES=rgba"
+            PASS_REGULAR_EXPRESSION "${omm_bake}.*600 frames.*Bistro submission direct.*Bistro shadows ray.*Bistro OMM on")
+        set_tests_properties(BistroOpacityMicromap BistroOpacityMicromapDirect PROPERTIES
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable;Bistro OMM unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro OMM initialization failed")
+        set_tests_properties(BistroOpacityMicromapFallback PROPERTIES
+            ENVIRONMENT "${omm_env};EUGENIX_BISTRO_OMM_EXTENSION=off;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_SHADING=deferred"
+            PASS_REGULAR_EXPRESSION "Bistro OMM unavailable.*600 frames.*Bistro shadows ray.*Bistro OMM off"
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro OMM bake")
+        set_tests_properties(BistroOpacityMicromap BistroOpacityMicromapDirect BistroOpacityMicromapFallback
+            PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE)
 
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES

@@ -1,0 +1,25 @@
+#version 460
+#include "BistroOpacity.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+void main()
+{
+    ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(albedo, 0);
+    if (any(greaterThanEqual(tile, tileCount())))
+        return;
+
+    // Use the actual LOD0 texels, including hardware BC7 decoding. Leave a margin
+    // around the .38 cutoff to keep borderline samples on the shader path.
+    uint flags = 0u;
+    for (int y = 0; y < 4; ++y)
+    for (int x = 0; x < 4; ++x)
+    {
+        ivec2 at = min(4 * tile + ivec2(x, y), size - 1);
+        float alpha = texelFetch(albedo, at, 0).a;
+        flags |= alpha < .37 ? 1u : alpha > .39 ? 2u : 3u;
+    }
+    tiles[tile.y * tileCount().x + tile.x] = flags;
+    atomicOr(summary[job.w], flags);
+}
