@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Meshlets.h"
+#include "GeometryCache.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Engine/Math/Cubemap.h"
@@ -200,14 +200,8 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> prepareMeshlets(const Bistro::Model& model, const VkPhysicalDeviceLimits& limits)
+        Result<> prepareMeshlets(const Bistro::MeshletData& data, const VkPhysicalDeviceLimits& limits)
         {
-            Bistro::MeshletData data;
-            std::span<const Bistro::Material> coneMaterials;
-            if (_config.vulkan.taskShader)
-                coneMaterials = _materials;
-            EX_TRY(data.build(model.vertices, model.indices, _primitives, _groups, _config.vulkan.meshShader,
-                              coneMaterials, _packMeshlets, _canClas ? &_clusterGeometry : nullptr));
             const size_t count = data.clusters.size();
             if (!count || count > _maxIndirectCount || data.batchCount > limits.maxComputeWorkGroupCount[0] ||
                 count > limits.maxStorageBufferRange / sizeof(Bistro::Meshlet) ||
@@ -226,7 +220,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> prepareIndirect(const Bistro::Model& model)
+        Result<> prepareIndirect(const Bistro::MeshletData& meshlets)
         {
             const auto pyramid = Bistro::environment("EUGENIX_BISTRO_PYRAMID");
             if (!pyramid.empty() && pyramid != "mips" && pyramid != "spd")
@@ -325,7 +319,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             if (_canHiZ)
-                EX_TRY(prepareMeshlets(model, limits));
+                EX_TRY(prepareMeshlets(meshlets, limits));
 
             const bool wantsMesh = mode == "meshshader" || mode == "taskshader";
             const bool wantsClusters = mode == "meshlets" || wantsMesh;
@@ -412,17 +406,10 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> prepareGeometry(Bistro::Model& model)
+        Result<> prepareGeometry(const Bistro::CookedScene& cooked)
         {
-            _packing = Bistro::environment("EUGENIX_BISTRO_PACKING");
-            if (_packing.empty())
-                _packing = "off";
-            if (_packing != "off" && _packing != "vertices" && _packing != "meshlets" && _packing != "full")
-                return fail(ErrorKind::Initialization,
-                            "EUGENIX_BISTRO_PACKING must be off, vertices, meshlets or full");
-            const bool compress = _packing == "vertices" || _packing == "full";
-            _packMeshlets = _packing == "meshlets" || _packing == "full";
-
+            const auto& model = cooked.model;
+            const bool compress = !cooked.packed.empty();
             using V = Assets::MeshVertex;
             static_assert(sizeof(V) == 32 && offsetof(V, position) == 0 && offsetof(V, normal) == 12 &&
                           offsetof(V, uv) == 24);
@@ -442,43 +429,9 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* vb{};
             if (compress)
             {
-                vec3 maxAbs(0.f);
-                for (const auto& v : model.vertices)
-                    maxAbs = glm::max(maxAbs, glm::abs(v.position));
-                const Bistro::VertexCodec codec(maxAbs);
-                _positionStep = codec.step;
-                std::vector<glm::uvec4> packed;
-                packed.reserve(model.vertices.size());
-                float maxError = 0.f;
-                for (auto& v : model.vertices)
-                {
-                    if (!std::isfinite(glm::dot(glm::abs(v.normal), vec3(1.f))) || !std::isfinite(v.uv.x) ||
-                        !std::isfinite(v.uv.y))
-                        return fail(ErrorKind::Asset, "Non-finite Bistro vertex attribute");
-                    const auto bits = codec.encode(v.position, v.normal, v.uv);
-                    packed.push_back(bits);
-                    const auto position = codec.position(bits);
-                    maxError = std::max(maxError, glm::length(position - v.position));
-                    v.position = position;
-                }
-
-                // Refit every culling level to the decoded geometry. Meshlet bounds and task
-                // cones are built later from these same positions, including simplified LODs.
-                for (auto* parts : {&model.primitives, &model.groups})
-                {
-                    for (auto& part : *parts)
-                    {
-                        const auto ids = std::span(model.indices).subspan(part.first, part.count);
-                        const auto bounds = Geometry::ComputeBounds(ids, [&](uint32_t id)
-                                                                    { return model.vertices[id].position; });
-                        if (!bounds)
-                            return fail(ErrorKind::Asset, "Invalid compressed Bistro bounds");
-                        part.bounds = bounds->box;
-                    }
-                }
-                std::printf("Bistro maximum position error | %.8f scene units\n", maxError);
-
-                EX_ASSIGN(vb, geometryBuffer(packed, usage));
+                _positionStep = cooked.positionStep;
+                std::printf("Bistro maximum position error | %.8f scene units\n", cooked.maxError);
+                EX_ASSIGN(vb, geometryBuffer(cooked.packed, usage));
                 EX_TRY(_city.vertices(0, vb, sizeof(glm::uvec4)));
                 _city.attribute(0, VK_FORMAT_R32G32B32A32_UINT, 0);
                 _sunPass.program.vertex = "BistroShadow_vertices.vert";
@@ -493,7 +446,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _city.attribute(1, 3, offsetof(V, normal));
                 _city.attribute(2, 2, offsetof(V, uv));
             }
-            const auto original = model.vertices.size() * sizeof(V);
+            const auto original = (compress ? cooked.packed.size() : model.vertices.size()) * sizeof(V);
             _vertexSavings = original - vb->size();
             std::printf("Bistro packing %s | %u bytes/vertex | %.2f -> %.2f MiB\n", _packing.c_str(),
                         _city.layout.strides[0], Bistro::VideoMemory::mib(original),
@@ -585,7 +538,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             const auto directory = Bistro::directory();
             std::printf("Loading Bistro from %s\n", directory.string().c_str());
-            Bistro::Model model;
+            Bistro::CookedScene cooked;
+            auto& model = cooked.model;
             const auto mode = Bistro::environment("EUGENIX_BISTRO_MESHOPT");
             if (mode == "off")
             {
@@ -604,10 +558,21 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
             _autoLod = lod != "off";
 
-            std::vector<Bistro::Map> maps;
-            EX_TRY(Bistro::read(directory, model, maps));
-            _totalTriangles = uint32_t(model.indices.size() / 3);
-            EX_TRY(Bistro::packLods(model));
+            _packing = Bistro::environment("EUGENIX_BISTRO_PACKING");
+            if (_packing.empty())
+                _packing = "off";
+            if (_packing != "off" && _packing != "vertices" && _packing != "meshlets" && _packing != "full")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_PACKING must be off, vertices, meshlets or full");
+            const bool compress = _packing == "vertices" || _packing == "full";
+            _packMeshlets = _packing == "meshlets" || _packing == "full";
+
+            const Bistro::CookOptions options{model.optimization, compress, _packMeshlets,
+                                              _config.vulkan.meshShader, _config.vulkan.taskShader,
+                                              _config.vulkan.clusterAcceleration};
+            EX_TRY(_geometryCache.prepare(directory, options, cooked));
+            auto maps = Bistro::bindMaps(directory, model);
+            _totalTriangles = cooked.triangles;
             const auto lodBytes = (model.indices.size() - size_t(_totalTriangles) * 3) * sizeof(uint32_t);
             std::printf("Bistro LOD indices | %.2f MiB extra\n", Bistro::VideoMemory::mib(lodBytes));
             _traffic = model.stats;
@@ -620,14 +585,15 @@ namespace Eugenix::Vulkan::Tutorial
                         Bistro::VideoMemory::mib(after.fetchedBytes));
             std::printf("Bistro | %u triangles | %zu primitives | %zu groups | %zu maps\n", _totalTriangles,
                         model.primitives.size(), model.groups.size(), maps.size());
-            EX_TRY(prepareGeometry(model));
+            EX_TRY(prepareGeometry(cooked));
             EX_TRY(prepareTextures(maps, directory));
             for (const auto& map : maps)
                 _profiler.memory.maps += (*map.destination)->allocationBytes();
             _primitives = std::move(model.primitives);
             _groups = std::move(model.groups);
             _materials = std::move(model.materials);
-            EX_TRY(prepareIndirect(model));
+            _clusterGeometry = std::move(cooked.clusters);
+            EX_TRY(prepareIndirect(cooked.meshlets));
             _canClas = _canClas && !_clusterGeometry.ranges.empty();
             if (_clas && !_canClas)
             {
@@ -1146,6 +1112,9 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
+                ImGui::Text("Geometry   %s   %.1f ms", _geometryCache.status, _geometryCache.elapsedMs);
+                if (_geometryCache.bytes)
+                    ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
                 if (const auto group = Bistro::lightingGroup(_shading))
@@ -1993,6 +1962,7 @@ namespace Eugenix::Vulkan::Tutorial
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";
         Geometry::MeshOptimizationStats _traffic;
+        Bistro::GeometryCache _geometryCache;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};

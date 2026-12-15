@@ -1,0 +1,47 @@
+"""Exercise the actual Bistro import, cache recovery and GPU upload in a private directory."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+
+def run(folder, expected, mode="on", packing="full"):
+    env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
+               EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
+               EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_MESHOPT="full",
+               EUGENIX_BISTRO_SUBMISSION="meshshader", EUGENIX_BISTRO_SHADOWS="pcf")
+    app = subprocess.run([sys.argv[1], "81", "--frames", "4"], env=env, timeout=90,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    log = app.stdout
+    print(log, flush=True)
+    if (app.returncode or f"Bistro geometry cache {expected} |" not in log or
+            any(error in log for error in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]"))):
+        raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
+    return [line for line in log.splitlines() if line.startswith(
+        ("Bistro |", "Bistro meshopt ", "Bistro meshlets |", "Bistro packing ", "Bistro LOD indices"))]
+
+
+with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
+    root = Path(temp)
+    baseline = run(root, "miss")
+    original, = root.glob("*.cache")
+    if not baseline or run(root, "hit") != baseline:
+        raise RuntimeError("Cached geometry differs from the original import")
+
+    # A same-size damaged payload must never reach GPU upload.
+    with original.open("r+b") as cache:
+        cache.seek(-1, os.SEEK_END)
+        last = cache.read(1)
+        cache.seek(-1, os.SEEK_END)
+        cache.write(bytes([last[0] ^ 1]))
+    if run(root, "miss") != baseline or run(root, "hit") != baseline:
+        raise RuntimeError("A corrupt cache was not rebuilt correctly")
+
+    plain = run(root, "miss", packing="off")
+    if len(list(root.glob("*.cache"))) != 2 or run(root, "hit", packing="off") != plain:
+        raise RuntimeError("Packing variants shared a cache entry")
+
+    # A file in place of the cache directory must not prevent rendering.
+    run(original, "bypass")

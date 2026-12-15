@@ -244,6 +244,13 @@ if(BUILD_TESTING)
     # The external Bistro export is optional and is never copied into the source tree.
     if(EXISTS "$ENV{EUGENIX_BISTRO}/bistro.gltf" OR EXISTS "${assetRoot}/Niagara/Bistro/bistro.gltf"
        OR EXISTS "${assetRoot}/../../../Repo/Bin/x64/Niagara/Bistro/bistro.gltf")
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME BistroGeometryCache COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GeometryCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(BistroGeometryCache PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
+        endif()
+
         add_test(NAME BistroBenchmark COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroBenchmark PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=mdi"

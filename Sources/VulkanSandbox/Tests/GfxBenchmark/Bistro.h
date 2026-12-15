@@ -52,6 +52,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Geometry::MeshLods lods{};
     };
 
+    // Relative asset names only. Texture handles and upload destinations are resolved at runtime.
+    struct MaterialMaps
+    {
+        std::string albedo, normal, properties, emission;
+    };
+
     struct Model
     {
         Geometry::MeshOptimization optimization = Geometry::MeshOptimization::CacheAndFetch;
@@ -61,6 +67,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<Part> primitives, groups;
         std::array<std::vector<uint32_t>, std::tuple_size_v<Geometry::MeshLods>> lodIndices;
         std::vector<Material> materials;
+        std::vector<MaterialMaps> sources;
     };
 
     struct Map
@@ -170,7 +177,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> read(const fs::path& directory, Model& model, std::vector<Map>& maps)
+    inline Result<> read(const fs::path& directory, Model& model)
     {
         Assimp::Importer importer;
         // PreTransformVertices still bakes the node transforms, but must not merge distant meshes.
@@ -180,6 +187,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return fail(ErrorKind::Asset, imported.error() + ". Set EUGENIX_BISTRO to the Bistro directory.");
         const auto& scene = **imported;
         model.materials.resize(scene.mNumMaterials);
+        model.sources.resize(scene.mNumMaterials);
         MaterialMeshes groups(scene.mNumMaterials);
         EX_TRY(collectMeshes(scene, *scene.mRootNode, groups));
         size_t vertexCount = 0, indexCount = 0;
@@ -217,17 +225,34 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 source.GetTexture(aiTextureType_NORMALS, 0, &normal) != AI_SUCCESS)
                 return fail(ErrorKind::Asset, "Missing Bistro material maps for " + name);
 
-            const fs::path normalPath = directory / normal.C_Str();
-            maps.push_back({directory / base.C_Str(), VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo});
-            maps.push_back({normalPath, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
+            auto& files = model.sources[i];
+            files.albedo = base.C_Str();
+            files.normal = normal.C_Str();
             // The original Bistro specular maps retain roughness and metalness in G/B.
             aiString packed;
             if (source.GetTexture(aiTextureType_SPECULAR, 0, &packed) == AI_SUCCESS)
-                maps.push_back({directory / packed.C_Str(), VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
+                files.properties = packed.C_Str();
             if (source.GetTexture(aiTextureType_EMISSIVE, 0, &emission) == AI_SUCCESS)
-                maps.push_back({directory / emission.C_Str(), VK_FORMAT_BC7_SRGB_BLOCK, &target.emission});
+                files.emission = emission.C_Str();
         }
         return {};
+    }
+
+    inline std::vector<Map> bindMaps(const fs::path& directory, Model& model)
+    {
+        std::vector<Map> maps;
+        for (const auto& group : model.groups)
+        {
+            const auto& files = model.sources[group.material];
+            auto& target = model.materials[group.material];
+            maps.push_back({directory / files.albedo, VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo});
+            maps.push_back({directory / files.normal, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
+            if (!files.properties.empty())
+                maps.push_back({directory / files.properties, VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
+            if (!files.emission.empty())
+                maps.push_back({directory / files.emission, VK_FORMAT_BC7_SRGB_BLOCK, &target.emission});
+        }
+        return maps;
     }
 
     struct MapImage
