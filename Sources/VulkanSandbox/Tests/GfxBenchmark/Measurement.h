@@ -48,32 +48,40 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct PassTimings
     {
         static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
-                                             "Deferred lighting", "SSAO + atmosphere", "Bloom (4 levels)",
-                                             "Composite + tone map", "FXAA + debug", "ImGui + transition"};
-        static constexpr unsigned lighting = 3;
+                                             "Ray shadows", "Deferred lighting", "SSAO + atmosphere",
+                                             "Bloom (4 levels)", "Composite + tone map", "FXAA + debug",
+                                             "ImGui + transition"};
+        static constexpr unsigned shadows = 3;
+        static constexpr unsigned lighting = 4;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1;
 
         std::array<double, names.size()> sums{};
         unsigned frames{};
-        bool deferred{};
+        bool deferred{}, rays{};
 
         static constexpr bool validCount(size_t count)
         {
-            return count == names.size() || count == names.size() - 1;
+            return count >= names.size() - 2 && count <= names.size();
+        }
+
+        constexpr bool active(size_t index) const
+        {
+            return (index != shadows || rays) && (index != lighting || deferred);
         }
 
         constexpr void add(std::span<const double> intervals)
         {
             if (!validCount(intervals.size()))
                 return;
-            // Forward does not record a redundant timestamp for the standalone lighting pass.
-            const bool separate = intervals.size() == names.size();
-            if (frames && separate != deferred)
+            // Forward skips both optional intervals, deferred PCF skips only the ray pass.
+            const auto skipped = names.size() - intervals.size();
+            if (frames && (deferred != (skipped < 2) || rays != (skipped == 0)))
                 return;
-            deferred = separate;
+            deferred = skipped < 2;
+            rays = skipped == 0;
             for (size_t i = 0; i < intervals.size(); ++i)
-                sums[i + (!deferred && i >= lighting ? 1 : 0)] += intervals[i];
+                sums[i + (i >= shadows ? skipped : 0)] += intervals[i];
             ++frames;
         }
 
@@ -106,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             std::printf("Bistro GPU passes (%u frames)", frames);
             for (size_t i = 0; i < names.size(); ++i)
-                if (deferred || i != lighting)
+                if (active(i))
                     std::printf(" | %s %.4f ms", label(i, temporal, shading), average(i));
             std::puts("");
         }

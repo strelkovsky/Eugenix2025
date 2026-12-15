@@ -214,13 +214,13 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
 }
 
 Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
-                  uint32_t y = 1, uint32_t z = 1)
+                  uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
     auto& pipeline = kernels[name];
     if (!pipeline)
     {
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.layout = layout;
+        ci.layout = table ? table->layout : layout;
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         ci.stage.pName = "main";
@@ -232,6 +232,11 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     }
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
+    if (table)
+    {
+        table->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+        _stats.bindSet(table->size, 0);
+    }
     push(values);
     // A previous draw may still be reading persistent simulation buffers on this queue.
     if (firstDispatch)

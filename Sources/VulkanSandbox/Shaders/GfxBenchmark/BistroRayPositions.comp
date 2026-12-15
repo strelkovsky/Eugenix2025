@@ -1,0 +1,15 @@
+#version 460
+#define PACKED_VERTICES
+#include "Bistro.glsl"
+
+// Expand only the positions needed during the one-time BLAS build.
+layout(local_size_x = 128) in;
+layout(std430, binding = 1) readonly buffer Source { uvec4 vertices[]; };
+layout(std430, binding = 2) writeonly buffer Destination { vec4 positions[]; };
+
+void main()
+{
+    uint id = gl_GlobalInvocationID.x;
+    if (id < vertices.length())
+        positions[id] = vec4(decodePosition(vertices[id]), 1);
+}

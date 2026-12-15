@@ -331,6 +331,29 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroRayShadows COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroRayShadows PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "Bistro ray scene.*600 frames.*Bistro shading compute .*Bistro shadows ray"
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroRayShadowsDirect COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroRayShadowsDirect PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_SHADING=deferred;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_MESH_SHADER=off"
+            PASS_REGULAR_EXPRESSION "Bistro ray scene.*600 frames.*Bistro submission direct.*Bistro shading deferred .*Bistro shadows ray"
+            SKIP_REGULAR_EXPRESSION "Bistro ray queries unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroRayShadowsFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroRayShadowsFallback PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SHADOWS=ray;EUGENIX_BISTRO_RAY_QUERY=off;EUGENIX_BISTRO_SHADING=deferred"
+            PASS_REGULAR_EXPRESSION "Bistro ray queries unavailable.*600 frames.*Bistro shading deferred .*Bistro shadows pcf [|] AS 0.00 MiB [|] mask 0.00 MiB"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro ray scene"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"

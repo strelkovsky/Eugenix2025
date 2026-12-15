@@ -86,7 +86,7 @@ void main()
 #ifdef GBUFFER
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy);
 #else
-    radiance = shadeBistro(world, v, g, n, base.rgb, rm, emissive, flags.xy);
+    radiance = shadeBistro(world, v, visibility(world, g), n, base.rgb, rm, emissive, flags.xy);
 #endif
 }
 #endif

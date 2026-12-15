@@ -109,7 +109,7 @@ file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
 file(READ "${bistro}/BistroDeferred.glsl" deferredHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
                       BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
-                      BistroReduce.comp BistroSpd.comp BistroLighting.comp)
+                      BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp)
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
@@ -178,6 +178,9 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
         compile_stage("BistroProbe.frag" "${capture}")
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS\n#define DEPTH_ONLY" depth "${source}")
         compile_stage("BistroDepth.frag" "${depth}")
+    elseif(name STREQUAL "BistroRay.comp")
+        string(REPLACE "#version 460" "#version 460\n#define PACKED_VERTICES" packed "${source}")
+        compile_stage("BistroRay_vertices.comp" "${packed}")
     elseif(name STREQUAL "BistroLighting.comp")
         string(REPLACE "#version 460" "#version 460\n#define GROUP_SIZE 16" largeGroup "${source}")
         compile_stage("BistroLighting16.comp" "${largeGroup}")

@@ -11,17 +11,19 @@ vec4 resolveBistro(ivec2 pixel, vec2 uv)
     vec3 base, n, g, emissive;
     vec2 rm, flags;
     loadSurface(pixel, base, rm, n, g, emissive, flags);
+    vec3 world = worldPosition(uv, z);
+    float lit = sun.w > .5 ? texelFetch(shadowMap, pixel, 0).r : visibility(world, g);
 #ifdef INSPECT
     int view = int(settings.w);
     vec3 value = view == 1 ? base :
                  view == 2 ? n * 0.5 + 0.5 :
                  view == 3 ? g * 0.5 + 0.5 :
                  view == 4 ? vec3(rm, 0) :
-                 view == 5 ? emissive : vec3(flags, 0);
+                 view == 5 ? emissive :
+                 view == 6 ? vec3(flags, 0) : vec3(lit);
     return vec4(value, 1);
 #else
-    vec3 world = worldPosition(uv, z);
     vec3 v = normalize(eye.xyz - world);
-    return shadeBistro(world, v, g, n, base, rm, emissive, flags);
+    return shadeBistro(world, v, lit, n, base, rm, emissive, flags);
 #endif
 }

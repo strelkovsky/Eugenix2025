@@ -1,0 +1,64 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_nonuniform_qualifier : require
+#include "Bistro.glsl"
+#include "BistroGBuffer.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std430, binding = 1) readonly buffer Groups { uint first[]; };
+layout(std430, binding = 2) readonly buffer Vertices { uvec4 vertices[]; };
+layout(std430, binding = 3) readonly buffer Indices { uint indices[]; };
+layout(binding = 12, r32f) uniform writeonly image2D mask;
+layout(set = 1, binding = 0) uniform sampler2D albedos[256];
+layout(set = 1, binding = 1) uniform accelerationStructureEXT scene;
+
+vec2 vertexUV(uint i)
+{
+    uint id = indices[i];
+#ifdef PACKED_VERTICES
+    return decodeUV(vertices[id]);
+#else
+    return uintBitsToFloat(vertices[2u * id + 1u].zw);
+#endif
+}
+
+float sunlight(vec3 world, vec3 geometric)
+{
+    // Offset towards the light on both sides of thin, two-sided surfaces.
+    vec3 offset = geometric * (dot(geometric, sun.xyz) < 0.0 ? -.01 : .01);
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsTerminateOnFirstHitEXT, 0xff,
+                          world + offset, .002, sun.xyz, 1000.0);
+    while (rayQueryProceedEXT(query))
+    {
+        if (rayQueryGetIntersectionTypeEXT(query, false) != gl_RayQueryCandidateIntersectionTriangleEXT)
+            continue;
+
+        // One BLAS geometry per material group. Ignore holes in leaves and railings.
+        uint group = uint(rayQueryGetIntersectionGeometryIndexEXT(query, false));
+        uint i = first[group] + 3u * uint(rayQueryGetIntersectionPrimitiveIndexEXT(query, false));
+        vec2 b = rayQueryGetIntersectionBarycentricsEXT(query, false);
+        vec2 uv = vertexUV(i) * (1.0 - b.x - b.y) + vertexUV(i + 1u) * b.x + vertexUV(i + 2u) * b.y;
+        if (textureLod(albedos[nonuniformEXT(group)], uv, 0).a >= .38)
+            rayQueryConfirmIntersectionEXT(query);
+    }
+    return rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(mask);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    float z = texelFetch(depthMap, pixel, 0).r;
+    float lit = 1.0;
+    if (z < 1.0)
+    {
+        vec2 uv = (vec2(pixel) + .5) / vec2(size);
+        uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).ba * 255.0));
+        lit = sunlight(worldPosition(uv, z), geometricNormal(high));
+    }
+    imageStore(mask, pixel, vec4(lit));
+}

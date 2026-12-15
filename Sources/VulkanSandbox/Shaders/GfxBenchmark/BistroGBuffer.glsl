@@ -39,6 +39,11 @@ layout(binding = 6) uniform sampler2D surfaceNormals;
 layout(binding = 7) uniform sampler2D emissionMetal;
 layout(binding = 8) uniform sampler2D depthMap;
 
+vec3 geometricNormal(uvec2 high)
+{
+    return octDecode(vec2(high >> 2) / 62.0);
+}
+
 void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g,
                  out vec3 emissive, out vec2 flags)
 {
@@ -51,6 +56,6 @@ void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g
     rm = vec2(a.a, float(bits & 63u) / 63.0);
     flags = vec2((bits >> 6) & 1u, bits >> 7);
     n = octDecode(vec2(b.xy | ((b.zw & 3u) << 8)) / 1022.0);
-    g = octDecode(vec2(b.zw >> 2) / 62.0);
+    g = geometricNormal(b.zw);
 }
 #endif

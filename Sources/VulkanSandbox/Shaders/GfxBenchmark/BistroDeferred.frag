@@ -1,9 +1,7 @@
 #version 460
 #include "Bistro.glsl"
 #include "BistroGBuffer.glsl"
-#ifndef INSPECT
 #include "BistroLighting.glsl"
-#endif
 
 #include "BistroDeferred.glsl"
 

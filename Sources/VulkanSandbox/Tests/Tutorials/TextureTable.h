@@ -38,16 +38,21 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Result<> init(VkDevice device, VkDescriptorSetLayout base, VkPushConstantRange range,
-                      VkSampler sampler, std::span<Texture* const> textures, uint32_t capacity)
+                      VkSampler sampler, std::span<Texture* const> textures, uint32_t capacity,
+                      VkAccelerationStructureKHR scene = {})
         {
             if (textures.empty() || textures.size() > capacity || layout)
                 return fail(ErrorKind::Initialization, "Invalid static texture table");
 
-            VkDescriptorSetLayoutBinding array{0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, capacity,
-                                               VK_SHADER_STAGE_FRAGMENT_BIT, nullptr};
+            VkDescriptorSetLayoutBinding array{
+                0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, capacity,
+                VkShaderStageFlags(scene ? VK_SHADER_STAGE_COMPUTE_BIT : VK_SHADER_STAGE_FRAGMENT_BIT), nullptr};
+            VkDescriptorSetLayoutBinding entries[] = {
+                array,
+                {1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
             VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-            ci.bindingCount = 1;
-            ci.pBindings = &array;
+            ci.bindingCount = scene ? 2 : 1;
+            ci.pBindings = entries;
             EX_TRY(checkResult(vkCreateDescriptorSetLayout(device, &ci, nullptr, &setLayout),
                                "Texture table layout"));
 
@@ -60,11 +65,12 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(checkResult(vkCreatePipelineLayout(device, &pipeline, nullptr, &layout),
                                "Texture pipeline layout"));
 
-            VkDescriptorPoolSize descriptors{array.descriptorType, capacity};
+            VkDescriptorPoolSize descriptors[] = {{array.descriptorType, capacity},
+                                                  {entries[1].descriptorType, 1}};
             VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
             poolInfo.maxSets = 1;
-            poolInfo.poolSizeCount = 1;
-            poolInfo.pPoolSizes = &descriptors;
+            poolInfo.poolSizeCount = ci.bindingCount;
+            poolInfo.pPoolSizes = descriptors;
             EX_TRY(
                 checkResult(vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool), "Texture table pool"));
             VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -85,13 +91,26 @@ namespace Eugenix::Vulkan::Tutorial
             write.descriptorType = array.descriptorType;
             write.pImageInfo = images.data();
             vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            if (scene)
+            {
+                VkWriteDescriptorSetAccelerationStructureKHR acceleration{
+                    VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+                acceleration.accelerationStructureCount = 1;
+                acceleration.pAccelerationStructures = &scene;
+                write.pNext = &acceleration;
+                write.dstBinding = 1;
+                write.descriptorCount = 1;
+                write.descriptorType = entries[1].descriptorType;
+                write.pImageInfo = nullptr;
+                vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+            }
             size = uint32_t(textures.size());
             return {};
         }
 
-        void bind(VkCommandBuffer cmd) const
+        void bind(VkCommandBuffer cmd, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS) const
         {
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 1, 1, &set, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, point, layout, 1, 1, &set, 0, nullptr);
         }
 
         void destroy(VkDevice device)

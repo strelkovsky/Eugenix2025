@@ -104,6 +104,7 @@ namespace Eugenix::Vulkan
 		bool meshShader{};
 		bool taskShader{};
 		bool memoryBudget{};
+		bool rayQuery{};
 		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
@@ -529,6 +530,10 @@ namespace Eugenix::Vulkan
 				config.meshShader = config.meshShader && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);
 				config.taskShader = config.meshShader && config.taskShader;
+				config.rayQuery = config.rayQuery && config.apiVersion >= VK_API_VERSION_1_2 &&
+					extensionSupported2(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
+					extensionSupported2(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+					extensionSupported2(extensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
@@ -639,6 +644,37 @@ namespace Eugenix::Vulkan
 			};
 			if (config.memoryBudget)
 				deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
+			VkPhysicalDeviceBufferDeviceAddressFeatures address{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+			VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+			VkPhysicalDeviceRayQueryFeaturesKHR queries{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+			if (config.rayQuery)
+			{
+				VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+				available.pNext = &queries;
+				queries.pNext = &acceleration;
+				acceleration.pNext = &address;
+				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
+				config.rayQuery = queries.rayQuery && acceleration.accelerationStructure && address.bufferDeviceAddress;
+				if (config.rayQuery)
+				{
+					if (config.drawIndirectCount)
+						v12.bufferDeviceAddress = VK_TRUE;
+					else
+					{
+						address = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
+						address.bufferDeviceAddress = VK_TRUE;
+						chain(&address);
+					}
+					acceleration = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
+					acceleration.accelerationStructure = VK_TRUE;
+					chain(&acceleration);
+					chain(&queries);
+					deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+					deviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+					deviceExtensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
+				}
+			}
 
 			VkPhysicalDeviceMeshShaderFeaturesEXT mesh{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
 			if (config.meshShader)

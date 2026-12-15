@@ -46,6 +46,8 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     return {};
 }
 
+virtual void releaseSample() {}
+
 void releaseResources() final
 {
     for (auto pool : descriptorPools)
@@ -54,6 +56,7 @@ void releaseResources() final
         vkDestroyPipeline(_device, p, nullptr);
     for (auto& [key, p] : kernels)
         vkDestroyPipeline(_device, p, nullptr);
+    releaseSample();
     textureTable.destroy(_device);
     vkDestroyPipelineLayout(_device, layout, nullptr);
     vkDestroyDescriptorSetLayout(_device, bindings, nullptr);

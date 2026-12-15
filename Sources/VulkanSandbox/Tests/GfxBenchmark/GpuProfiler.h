@@ -114,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(.91f, .65f, .29f, 1));
                     for (size_t i = 0; i < timings.names.size(); ++i)
                     {
-                        if (!timings.deferred && i == PassTimings::lighting)
+                        if (!timings.active(i))
                             continue;
                         const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
                         ImGui::TableNextColumn();

@@ -35,7 +35,7 @@ vec3 lanterns(vec3 world, vec3 n)
 }
 
 // All camera paths and the street probe use the same material response.
-vec4 shadeBistro(vec3 world, vec3 v, vec3 g, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
+vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
 {
     vec3 l = sun.xyz;
     vec3 h = normalize(l + v);
@@ -51,7 +51,7 @@ vec4 shadeBistro(vec3 world, vec3 v, vec3 g, vec3 n, vec3 base, vec2 rm, vec3 em
     float k = (rough + 1.0) * (rough + 1.0) * .125;
     vec3 spec = a2 * f / (4.0 * d * d * mix(nv, 1.0, k) * mix(nl, 1.0, k));
     vec3 diffuse = base * (1.0 - rm.y);
-    vec3 light = vec3(2.55, 1.81, 1.02) * visibility(world, g);
+    vec3 light = vec3(2.55, 1.81, 1.02) * lit;
     float back = max(0.0, -dot(n, l)) * flags.x;
     vec3 direct = light * (((1.0 - f) * diffuse + spec) * nl + back * base * 1.2);
     vec3 ambient = mix(vec3(.32, .195, .118), vec3(.35, .50, .72), n.y * .5 + .5);

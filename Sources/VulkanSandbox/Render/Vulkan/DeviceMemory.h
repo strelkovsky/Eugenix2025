@@ -63,9 +63,13 @@ namespace Eugenix::Vulkan
     inline Result<VkDeviceMemory> allocateMemory(VkDevice device,
                                                  const VkPhysicalDeviceMemoryProperties& properties,
                                                  VkMemoryRequirements requirements,
-                                                 VkMemoryPropertyFlags flags)
+                                                 VkMemoryPropertyFlags flags, VkMemoryAllocateFlags allocationFlags = 0)
     {
+        VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
+        extra.flags = allocationFlags;
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        if (allocationFlags)
+            alloc.pNext = &extra;
         alloc.allocationSize = requirements.size;
         EX_ASSIGN(alloc.memoryTypeIndex,
                   Vulkan::findMemoryType(properties, requirements.memoryTypeBits, flags));
