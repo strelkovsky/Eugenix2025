@@ -10,6 +10,7 @@ layout(std140, binding = 0) uniform Camera
     float pixelBudget;
     uint culling;
     uint byMaterial;
+    uint historyValid;
 #ifdef HIZ
     mat4 vp;
     vec4 viewport;
@@ -27,7 +28,8 @@ struct Primitive
 {
     vec4 centerError1;
     vec4 extentsError2;
-    uvec4 first;
+    uvec3 first;
+    uint wasVisible;
     uvec4 count;
 };
 
@@ -52,7 +54,11 @@ struct Summary
 };
 
 layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
-layout(std430, binding = 2) readonly buffer Primitives { Primitive primitives[]; };
+// One lane owns each primitive. Only the late dispatch updates history for the next frame.
+#ifndef TEMPORAL_LATE
+readonly
+#endif
+layout(std430, binding = 2) buffer Primitives { Primitive primitives[]; };
 layout(std430, binding = 3) writeonly buffer Commands { Command commands[]; };
 layout(std430, binding = 4) writeonly buffer Statistics { Summary summaries[]; };
 
@@ -138,7 +144,21 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 {
     Primitive p = primitives[index];
     if (!keepGroup || (culling != 0 && !testGroup && !visible(p.centerError1.xyz, p.extentsError2.xyz)))
+    {
+#ifdef TEMPORAL_LATE
+        primitives[index].wasVisible = 0;
+#endif
         return Command(0, 0, 0, 0, 0);
+    }
+
+#if defined(TEMPORAL_EARLY) || defined(TEMPORAL_LATE)
+    // On a restart draw the whole current frustum once and seed history from its depth.
+    bool early = historyValid == 0 || p.wasVisible != 0;
+#ifdef TEMPORAL_EARLY
+    if (!early)
+        return Command(0, 0, 0, 0, 0);
+#endif
+#endif
 
     uint level = selectLod(p);
 #ifdef OCCLUDERS
@@ -147,9 +167,18 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
     if (max(max(e.x * e.y, e.y * e.z), e.z * e.x) < 1.0 || p.count[level] > 256 * 3)
         return Command(0, 0, 0, 0, 0);
 #endif
+#ifndef TEMPORAL_EARLY
+    // Count the full frustum once, including objects already drawn in the early pass.
     atomicAdd(original, p.count.x / 3);
+#endif
 #ifdef HIZ
-    if (occluded(p))
+    bool blocked = occluded(p);
+#ifdef TEMPORAL_LATE
+    primitives[index].wasVisible = blocked ? 0 : 1;
+    if (early)
+        return Command(0, 0, 0, 0, 0);
+#endif
+    if (blocked)
     {
         atomicAdd(hidden, 1);
         atomicAdd(saved, p.count[level] / 3);

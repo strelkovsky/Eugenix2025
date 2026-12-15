@@ -255,6 +255,14 @@ if(BUILD_TESTING)
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|hiz) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroTemporal COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroTemporal PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_SUBMISSION=temporal"
+            PASS_REGULAR_EXPRESSION "Bistro temporal on [|] [1-9][0-9]* early [|] [1-9][0-9]* late [|] [1-9][0-9]*[.][0-9]+ hidden.*Bistro submission temporal [|] 2[.]0 camera calls"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|temporal) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
     endif()
 
     # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.

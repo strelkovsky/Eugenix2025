@@ -110,9 +110,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
             if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact" &&
-                mode != "bindless" && mode != "hiz")
+                mode != "bindless" && mode != "hiz" && mode != "temporal")
                 return fail(ErrorKind::Initialization,
-                            "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless or hiz");
+                            "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless, hiz or temporal");
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -143,15 +143,16 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
             _canHiZ = textureTable.set && (format.optimalTilingFeatures & required) == required;
 
-            if (mode == "hiz" && _canHiZ)
-                _submission = Submission::HiZ;
-            else if ((mode == "bindless" || mode == "hiz") && textureTable.set)
+            const bool wantsPyramid = mode == "hiz" || mode == "temporal";
+            if (wantsPyramid && _canHiZ)
+                _submission = mode == "temporal" ? Submission::Temporal : Submission::HiZ;
+            else if ((mode == "bindless" || wantsPyramid) && textureTable.set)
             {
                 _submission = Submission::Bindless;
-                if (mode == "hiz")
-                    std::puts("Bistro hiz unavailable, using bindless");
+                if (wantsPyramid)
+                    std::printf("Bistro %s unavailable, using bindless\n", mode.c_str());
             }
-            else if (mode == "hiz" || mode == "bindless" || mode == "compact" || mode == "mdi")
+            else if (wantsPyramid || mode == "bindless" || mode == "compact" || mode == "mdi")
             {
                 _submission = mode != "mdi" && _canCompact ? Submission::Compact : Submission::Mdi;
                 if (mode != Bistro::submissionName(_submission))
@@ -181,8 +182,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_canHiZ)
                 {
                     EX_ASSIGN(slot.occluders, commandBuffer(_primitives.size()));
-                    EX_ASSIGN(slot.depthCounters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
-                    EX_ASSIGN(slot.depthResults, slot.depthCounters->mapped<Bistro::GroupSummary>());
+                    EX_ASSIGN(slot.earlyCounters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
+                    EX_ASSIGN(slot.earlyResults, slot.earlyCounters->mapped<Bistro::GroupSummary>());
                 }
                 EX_ASSIGN(slot.counters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
                 EX_ASSIGN(slot.results, slot.counters->mapped<Bistro::GroupSummary>());
@@ -295,6 +296,7 @@ namespace Eugenix::Vulkan::Tutorial
         void restart()
         {
             _run = {};
+            _historyValid = false;
             _profiler.reset();
             refreshMemory();
             _panelVisible = false;
@@ -318,10 +320,13 @@ namespace Eugenix::Vulkan::Tutorial
                 if (slot.pending)
                 {
                     const auto parts = slot.byMaterial ? _groups.size() : _primitives.size();
+                    std::span<const Bistro::GroupSummary> early;
+                    if (slot.temporal)
+                        early = slot.earlyResults;
                     auto camera = Bistro::resolveIndirect(frame, slot.results, slot.byMaterial, parts,
-                                                          slot.compact);
+                                                          slot.compact, early);
                     if (slot.hiz)
-                        Bistro::resolveDepth(frame, camera, slot.depthResults);
+                        Bistro::resolveDepth(frame, camera, slot.earlyResults);
                     if (auto& pending = _pending[_frameIndex])
                     {
                         camera.draws = pending->draws;
@@ -354,6 +359,12 @@ namespace Eugenix::Vulkan::Tutorial
                         std::printf("Bistro Hi-Z %s | %.1f hidden | %.0f triangles skipped | %.0f depth "
                                     "triangles | %.0f net saved\n", _run.culling ? "on" : "off",
                                     _run.hidden, _run.saved, _run.depthTriangles, _run.saved - _run.depthTriangles);
+                    if (_run.temporal)
+                        std::printf("Bistro temporal on | %.0f early | %.0f late | %.1f hidden | "
+                                    "%.0f triangles skipped\n", _run.earlyTriangles,
+                                    _run.sceneTriangles - _run.earlyTriangles, _run.hidden, _run.saved);
+                    else if (_submission == Submission::Temporal)
+                        std::puts("Bistro temporal off | single pass");
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     _profiler.memory.print();
@@ -418,12 +429,14 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
                                 _run.levels[2]);
                     ImGui::Text("LOD saved %.1f%% of visible triangles", _run.lodReduction());
-                    if (_submission == Submission::HiZ)
-                    {
+                    if (_run.temporal || _submission == Submission::HiZ)
                         ImGui::Text("Hi-Z   %.1f hidden   |   %.0f tris skipped", _run.hidden, _run.saved);
+                    if (_run.temporal)
+                        ImGui::Text("Early %.0f tris   |   Late %.0f tris", _run.earlyTriangles,
+                                    _run.sceneTriangles - _run.earlyTriangles);
+                    if (_submission == Submission::HiZ)
                         ImGui::Text("Depth pass %.0f tris   |   Net %.0f", _run.depthTriangles,
                                     _run.saved - _run.depthTriangles);
-                    }
                     if (_submission != Submission::Direct)
                         ImGui::Text("Commands %.1f   |   Camera calls %.1f", _run.indirectCommands,
                                     _run.sceneDraws);
@@ -436,7 +449,10 @@ namespace Eugenix::Vulkan::Tutorial
                         if (textureTable.set)
                             benchmarkButton(Submission::Bindless, "Benchmark bindless");
                         if (_canHiZ)
+                        {
                             benchmarkButton(Submission::HiZ, "Benchmark bindless + Hi-Z");
+                            benchmarkButton(Submission::Temporal, "Benchmark temporal Hi-Z");
+                        }
                     }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
@@ -451,7 +467,8 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     }
                     ImGui::Checkbox("Pause camera", &_paused);
-                    ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f);
+                    if (ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f))
+                        _historyValid = false;
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
@@ -483,9 +500,8 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Params camera() const
+        Params camera(float cursor) const
         {
-            const float cursor = (_run.finished ? _preview : _run.position()) * std::size(shots);
             const auto& shot = shots[size_t(cursor)];
             const auto eye = mix(shot.from, shot.to, fract(cursor));
             const vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
@@ -538,13 +554,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool usesBindless() const
         {
-            return _submission == Submission::Bindless || _submission == Submission::HiZ;
+            return _submission == Submission::Bindless || _submission == Submission::HiZ ||
+                   _submission == Submission::Temporal;
         }
 
-        void beginCity(const Params& p)
+        void beginCity(const Params& p, bool load = false)
         {
             clearColor(0, 0, 0, 0);
-            begin({_hdr}, _depth);
+            begin({_hdr}, _depth, load);
             bindings.cube = _probe;
             auto& surface = usesBindless() ? _bindless : _surface;
             use(surface);
@@ -613,7 +630,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _occluders.params = _cull.params;
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
-                        .auxiliary = slot.depthCounters};
+                        .auxiliary = slot.earlyCounters};
             EX_TRY(run(_occluders, uint32_t(_groups.size())));
 
             begin({}, _depth);
@@ -673,17 +690,63 @@ namespace Eugenix::Vulkan::Tutorial
                     frustum.debug->Record(mat4(1), part.bounds,
                                           Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
             }
-            const bool bindless = usesBindless();
-            const bool compact = bindless || _submission == Submission::Compact;
+            slot.byMaterial = _byMaterial;
+            slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
-            _cull.shader = slot.hiz ? "BistroHiZ.comp" : compact ? "BistroCompact.comp" : "BistroCull.comp";
+            slot.temporal = _submission == Submission::Temporal && frustum.cull;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(_byMaterial),
-                            p.vp, vec4(float(width()), float(height()), 0, 0)};
-            EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
+                            uint32_t(_historyValid), p.vp, vec4(float(width()), float(height()), 0, 0)};
+
+            if (slot.temporal)
+            {
+                _cull.shader = "BistroEarly.comp";
+                EX_TRY(drawStream(p, slot, visibility, Stream::Early));
+                end();
+                sample(_depth);
+                EX_TRY(gpuCheckpoint(cmd));
+                EX_TRY(buildPyramid());
+                EX_TRY(gpuCheckpoint(cmd));
+
+                // Reuse the two command buffers only after the early indirect read. The second
+                // rendering scope loads the colour attachment written by the first one.
+                barrier(VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                _cull.shader = "BistroLate.comp";
+                EX_TRY(drawStream(p, slot, visibility, Stream::Late));
+            }
+            else
+            {
+                EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
+                _cull.shader = slot.hiz       ? "BistroHiZ.comp"
+                               : slot.compact ? "BistroCompact.comp"
+                                              : "BistroCull.comp";
+                EX_TRY(drawStream(p, slot, visibility, Stream::Single));
+            }
+            if (!_run.finished)
+                _run.temporal = slot.temporal;
+            _historyValid = slot.temporal;
+            slot.pending = true;
+            return {};
+        }
+
+        enum class Stream
+        {
+            Single,
+            Early,
+            Late
+        };
+
+        Result<> drawStream(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility,
+                            Stream stream)
+        {
+            const bool bindless = usesBindless();
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.commands,
-                        .auxiliary = slot.counters};
-            if (slot.hiz)
+                        .auxiliary = stream == Stream::Early ? slot.earlyCounters : slot.counters};
+            if (slot.hiz || stream == Stream::Late)
                 bindings.textures[0] = _pyramid;
             // Renderer::dispatch publishes compute writes to subsequent indirect reads.
             EX_TRY(run(_cull, uint32_t(_groups.size())));
@@ -695,20 +758,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-            slot.pending = true;
-            slot.byMaterial = _byMaterial;
-            slot.compact = compact;
             bindings = {};
 
-            beginCity(p);
+            beginCity(p, stream == Stream::Late);
             constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
             if (bindless)
             {
                 bindings.vertices = _gpuMaterials;
                 bindings.textures[4] = _shadow;
                 EX_TRY(bindDraw());
-                const auto stream = slot.gathered->handle();
-                vkCmdDrawIndexedIndirectCount(cmd, stream, 0, stream, _primitives.size() * stride,
+                const auto commands = slot.gathered->handle();
+                vkCmdDrawIndexedIndirectCount(cmd, commands, 0, commands, _primitives.size() * stride,
                                               uint32_t(_primitives.size()), stride);
                 ++visibility.draws;
                 ++_stats.drawCalls;
@@ -719,7 +779,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& group = _groups[i];
                 EX_TRY(bindMaterial(_surface, group.material));
-                if (compact)
+                if (slot.compact)
                 {
                     const VkDeviceSize countOffset = (_primitives.size() + i) * stride;
                     vkCmdDrawIndexedIndirectCount(cmd, slot.commands->handle(),
@@ -810,7 +870,12 @@ namespace Eugenix::Vulkan::Tutorial
                 restart();
             _lastCulling = _stats.queue.frustumCulling;
 
-            const auto p = camera();
+            // Start each shot in the original draw order. A cut has no useful temporal coherence.
+            const float cursor = (_run.finished ? _preview : _run.position()) * std::size(shots);
+            if (_lastShot != size_t(cursor))
+                _historyValid = false;
+            _lastShot = size_t(cursor);
+            const auto p = camera(cursor);
             Bistro::Visibility visibility;
             EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Geometry + lighting
@@ -836,7 +901,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Submission _submission = Submission::Direct;
-        bool _canCompact{}, _canHiZ{};
+        bool _canCompact{}, _canHiZ{}, _historyValid{};
+        size_t _lastShot{};
         uint32_t _maxIndirectCount{};
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;

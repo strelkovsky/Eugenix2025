@@ -11,13 +11,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Mdi,
         Compact,
         Bindless,
-        HiZ
+        HiZ,
+        Temporal
     };
 
     constexpr const char* submissionName(Submission mode)
     {
         switch (mode)
         {
+        case Submission::Temporal:
+            return "temporal";
         case Submission::HiZ:
             return "hiz";
         case Submission::Bindless:
@@ -49,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Math::Frustum::Planes planes{};
         vec4 eyeFocal{};
         float pixelBudget{};
-        uint32_t culling{}, byMaterial{};
+        uint32_t culling{}, byMaterial{}, historyValid{};
         alignas(16) mat4 vp{1};
         vec4 viewport{};
     };
@@ -63,10 +66,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct alignas(16) CullPrimitive
     {
         vec4 centerError1, extentsError2;
-        uvec4 first, count;
+        uvec4 first, count; // first.w stores GPU visibility history across frame slots.
     };
 
     static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
+    static_assert(offsetof(CullCamera, historyValid) == 124);
     static_assert(sizeof(CullGroup) == 48 && sizeof(CullPrimitive) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
@@ -84,8 +88,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Buffer *commands{}, *counters{}, *gathered{};
         std::span<const GroupSummary> results;
-        Buffer *occluders{}, *depthCounters{};
-        std::span<const GroupSummary> depthResults;
-        bool pending{}, byMaterial{}, compact{}, hiz{};
+        Buffer *occluders{}, *earlyCounters{};
+        std::span<const GroupSummary> earlyResults;
+        bool pending{}, byMaterial{}, compact{}, hiz{}, temporal{};
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

@@ -182,6 +182,27 @@ namespace
                camera.hidden == 2 && run.rejectedPercent(1200) == 50 && run.lodReduction() == 25;
     }
 
+    constexpr bool checkTemporalCounters()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        // First material has only early draws. Second has a late draw and one hidden primitive.
+        constexpr GroupSummary early[] = {{0, 180, {1, 1, 0}, 2}, {}};
+        constexpr GroupSummary late[] = {{240, 0, {}, 0}, {160, 60, {0, 0, 1}, 1, 1, 40}};
+        RenderStats frame;
+        auto camera = resolveIndirect(frame, late, false, 6, true, early);
+        Measurement run;
+        run.sceneTriangles = camera.triangles;
+        run.visibleTriangles = camera.visibleTriangles;
+        run.saved = camera.saved;
+        RenderStats groups;
+        resolveIndirect(groups, late, true, 3, true, early);
+        return frame.queue.culled == 2 && frame.queue.opaque == 4 && groups.queue.opaque == 2 &&
+               frame.triangles == 240 && frame.draws == 3 && camera.earlyTriangles == 180 &&
+               camera.hidden == 1 && camera.levels[1] == 1 && camera.levels[2] == 1 &&
+               run.rejectedPercent(800) == 50 && run.lodReduction() > 29.99 && run.lodReduction() < 30.01;
+    }
+
+    static_assert(checkTemporalCounters());
     static_assert(checkOcclusionCounters());
     static_assert(checkIndirectCounters());
     static_assert(checkBistroReduction());

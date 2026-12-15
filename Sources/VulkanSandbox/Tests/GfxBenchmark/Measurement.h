@@ -35,7 +35,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return frames ? sums[i] / frames : 0.;
         }
 
-        void print() const
+        static constexpr const char* label(size_t index, bool temporal)
+        {
+            if (temporal && index == 0)
+                return "Early geometry";
+            if (temporal && index == 2)
+                return "Late geometry";
+            return names[index];
+        }
+
+        void print(bool temporal) const
         {
             if (!frames)
             {
@@ -44,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             std::printf("Bistro GPU passes (%u frames)", frames);
             for (size_t i = 0; i < names.size(); ++i)
-                std::printf(" | %s %.4f ms", names[i], average(i));
+                std::printf(" | %s %.4f ms", label(i, temporal), average(i));
             std::puts("");
         }
     };
@@ -53,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Visibility
     {
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
-        uint32_t hidden{}, saved{}, depthTriangles{};
+        uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{};
         std::array<uint32_t, 3> levels{};
     };
 
@@ -67,7 +76,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     static_assert(sizeof(GroupSummary) == 32);
 
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
-                                         bool byMaterial, size_t partCount, bool compact)
+                                         bool byMaterial, size_t partCount, bool compact,
+                                         std::span<const GroupSummary> early = {})
     {
         Visibility camera;
         size_t materials = 0;
@@ -79,6 +89,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             camera.indirectCommands += group.drawCount;
             camera.hidden += group.hidden;
             camera.saved += group.saved;
+            for (size_t i = 0; i < camera.levels.size(); ++i)
+                camera.levels[i] += group.levels[i];
+        }
+        // Temporal late summaries already contain all frustum totals. Only add early draw work.
+        for (const auto& group : early)
+        {
+            camera.earlyTriangles += group.triangles;
+            camera.triangles += group.triangles;
+            camera.indirectCommands += group.drawCount;
             for (size_t i = 0; i < camera.levels.size(); ++i)
                 camera.levels[i] += group.levels[i];
         }
@@ -122,8 +141,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<double, samples> times{};
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
-        double hidden{}, saved{}, depthTriangles{};
-        bool culling{};
+        double hidden{}, saved{}, depthTriangles{}, earlyTriangles{};
+        bool culling{}, temporal{};
         unsigned queries{};
         PassTimings passes;
 
@@ -158,6 +177,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             hidden += camera.hidden;
             saved += camera.saved;
             depthTriangles += camera.depthTriangles;
+            earlyTriangles += camera.earlyTriangles;
             visibleTriangles += camera.visibleTriangles;
             for (size_t i = 0; i < levels.size(); ++i)
                 levels[i] += camera.levels[i];
@@ -176,6 +196,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             hidden /= samples;
             saved /= samples;
             depthTriangles /= samples;
+            earlyTriangles /= samples;
             visibleTriangles /= samples;
             for (auto& level : levels)
                 level /= samples;
@@ -193,7 +214,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             percentile(99), queries);
             }
             std::puts("");
-            passes.print();
+            passes.print(temporal);
             std::fflush(stdout);
         }
 
