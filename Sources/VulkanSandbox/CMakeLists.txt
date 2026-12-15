@@ -1,6 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(VulkanSandbox LANGUAGES CXX C)
 find_package(Vulkan 1.3 REQUIRED COMPONENTS glslc)
+# Optional offline step. Neither Python nor texconv is needed to run prebuilt DDS files.
+find_package(Python3 3.9 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    add_custom_target(BistroTextures
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/CompressTextures.py"
+        VERBATIM)
+endif()
+
 include(FetchContent)
 set(deps "${CMAKE_CURRENT_SOURCE_DIR}/../../Deps")
 set(GLFW_BUILD_DOCS OFF)
@@ -209,6 +217,12 @@ if(BUILD_TESTING)
     target_link_libraries(MeshOptimizerChecks PRIVATE meshoptimizer)
     add_test(NAME MeshOptimizerGeometry COMMAND MeshOptimizerChecks)
 
+    add_executable(BistroTextureChecks Tests/GfxBenchmark/TextureCompressionChecks.cpp)
+    target_compile_features(BistroTextureChecks PRIVATE cxx_std_23)
+    target_include_directories(BistroTextureChecks PRIVATE .)
+    target_link_libraries(BistroTextureChecks PRIVATE Vulkan::Headers)
+    add_test(NAME BistroTextureCodec COMMAND BistroTextureChecks)
+
     add_executable(BistroPackingChecks Tests/GfxBenchmark/PackingChecks.cpp)
     target_compile_features(BistroPackingChecks PRIVATE cxx_std_23)
     target_include_directories(BistroPackingChecks PRIVATE ${deps}/glm)
@@ -316,6 +330,23 @@ if(BUILD_TESTING)
             SKIP_REGULAR_EXPRESSION "Bistro GPU indirect unavailable;Bistro taskshader unavailable, using (meshlets|temporal|bindless|compact|mdi)"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroTextureFallback COMMAND VulkanSandbox 81 --frames 4)
+        set_tests_properties(BistroTextureFallback PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_DDS=${CMAKE_CURRENT_BINARY_DIR}/missing-dds;EUGENIX_BISTRO_SUBMISSION=direct"
+            PASS_REGULAR_EXPRESSION "Bistro textures full [|] 0 BC7 sRGB [|] 0 BC7 linear [|] 0 BC5 [|] [1-9][0-9]* RGBA [|] [1-9][0-9]* fallback"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        if(IS_DIRECTORY "${assetRoot}/../../Build/BistroTextures/BC7_UNORM_SRGB" OR DEFINED ENV{EUGENIX_BISTRO_DDS})
+            add_test(NAME BistroCompressedTextures COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+            set_tests_properties(BistroCompressedTextures PROPERTIES
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+                PASS_REGULAR_EXPRESSION "Bistro textures full [|] [1-9][0-9]* BC7 sRGB [|] [1-9][0-9]* BC7 linear [|] [1-9][0-9]* BC5 [|] 0 RGBA [|] 0 fallback.*600 frames"
+                SKIP_REGULAR_EXPRESSION "Bistro BC support incomplete"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+                TIMEOUT 180 RUN_SERIAL TRUE)
+        endif()
 
         add_test(NAME BistroPackedMesh COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroPackedMesh PROPERTIES

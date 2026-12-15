@@ -1,5 +1,6 @@
 #pragma once
 #include "Buffer.h"
+#include "BlockCompression.h"
 #include <vector>
 #include <array>
 
@@ -50,7 +51,7 @@ namespace Eugenix::Vulkan
             ci.flags = layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
             ci.usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
                              : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-            if (levels > 1)
+            if (levels > 1 && !isBC5OrBC7(format))
                 ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             if (format == VK_FORMAT_D32_SFLOAT)
             {
@@ -162,8 +163,20 @@ namespace Eugenix::Vulkan
             layout = next;
         }
 
-        void upload(VkCommandBuffer cmd, const Buffer& source)
+        Result<> upload(VkCommandBuffer cmd, const Buffer& source)
         {
+            if (isBC5OrBC7(format))
+            {
+                // Compressed mips are encoded offline. Blitting into block formats is not supported.
+                const BlockMipChain chain(extent, levels, layers);
+                if (!chain.bytes || chain.bytes != source.size())
+                    return fail(ErrorKind::Asset, "Invalid compressed texture mip chain");
+                transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, levels, chain.copies.data());
+                transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                return {};
+            }
+
             transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
@@ -172,6 +185,7 @@ namespace Eugenix::Vulkan
             if (levels > 1)
                 buildMipChain(cmd);
             transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            return {};
         }
 
         bool panorama{}, repeat{}, nearest{};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Tutorials/RasterLesson.h"
+#include "Dds.h"
 #include "Engine/Assets/Assimp.h"
 #include "Engine/Geometry/MeshBounds.h"
 #include "Engine/Geometry/MeshOptimizer.h"
@@ -65,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Map
     {
         fs::path path;
-        bool srgb;
+        VkFormat compressedFormat;
         Texture** destination;
     };
 
@@ -217,34 +218,110 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return fail(ErrorKind::Asset, "Missing Bistro material maps for " + name);
 
             const fs::path normalPath = directory / normal.C_Str();
-            maps.push_back({directory / base.C_Str(), true, &target.albedo});
-            maps.push_back({normalPath, false, &target.normal});
+            maps.push_back({directory / base.C_Str(), VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo});
+            maps.push_back({normalPath, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
             // The original Bistro specular maps retain roughness and metalness in G/B.
             aiString packed;
             if (source.GetTexture(aiTextureType_SPECULAR, 0, &packed) == AI_SUCCESS)
-                maps.push_back({directory / packed.C_Str(), false, &target.properties});
+                maps.push_back({directory / packed.C_Str(), VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
             if (source.GetTexture(aiTextureType_EMISSIVE, 0, &emission) == AI_SUCCESS)
-                maps.push_back({directory / emission.C_Str(), true, &target.emission});
+                maps.push_back({directory / emission.C_Str(), VK_FORMAT_BC7_SRGB_BLOCK, &target.emission});
         }
         return {};
     }
 
+    struct MapImage
+    {
+        ImageData rgba;
+        DdsImage dds;
+        VkFormat format{};
+        bool fallback{};
+    };
+
+    struct TextureCache
+    {
+        fs::path scene, root;
+        bool bc5{}, bc7{};
+        std::vector<VkFormat> supported;
+        uint32_t limit{};
+
+        void setup(VkPhysicalDevice device, bool enabled)
+        {
+            const auto overridePath = environment("EUGENIX_BISTRO_DDS");
+            root = overridePath.empty()
+                       ? (fs::path(SANDBOX_ASSETS) / "../../Build/BistroTextures").lexically_normal()
+                       : fs::path(overridePath);
+            if (!enabled)
+                return;
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(device, &props);
+            limit = props.limits.maxImageDimension2D;
+            constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
+                                      VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+            for (auto format :
+                 {VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK})
+            {
+                VkFormatProperties features{};
+                vkGetPhysicalDeviceFormatProperties(device, format, &features);
+                if ((features.optimalTilingFeatures & required) == required)
+                    supported.push_back(format);
+            }
+        }
+
+        bool load(const Map& map, DdsImage& image) const
+        {
+            const auto fmt = map.compressedFormat;
+            if (std::find(supported.begin(), supported.end(), fmt) == supported.end())
+                return false;
+            const auto folder = fmt == VK_FORMAT_BC5_UNORM_BLOCK  ? "BC5_UNORM"
+                                : fmt == VK_FORMAT_BC7_SRGB_BLOCK ? "BC7_UNORM_SRGB"
+                                                                  : "BC7_UNORM";
+            auto path = root / folder / map.path.lexically_relative(scene);
+            path.replace_extension(".dds");
+            std::error_code ec;
+            const auto cached = fs::last_write_time(path, ec);
+            if (ec)
+                return false;
+            const auto source = fs::last_write_time(map.path, ec);
+            return !ec && cached >= source && image.load(path, fmt, limit);
+        }
+
+        Result<MapImage> decode(const Map& map) const
+        {
+            MapImage image;
+            if (map.compressedFormat == VK_FORMAT_BC5_UNORM_BLOCK ? bc5 : bc7)
+            {
+                if (load(map, image.dds))
+                {
+                    image.format = map.compressedFormat;
+                    return image;
+                }
+                image.fallback = true;
+            }
+            image.format = map.compressedFormat == VK_FORMAT_BC7_SRGB_BLOCK ? VK_FORMAT_R8G8B8A8_SRGB
+                                                                            : VK_FORMAT_R8G8B8A8_UNORM;
+            EX_ASSIGN(image.rgba, loadRgba(map.path));
+            return image;
+        }
+    };
+
     // Decode small batches on workers. Vulkan resource creation stays on the render thread.
-    inline Result<> loadMaps(std::span<const Map> maps, auto upload)
+    inline Result<> loadMaps(std::span<const Map> maps, const TextureCache& cache, auto upload)
     {
         constexpr size_t batch = 12;
         while (!maps.empty())
         {
             const auto current = maps.first(std::min(maps.size(), batch));
-            std::array<Result<ImageData>, batch> images;
+            std::array<Result<MapImage>, batch> images;
             std::transform(std::execution::par, current.begin(), current.end(), images.begin(),
-                           [](const Map& map) { return loadRgba(map.path); });
+                           [&cache](const Map& map) { return cache.decode(map); });
             for (size_t i = 0; i < current.size(); ++i)
             {
                 if (!images[i])
                     return std::unexpected(std::move(images[i].error()));
                 const auto& map = current[i];
-                EX_ASSIGN(*map.destination, upload(*images[i], map.srgb));
+                EX_ASSIGN(*map.destination, upload(*images[i], map.path));
                 (*map.destination)->repeat = true;
             }
             maps = maps.subspan(current.size());

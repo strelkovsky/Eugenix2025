@@ -3,6 +3,7 @@
 #include "Meshlets.h"
 #include "GpuProfiler.h"
 #include "Engine/Math/Cubemap.h"
+#include <chrono>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -16,6 +17,10 @@ namespace Eugenix::Vulkan::Tutorial
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
             _config.vulkan.memoryBudget = true;
+            _textureMode = Bistro::environment("EUGENIX_BISTRO_TEXTURES");
+            if (_textureMode.empty())
+                _textureMode = "rgba";
+            _config.vulkan.optionalTextureCompressionBC = _textureMode != "rgba";
             _config.vulkan.optionalMultiDrawIndirect = true;
             _config.vulkan.descriptorIndexing = true;
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
@@ -425,6 +430,53 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> prepareTextures(std::span<const Bistro::Map> maps, const fs::path& directory)
+        {
+            using namespace std::chrono;
+            const auto start = steady_clock::now();
+            Bistro::TextureCache cache;
+            cache.scene = directory;
+            cache.bc5 = _textureMode == "bc5" || _textureMode == "full";
+            cache.bc7 = _textureMode == "bc7" || _textureMode == "full";
+            if (!cache.bc5 && !cache.bc7 && _textureMode != "rgba")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_TEXTURES must be rgba, bc5, bc7 or full");
+            if (cache.bc5 || cache.bc7)
+            {
+                cache.setup(_physicalDevice, _config.vulkan.features.textureCompressionBC);
+                if (cache.supported.size() < 3)
+                    std::printf("Bistro BC support incomplete | %zu/3 formats\n", cache.supported.size());
+            }
+
+            EX_TRY(Bistro::loadMaps(
+                maps, cache,
+                [this](const Bistro::MapImage& image, const fs::path& path)
+                {
+                    if (image.fallback && _fallbackCount++ == 0)
+                        std::printf("Bistro first RGBA fallback | %s\n", path.string().c_str());
+                    if (isBC5OrBC7(image.format))
+                    {
+                        if (image.format == VK_FORMAT_BC5_UNORM_BLOCK)
+                            ++_bc5;
+                        else if (image.format == VK_FORMAT_BC7_SRGB_BLOCK)
+                            ++_bc7Srgb;
+                        else
+                            ++_bc7Linear;
+                        const auto& dds = image.dds;
+                        return pixels(dds.extent.width, dds.extent.height, image.format, dds.blocks.data(),
+                                      dds.blocks.size(), true);
+                    }
+                    ++_rgba;
+                    const auto& src = image.rgba;
+                    return pixels(src.width, src.height, image.format, src.pixels.get(), src.size(), true);
+                }));
+            const double ms = duration<double, std::milli>(steady_clock::now() - start).count();
+            std::printf("Bistro textures %s | %u BC7 sRGB | %u BC7 linear | %u BC5 | %u RGBA | %u fallback | "
+                        "%.1f ms\n",
+                        _textureMode.c_str(), _bc7Srgb, _bc7Linear, _bc5, _rgba, _fallbackCount, ms);
+            return {};
+        }
+
         Result<> prepareSample() override
         {
             const auto directory = Bistro::directory();
@@ -465,14 +517,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::printf("Bistro | %u triangles | %zu primitives | %zu groups | %zu maps\n", _totalTriangles,
                         model.primitives.size(), model.groups.size(), maps.size());
             EX_TRY(prepareGeometry(model));
-            EX_TRY(Bistro::loadMaps(maps,
-                                    [this](const ImageData& image, bool srgb)
-                                    {
-                                        return pixels(image.width, image.height,
-                                                      srgb ? VK_FORMAT_R8G8B8A8_SRGB
-                                                           : VK_FORMAT_R8G8B8A8_UNORM,
-                                                      image.pixels.get(), image.size(), true);
-                                    }));
+            EX_TRY(prepareTextures(maps, directory));
             for (const auto& map : maps)
                 _profiler.memory.maps += (*map.destination)->allocationBytes();
             _primitives = std::move(model.primitives);
@@ -761,6 +806,9 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("Packing %s | %u B/vertex | %.2f MiB saved", _packing.c_str(),
                             _city.layout.strides[0],
                             Bistro::VideoMemory::mib(_vertexSavings + _meshletSavings));
+                ImGui::Text("BC7 %u sRGB / %u linear | BC5 %u | RGBA %u", _bc7Srgb, _bc7Linear, _bc5, _rgba);
+                if (_fallbackCount)
+                    ImGui::TextDisabled("RGBA fallback for %u maps", _fallbackCount);
                 if (_packMeshlets && !_meshData)
                     ImGui::TextDisabled("Meshlet storage unavailable");
                 if (usesPyramid())
@@ -1318,6 +1366,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Bistro::Material> _materials;
         std::vector<Bistro::Part> _primitives, _groups;
         uint32_t _totalTriangles{};
+        std::string _textureMode;
+        uint32_t _bc5{}, _bc7Srgb{}, _bc7Linear{}, _rgba{}, _fallbackCount{};
         std::string _packing;
         bool _packMeshlets{};
         vec3 _positionStep{1.f};

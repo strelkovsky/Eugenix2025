@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan
             for (auto& item : _items)
             {
                 if (item.texture)
-                    item.texture->upload(cmd, item.source);
+                    EX_TRY(item.texture->upload(cmd, item.source));
                 else
                 {
                     EX_TRY(item.source.copyTo(cmd, *item.buffer));

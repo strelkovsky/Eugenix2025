@@ -96,6 +96,7 @@ namespace Eugenix::Vulkan
 		bool drawParameters{};
 		bool demoteToHelper{};
 		bool optionalMultiDrawIndirect{};
+		bool optionalTextureCompressionBC{};
 		bool drawIndirectCount{};
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
@@ -502,10 +503,10 @@ namespace Eugenix::Vulkan
 
 				// Optional features negotiated on one adapter must not affect the next candidate.
 				auto config = _config.vulkan;
-				if (config.optionalMultiDrawIndirect)
+				if (config.optionalMultiDrawIndirect || config.optionalTextureCompressionBC)
 				{
 					VkPhysicalDeviceFeatures supported{};
-					if (config.apiVersion >= VK_API_VERSION_1_2)
+					if (config.optionalMultiDrawIndirect && config.apiVersion >= VK_API_VERSION_1_2)
 					{
 						VkPhysicalDeviceVulkan12Features v12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
 						VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
@@ -516,9 +517,14 @@ namespace Eugenix::Vulkan
 					}
 					else
 						vkGetPhysicalDeviceFeatures(device, &supported);
-					config.features.multiDrawIndirect = supported.multiDrawIndirect;
-					if (config.descriptorIndexing)
-						config.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
+					if (config.optionalTextureCompressionBC)
+						config.features.textureCompressionBC = supported.textureCompressionBC;
+					if (config.optionalMultiDrawIndirect)
+					{
+						config.features.multiDrawIndirect = supported.multiDrawIndirect;
+						if (config.descriptorIndexing)
+							config.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
+					}
 				}
 				config.meshShader = config.meshShader && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);

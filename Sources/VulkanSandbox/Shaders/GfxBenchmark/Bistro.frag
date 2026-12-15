@@ -58,7 +58,7 @@ float visibility(vec3 n)
 }
 
 // Cotangent frame from world-space derivatives, including mirrored UVs.
-vec3 mappedNormal(vec3 n)
+vec3 mappedNormal(vec3 n, bool bc5)
 {
     vec3 a = cross(dFdy(world), n);
     vec3 b = cross(n, dFdx(world));
@@ -66,6 +66,8 @@ vec3 mappedNormal(vec3 n)
     vec3 bit = a * dFdx(uv).y + b * dFdy(uv).y;
     float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
     vec3 m = texture(normals, uv).xyz * 2.0 - 1.0;
+    if (bc5)
+        m.z = sqrt(max(0.0, 1.0 - dot(m.xy, m.xy)));
     return normalize((t * m.x + bit * m.y) * scale + n * max(.08, m.z));
 }
 
@@ -102,7 +104,10 @@ void main()
     vec3 v = normalize(eye.xyz - world);
     vec3 g = normalize(geometric);
     g *= dot(g, v) < 0.0 ? -1.0 : 1.0;
-    vec3 n = mappedNormal(g);
+    bool bc5 = flags.x >= 2.0;
+    if (bc5)
+        flags.x -= 2.0;
+    vec3 n = mappedNormal(g, bc5);
     vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, flags.w);
     vec3 emissive = texture(emission, uv).rgb * flags.z;
 
