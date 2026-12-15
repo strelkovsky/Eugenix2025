@@ -3,6 +3,7 @@
 #include "../Tutorials/RasterLesson.h"
 #include "Engine/Assets/Assimp.h"
 #include "Engine/Geometry/MeshBounds.h"
+#include "Engine/Geometry/MeshOptimizer.h"
 #include <assimp/config.h>
 #include <cstdlib>
 #include <execution>
@@ -49,6 +50,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
     struct Model
     {
+        Geometry::MeshOptimization optimization = Geometry::MeshOptimization::CacheAndFetch;
+        Geometry::MeshOptimizationStats stats;
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
         std::vector<Part> primitives, groups;
@@ -90,6 +93,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto base = uint32_t(model.vertices.size());
             const auto first = uint32_t(model.indices.size());
             Assets::AppendMesh(*mesh, model.vertices, model.indices, [](auto v) { return v; });
+
+            // A primitive owns its vertex range here. Optimize before converting to global indices
+            // so reordering never crosses a culling or material boundary.
+            const auto used = Geometry::OptimizeMesh(std::span(model.vertices).subspan(base),
+                                                     std::span(model.indices).subspan(first),
+                                                     model.optimization, &model.stats);
+            if (!used)
+                return fail(ErrorKind::Asset, used.error());
+            model.vertices.resize(base + *used);
 
             // Absolute indices let one indexed draw span adjacent primitives without repacking each frame.
             for (auto& index : std::span(model.indices).subspan(first))

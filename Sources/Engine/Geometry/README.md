@@ -84,11 +84,30 @@ const auto part = Geometry::ComputeBounds(vertices, &Vertex::position);
 статической геометрии и пересчитывайте после изменения позиций. При перемещении объекта
 достаточно передать матрицу модели вместе с локальными границами в очередь.
 
+## Оптимизация статической сетки
+
+[MeshOptimizer.h](MeshOptimizer.h) подключается отдельно. Цели, использующие `OptimizeMesh`, должны линковаться с `meshoptimizer`. Генераторы примитивов остаются независимыми от этой библиотеки.
+
+Передавай один список треугольников с локальными индексами и единым массивом вершин. Для `MeshData` вызов выглядит так
+
+```cpp
+auto used = Eugenix::Geometry::OptimizeMesh(std::span(mesh.vertices), mesh.indices);
+if (!used)
+    return std::unexpected(used.error());
+mesh.vertices.resize(*used);
+```
+
+Сначала меняется порядок треугольников для повторного использования вершин. Затем вершины со всеми атрибутами размещаются в порядке первого обращения, индексы обновляются. В конце могут остаться неиспользуемые вершины, поэтому важно обрезать массив до возвращённого размера. Глобальное смещение индексов добавляй после оптимизации.
+
+`MeshOptimization::VertexCache` ограничивается перестановкой треугольников. `Disabled` проверяет входные данные и сохраняет исходный порядок. Для прозрачности со смешиванием, внешних таблиц по номеру вершины или треугольника и других зависимостей от порядка оставь `Disabled`. Разделяй материалы и диапазоны отсечения до вызова. Пример интеграции есть в [Bistro](../../VulkanSandbox/Tests/GfxBenchmark/Bistro.h).
+
 ## Проверки без GPU
+
+[MeshOptimizerChecks.cpp](Tests/MeshOptimizerChecks.cpp) сравнивает набор треугольников со всеми атрибутами и порядком вершин внутри каждой грани. Тест учитывает шов UV, повторные грани, неиспользуемую вершину и неверные индексы.
 
 [PrimitivesChecks.cpp](Tests/PrimitivesChecks.cpp) проверяет индексы, использование вершин, ориентацию треугольников, UV, нормали, тангенсы, порядок граней куба, смещения атрибутов всех четырёх форматов, радиус и граничные параметры. В уже настроенной сборке из корня репозитория выполни
 
 ```powershell
-cmake --build Build/Vulkan --config Debug --target GeometryChecks
-ctest --test-dir Build/Vulkan -C Debug -R "^GeometryPrimitives$" --output-on-failure
+cmake --build Build/Vulkan --config Debug --target GeometryChecks MeshOptimizerChecks
+ctest --test-dir Build/Vulkan -C Debug -R "^(GeometryPrimitives|MeshOptimizerGeometry)$" --output-on-failure
 ```

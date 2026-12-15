@@ -1,0 +1,90 @@
+#include "Engine/Geometry/MeshOptimizer.h"
+#include "Engine/Geometry/Primitives.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdio>
+
+namespace
+{
+    using namespace Eugenix::Geometry;
+    int failures{};
+
+    void check(bool passed, const char* message)
+    {
+        if (!passed)
+        {
+            std::fprintf(stderr, "%s\n", message);
+            ++failures;
+        }
+    }
+
+    // Preserve the full ordered vertex payload of every triangle, including duplicate faces and seams.
+    using Triangle = std::array<std::array<float, 12>, 3>;
+    std::vector<Triangle> triangles(const MeshData& mesh)
+    {
+        std::vector<Triangle> result(mesh.indices.size() / 3);
+        for (size_t i = 0; i < mesh.indices.size(); ++i)
+        {
+            if (mesh.indices[i] >= mesh.vertices.size())
+                return {};
+            const auto& v = mesh.vertices[mesh.indices[i]];
+            result[i / 3][i % 3] = {v.position.x, v.position.y, v.position.z, v.normal.x,
+                                    v.normal.y,   v.normal.z,   v.uv.x,       v.uv.y,
+                                    v.tangent.x,  v.tangent.y,  v.tangent.z,  v.tangent.w};
+        }
+        std::sort(result.begin(), result.end());
+        return result;
+    }
+} // namespace
+
+int main()
+{
+    auto plane = CreatePlane(2, 2, 12, 12);
+    if (!plane)
+        return 1;
+    auto& source = *plane;
+    const auto seam = uint32_t(source.vertices.size());
+    source.vertices.push_back(source.vertices.front());
+    source.vertices.back().uv.x += 1;
+    source.vertices.back().tangent.w = -1;
+    source.indices.insert(source.indices.end(), {seam, 1, 2, seam, 1, 2});
+    source.vertices.push_back({}); // Unreferenced.
+    const auto original = triangles(source);
+    for (auto mode :
+         {MeshOptimization::Disabled, MeshOptimization::VertexCache, MeshOptimization::CacheAndFetch})
+    {
+        auto mesh = source;
+        MeshOptimizationStats stats;
+        auto used = OptimizeMesh(std::span(mesh.vertices), mesh.indices, mode, &stats);
+        if (!used)
+            return 1;
+        const bool fetch = mode == MeshOptimization::CacheAndFetch;
+        check(*used == source.vertices.size() - (fetch ? 1 : 0), "Unexpected vertex compaction");
+        mesh.vertices.resize(*used);
+        check(triangles(mesh) == original, "Triangle attributes or winding changed");
+        check(stats.before.vertices == source.vertices.size() && stats.after.vertices == *used &&
+                  stats.after.triangles == original.size(),
+              "Unexpected simulation counts");
+        if (mode == MeshOptimization::Disabled)
+            check(mesh.indices == source.indices, "Disabled optimizer reordered indices");
+        if (fetch)
+        {
+            uint32_t next = 0;
+            for (auto index : mesh.indices)
+            {
+                check(index <= next, "Vertices are not ordered by first use");
+                if (index == next)
+                    ++next;
+            }
+            check(next == *used, "Unreferenced vertex left after fetch");
+        }
+    }
+
+    std::array<uint32_t, 3> bad{1, 2, uint32_t(source.vertices.size())};
+    const auto copy = bad;
+    check(!OptimizeMesh(std::span(source.vertices), bad) && bad == copy, "Out-of-range index accepted");
+    check(!OptimizeMesh(std::span(source.vertices), std::span(bad).first(2)), "Partial triangle accepted");
+    check(!OptimizeMesh(std::span(source.vertices), {}), "Empty triangle list accepted");
+    return failures ? 1 : 0;
+}

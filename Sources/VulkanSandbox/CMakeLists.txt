@@ -11,6 +11,7 @@ FetchContent_Declare(glfw
     URL https://codeload.github.com/glfw/glfw/tar.gz/refs/tags/3.4
     URL_HASH SHA256=c038d34200234d071fae9345bc455e4a8f2f544ab60150765d7704e08f3dac01)
 FetchContent_MakeAvailable(glfw)
+include("${deps}/native/Meshoptimizer.cmake")
 find_package(assimp CONFIG QUIET)
 if(NOT TARGET assimp::assimp)
     set(ASSIMP_BUILD_TESTS OFF CACHE BOOL "")
@@ -44,7 +45,7 @@ add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp ${headers}
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
 target_compile_features(VulkanSandbox PRIVATE cxx_std_23)
-target_link_libraries(VulkanSandbox PRIVATE Vulkan::Vulkan glfw assimp::assimp freetype)
+target_link_libraries(VulkanSandbox PRIVATE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
 target_include_directories(VulkanSandbox PRIVATE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
 set(assetRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64" CACHE PATH "Existing sandbox runtime assets")
 target_compile_definitions(VulkanSandbox PRIVATE
@@ -201,6 +202,12 @@ if(BUILD_TESTING)
     target_compile_features(GeometryChecks PRIVATE cxx_std_23)
     target_include_directories(GeometryChecks PRIVATE .. ${deps}/glm)
     add_test(NAME GeometryPrimitives COMMAND GeometryChecks)
+
+    add_executable(MeshOptimizerChecks ../Engine/Geometry/Tests/MeshOptimizerChecks.cpp)
+    target_compile_features(MeshOptimizerChecks PRIVATE cxx_std_23)
+    target_include_directories(MeshOptimizerChecks PRIVATE .. ${deps}/glm)
+    target_link_libraries(MeshOptimizerChecks PRIVATE meshoptimizer)
+    add_test(NAME MeshOptimizerGeometry COMMAND MeshOptimizerChecks)
 
     add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
     target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)

@@ -55,9 +55,30 @@ namespace Eugenix::Vulkan::Tutorial
             const auto directory = Bistro::directory();
             std::printf("Loading Bistro from %s\n", directory.string().c_str());
             Bistro::Model model;
+            const auto mode = Bistro::environment("EUGENIX_BISTRO_MESHOPT");
+            if (mode == "off")
+            {
+                model.optimization = Geometry::MeshOptimization::Disabled;
+                _optimization = "off";
+            }
+            else if (mode == "cache")
+            {
+                model.optimization = Geometry::MeshOptimization::VertexCache;
+                _optimization = "cache";
+            }
+            else if (!mode.empty() && mode != "full")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHOPT must be off, cache or full");
             std::vector<Bistro::Map> maps;
             EX_TRY(Bistro::read(directory, model, maps));
             _totalTriangles = uint32_t(model.indices.size() / 3);
+            _traffic = model.stats;
+            const auto& [before, after] = _traffic;
+            std::printf("Bistro meshopt %s | vertices %llu -> %llu | ACMR %.4f -> %.4f | "
+                        "simulated fetch %.2f -> %.2f MiB\n",
+                        _optimization, static_cast<unsigned long long>(before.vertices),
+                        static_cast<unsigned long long>(after.vertices), before.acmr(), after.acmr(),
+                        Bistro::VideoMemory::mib(before.fetchedBytes),
+                        Bistro::VideoMemory::mib(after.fetchedBytes));
             std::printf("Bistro | %u triangles | %zu primitives | %zu groups | %zu maps\n", _totalTriangles,
                         model.primitives.size(), model.groups.size(), maps.size());
             using V = Assets::MeshVertex;
@@ -212,6 +233,15 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
+                ImGui::Text("Meshoptimizer   %s", _optimization);
+                if (ImGui::TreeNode("Mesh traffic model"))
+                {
+                    const auto& [before, after] = _traffic;
+                    ImGui::Text("ACMR (16)   %.3f -> %.3f", before.acmr(), after.acmr());
+                    ImGui::Text("Fetch   %.2f -> %.2f MiB", Bistro::VideoMemory::mib(before.fetchedBytes),
+                                Bistro::VideoMemory::mib(after.fetchedBytes));
+                    ImGui::TreePop();
+                }
                 _profiler.draw(_run);
                 ImGui::Separator();
                 if (ImGui::Button("F2   Run benchmark"))
@@ -400,6 +430,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Bistro::Material> _materials;
         std::vector<Bistro::Part> _primitives, _groups;
         uint32_t _totalTriangles{};
+        const char* _optimization = "full";
+        Geometry::MeshOptimizationStats _traffic;
         bool _byMaterial{}, _lastCulling{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
