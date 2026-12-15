@@ -106,5 +106,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.fra
     if(name STREQUAL "Bistro.frag")
         string(REPLACE "#version 460" "#version 460\n#define CAPTURE_STREET" capture "${source}")
         compile_stage("BistroProbe.frag" "${capture}")
+    elseif(name STREQUAL "BistroCull.comp")
+        string(REPLACE "#version 460" "#version 460\n#define COMPACT_DRAWS" compact "${source}")
+        compile_stage("BistroCompact.comp" "${compact}")
     endif()
 endforeach()

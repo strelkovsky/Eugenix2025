@@ -1,6 +1,6 @@
 #version 460
 
-// One workgroup per material. Each primitive keeps its original index in the command stream.
+// One workgroup per material, with a fixed output region shared by both submission modes.
 layout(local_size_x = 64) in;
 
 layout(std140, binding = 0) uniform Camera
@@ -42,6 +42,7 @@ struct Summary
     uint original;
     uint triangles;
     uint levels[3];
+    uint drawCount;
 };
 
 layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
@@ -52,6 +53,10 @@ layout(std430, binding = 4) writeonly buffer Statistics { Summary summaries[]; }
 shared uint original;
 shared uint triangles;
 shared uint levels[3];
+
+#ifdef COMPACT_DRAWS
+shared uvec2 ranges[64];
+#endif
 
 bool visible(vec3 center, vec3 extents)
 {
@@ -77,6 +82,19 @@ uint selectLod(Primitive p)
     return p.centerError1.w * eyeFocal.w <= limit ? 1 : 0;
 }
 
+Command makeDraw(uint index, bool keepGroup, bool testGroup)
+{
+    Primitive p = primitives[index];
+    if (!keepGroup || (culling != 0 && !testGroup && !visible(p.centerError1.xyz, p.extentsError2.xyz)))
+        return Command(0, 0, 0, 0, 0);
+
+    uint level = selectLod(p);
+    atomicAdd(original, p.count.x / 3);
+    atomicAdd(triangles, p.count[level] / 3);
+    atomicAdd(levels[level], 1);
+    return Command(p.count[level], 1, p.first[level], 0, 0);
+}
+
 void main()
 {
     uint material = gl_WorkGroupID.x;
@@ -91,25 +109,58 @@ void main()
 
     bool testGroup = byMaterial != 0;
     bool keepGroup = culling == 0 || !testGroup || visible(group.center.xyz, group.extents.xyz);
+    uint drawCount = 0;
+#ifdef COMPACT_DRAWS
+    // Cull in parallel. One lane consumes each tile in primitive order, keeping the last
+    // range open across tile boundaries. Atomic allocation would change the draw order.
+    uvec2 pending = uvec2(0);
+    for (uint base = 0; base < group.range.y; base += gl_WorkGroupSize.x)
+    {
+        uint size = min(gl_WorkGroupSize.x, group.range.y - base);
+        if (lane < size)
+        {
+            Command draw = makeDraw(group.range.x + base + lane, keepGroup, testGroup);
+            ranges[lane] = uvec2(draw.firstIndex, draw.indexCount);
+        }
+        barrier();
+        if (lane == 0)
+        {
+            for (uint i = 0; i < size; ++i)
+            {
+                uvec2 next = ranges[i];
+                if (next.y == 0)
+                    continue;
+                if (pending.y != 0 && pending.x + pending.y == next.x)
+                {
+                    pending.y += next.y;
+                    continue;
+                }
+                if (pending.y != 0)
+                    commands[group.range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
+                pending = next;
+            }
+        }
+        barrier();
+    }
+    if (lane == 0)
+    {
+        if (pending.y != 0)
+            commands[group.range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
+        // The extra slot per material keeps the count on the device, including zero for empty groups.
+        commands[primitives.length() + material].indexCount = drawCount;
+    }
+#else
     for (uint j = lane; j < group.range.y; j += gl_WorkGroupSize.x)
     {
         uint index = group.range.x + j;
-        Primitive p = primitives[index];
-        Command draw = Command(0, 0, 0, 0, 0);
-        if (keepGroup && (culling == 0 || testGroup || visible(p.centerError1.xyz, p.extentsError2.xyz)))
-        {
-            uint level = selectLod(p);
-            draw = Command(p.count[level], 1, p.first[level], 0, 0);
-            atomicAdd(original, p.count.x / 3);
-            atomicAdd(triangles, draw.indexCount / 3);
-            atomicAdd(levels[level], 1);
-        }
-        // Overwrite rejected slots too. Never reuse a previous frame's visible command.
-        commands[index] = draw;
+        commands[index] = makeDraw(index, keepGroup, testGroup);
     }
     barrier();
+    drawCount = group.range.y;
+#endif
     if (lane == 0)
     {
+        summaries[material].drawCount = drawCount;
         summaries[material].original = original;
         summaries[material].triangles = triangles;
         for (int i = 0; i < 3; ++i)

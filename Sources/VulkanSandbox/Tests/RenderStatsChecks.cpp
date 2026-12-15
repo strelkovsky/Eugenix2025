@@ -135,24 +135,32 @@ namespace
     constexpr bool checkIndirectCounters()
     {
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
-        constexpr GroupSummary groups[] = {{100, 75, {1, 1, 0}}, {}, {40, 10, {0, 0, 1}}};
+        constexpr GroupSummary groups[] = {{100, 75, {1, 1, 0}, 2}, {0, 0, {}, 2}, {40, 10, {0, 0, 1}, 1}};
         RenderStats frame;
         frame.draw(3);
-        const auto camera = resolveIndirect(frame, groups, false, 5);
-        if (frame.triangles != 86 || frame.drawCalls != 1 || frame.instances != 4 ||
+        const auto camera = resolveIndirect(frame, groups, false, 5, false);
+        if (frame.triangles != 86 || frame.drawCalls != 1 || frame.instances != 4 || frame.draws != 6 ||
             frame.queue.opaque != 3 || frame.queue.culled != 2 || frame.queue.tested != 5 ||
             camera.visibleTriangles != 140 || camera.triangles != 85 ||
             camera.levels != std::array<uint32_t, 3>{1, 1, 1})
             return false;
 
         RenderStats material;
-        resolveIndirect(material, groups, true, 3);
+        resolveIndirect(material, groups, true, 3, false);
         if (material.queue.opaque != 2 || material.queue.culled != 1 || material.instances != 3)
+            return false;
+
+        // Two adjacent ranges have merged. The invisible material contributes no command.
+        constexpr GroupSummary compact[] = {{100, 75, {1, 1, 0}, 1}, {}, {40, 10, {0, 0, 1}, 1}};
+        RenderStats merged;
+        auto visible = resolveIndirect(merged, compact, false, 5, true);
+        if (visible.indirectCommands != 2 || merged.draws != 2 || merged.instances != 2 ||
+            merged.triangles != 85 || merged.queue.opaque != 3 || merged.queue.culled != 2)
             return false;
 
         RenderStats uncull;
         uncull.queue.frustumCulling = false;
-        resolveIndirect(uncull, groups, false, 3);
+        resolveIndirect(uncull, groups, false, 3, false);
         return uncull.queue.tested == 0 && uncull.queue.culled == 0;
     }
 

@@ -54,11 +54,13 @@ namespace Eugenix::Vulkan::Tutorial
             return &target;
         }
 
+        using Submission = Bistro::Submission;
+
         Result<> prepareIndirect()
         {
             const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
-            if (!mode.empty() && mode != "direct" && mode != "mdi")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SUBMISSION must be direct or mdi");
+            if (!mode.empty() && mode != "direct" && mode != "mdi" && mode != "compact")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SUBMISSION must be direct, mdi or compact");
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
@@ -76,7 +78,17 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
 
-            _mdi = mode == "mdi";
+            // Each compact material uses one count. Larger ranges still work via split fixed MDI.
+            _canCompact = _config.vulkan.drawIndirectCount &&
+                          std::ranges::all_of(_groups, [this](const auto& group)
+                                              { return group.primitiveCount <= _maxIndirectCount; });
+            if (mode == "compact" && !_canCompact)
+                std::puts("Bistro indirect count unavailable, using fixed MDI");
+            if (mode == "mdi" || mode == "compact")
+                _submission = mode == "compact" && _canCompact ? Submission::Compact : Submission::Mdi;
+
+            // The first uint of each extra command-sized slot stores the GPU count for one material.
+            const size_t slots = _primitives.size() + (_canCompact ? _groups.size() : 0);
             std::vector<Bistro::CullGroup> groups;
             for (const auto& group : _groups)
                 groups.push_back({{group.bounds.center, 0}, {group.bounds.extents, 0},
@@ -93,7 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 slot.commands = &buffers.emplace_back();
                 EX_TRY(slot.commands->init(_device, _deviceMemoryProperties,
-                                           _primitives.size() * sizeof(VkDrawIndexedIndirectCommand),
+                                           slots * sizeof(VkDrawIndexedIndirectCommand),
                                            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
                                            nullptr, BufferMemory::DeviceLocal));
                 VkMemoryRequirements requirements{};
@@ -221,7 +233,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (slot.pending)
                 {
                     const auto parts = slot.byMaterial ? _groups.size() : _primitives.size();
-                    auto camera = Bistro::resolveIndirect(frame, slot.results, slot.byMaterial, parts);
+                    auto camera = Bistro::resolveIndirect(frame, slot.results, slot.byMaterial, parts,
+                                                          slot.compact);
                     if (auto& pending = _pending[_frameIndex])
                     {
                         camera.draws = pending->draws;
@@ -249,8 +262,8 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro LOD %s | %.1f / %.1f / %.1f primitives | %.0f -> %.0f triangles | "
                                 "%.2f%% saved\n", _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1],
                                 _run.levels[2], _run.visibleTriangles, _run.sceneTriangles, _run.lodReduction());
-                    std::printf("Bistro submission %s | %.1f camera calls | %zu indirect slots\n",
-                                _mdi ? "mdi" : "direct", _run.sceneDraws, _mdi ? _primitives.size() : 0);
+                    std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
+                                Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -279,6 +292,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _preview = fract(_preview + dt / 32.f);
         }
 
+        void benchmarkButton(Submission mode, const char* label)
+        {
+            if (_submission != mode && ImGui::Button(label))
+            {
+                _submission = mode;
+                restart();
+            }
+        }
+
         Result<> drawGui() override
         {
             if (!_panelVisible)
@@ -304,11 +326,15 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
                                 _run.levels[2]);
                     ImGui::Text("LOD saved %.1f%% of visible triangles", _run.lodReduction());
-                    if (!_indirectFrames.empty() &&
-                        ImGui::Button(_mdi ? "Benchmark direct" : "Benchmark GPU indirect"))
+                    if (_submission != Submission::Direct)
+                        ImGui::Text("%.1f indirect commands / %.1f calls", _run.indirectCommands,
+                                    _run.sceneDraws);
+                    if (!_indirectFrames.empty())
                     {
-                        _mdi = !_mdi;
-                        restart();
+                        benchmarkButton(Submission::Direct, "Benchmark direct");
+                        benchmarkButton(Submission::Mdi, "Benchmark fixed MDI");
+                        if (_canCompact)
+                            benchmarkButton(Submission::Compact, "Benchmark compact MDI");
                     }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
@@ -333,7 +359,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
-                ImGui::Text("Submission   %s", _mdi ? "GPU multi-draw indirect" : "CPU direct");
+                ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
                 if (ImGui::TreeNode("Mesh traffic model"))
                 {
                     const auto& [before, after] = _traffic;
@@ -485,6 +511,8 @@ namespace Eugenix::Vulkan::Tutorial
                     frustum.debug->Record(mat4(1), part.bounds,
                                           Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
             }
+            const bool compact = _submission == Submission::Compact;
+            _cull.shader = compact ? "BistroCompact.comp" : "BistroCull.comp";
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(_byMaterial)};
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.commands,
@@ -495,13 +523,27 @@ namespace Eugenix::Vulkan::Tutorial
                     VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             slot.pending = true;
             slot.byMaterial = _byMaterial;
+            slot.compact = compact;
             bindings = {};
 
             beginCity(p);
             constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
-            for (const auto& group : _groups)
+            for (size_t i = 0; i < _groups.size(); ++i)
             {
+                const auto& group = _groups[i];
                 EX_TRY(bindMaterial(_surface, group.material));
+                if (compact)
+                {
+                    const VkDeviceSize countOffset = (_primitives.size() + i) * stride;
+                    vkCmdDrawIndexedIndirectCount(cmd, slot.commands->handle(),
+                                                  VkDeviceSize(group.primitiveStart) * stride,
+                                                  slot.commands->handle(), countOffset,
+                                                  group.primitiveCount, stride);
+                    ++visibility.draws;
+                    ++_stats.drawCalls;
+                    continue;
+                }
+
                 uint32_t first = group.primitiveStart;
                 uint32_t remaining = group.primitiveCount;
                 while (remaining)
@@ -511,8 +553,6 @@ namespace Eugenix::Vulkan::Tutorial
                                              count, stride);
                     ++visibility.draws;
                     ++_stats.drawCalls;
-                    // The command stream includes rejected slots with zero instances.
-                    _stats.draws += count;
                     first += count;
                     remaining -= count;
                 }
@@ -543,7 +583,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
-            if (_mdi)
+            if (_submission != Submission::Direct)
                 EX_TRY(drawIndirect(p, focalPixels, visibility));
             else
                 EX_TRY(drawDirect(p, focalPixels, visibility));
@@ -605,7 +645,8 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        bool _mdi{};
+        Submission _submission = Submission::Direct;
+        bool _canCompact{};
         uint32_t _maxIndirectCount{};
         Buffer *_gpuGroups{}, *_gpuPrimitives{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;

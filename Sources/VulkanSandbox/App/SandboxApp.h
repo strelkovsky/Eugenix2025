@@ -96,6 +96,7 @@ namespace Eugenix::Vulkan
 		bool drawParameters{};
 		bool demoteToHelper{};
 		bool optionalMultiDrawIndirect{};
+		bool drawIndirectCount{};
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
 		bool descriptorIndexing{};
@@ -502,7 +503,17 @@ namespace Eugenix::Vulkan
 				if (config.optionalMultiDrawIndirect)
 				{
 					VkPhysicalDeviceFeatures supported{};
-					vkGetPhysicalDeviceFeatures(device, &supported);
+					if (config.apiVersion >= VK_API_VERSION_1_2)
+					{
+						VkPhysicalDeviceVulkan12Features v12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+						VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
+						available.pNext = &v12;
+						vkGetPhysicalDeviceFeatures2(device, &available);
+						supported = available.features;
+						config.drawIndirectCount = supported.multiDrawIndirect && v12.drawIndirectCount;
+					}
+					else
+						vkGetPhysicalDeviceFeatures(device, &supported);
 					config.features.multiDrawIndirect = supported.multiDrawIndirect;
 				}
 				config.memoryBudget = config.memoryBudget &&
@@ -559,6 +570,12 @@ namespace Eugenix::Vulkan
 			VkPhysicalDeviceDescriptorIndexingFeatures indexing{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES };
 			VkPhysicalDeviceShaderDemoteToHelperInvocationFeatures demote{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES };
 			VkPhysicalDeviceShaderDrawParametersFeatures drawParameters{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DRAW_PARAMETERS_FEATURES };
+			VkPhysicalDeviceVulkan12Features v12{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+			if (config.drawIndirectCount)
+			{
+				v12.drawIndirectCount = VK_TRUE;
+				chain(&v12);
+			}
 			if (config.drawParameters)
 			{
 				drawParameters.shaderDrawParameters = VK_TRUE;
@@ -580,7 +597,10 @@ namespace Eugenix::Vulkan
 				available.pNext = &indexing;
 				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
 				config.descriptorIndexing = indexing.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
-				if (config.descriptorIndexing)
+				// Features promoted to Vulkan 1.2 must not appear twice in the device chain.
+				if (config.descriptorIndexing && config.drawIndirectCount)
+					v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+				else if (config.descriptorIndexing)
 				{
 					indexing = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES };
 					indexing.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
@@ -592,7 +612,9 @@ namespace Eugenix::Vulkan
 				dynamicRenderingFeat.dynamicRendering = VK_TRUE;
 				chain(&dynamicRenderingFeat);
 			}
-			if (config.useTimelineSemaphore)
+			if (config.useTimelineSemaphore && config.drawIndirectCount)
+				v12.timelineSemaphore = VK_TRUE;
+			else if (config.useTimelineSemaphore)
 			{
 				timeLineSemaphoresFeat.timelineSemaphore = VK_TRUE;
 				chain(&timeLineSemaphoresFeat);

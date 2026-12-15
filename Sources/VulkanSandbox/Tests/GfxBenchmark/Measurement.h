@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     // Only the camera pass. Exclude fullscreen triangles, the probe and the sun shadow.
     struct Visibility
     {
-        uint32_t triangles{}, draws{}, visibleTriangles{};
+        uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
         std::array<uint32_t, 3> levels{};
     };
 
@@ -60,11 +60,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         uint32_t original{}, triangles{};
         std::array<uint32_t, 3> levels{};
+        uint32_t drawCount{};
     };
-    static_assert(sizeof(GroupSummary) == 20);
+    static_assert(sizeof(GroupSummary) == 24);
 
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
-                                         bool byMaterial, size_t partCount)
+                                         bool byMaterial, size_t partCount, bool compact)
     {
         Visibility camera;
         size_t materials = 0;
@@ -73,12 +74,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             materials += group.original != 0;
             camera.visibleTriangles += group.original;
             camera.triangles += group.triangles;
+            camera.indirectCommands += group.drawCount;
             for (size_t i = 0; i < camera.levels.size(); ++i)
                 camera.levels[i] += group.levels[i];
         }
         const auto primitives = camera.levels[0] + camera.levels[1] + camera.levels[2];
         frame.triangles += camera.triangles;
-        frame.instances += primitives;
+        frame.draws += camera.indirectCommands;
+        frame.instances += compact ? camera.indirectCommands : primitives;
         auto& queue = frame.queue;
         ++queue.queues;
         queue.opaque = byMaterial ? materials : primitives;
@@ -100,7 +103,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool finished{};
         double fps{}, gpu{}, cpu{}, triangles{}, draws{};
         std::array<double, samples> times{};
-        double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{};
+        double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
         bool culling{};
         unsigned queries{};
@@ -132,6 +135,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             culling = frame.queue.frustumCulling;
             visibleParts += double(frame.queue.opaque);
             sceneDraws += camera.draws;
+            indirectCommands += camera.indirectCommands;
             sceneTriangles += camera.triangles;
             visibleTriangles += camera.visibleTriangles;
             for (size_t i = 0; i < levels.size(); ++i)
@@ -146,6 +150,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             fps = samples / seconds;
             visibleParts /= samples;
             sceneDraws /= samples;
+            indirectCommands /= samples;
             sceneTriangles /= samples;
             visibleTriangles /= samples;
             for (auto& level : levels)

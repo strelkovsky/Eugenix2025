@@ -5,6 +5,26 @@
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
+    enum class Submission
+    {
+        Direct,
+        Mdi,
+        Compact
+    };
+
+    constexpr const char* submissionName(Submission mode)
+    {
+        switch (mode)
+        {
+        case Submission::Compact:
+            return "compact";
+        case Submission::Mdi:
+            return "mdi";
+        default:
+            return "direct";
+        }
+    }
+
     // Match the std140 camera and std430 storage buffers in BistroCull.comp.
     struct alignas(16) CullCamera
     {
@@ -44,6 +64,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Buffer *commands{}, *counters{};
         std::span<const GroupSummary> results;
-        bool pending{}, byMaterial{};
+        bool pending{}, byMaterial{}, compact{};
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro
