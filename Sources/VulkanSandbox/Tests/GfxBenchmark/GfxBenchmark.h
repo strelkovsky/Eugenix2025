@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Bistro.h"
+#include "Indirect.h"
 #include "GpuProfiler.h"
 #include "Engine/Math/Cubemap.h"
 
@@ -16,6 +16,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
             _config.vulkan.memoryBudget = true;
+            _config.vulkan.optionalMultiDrawIndirect = true;
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints;
             // First frame also records the directional shadow and all six reflection faces.
             maxDraws = 1200;
@@ -51,6 +52,57 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.memory.geometry += requirements.size;
             EX_TRY(queueGeometry(target, data.data()));
             return &target;
+        }
+
+        Result<> prepareIndirect()
+        {
+            const auto mode = Bistro::environment("EUGENIX_BISTRO_SUBMISSION");
+            if (!mode.empty() && mode != "direct" && mode != "mdi")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SUBMISSION must be direct or mdi");
+
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            _maxIndirectCount = props.limits.maxDrawIndirectCount;
+            uint32_t count{};
+            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, families.data());
+            if (!_config.vulkan.features.multiDrawIndirect ||
+                !(families[*_queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT) ||
+                _groups.size() > props.limits.maxComputeWorkGroupCount[0] ||
+                _primitives.size() > props.limits.maxStorageBufferRange / sizeof(Bistro::CullPrimitive))
+            {
+                std::puts("Bistro GPU indirect unavailable, using direct submission");
+                return {};
+            }
+
+            _mdi = mode == "mdi";
+            std::vector<Bistro::CullGroup> groups;
+            for (const auto& group : _groups)
+                groups.push_back({{group.bounds.center, 0}, {group.bounds.extents, 0},
+                                  {group.primitiveStart, group.primitiveCount, 0, 0}});
+            std::vector<Bistro::CullPrimitive> primitives;
+            primitives.reserve(_primitives.size());
+            for (const auto& part : _primitives)
+                primitives.push_back(Bistro::describePrimitive(part));
+            EX_ASSIGN(_gpuGroups, geometryBuffer(groups, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            EX_ASSIGN(_gpuPrimitives, geometryBuffer(primitives, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+
+            _indirectFrames.resize(frameCount());
+            for (auto& slot : _indirectFrames)
+            {
+                slot.commands = &buffers.emplace_back();
+                EX_TRY(slot.commands->init(_device, _deviceMemoryProperties,
+                                           _primitives.size() * sizeof(VkDrawIndexedIndirectCommand),
+                                           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                           nullptr, BufferMemory::DeviceLocal));
+                VkMemoryRequirements requirements{};
+                vkGetBufferMemoryRequirements(_device, slot.commands->handle(), &requirements);
+                _profiler.memory.geometry += requirements.size;
+                EX_ASSIGN(slot.counters, storage(_groups.size() * sizeof(Bistro::GroupSummary)));
+                EX_ASSIGN(slot.results, slot.counters->mapped<Bistro::GroupSummary>());
+            }
+            return {};
         }
 
         Result<> prepareSample() override
@@ -113,6 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
             _primitives = std::move(model.primitives);
             _groups = std::move(model.groups);
             _materials = std::move(model.materials);
+            EX_TRY(prepareIndirect());
             EX_ASSIGN(_probe, texture({768, 768}, hdr, 6));
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
             EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
@@ -159,8 +212,24 @@ namespace Eugenix::Vulkan::Tutorial
             _nextMemoryUpdate = glfwGetTime() + .5;
         }
 
-        void onFrameComplete(const RenderStats& frame, std::span<const double> intervals) override
+        void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
+            // Complete the same slot that was submitted, even if the UI has since changed the mode.
+            if (!_indirectFrames.empty())
+            {
+                auto& slot = _indirectFrames[_frameIndex];
+                if (slot.pending)
+                {
+                    const auto parts = slot.byMaterial ? _groups.size() : _primitives.size();
+                    auto camera = Bistro::resolveIndirect(frame, slot.results, slot.byMaterial, parts);
+                    if (auto& pending = _pending[_frameIndex])
+                    {
+                        camera.draws = pending->draws;
+                        *pending = camera;
+                    }
+                    slot.pending = false;
+                }
+            }
             // Ignore slots submitted before a resize or a manual restart.
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
@@ -180,6 +249,8 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro LOD %s | %.1f / %.1f / %.1f primitives | %.0f -> %.0f triangles | "
                                 "%.2f%% saved\n", _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1],
                                 _run.levels[2], _run.visibleTriangles, _run.sceneTriangles, _run.lodReduction());
+                    std::printf("Bistro submission %s | %.1f camera calls | %zu indirect slots\n",
+                                _mdi ? "mdi" : "direct", _run.sceneDraws, _mdi ? _primitives.size() : 0);
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -233,6 +304,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
                                 _run.levels[2]);
                     ImGui::Text("LOD saved %.1f%% of visible triangles", _run.lodReduction());
+                    if (!_indirectFrames.empty() &&
+                        ImGui::Button(_mdi ? "Benchmark direct" : "Benchmark GPU indirect"))
+                    {
+                        _mdi = !_mdi;
+                        restart();
+                    }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
                         _autoLod = !_autoLod;
@@ -256,6 +333,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 _run.samples + _run.warmup);
                 ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
+                ImGui::Text("Submission   %s", _mdi ? "GPU multi-draw indirect" : "CPU direct");
                 if (ImGui::TreeNode("Mesh traffic model"))
                 {
                     const auto& [before, after] = _traffic;
@@ -328,29 +406,17 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> renderCity(const Params& p, Bistro::Visibility& visibility)
+        void beginCity(const Params& p)
         {
-            select(_city);
-            if (!_lightingReady)
-            {
-                EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
-                begin({}, _shadow);
-                use(_sunPass);
-                _sunPass.params = p;
-                for (const auto& part : _groups)
-                {
-                    bindings.textures[0] = _materials[part.material].albedo;
-                    EX_TRY(indexed(part.count, 1, part.first));
-                }
-                end();
-                sample(_shadow);
-                EX_TRY(gpuCheckpoint(cmd)); // Shadow
-                EX_TRY(captureStreet(p));
-                EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
-                _lightingReady = true;
-            }
+            clearColor(0, 0, 0, 0);
+            begin({_hdr}, _depth);
+            bindings.cube = _probe;
+            use(_surface);
+            _surface.params = p;
+        }
 
-            const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
+        Result<> drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
+        {
             const auto& parts = cameraParts();
             _queue.Begin(vec3(p.eye), parts.size(), Render::QueueSubmission::Direct,
                          {p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
@@ -362,11 +428,7 @@ namespace Eugenix::Vulkan::Tutorial
                     part.bounds.center);
             }
 
-            clearColor(0, 0, 0, 0);
-            begin({_hdr}, _depth);
-            bindings.cube = _probe;
-            use(_surface);
-            _surface.params = p;
+            beginCity(p);
             // Each primitive is tested independently. Only merge consecutive visible indices.
             const auto sameMaterial = [](const Render::RenderItem& a, const Render::RenderItem& b)
             { return a.material == b.material; };
@@ -408,6 +470,83 @@ namespace Eugenix::Vulkan::Tutorial
                 drawIndexedBound(count, 1, first, 0);
                 ++visibility.draws;
             }
+            return {};
+        }
+
+        Result<> drawIndirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
+        {
+            auto& slot = _indirectFrames[_frameIndex];
+            const Render::QueueFrustum frustum(p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling,
+                                               &_queueDebug);
+            if (frustum.debug)
+            {
+                // Only the optional CPU inspector needs a copy of the visibility test.
+                for (const auto& part : cameraParts())
+                    frustum.debug->Record(mat4(1), part.bounds,
+                                          Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
+            }
+            _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
+                            _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(_byMaterial)};
+            bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.commands,
+                        .auxiliary = slot.counters};
+            // Renderer::dispatch publishes compute writes to subsequent indirect reads.
+            EX_TRY(run(_cull, uint32_t(_groups.size())));
+            barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            slot.pending = true;
+            slot.byMaterial = _byMaterial;
+            bindings = {};
+
+            beginCity(p);
+            constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
+            for (const auto& group : _groups)
+            {
+                EX_TRY(bindMaterial(_surface, group.material));
+                uint32_t first = group.primitiveStart;
+                uint32_t remaining = group.primitiveCount;
+                while (remaining)
+                {
+                    const auto count = std::min(remaining, _maxIndirectCount);
+                    vkCmdDrawIndexedIndirect(cmd, slot.commands->handle(), VkDeviceSize(first) * stride,
+                                             count, stride);
+                    ++visibility.draws;
+                    ++_stats.drawCalls;
+                    // The command stream includes rejected slots with zero instances.
+                    _stats.draws += count;
+                    first += count;
+                    remaining -= count;
+                }
+            }
+            return {};
+        }
+
+        Result<> renderCity(const Params& p, Bistro::Visibility& visibility)
+        {
+            select(_city);
+            if (!_lightingReady)
+            {
+                EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
+                begin({}, _shadow);
+                use(_sunPass);
+                _sunPass.params = p;
+                for (const auto& part : _groups)
+                {
+                    bindings.textures[0] = _materials[part.material].albedo;
+                    EX_TRY(indexed(part.count, 1, part.first));
+                }
+                end();
+                sample(_shadow);
+                EX_TRY(gpuCheckpoint(cmd)); // Shadow
+                EX_TRY(captureStreet(p));
+                EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
+                _lightingReady = true;
+            }
+
+            const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
+            if (_mdi)
+                EX_TRY(drawIndirect(p, focalPixels, visibility));
+            else
+                EX_TRY(drawDirect(p, focalPixels, visibility));
             end();
             sample(_hdr);
             sample(_depth);
@@ -465,6 +604,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
             return {};
         }
+
+        bool _mdi{};
+        uint32_t _maxIndirectCount{};
+        Buffer *_gpuGroups{}, *_gpuPrimitives{};
+        std::vector<Bistro::IndirectFrame> _indirectFrames;
+        Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
 
         Mesh _city, _quad;
         std::vector<Bistro::Material> _materials;

@@ -99,7 +99,7 @@ endforeach()
 set(bistro "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/GfxBenchmark")
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.frag
-                      BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag)
+                      BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp)
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     compile_stage("${name}" "${source}")

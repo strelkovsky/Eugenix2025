@@ -55,6 +55,43 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<uint32_t, 3> levels{};
     };
 
+    // A workgroup writes one of these per material using the std430 layout of BistroCull.comp.
+    struct GroupSummary
+    {
+        uint32_t original{}, triangles{};
+        std::array<uint32_t, 3> levels{};
+    };
+    static_assert(sizeof(GroupSummary) == 20);
+
+    constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
+                                         bool byMaterial, size_t partCount)
+    {
+        Visibility camera;
+        size_t materials = 0;
+        for (const auto& group : summaries)
+        {
+            materials += group.original != 0;
+            camera.visibleTriangles += group.original;
+            camera.triangles += group.triangles;
+            for (size_t i = 0; i < camera.levels.size(); ++i)
+                camera.levels[i] += group.levels[i];
+        }
+        const auto primitives = camera.levels[0] + camera.levels[1] + camera.levels[2];
+        frame.triangles += camera.triangles;
+        frame.instances += primitives;
+        auto& queue = frame.queue;
+        ++queue.queues;
+        queue.opaque = byMaterial ? materials : primitives;
+        if (queue.frustumCulling)
+        {
+            queue.tested = partCount;
+            queue.culled = partCount - queue.opaque;
+        }
+        queue.largestBatch = queue.opaque ? 1 : 0;
+        queue.ordered = queue.submitted = {materials ? 1u : 0u, materials, queue.opaque, queue.opaque};
+        return camera;
+    }
+
     class Measurement
     {
       public:

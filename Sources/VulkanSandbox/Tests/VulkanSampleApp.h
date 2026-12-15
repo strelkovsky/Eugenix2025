@@ -59,7 +59,7 @@ namespace Eugenix::Vulkan
         }
 
         // Timings belong to this completed submission, including its optional GPU query.
-        virtual void onFrameComplete(const RenderStats&, std::span<const double>) {}
+        virtual void onFrameComplete(RenderStats&, std::span<const double>) {}
 
         // Set before Run() to reserve additional timestamps per frame in flight.
         uint32_t _maxGpuCheckpoints{};
@@ -239,8 +239,9 @@ namespace Eugenix::Vulkan
                 GpuTiming timing;
                 EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
                 frame.submitted->gpuMs = timing.frameMs;
-                _panel.publish(*frame.submitted);
+                // Resolve GPU-written counters for this slot before publishing the completed frame.
                 onFrameComplete(*frame.submitted, timing.intervals);
+                _panel.publish(*frame.submitted);
                 frame.submitted.reset();
             }
             frame.uploads.clear();

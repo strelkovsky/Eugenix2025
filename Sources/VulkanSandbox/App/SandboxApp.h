@@ -95,6 +95,7 @@ namespace Eugenix::Vulkan
 		bool synchronization2{};
 		bool drawParameters{};
 		bool demoteToHelper{};
+		bool optionalMultiDrawIndirect{};
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
 		bool descriptorIndexing{};
@@ -498,6 +499,12 @@ namespace Eugenix::Vulkan
 
 				// Optional features negotiated on one adapter must not affect the next candidate.
 				auto config = _config.vulkan;
+				if (config.optionalMultiDrawIndirect)
+				{
+					VkPhysicalDeviceFeatures supported{};
+					vkGetPhysicalDeviceFeatures(device, &supported);
+					config.features.multiDrawIndirect = supported.multiDrawIndirect;
+				}
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;

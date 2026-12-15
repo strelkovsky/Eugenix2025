@@ -1,0 +1,118 @@
+#version 460
+
+// One workgroup per material. Each primitive keeps its original index in the command stream.
+layout(local_size_x = 64) in;
+
+layout(std140, binding = 0) uniform Camera
+{
+    vec4 planes[6];
+    vec4 eyeFocal;
+    float pixelBudget;
+    uint culling;
+    uint byMaterial;
+};
+
+struct Group
+{
+    vec4 center;
+    vec4 extents;
+    uvec4 range;
+};
+
+struct Primitive
+{
+    vec4 centerError1;
+    vec4 extentsError2;
+    uvec4 first;
+    uvec4 count;
+};
+
+// std430 scalar layout matches VkDrawIndexedIndirectCommand, including its 20-byte stride.
+struct Command
+{
+    uint indexCount;
+    uint instanceCount;
+    uint firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+struct Summary
+{
+    uint original;
+    uint triangles;
+    uint levels[3];
+};
+
+layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
+layout(std430, binding = 2) readonly buffer Primitives { Primitive primitives[]; };
+layout(std430, binding = 3) writeonly buffer Commands { Command commands[]; };
+layout(std430, binding = 4) writeonly buffer Statistics { Summary summaries[]; };
+
+shared uint original;
+shared uint triangles;
+shared uint levels[3];
+
+bool visible(vec3 center, vec3 extents)
+{
+    for (int i = 0; i < 6; ++i)
+    {
+        vec4 plane = planes[i];
+        if (dot(plane, vec4(center, 1.0)) < -dot(abs(plane.xyz), extents))
+            return false;
+    }
+    return true;
+}
+
+uint selectLod(Primitive p)
+{
+    if (pixelBudget <= 0.0 || p.count.y == 0)
+        return 0;
+    vec3 delta = max(abs(eyeFocal.xyz - p.centerError1.xyz) - p.extentsError2.xyz, vec3(0));
+    float limit = pixelBudget * length(delta);
+    if (limit <= 0.0)
+        return 0;
+    if (p.count.z != 0 && p.extentsError2.w * eyeFocal.w <= limit)
+        return 2;
+    return p.centerError1.w * eyeFocal.w <= limit ? 1 : 0;
+}
+
+void main()
+{
+    uint material = gl_WorkGroupID.x;
+    uint lane = gl_LocalInvocationID.x;
+    Group group = groups[material];
+    if (lane == 0)
+    {
+        original = triangles = 0;
+        levels[0] = levels[1] = levels[2] = 0;
+    }
+    barrier();
+
+    bool testGroup = byMaterial != 0;
+    bool keepGroup = culling == 0 || !testGroup || visible(group.center.xyz, group.extents.xyz);
+    for (uint j = lane; j < group.range.y; j += gl_WorkGroupSize.x)
+    {
+        uint index = group.range.x + j;
+        Primitive p = primitives[index];
+        Command draw = Command(0, 0, 0, 0, 0);
+        if (keepGroup && (culling == 0 || testGroup || visible(p.centerError1.xyz, p.extentsError2.xyz)))
+        {
+            uint level = selectLod(p);
+            draw = Command(p.count[level], 1, p.first[level], 0, 0);
+            atomicAdd(original, p.count.x / 3);
+            atomicAdd(triangles, draw.indexCount / 3);
+            atomicAdd(levels[level], 1);
+        }
+        // Overwrite rejected slots too. Never reuse a previous frame's visible command.
+        commands[index] = draw;
+    }
+    barrier();
+    if (lane == 0)
+    {
+        summaries[material].original = original;
+        summaries[material].triangles = triangles;
+        for (int i = 0; i < 3; ++i)
+            summaries[material].levels[i] = levels[i];
+    }
+}
