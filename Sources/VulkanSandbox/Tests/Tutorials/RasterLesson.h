@@ -39,6 +39,11 @@ namespace Eugenix::Vulkan::Tutorial
         {
             layout.attributes.push_back({location, size, offset, binding});
         }
+
+        void attribute(uint32_t location, VkFormat format, uint32_t offset, uint32_t binding = 0)
+        {
+            layout.attributes.push_back({location, 0, offset, binding, format});
+        }
     };
 
     // One block per draw. The same shader can be used several times with different material values.

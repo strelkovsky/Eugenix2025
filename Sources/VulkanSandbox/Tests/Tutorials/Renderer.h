@@ -67,6 +67,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct Attribute
         {
             uint32_t location, components, offset, binding;
+            VkFormat format = VK_FORMAT_UNDEFINED;
             auto operator<=>(const Attribute&) const = default;
         };
         std::array<uint32_t, 4> strides{};
@@ -317,7 +318,12 @@ namespace Eugenix::Vulkan::Tutorial
                 constexpr VkFormat formats[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
                                                 VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT};
                 for (auto a : p.vertexLayout.attributes)
-                    layoutAttributes.push_back({a.location, a.binding, formats[a.components - 1], a.offset});
+                {
+                    if (a.format == VK_FORMAT_UNDEFINED && (a.components == 0 || a.components > 4))
+                        return fail(ErrorKind::InvalidState, "Invalid vertex attribute format");
+                    const auto format = a.format != VK_FORMAT_UNDEFINED ? a.format : formats[a.components - 1];
+                    layoutAttributes.push_back({a.location, a.binding, format, a.offset});
+                }
                 for (uint32_t i = 0; i < p.vertexLayout.strides.size(); ++i)
                     if (auto stride = p.vertexLayout.strides[i])
                         layoutBindings.push_back({i, stride,

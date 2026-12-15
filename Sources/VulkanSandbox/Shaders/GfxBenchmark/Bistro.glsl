@@ -7,7 +7,34 @@ layout(std140, binding = 0) uniform Frame
     vec4 sun;
     vec4 settings; // Exposure, bloom, haze, first downsample.
     vec4 material; // Foliage, glass, emissive map, packed material map.
+    vec4 positionStep;
 };
+
+#ifdef PACKED_VERTICES
+// Same 16 bytes for integer vertex fetch and std430. See Packing.h.
+vec3 decodePosition(uvec4 v)
+{
+    uint z = ((v.x >> 21) & 1023u) | ((v.y >> 21) << 10);
+    uvec3 q = uvec3(v.xy & 0x1fffffu, z);
+    return (vec3(q) - 1048575.0) * positionStep.xyz;
+}
+
+vec3 decodeNormal(uvec4 v)
+{
+    if ((v.x & 0x80000000u) != 0)
+        return vec3(0);
+    vec2 p = vec2(v.zw & 1023u) * (2.0 / 1023.0) - 1.0;
+    vec3 n = vec3(p, 1.0 - abs(p.x) - abs(p.y));
+    if (n.z < 0.0)
+        n.xy = (1.0 - abs(n.yx)) * mix(vec2(-1), vec2(1), greaterThanEqual(n.xy, vec2(0)));
+    return normalize(n);
+}
+
+vec2 decodeUV(uvec4 v)
+{
+    return uintBitsToFloat(v.zw & 0xfffffc00u);
+}
+#endif
 
 vec3 worldPosition(vec2 uv, float depth)
 {

@@ -209,6 +209,11 @@ if(BUILD_TESTING)
     target_link_libraries(MeshOptimizerChecks PRIVATE meshoptimizer)
     add_test(NAME MeshOptimizerGeometry COMMAND MeshOptimizerChecks)
 
+    add_executable(BistroPackingChecks Tests/GfxBenchmark/PackingChecks.cpp)
+    target_compile_features(BistroPackingChecks PRIVATE cxx_std_23)
+    target_include_directories(BistroPackingChecks PRIVATE ${deps}/glm)
+    add_test(NAME BistroPackingCodec COMMAND BistroPackingChecks)
+
     add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
     target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)
     target_include_directories(DebugDrawChecks PRIVATE . .. ${deps}/glm)
@@ -310,6 +315,21 @@ if(BUILD_TESTING)
             PASS_REGULAR_EXPRESSION "Bistro taskshader unavailable, using meshshader.*Bistro submission meshshader [|] 2[.]0 camera calls"
             SKIP_REGULAR_EXPRESSION "Bistro GPU indirect unavailable;Bistro taskshader unavailable, using (meshlets|temporal|bindless|compact|mdi)"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroPackedMesh COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroPackedMesh PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "Bistro packing full [|] 16 bytes/vertex.*Bistro meshlet packing on [|] [1-9][0-9]* / .*Bistro submission meshshader [|] 2[.]0 camera calls"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroPackedIndexed COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroPackedIndexed PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_MESH_SHADER=off"
+            PASS_REGULAR_EXPRESSION "Bistro packing full [|] 16 bytes/vertex.*Bistro meshlet packing unavailable.*Bistro submission direct"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
     endif()
 

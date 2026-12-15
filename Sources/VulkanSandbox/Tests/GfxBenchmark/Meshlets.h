@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Indirect.h"
+#include "Packing.h"
 #include <meshoptimizer.h>
 #include <bit>
 
@@ -25,6 +26,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<uint32_t> words;
         std::vector<CullGroup> groups;
         uint32_t batchCount{}, coneCount{}, singleSidedCones{};
+        uint32_t shortCount{};
+        size_t unpackedWords{};
         std::array<uint32_t, 3> levels{};
 
         // The task shader reads optional cone data immediately before the counts word.
@@ -50,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
-                       std::span<const Material> coneMaterials)
+                       std::span<const Material> coneMaterials, bool compact)
         {
             // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
             // a vertex lookup table for one primitive, even when the global buffer is large.
@@ -109,10 +112,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                                 length, i, level});
                             if (packGeometry)
                             {
-                                // Bistro.mesh reads counts, global vertex IDs and one local triplet per word.
+                                // Reserve for the largest representation including the optional cone.
                                 if (words.size() > UINT32_MAX - 8 - m.vertex_count - m.triangle_count)
                                     return fail(ErrorKind::Asset,
                                                 "Bistro meshlet data exceeds 32-bit offsets");
+                                const size_t beforeCone = words.size();
                                 uint32_t header = m.vertex_count | (m.triangle_count << 8) | (level << 16);
                                 if (!coneMaterials.empty())
                                 {
@@ -122,15 +126,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                         sizeof(Assets::MeshVertex));
                                     header |= packCone(coneMaterials[group.material], cone);
                                 }
-                                clusters.back().dataOffset = uint32_t(words.size());
+                                unpackedWords +=
+                                    words.size() - beforeCone + 1 + ids.size() + m.triangle_count;
+                                const auto offset = uint32_t(words.size());
+                                clusters.back().dataOffset = offset;
                                 words.push_back(header);
-                                for (auto id : ids)
-                                    words.push_back(low + id);
-                                for (uint32_t k = 0; k < length; k += 3)
+                                if (appendReferences(words, ids, low, compact))
                                 {
-                                    const auto* tri = triangles.data() + m.triangle_offset + k;
-                                    words.push_back(tri[0] | (tri[1] << 8) | (tri[2] << 16));
+                                    words[offset] |= shortReferences;
+                                    ++shortCount;
                                 }
+                                appendTriangles(
+                                    words, std::span(triangles).subspan(m.triangle_offset, length), compact);
                             }
                             consumed += length;
                         }
