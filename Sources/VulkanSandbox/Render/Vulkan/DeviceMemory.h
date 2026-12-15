@@ -4,6 +4,46 @@
 
 namespace Eugenix::Vulkan
 {
+    struct DeviceLocalMemory
+    {
+        VkDeviceSize capacity{}, usage{}, budget{};
+
+        // Multiple memory types can refer to the same heap. Count each local heap once.
+        static constexpr DeviceLocalMemory collect(const VkPhysicalDeviceMemoryProperties& properties,
+                                                   const VkPhysicalDeviceMemoryBudgetPropertiesEXT* estimates)
+        {
+            DeviceLocalMemory stats;
+            for (uint32_t i = 0; i < properties.memoryHeapCount; ++i)
+            {
+                const auto& heap = properties.memoryHeaps[i];
+                if (!(heap.flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT))
+                    continue;
+
+                stats.capacity += heap.size;
+                if (estimates)
+                {
+                    stats.usage += estimates->heapUsage[i];
+                    stats.budget += estimates->heapBudget[i];
+                }
+            }
+            return stats;
+        }
+
+        static DeviceLocalMemory query(VkPhysicalDevice gpu,
+                                       const VkPhysicalDeviceMemoryProperties& properties, bool enabled)
+        {
+            if (!enabled)
+                return collect(properties, nullptr);
+
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT estimates{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+            VkPhysicalDeviceMemoryProperties2 current{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+            current.pNext = &estimates;
+            vkGetPhysicalDeviceMemoryProperties2(gpu, &current);
+            return collect(current.memoryProperties, &estimates);
+        }
+    };
+
     [[nodiscard]] inline Result<uint32_t> findMemoryType(
         const VkPhysicalDeviceMemoryProperties& deviceMemoryProperties, uint32_t typeFilter,
         VkMemoryPropertyFlags memoryProperties)

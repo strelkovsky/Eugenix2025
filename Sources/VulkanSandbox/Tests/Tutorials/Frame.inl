@@ -33,6 +33,8 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
                        "vkResetDescriptorPool"));
     EX_TRY(updateUi());
     EX_TRY(render());
+    if (_maxGpuCheckpoints)
+        EX_TRY(gpuCheckpoint(cmd)); // Separate the final scene pass from the UI and present transition.
     _stats.dynamicUniforms = drawUniforms[_frameIndex].stats();
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
     beginRendering({&screen}, nullptr, true);

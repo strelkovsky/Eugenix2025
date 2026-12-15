@@ -1,6 +1,8 @@
 #include "RenderStats.h"
 #include "Render/Vulkan/CommandState.h"
 #include "Render/Vulkan/GpuTimestamps.h"
+#include "Render/Vulkan/DeviceMemory.h"
+#include "GfxBenchmark/Measurement.h"
 
 namespace
 {
@@ -80,6 +82,47 @@ namespace
     static_assert(nonListFrame().descriptorSets == 2);
     static_assert(nonListFrame().sampledImages == 4);
     static_assert(nonListFrame().uniformBuffers == 3);
+
+    constexpr bool checkPassTimings()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        // A 32-bit counter rolls over inside the second interval.
+        const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12};
+        double intervals[PassTimings::names.size()]{};
+        const auto total = GpuTimestamps::split(ticks, intervals, 32, 500'000);
+        PassTimings passes;
+        passes.add(intervals);
+        passes.add({}); // Unsupported or unavailable timing must not dilute the average.
+        passes.add(intervals);
+        double sum = 0;
+        for (size_t i = 0; i < passes.names.size(); ++i)
+            sum += passes.average(i);
+        return passes.frames == 2 && sum == total && total == 8 && passes.average(1) == 2;
+    }
+
+    constexpr bool checkLocalMemory()
+    {
+        VkPhysicalDeviceMemoryProperties props{};
+        props.memoryHeapCount = 3;
+        props.memoryHeaps[0] = {128, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+        props.memoryHeaps[1] = {1024, 0};
+        props.memoryHeaps[2] = {64, VK_MEMORY_HEAP_DEVICE_LOCAL_BIT};
+        VkPhysicalDeviceMemoryBudgetPropertiesEXT estimates{};
+        estimates.heapUsage[0] = 80;
+        estimates.heapUsage[1] = 900;
+        estimates.heapUsage[2] = 30;
+        estimates.heapBudget[0] = 96;
+        estimates.heapBudget[1] = 950;
+        estimates.heapBudget[2] = 40;
+
+        const auto local = DeviceLocalMemory::collect(props, &estimates);
+        const auto fallback = DeviceLocalMemory::collect(props, nullptr);
+        return local.capacity == 192 && local.usage == 110 && local.budget == 136 &&
+               fallback.capacity == 192 && !fallback.usage && !fallback.budget;
+    }
+
+    static_assert(checkPassTimings());
+    static_assert(checkLocalMemory());
 
     // Non-unit timestampPeriod, wraparound and high bits outside timestampValidBits.
     static_assert(GpuTimestamps::milliseconds(0, 2'000'000, 64, 0.5) == 1.0);

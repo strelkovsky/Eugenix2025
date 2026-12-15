@@ -1,0 +1,360 @@
+#pragma once
+
+#include "Bistro.h"
+#include "GpuProfiler.h"
+#include "Engine/Math/Cubemap.h"
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    class GfxBenchmark final : public RasterLesson
+    {
+      public:
+        GfxBenchmark(const char* title, int frames) : RasterLesson(title, frames)
+        {
+            _config.window = {title, 1920, 1080};
+            _config.debug.showRenderStats = false;
+            _config.vulkan.demoteToHelper = true;
+            _config.vulkan.memoryBudget = true;
+            _maxGpuCheckpoints = Bistro::PassTimings::checkpoints;
+            // First frame also records the directional shadow and all six reflection faces.
+            maxDraws = 1200;
+        }
+
+      private:
+        struct alignas(16) Params
+        {
+            mat4 vp, inverseVP, lightVP;
+            vec4 eye, sun, settings, material;
+        };
+        struct Shot
+        {
+            vec3 from, to, focus;
+        };
+
+        static constexpr Shot shots[] = {{{-16, 2.45, 7.35}, {-12, 2.45, 4}, {0, 4.6, 0}},
+                                         {{5, 3, 15}, {.5, 2.5, 12.4}, {-5, 3.8, -4}},
+                                         {{-14, 2.6, -12}, {-11, 2, -9}, {-3, 4, 2}},
+                                         {{-9, 3.6, 12}, {-8.5, 2, 6}, {-4, 3.4, -5}}};
+
+        template <class T>
+        Result<Buffer*> geometryBuffer(const std::vector<T>& data, VkBufferUsageFlags usage)
+        {
+            auto& target = buffers.emplace_back();
+            EX_TRY(target.init(_device, _deviceMemoryProperties, sizeof(T) * data.size(),
+                               VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage, nullptr, BufferMemory::DeviceLocal));
+            VkMemoryRequirements requirements{};
+            vkGetBufferMemoryRequirements(_device, target.handle(), &requirements);
+            _profiler.memory.geometry += requirements.size;
+            EX_TRY(queueGeometry(target, data.data()));
+            return &target;
+        }
+
+        Result<> prepareSample() override
+        {
+            const auto directory = Bistro::directory();
+            std::printf("Loading Bistro from %s\n", directory.string().c_str());
+            Bistro::Model model;
+            std::vector<Bistro::Map> maps;
+            EX_TRY(Bistro::read(directory, model, maps));
+            std::printf("Bistro | %zu triangles | %zu parts | %zu maps\n", model.indices.size() / 3,
+                        model.parts.size(), maps.size());
+            using V = Assets::MeshVertex;
+            Buffer* vb{};
+            EX_ASSIGN(vb, geometryBuffer(model.vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
+            EX_ASSIGN(_city.indices, geometryBuffer(model.indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
+            EX_TRY(_city.vertices(0, vb, sizeof(V)));
+            _city.attribute(0, 3, offsetof(V, position));
+            _city.attribute(1, 3, offsetof(V, normal));
+            _city.attribute(2, 2, offsetof(V, uv));
+            EX_TRY(Bistro::loadMaps(maps,
+                                    [this](const ImageData& image, bool srgb)
+                                    {
+                                        return pixels(image.width, image.height,
+                                                      srgb ? VK_FORMAT_R8G8B8A8_SRGB
+                                                           : VK_FORMAT_R8G8B8A8_UNORM,
+                                                      image.pixels.get(), image.size(), true);
+                                    }));
+            for (const auto& map : maps)
+                _profiler.memory.maps += (*map.destination)->allocationBytes();
+            _parts = std::move(model.parts);
+            _materials = std::move(model.materials);
+            EX_ASSIGN(_probe, texture({768, 768}, hdr, 6));
+            EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
+            EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
+            _profiler.memory.lighting =
+                _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes();
+            return {};
+        }
+
+        Result<> resizeSample() override
+        {
+            EX_ASSIGN(_hdr, texture(extent));
+            EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
+            auto size = extent;
+            for (auto& level : _bloom)
+            {
+                size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
+                EX_ASSIGN(level, texture(size));
+            }
+            EX_ASSIGN(_air, texture(_bloom.front()->extent));
+            // Include the two targets allocated by SampleApp itself, even when depth is unused.
+            auto& targets = _profiler.memory.targets;
+            targets = color->allocationBytes() + depth->allocationBytes() + _hdr->allocationBytes() +
+                      _depth->allocationBytes() + _air->allocationBytes();
+            for (const auto* level : _bloom)
+                targets += level->allocationBytes();
+            restart();
+            return {};
+        }
+
+        void restart()
+        {
+            _run = {};
+            _profiler.reset();
+            refreshMemory();
+            _panelVisible = false;
+            _pending.assign(frameCount(), false);
+            _preview = 0;
+        }
+
+        void refreshMemory()
+        {
+            _profiler.memory.local = DeviceLocalMemory::query(_physicalDevice, _deviceMemoryProperties,
+                                                              _config.vulkan.memoryBudget);
+            _nextMemoryUpdate = glfwGetTime() + .5;
+        }
+
+        void onFrameComplete(const RenderStats& frame, std::span<const double> intervals) override
+        {
+            // Ignore slots submitted before a resize or a manual restart.
+            if (!_pending[_frameIndex] && !_run.finished)
+                return;
+            _profiler.sample(intervals);
+            if (_pending[_frameIndex])
+            {
+                _pending[_frameIndex] = false;
+                _run.complete(frame, extent, intervals);
+                if (_run.finished)
+                {
+                    refreshMemory();
+                    _profiler.memory.print();
+                    _panelVisible = true;
+                }
+            }
+            else if (_panelVisible && glfwGetTime() >= _nextMemoryUpdate)
+                refreshMemory();
+        }
+
+        void update(float dt) override
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
+                _panelVisible = !_panelVisible;
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+                restart();
+            if (_run.finished && !_paused)
+                _preview = fract(_preview + dt / 32.f);
+        }
+
+        Result<> drawGui() override
+        {
+            if (!_panelVisible)
+                return {};
+            ImGui::SetNextWindowPos({24, 24}, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSizeConstraints({360, 0}, {FLT_MAX, std::max(160.f, float(height()) - 48.f)});
+            ImGui::SetNextWindowBgAlpha(.97f);
+            if (ImGui::Begin("GfxBenchmark  /  Bistro", &_panelVisible, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                ImGui::Text("%d x %d   |   %u frames in flight", width(), height(), frameCount());
+                if (_run.finished)
+                {
+                    ImGui::TextColored({1.f, .78f, .38f, 1.f}, "%.1f FPS   /   %u frames", _run.fps,
+                                       _run.samples);
+                    if (_run.queries)
+                        ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
+                                    _run.percentile(99));
+                    ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
+                    ImGui::Text("%.2f M triangles per frame", _run.triangles / 1e6);
+                    ImGui::Checkbox("Pause camera", &_paused);
+                    ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f);
+                    ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
+                    ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
+                    ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
+                }
+                else
+                    ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
+                                _run.samples + _run.warmup);
+                _profiler.draw(_run);
+                ImGui::Separator();
+                if (ImGui::Button("F2   Run benchmark"))
+                    restart();
+                ImGui::SameLine();
+                ImGui::TextDisabled("F1   Panel    F3   Stats");
+            }
+            ImGui::End();
+            return {};
+        }
+
+        Params camera() const
+        {
+            const float cursor = (_run.finished ? _preview : _run.position()) * std::size(shots);
+            const auto& shot = shots[size_t(cursor)];
+            const auto eye = mix(shot.from, shot.to, fract(cursor));
+            const vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
+            const vec3 center(0, 4, 0);
+            Params p{};
+            mat4 toVulkan(1.f);
+            toVulkan[2][2] = toVulkan[3][2] = .5f;
+            p.vp = perspectiveNO(radians(60.f), float(width()) / height(), .12f, 210.f) *
+                   lookAtRH(eye, shot.focus, vec3(0, 1, 0));
+            p.inverseVP = inverse(toVulkan * p.vp);
+            p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
+                        lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
+            p.eye = vec4(eye, 1);
+            p.sun = vec4(sun, 0);
+            p.settings = {_exposure, _glow, _haze, 0};
+            return p;
+        }
+
+        Result<> drawPart(Pass<Params>& pass, const Bistro::Part& part)
+        {
+            const auto& m = _materials[part.material];
+            pass.params.material = vec4(m.foliage, m.glass, m.emission != nullptr, m.properties != nullptr);
+            bindings.textures = {m.albedo, m.normal, m.properties ? m.properties : m.normal,
+                                 m.emission ? m.emission : m.albedo, _shadow};
+            return indexed(part.count, 1, part.first, part.base);
+        }
+
+        Result<> captureStreet(Params p)
+        {
+            // One static probe across the street. Capture a non-reflective variant to avoid recursion.
+            p.eye = vec4(-8, 3.8, 3, 1);
+            const auto faces = Math::Cubemap::ViewProjectionsNO(vec3(p.eye), .1f, 210.f);
+            use(_capture);
+            clearColor(0, 0, 0, 0);
+            for (int face = 0; face < 6; ++face)
+            {
+                begin({_probe}, _probeDepth, false, nullptr, face);
+                p.vp = faces[face];
+                _capture.params = p;
+                for (const auto& part : _parts)
+                    EX_TRY(drawPart(_capture, part));
+                end();
+            }
+            sample(_probe);
+            return {};
+        }
+
+        Result<> renderCity(const Params& p)
+        {
+            select(_city);
+            if (!_lightingReady)
+            {
+                EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
+                begin({}, _shadow);
+                use(_sunPass);
+                _sunPass.params = p;
+                for (const auto& part : _parts)
+                {
+                    bindings.textures[0] = _materials[part.material].albedo;
+                    EX_TRY(indexed(part.count, 1, part.first, part.base));
+                }
+                end();
+                sample(_shadow);
+                EX_TRY(gpuCheckpoint(cmd)); // Shadow
+                EX_TRY(captureStreet(p));
+                EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
+                _lightingReady = true;
+            }
+
+            _queue.Begin(vec3(p.eye), _parts.size(), Render::QueueSubmission::Direct,
+                         {p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
+            for (uint32_t i = 0; i < _parts.size(); ++i)
+            {
+                const auto& part = _parts[i];
+                _queue.SubmitBounded(
+                    {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false}, part.bounds,
+                    part.bounds.center);
+            }
+
+            clearColor(0, 0, 0, 0);
+            begin({_hdr}, _depth);
+            bindings.cube = _probe;
+            use(_surface);
+            _surface.params = p;
+            for (const auto& item : _queue.Sorted(_stats.queue))
+            {
+                const auto& part = _parts[item.dataIndex];
+                EX_TRY(drawPart(_surface, part));
+            }
+            end();
+            sample(_hdr);
+            sample(_depth);
+            return {};
+        }
+
+        Result<> screenPass(Pass<Params>& pass, const Params& p, Texture* target,
+                            std::array<Texture*, 6> inputs)
+        {
+            begin({target});
+            bindings = {};
+            bindings.textures = inputs;
+            select(_quad);
+            use(pass);
+            pass.params = p;
+            EX_TRY(vertices(3));
+            end();
+            sample(target);
+            return {};
+        }
+
+        Result<> present() override
+        {
+            return fullscreen("BistroAA.frag", {.textures = {result}});
+        }
+
+        Result<> drawSample() override
+        {
+            const auto p = camera();
+            EX_TRY(renderCity(p));
+            EX_TRY(gpuCheckpoint(cmd)); // Geometry + lighting
+            EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
+            EX_TRY(gpuCheckpoint(cmd)); // SSAO and scattering share the same fragment shader.
+            auto source = _hdr;
+            for (auto level : _bloom)
+            {
+                auto down = p;
+                down.settings.w = source == _hdr ? 1.f : 0.f;
+                EX_TRY(screenPass(_down, down, level, {source}));
+                source = level;
+            }
+            EX_TRY(gpuCheckpoint(cmd)); // Bloom pyramid
+            EX_TRY(screenPass(_post, p, color, {_hdr, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
+            EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
+            if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
+            {
+                _pending[_frameIndex] = true;
+                ++_run.submitted;
+            }
+            return {};
+        }
+
+        Mesh _city, _quad;
+        std::vector<Bistro::Material> _materials;
+        std::vector<Bistro::Part> _parts;
+        Render::RenderQueue _queue;
+        Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
+        std::array<Texture*, 4> _bloom{};
+        Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
+        Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
+        Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
+        Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};
+        Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
+        Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};
+        Bistro::Measurement _run;
+        Bistro::GpuProfiler _profiler;
+        double _nextMemoryUpdate{};
+        std::vector<bool> _pending;
+        bool _panelVisible{}, _paused{}, _lightingReady{};
+        float _preview{}, _exposure = 1.f, _glow = .085f, _haze = 1.f;
+    };
+} // namespace Eugenix::Vulkan::Tutorial

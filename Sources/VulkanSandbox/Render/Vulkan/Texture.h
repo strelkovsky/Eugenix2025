@@ -68,6 +68,7 @@ namespace Eugenix::Vulkan
             VkMemoryRequirements req;
             vkGetImageMemoryRequirements(device, image, &req);
             EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+            _allocationBytes = req.size;
             EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
             VkImageViewCreateInfo viewInfo{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             viewInfo.image = image;
@@ -97,6 +98,12 @@ namespace Eugenix::Vulkan
                 }
             }
             return {};
+        }
+
+        // The dedicated allocation includes all levels, layers and driver alignment.
+        VkDeviceSize allocationBytes() const
+        {
+            return _allocationBytes;
         }
 
         Texture(const Texture&) = delete;
@@ -248,6 +255,7 @@ namespace Eugenix::Vulkan
         VkDevice device{};
         VkImage image{};
         VkDeviceMemory memory{};
+        VkDeviceSize _allocationBytes{};
         VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     };
 } // namespace Eugenix::Vulkan

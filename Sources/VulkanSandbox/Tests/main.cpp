@@ -8,6 +8,7 @@
 #include "Original/SpidexEngine.h"
 #include "Original/TicTacToe.h"
 #include "DebugDrawApp.h"
+#include "GfxBenchmark/GfxBenchmark.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
 #include "2.1-TriangleDynamicRendering.h"
@@ -203,6 +204,7 @@ namespace
         REGISTER_TEST("52", "Isometric", Original::IsometricApp),
         REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp),
         REGISTER_TEST("80", "DebugDraw", DebugDrawApp),
+        REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark),
     };
 #undef REGISTER_TEST
 

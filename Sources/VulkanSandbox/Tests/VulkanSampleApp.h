@@ -58,6 +58,17 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+        // Timings belong to this completed submission, including its optional GPU query.
+        virtual void onFrameComplete(const RenderStats&, std::span<const double>) {}
+
+        // Set before Run() to reserve additional timestamps per frame in flight.
+        uint32_t _maxGpuCheckpoints{};
+
+        Result<> gpuCheckpoint(VkCommandBuffer cmd)
+        {
+            return _timestamps.checkpoint(cmd, _frameIndex);
+        }
+
         uint32_t _frameIndex{};
         RenderStats _stats;
         Render::QueueDebug _queueDebug;
@@ -155,7 +166,7 @@ namespace Eugenix::Vulkan
             }
 
             EX_TRY(_timestamps.initialize(_physicalDevice, _device, *_queueFamilyIndices.graphics,
-                                          frameCount()));
+                                          frameCount(), _maxGpuCheckpoints));
             _panel.visible = _config.debug.showRenderStats;
             EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
             EX_TRY(initializeResources());
@@ -225,8 +236,11 @@ namespace Eugenix::Vulkan
 
             if (frame.submitted)
             {
-                EX_ASSIGN(frame.submitted->gpuMs, _timestamps.read(_device, _frameIndex));
+                GpuTiming timing;
+                EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
+                frame.submitted->gpuMs = timing.frameMs;
                 _panel.publish(*frame.submitted);
+                onFrameComplete(*frame.submitted, timing.intervals);
                 frame.submitted.reset();
             }
             frame.uploads.clear();

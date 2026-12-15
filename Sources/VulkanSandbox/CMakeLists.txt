@@ -215,6 +215,17 @@ if(BUILD_TESTING)
             TIMEOUT 45 RUN_SERIAL TRUE)
     endforeach()
 
+    # The external Bistro export is optional and is never copied into the source tree.
+    if(EXISTS "$ENV{EUGENIX_BISTRO}/bistro.gltf" OR EXISTS "${assetRoot}/Niagara/Bistro/bistro.gltf"
+       OR EXISTS "${assetRoot}/../../../Repo/Bin/x64/Niagara/Bistro/bistro.gltf")
+        add_test(NAME BistroBenchmark COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroBenchmark PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+            PASS_REGULAR_EXPRESSION "Bistro [0-9]+x[0-9]+ [|] 600 frames"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+    endif()
+
     # Exercise slot reuse in both the legacy path and a tutorial with persistent GPU state.
     foreach(id IN ITEMS 5 66)
         add_test(NAME SingleFrame${id} COMMAND VulkanSandbox ${id} --frames-in-flight 1 --frames 6)

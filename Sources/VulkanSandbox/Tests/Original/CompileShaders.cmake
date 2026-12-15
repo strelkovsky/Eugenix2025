@@ -94,3 +94,17 @@ foreach(name IN ITEMS DeferredShading_geometryProgram PBRLighting PBRIBL)
     string(REPLACE "#version 460" "#version 460\n${inputs}" fragment "${fragment}")
     compile_stage("${output}" "${fragment}")
 endforeach()
+
+# Shared by the Visual Studio and CMake builds of VulkanSandbox.
+set(bistro "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/GfxBenchmark")
+file(READ "${bistro}/Bistro.glsl" bistroHeader)
+foreach(name IN ITEMS Bistro.vert Bistro.frag BistroShadow.vert BistroShadow.frag
+                      BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag)
+    file(READ "${bistro}/${name}" source)
+    string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
+    compile_stage("${name}" "${source}")
+    if(name STREQUAL "Bistro.frag")
+        string(REPLACE "#version 460" "#version 460\n#define CAPTURE_STREET" capture "${source}")
+        compile_stage("BistroProbe.frag" "${capture}")
+    endif()
+endforeach()

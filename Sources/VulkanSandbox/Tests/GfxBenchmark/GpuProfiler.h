@@ -1,0 +1,145 @@
+#pragma once
+
+#include "Measurement.h"
+#include "Render/Vulkan/DeviceMemory.h"
+#include <imgui.h>
+#include <GLFW/glfw3.h>
+#include <numeric>
+
+namespace Eugenix::Vulkan::Tutorial::Bistro
+{
+    struct VideoMemory
+    {
+        DeviceLocalMemory local;
+        VkDeviceSize maps{}, geometry{}, lighting{}, targets{};
+
+        static double mib(VkDeviceSize bytes)
+        {
+            return double(bytes) / (1024 * 1024);
+        }
+
+        VkDeviceSize total() const
+        {
+            return maps + geometry + lighting + targets;
+        }
+
+        void print() const
+        {
+            std::printf("Bistro VRAM (MiB) | local %.1f", mib(local.capacity));
+            if (local.budget)
+                std::printf(" | process %.1f | budget %.1f", mib(local.usage), mib(local.budget));
+            else
+                std::printf(" | process and budget N/A");
+            std::printf(" | resources %.1f | textures %.1f | geometry %.1f | lighting %.1f | targets %.1f\n",
+                        mib(total()), mib(maps), mib(geometry), mib(lighting), mib(targets));
+            std::fflush(stdout);
+        }
+
+        void draw() const
+        {
+            ImGui::Separator();
+            ImGui::Text("VRAM  /  device local       %.0f MiB", mib(local.capacity));
+            if (local.budget)
+            {
+                const auto ratio = float(double(local.usage) / double(local.budget));
+                ImGui::Text("Process %.0f / %.0f MiB budget   %.1f%%", mib(local.usage), mib(local.budget),
+                            ratio * 100);
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram,
+                                      ratio >= .9f ? ImVec4(1, .51f, .28f, 1) : ImVec4(.2f, .76f, .63f, 1));
+                ImGui::ProgressBar(std::min(ratio, 1.f), ImVec2(-1, 5), "");
+                ImGui::PopStyleColor();
+            }
+            else
+                ImGui::TextDisabled("Process / budget N/A (no memory budget)");
+
+            ImGui::Text("Bistro resources       %.1f MiB", mib(total()));
+            ImGui::Text("Textures %.1f   Geometry %.1f MiB", mib(maps), mib(geometry));
+            ImGui::Text("Lighting %.1f   Targets  %.1f MiB", mib(lighting), mib(targets));
+        }
+    };
+
+    class GpuProfiler
+    {
+      public:
+        VideoMemory memory;
+
+        void reset()
+        {
+            _current = _live = {};
+            _nextUpdate = 0.;
+            _showLive = false;
+        }
+
+        void sample(std::span<const double> intervals)
+        {
+            if (intervals.size() == PassTimings::names.size() + PassTimings::startupCount)
+            {
+                // Initial uploads, the sun shadow and all probe faces are recorded only once.
+                _startup = std::array<double, PassTimings::startupCount>{};
+                std::copy_n(intervals.begin(), _startup->size(), _startup->begin());
+                std::printf("Bistro GPU startup | upload %.3f ms | shadow %.3f ms | probe %.3f ms\n",
+                            (*_startup)[0], (*_startup)[1], (*_startup)[2]);
+                return;
+            }
+
+            _current.add(intervals);
+            const auto now = glfwGetTime();
+            if (now >= _nextUpdate)
+            {
+                _live = _current;
+                _current = {};
+                _nextUpdate = now + .25;
+            }
+        }
+
+        void draw(const Measurement& run)
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted("GPU profiler");
+            if (run.finished)
+            {
+                ImGui::SameLine();
+                ImGui::Checkbox("Live", &_showLive);
+            }
+            const auto& timings = run.finished && !_showLive ? run.passes : _live;
+            if (timings.frames)
+            {
+                const double sum = std::accumulate(timings.sums.begin(), timings.sums.end(), 0.);
+                ImGui::Text("Mean %.3f ms   /   %u frames", sum / timings.frames, timings.frames);
+                if (ImGui::BeginTable("Pass timings", 4, ImGuiTableFlags_SizingFixedFit))
+                {
+                    ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(.91f, .65f, .29f, 1));
+                    for (size_t i = 0; i < timings.names.size(); ++i)
+                    {
+                        const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(timings.names[i]);
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.3f ms", timings.average(i));
+                        ImGui::TableNextColumn();
+                        ImGui::ProgressBar(fraction, ImVec2(64, 7), "");
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%.1f%%", fraction * 100);
+                    }
+                    ImGui::PopStyleColor();
+                    ImGui::EndTable();
+                }
+            }
+            else
+                ImGui::TextDisabled("GPU timestamps N/A");
+            if (_startup && ImGui::TreeNode("First frame only"))
+            {
+                ImGui::Text("Upload %.2f   Shadow %.2f   Probe %.2f ms", (*_startup)[0], (*_startup)[1],
+                            (*_startup)[2]);
+                ImGui::TreePop();
+            }
+            memory.draw();
+        }
+
+      private:
+        std::optional<std::array<double, PassTimings::startupCount>> _startup;
+        PassTimings _current, _live;
+        double _nextUpdate{};
+        bool _showLive{};
+    };
+} // namespace Eugenix::Vulkan::Tutorial::Bistro

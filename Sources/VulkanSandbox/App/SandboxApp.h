@@ -98,6 +98,7 @@ namespace Eugenix::Vulkan
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
 		bool descriptorIndexing{};
+		bool memoryBudget{};
 		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
@@ -497,6 +498,8 @@ namespace Eugenix::Vulkan
 
 				// Optional features negotiated on one adapter must not affect the next candidate.
 				auto config = _config.vulkan;
+				config.memoryBudget = config.memoryBudget &&
+					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
 				_queueFamilyIndices = families;
 				if (!createDevice(config))
@@ -588,10 +591,12 @@ namespace Eugenix::Vulkan
 				chain(&timeLineSemaphoresFeat);
 			}
 
-			const std::vector<const char*> deviceExtensions =
+			std::vector<const char*> deviceExtensions =
 			{
 				VK_KHR_SWAPCHAIN_EXTENSION_NAME
 			};
+			if (config.memoryBudget)
+				deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
 			auto createInfo = VkDeviceCreateInfo
 			{

@@ -1,0 +1,39 @@
+#version 460
+layout(binding = 5) uniform sampler2D source;
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 color;
+
+float luminance(vec3 c)
+{
+    return sqrt(dot(c, vec3(.299, .587, .114)));
+}
+
+// Edge-directed antialiasing of the tone-mapped image, with the lesson Y flip.
+void main()
+{
+    vec2 st = vec2(uv.x, 1.0 - uv.y);
+    vec2 pixel = 1.0 / textureSize(source, 0);
+    vec3 center = texture(source, st).rgb;
+    float m = luminance(center);
+    float a = luminance(textureOffset(source, st, ivec2(-1, -1)).rgb);
+    float b = luminance(textureOffset(source, st, ivec2( 1, -1)).rgb);
+    float c = luminance(textureOffset(source, st, ivec2(-1,  1)).rgb);
+    float d = luminance(textureOffset(source, st, ivec2( 1,  1)).rgb);
+    float low = min(m, min(min(a,b), min(c,d)));
+    float high = max(m, max(max(a,b), max(c,d)));
+    if (high - low < max(.045, high * .12))
+    {
+        color = vec4(center, 1);
+        return;
+    }
+
+    vec2 dir = vec2(c + d - a - b, a + c - b - d);
+    float limit = min(abs(dir.x), abs(dir.y)) + max(.008, (a + b + c + d) * .03125);
+    dir = clamp(dir / limit, -7.0, 7.0) * pixel;
+    vec3 inner = .5 * (textureLod(source, st - dir / 6.0, 0).rgb +
+                       textureLod(source, st + dir / 6.0, 0).rgb);
+    vec3 outer = .5 * inner + .25 * (textureLod(source, st - dir * .5, 0).rgb +
+                                     textureLod(source, st + dir * .5, 0).rgb);
+    float lum = luminance(outer);
+    color = vec4(lum < low || lum > high ? inner : outer, 1);
+}
