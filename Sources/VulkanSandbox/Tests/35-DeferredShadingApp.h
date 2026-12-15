@@ -76,13 +76,15 @@ namespace Eugenix::Vulkan::Tutorial
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f,
-                                                {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
+                                                {viewProjection, Math::Frustum::NearNO,
+                                                 _stats.queue.frustumCulling, &_queueDebug});
             EX_TRY(drawQueue(_geometryProgram, _geometryQueue, _indexCount));
 
             clearColor(0.055f, 0.07f, 0.10f, 1.0f);
 
             use(_displayProgram);
 
+            _queueDebug.fourViews = _settings.viewMode == 0;
             _displayProgram.params.viewMode = _settings.viewMode;
             end();
             sample(_position);

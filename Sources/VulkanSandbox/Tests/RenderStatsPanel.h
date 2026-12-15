@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan
             }
         }
 
-        void draw(bool timestamps)
+        void draw(bool timestamps, Render::QueueDebug& debug)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 visible = !visible;
@@ -75,6 +75,8 @@ namespace Eugenix::Vulkan
                 autoInstance = !autoInstance;
             if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F10, false))
                 frustumCulling = !frustumCulling;
+            if (_latest && _latest->queue.queues)
+                Sandbox::UI::DrawQueueInspector(debug);
             if (!visible)
                 return;
 

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Engine/Math/Frustum.h"
+#include "QueueDebug.h"
 #include "RenderSortKey.h"
 #include "RenderQueueStats.h"
 
@@ -22,12 +22,20 @@ namespace Eugenix::Render
     {
         std::optional<Math::Frustum::Planes> planes;
 
+        QueueDebug* debug{};
+        bool cull{};
+
         QueueFrustum() = default;
 
-        QueueFrustum(const glm::mat4& viewProjection, float nearClip, bool enabled)
+        QueueFrustum(const glm::mat4& viewProjection, float nearClip, bool enabled,
+                     QueueDebug* inspector = nullptr)
+            : debug(inspector && inspector->enabled ? inspector : nullptr), cull(enabled)
         {
-            if (enabled)
-                planes = Math::Frustum::ExtractPlanes(viewProjection, nearClip);
+            if (enabled || debug)
+            {
+                const auto& volume = debug ? debug->Begin(viewProjection, nearClip) : viewProjection;
+                planes = Math::Frustum::ExtractPlanes(volume, nearClip);
+            }
         }
     };
 
@@ -66,8 +74,12 @@ namespace Eugenix::Render
         {
             if (_frustum.planes)
             {
-                ++_tested;
-                if (!Math::Frustum::Visible(*_frustum.planes, item.model, bounds))
+                const bool visible = Math::Frustum::Visible(*_frustum.planes, item.model, bounds);
+                // Record rejected objects too. With culling off this is a preview only.
+                if (_frustum.debug)
+                    _frustum.debug->Record(item.model, bounds, visible);
+                _tested += _frustum.cull;
+                if (_frustum.cull && !visible)
                 {
                     ++_culled;
                     return;

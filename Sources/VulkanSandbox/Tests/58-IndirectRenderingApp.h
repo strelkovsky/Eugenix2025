@@ -48,7 +48,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_stats.queue,
                          _settings.indirect,
-                         {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
+                         {viewProjection, Math::Frustum::NearNO,
+                          _stats.queue.frustumCulling, &_queueDebug});
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
             if (_batch.count == 0)

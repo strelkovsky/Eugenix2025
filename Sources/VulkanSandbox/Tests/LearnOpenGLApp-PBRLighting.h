@@ -71,7 +71,8 @@ namespace Eugenix::Vulkan::Tutorial
             select(_array);
 
             Sandbox::Scenes::QueuePBRGrid(_sphereQueue, _camera.getCameraPosition(),
-                                          {viewProjection, Math::Frustum::NearNO, _stats.queue.frustumCulling});
+                                          {viewProjection, Math::Frustum::NearNO,
+                                           _stats.queue.frustumCulling, &_queueDebug});
             EX_TRY(drawQueue(_program, _sphereQueue, _indexCount));
 
             end();

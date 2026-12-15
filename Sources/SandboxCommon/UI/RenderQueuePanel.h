@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Render/RenderQueueStats.h"
+#include "Engine/Render/QueueDebug.h"
 #include "Engine/Render/BindingCache.h"
 #include <imgui.h>
 
@@ -31,9 +32,54 @@ namespace Eugenix::Sandbox::UI
             row(index, stats.index);
     }
 
+    inline void DrawQueueInspector(Render::QueueDebug& debug)
+    {
+        if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
+        {
+            if (debug.enabled)
+                debug.Close();
+            else
+                debug.enabled = true;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+        {
+            debug.enabled = true;
+            debug.freeze = !debug.freeze;
+        }
+        if (!debug.enabled)
+            return;
+
+        const auto& viewport = *ImGui::GetMainViewport();
+        ImGui::SetNextWindowPos({viewport.WorkPos.x + 12, viewport.WorkPos.y + viewport.WorkSize.y - 12},
+                                ImGuiCond_Appearing, {0, 1});
+        ImGui::SetNextWindowBgAlpha(.9f);
+        const auto flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+                           ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoFocusOnAppearing;
+        if (ImGui::Begin("Visibility [F4]", &debug.enabled, flags))
+        {
+            ImGui::Checkbox("Boxes", &debug.boxes);
+            ImGui::SameLine();
+            ImGui::Checkbox("Spheres", &debug.spheres);
+            ImGui::SameLine();
+            ImGui::Checkbox("Frustum", &debug.frustum);
+            ImGui::Checkbox("Freeze frustum [F5]", &debug.freeze);
+            ImGui::TextDisabled(debug.freeze ? "Move the camera to inspect the volume."
+                                             : "Freeze to inspect from another angle.");
+            ImGui::Separator();
+            ImGui::TextColored({.24f, .94f, .57f, 1}, "Inside");
+            ImGui::SameLine();
+            ImGui::TextColored({1, .26f, .25f, 1}, "Outside");
+            ImGui::SameLine();
+            ImGui::TextColored({1, .82f, .24f, 1}, "Frustum");
+        }
+        ImGui::End();
+        if (!debug.enabled)
+            debug.Close();
+    }
+
     inline void DrawQueueStats(const Render::RenderQueueStats& stats, double sortUs)
     {
-        ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER QUEUE x%zu", stats.queues);
+        ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER QUEUE x%zu   [F4]", stats.queues);
         ImGui::Text("Frustum cull  %3s  [F10]", stats.frustumCulling ? "ON" : "OFF");
         ImGui::Text("Culled / tested %3zu/%4zu", stats.culled, stats.tested);
         ImGui::Text("Opaque sort   %3s   [F6]", stats.sortOpaque ? "ON" : "OFF");
@@ -62,12 +108,14 @@ namespace Eugenix::Sandbox::UI
     class RenderQueuePanel
     {
       public:
-        void draw(Render::RenderQueueStats& stats, Render::BindingStats& bindings)
+        void draw(Render::RenderQueueStats& stats, Render::BindingStats& bindings, Render::QueueDebug& debug)
         {
             if (!stats.queues && !bindings.pipeline.issued && !bindings.vertex.issued)
                 return;
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 _visible = !_visible;
+            if (stats.queues)
+                DrawQueueInspector(debug);
             if (_visible)
             {
                 if (BeginStatsOverlay("##QueueStats"))

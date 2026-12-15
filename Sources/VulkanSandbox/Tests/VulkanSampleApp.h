@@ -60,6 +60,7 @@ namespace Eugenix::Vulkan
 
         uint32_t _frameIndex{};
         RenderStats _stats;
+        Render::QueueDebug _queueDebug;
         ImGuiLayer _ui;
 
         void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
@@ -93,7 +94,7 @@ namespace Eugenix::Vulkan
                 [this]() -> Result<>
                 {
                     EX_TRY(controls());
-                    _panel.draw(_timestamps.supported());
+                    _panel.draw(_timestamps.supported(), _queueDebug);
                     return {};
                 });
         }

@@ -115,7 +115,8 @@ namespace Eugenix
 
             _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_queueStats,
                          _settings.indirect,
-                         {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
+                         {viewProjection, Math::Frustum::NearNO,
+                          _queueStats.frustumCulling, &_queueDebug});
             if (_batch.count == 0)
                 return;
 

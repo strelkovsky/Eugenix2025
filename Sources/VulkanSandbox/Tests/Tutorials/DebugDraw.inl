@@ -3,7 +3,7 @@
 std::vector<Buffer*> debugPages;
 size_t debugCursor{};
 
-Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection)
+Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = false)
 {
     if (!lines.LineCount())
         return {};
@@ -45,11 +45,26 @@ Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection)
             EX_TRY(buffer->write(points.data(), count * sizeof(Point), offset));
             const VkBuffer handle = buffer->handle();
             bindVertexBuffer(cmd, 0, handle, offset);
-            vkCmdDraw(cmd, uint32_t(count), 1, 0, 0);
-            _stats.draw(uint32_t(count), 1, program.topology);
+            // Reuse the same uploaded vertices in each tile of the G-buffer preview.
+            for (int i = 0; i < (fourViews ? 4 : 1); ++i)
+            {
+                if (fourViews)
+                {
+                    const float w = extent.width * .5f, h = extent.height * .5f;
+                    const VkViewport tile{(i % 2) * w, (i / 2) * h, w, h, 0, 1};
+                    vkCmdSetViewport(cmd, 0, 1, &tile);
+                }
+                vkCmdDraw(cmd, uint32_t(count), 1, 0, 0);
+                _stats.draw(uint32_t(count), 1, program.topology);
+            }
             debugCursor += count;
             points = points.subspan(count);
         }
+    }
+    if (fourViews)
+    {
+        const VkViewport full{0, 0, float(extent.width), float(extent.height), 0, 1};
+        vkCmdSetViewport(cmd, 0, 1, &full);
     }
     lines.Clear();
     return {};

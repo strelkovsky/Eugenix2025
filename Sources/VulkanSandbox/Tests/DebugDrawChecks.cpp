@@ -33,6 +33,20 @@ int main()
           "Clear must restore tested mode");
     check(lines.Vertices(Depth::Tested)[24].position.x == 2, "Box transform must preserve translation");
     lines.Clear();
+    const auto model = glm::scale(glm::translate(mat4(1), vec3(3, 0, 0)), vec3(-2, 1, .5f));
+    lines.Bounds(model, Eugenix::Math::BoundingBox{{1, 0, 0}, vec3(.5f)}, Color::Green);
+    check(lines.LineCount() == 12 && lines.Vertices(Depth::Tested).front().position == vec3(2, -.5f, -.25f),
+          "Transform the center and half axes of a local box");
+    lines.Clear();
+    lines.Bounds(model, Eugenix::Math::BoundingSphere{{1, 0, 0}, .5f}, Color::Red);
+    bool ellipsoid = lines.LineCount() > 0;
+    for (const auto& vertex : lines.Vertices(Depth::Tested))
+    {
+        const auto local = (vertex.position - vec3(1, 0, 0)) / vec3(-2, 1, .5f);
+        ellipsoid &= std::abs(glm::length(local) - .5f) < 1.e-5f;
+    }
+    check(ellipsoid, "Apply non-uniform scale to all three circles");
+    lines.Clear();
     lines.Circle(zero, zero, 1, Color::White);
     lines.Arrow(up, up, Color::Blue);
     lines.Capsule(zero, up, -1, Color::Green);

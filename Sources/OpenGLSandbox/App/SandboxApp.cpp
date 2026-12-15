@@ -5,6 +5,7 @@
 #include "SandboxApp.h"
 #include "SandboxCommon/UI/RenderQueuePanel.h"
 
+#include "Render/Debug/LineOverlay.h"
 #include "Render/OpenGL/EugenixGL.h"
 #include "Render/OpenGL/Pipeline.h"
 
@@ -100,6 +101,7 @@ namespace Eugenix
 		int frameCount = 0;
 #if EUGENIX_DEBUG_UI_ENABLED
 		Sandbox::UI::RenderQueuePanel queuePanel;
+		Render::OpenGL::LineOverlay queueLines;
 #endif
 
 		while (!glfwWindowShouldClose(_window))
@@ -118,12 +120,13 @@ namespace Eugenix
 			onRender();
 
 #if EUGENIX_DEBUG_UI_ENABLED
+			queueLines.Draw(_queueDebug);
 			ImGui_ImplOpenGL3_NewFrame();
 			ImGui_ImplGlfw_NewFrame();
 			ImGui::NewFrame();
 
 			onDebugUI();
-			queuePanel.draw(_queueStats, _stateCache.stats);
+			queuePanel.draw(_queueStats, _stateCache.stats, _queueDebug);
 
 			ImGui::Render();
 			ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());

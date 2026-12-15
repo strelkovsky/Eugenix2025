@@ -451,6 +451,66 @@ namespace
               "Fully culled frame clears previous commands");
     }
 
+    void checkVisibilityOverlay()
+    {
+        QueueDebug debug;
+        RenderQueue queue;
+        using namespace Math::Frustum;
+        using Depth = Debug::DrawList::Depth;
+        const glm::mat4 first(1);
+        const auto moved = glm::translate(first, glm::vec3(-4, 0, 0));
+        const auto submit = [&](const glm::mat4& vp, bool cull, float nearClip)
+        {
+            queue.Begin({}, 2, QueueSubmission::Direct, {vp, nearClip, cull, &debug});
+            const Math::BoundingBox box{{}, glm::vec3(.25f)};
+            queue.SubmitBounded({.mesh = 1}, box);
+            queue.SubmitBounded({.mesh = 2, .model = glm::translate(first, glm::vec3(4, 0, 0))}, box);
+        };
+
+        submit(first, true, NearNO);
+        check(!debug.lines.LineCount(), "Disabled inspector does not generate geometry");
+
+        debug.enabled = debug.freeze = true;
+        submit(first, true, NearNO);
+        submit(moved, true, NearNO);
+        RenderQueueStats stats;
+        auto items = queue.Sorted(stats);
+        const auto lines = debug.lines.Vertices(Depth::Overlay);
+        check(items.size() == 1 && items.front().mesh == 1 && stats.culled == 1 && debug.display == moved,
+              "Freeze keeps the culling camera independent of the display camera");
+        check(lines.size() == 72 && lines[0].color == Debug::Color::Yellow &&
+                  lines[24].color == Debug::Color::Green && lines[48].color == Debug::Color::Red,
+              "One frustum and both accepted and rejected boxes, without stale lines");
+
+        debug.frustum = false;
+        submit(moved, false, NearNO);
+        stats = {};
+        check(queue.Sorted(stats).size() == 2 && !stats.tested && !stats.culled &&
+                  debug.lines.LineCount() == 24 &&
+                  debug.lines.Vertices(Depth::Overlay).back().color == Debug::Color::Red,
+              "Preview outside objects without rejecting them or changing F10 counters");
+
+        debug.freeze = false;
+        debug.boxes = false;
+        submit(moved, true, NearZO);
+        const auto live = queue.Sorted();
+        check(live.size() == 1 && live.front().mesh == 2 && !debug.lines.LineCount(),
+              "Resume live culling and hide boxes");
+        debug.freeze = true;
+        Sandbox::Scenes::QueuePBRGrid(queue, {}, {first, NearNO, true, &debug});
+        Debug::DrawList reference;
+        reference.Sphere({}, 1, Debug::Color::White);
+        check(debug.lines.LineCount() == 49 * reference.LineCount(), "Draw all spheres before rejection");
+        debug.spheres = false;
+        Sandbox::Scenes::QueuePBRGrid(queue, {}, {first, NearNO, true, &debug});
+        check(!debug.lines.LineCount(), "Hide spheres");
+        debug.Close();
+        submit(moved, true, NearNO);
+        const auto closed = queue.Sorted();
+        check(!debug.enabled && !debug.freeze && closed.size() == 1 && closed.front().mesh == 2,
+              "Closing the inspector releases the frozen camera");
+    }
+
     void checkIndirect()
     {
         namespace Indirect = Sandbox::Simulation::Indirect;
@@ -584,6 +644,7 @@ int main(int argc, char** argv)
     checkPBR();
     checkInstances();
     checkCulling();
+    checkVisibilityOverlay();
     checkIndirect();
     if (!failures && argc == 2 && std::string_view(argv[1]) == "--benchmark")
         benchmarkScenes();

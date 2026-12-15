@@ -168,7 +168,8 @@ namespace Eugenix
 
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(),
                                                 _angle, -_angle * 0.7f,
-                                                {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
+                                                {viewProjection, Math::Frustum::NearNO,
+                                                 _queueStats.frustumCulling, &_queueDebug});
             Tutorial::DrawQueue(_geometryProgram, _geometryQueue, _indexCount, _queueStats,
                                 _sceneInstances, Sandbox::Scenes::InstanceLayout::Deferred);
 
@@ -181,6 +182,7 @@ namespace Eugenix
             _displayProgram.SetUniform("albedo", 1);
             _displayProgram.SetUniform("normals", 2);
             _displayProgram.SetUniform("texCoords", 3);
+            _queueDebug.fourViews = _settings.viewMode == 0;
             _displayProgram.SetUniform("viewMode", _settings.viewMode);
             for (int i = 0; i < static_cast<int>(OpenGL::GBuffer::Count); ++i)
                 glBindTextureUnit(i, _gBuffer.Texture(static_cast<OpenGL::GBuffer::Channel>(i)));

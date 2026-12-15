@@ -212,6 +212,19 @@ namespace Eugenix::Vulkan::Tutorial
             sample(result);
             begin({&screen});
             EX_TRY(present());
+            if (_queueDebug.lines.LineCount())
+            {
+                auto vp = _queueDebug.display;
+                // RasterLesson flips Y in lessonPresent and maps [-1,1] to [0,1] in the vertex shader.
+                // The native Color Blending projection already includes both conversions.
+                if (_queueDebug.nearClip == Math::Frustum::NearNO)
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        vp[i].y = -vp[i].y;
+                        vp[i].z = .5f * (vp[i].z + vp[i].w);
+                    }
+                EX_TRY(drawDebug(_queueDebug.lines, vp, _queueDebug.fourViews));
+            }
             end();
             return {};
         }

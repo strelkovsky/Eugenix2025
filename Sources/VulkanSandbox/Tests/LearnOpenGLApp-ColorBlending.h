@@ -27,7 +27,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(updateLights());
             Scene::BuildQueue(_queue, vec3(scene.eye), elapsed, lights,
-                              {scene.vp, Math::Frustum::NearZO, _stats.queue.frustumCulling},
+                              {scene.vp, Math::Frustum::NearZO,
+                               _stats.queue.frustumCulling, &_queueDebug},
                               suitBounds);
             const auto order = enabled ? Render::TransparentOrder::BackToFront
                                        : Render::TransparentOrder::Submission;

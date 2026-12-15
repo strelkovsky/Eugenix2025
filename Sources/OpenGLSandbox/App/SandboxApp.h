@@ -9,6 +9,7 @@
 #include "Render/RenderCaps.h"
 #include "Render/OpenGL/StateCache.h"
 #include "Engine/Render/RenderQueueStats.h"
+#include "Engine/Render/QueueDebug.h"
 
 constexpr auto DEFAULT_WIDTH = 1024;
 constexpr auto DEFAULT_HEIGHT = 768;
@@ -25,6 +26,7 @@ namespace Eugenix
 
 	protected:
 		Render::RenderQueueStats _queueStats;
+		Render::QueueDebug _queueDebug;
 		Render::OpenGL::StateCache _stateCache;
 
 		virtual bool onInit() { return true; }

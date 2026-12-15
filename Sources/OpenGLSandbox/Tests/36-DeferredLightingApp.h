@@ -105,7 +105,8 @@ namespace Eugenix
             _geometryProgram.SetUniform("albedoTexture", 0); _checkerTexture.Bind(0); _meshVao.Bind(&_stateCache);
             const float angle = _time * 0.35f;
             Sandbox::Scenes::QueueDeferredScene(_geometryQueue, _camera.getCameraPosition(), angle, -angle,
-                                                {viewProjection, Math::Frustum::NearNO, _queueStats.frustumCulling});
+                                                {viewProjection, Math::Frustum::NearNO,
+                                                 _queueStats.frustumCulling, &_queueDebug});
             Tutorial::DrawQueue(_geometryProgram, _geometryQueue, _indexCount, _queueStats,
                                 _sceneInstances, Sandbox::Scenes::InstanceLayout::Deferred);
 
