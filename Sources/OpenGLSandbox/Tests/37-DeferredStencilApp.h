@@ -109,7 +109,7 @@ namespace Eugenix
             _pointProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred36::pointFragment);
             _stencilProgram = MakeShaderProgram(Deferred36::lightVertex, Deferred37::stencilFragment);
             _presentProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred37::presentFragment);
-            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+            if (!Tutorial::UploadGeometry(Sandbox::Scenes::DeferredCube().data, Geometry::VertexFormat::Textured,
                                           _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
                 return false;
             Tutorial::UploadTexture(_checkerTexture, Sandbox::Patterns::DeferredChecker());

@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+            EX_TRY(uploadGeometry(Sandbox::Scenes::DeferredCube().data, Geometry::VertexFormat::Textured,
                                   _meshVao, _indexCount));
             EX_ASSIGN(_checkerTexture, pixels(Sandbox::Patterns::DeferredChecker(), VK_FORMAT_R8G8B8A8_UNORM));
             _checkerTexture->repeat = true;

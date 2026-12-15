@@ -81,6 +81,17 @@ namespace
         check(!mesh.vertices.empty() && mesh.indices.size() == count &&
                   *std::max_element(mesh.indices.begin(), mesh.indices.end()) < mesh.vertices.size(),
               "Imported triangle indices");
+        const auto bounds = mesh.Bounds();
+        check(bounds && std::ranges::all_of(
+                            mesh.vertices,
+                            [&](const auto& v)
+                            {
+                                const auto offset = glm::dvec3(v.position) - glm::dvec3(bounds->box.center);
+                                return glm::all(glm::lessThanEqual(glm::abs(offset),
+                                                                   glm::dvec3(bounds->box.extents))) &&
+                                       glm::length(offset) <= bounds->sphere.radius;
+                            }),
+              "Box and sphere contain all baked Assimp vertices");
         check(model.baseColor.srgb && !model.normal.srgb && !model.metallicRoughness.srgb,
               "PBR map color spaces");
         check(model.factors.baseColor == glm::vec4(1) && model.factors.metallic == 1 &&

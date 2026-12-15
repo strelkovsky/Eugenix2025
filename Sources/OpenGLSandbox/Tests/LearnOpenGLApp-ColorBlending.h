@@ -79,7 +79,8 @@ namespace Eugenix
             const auto view = _camera.View();
             const auto projection = glm::perspective(glm::radians(45.0f), float(width()) / height(), 0.1f, 100.0f);
             Scene::BuildQueue(_queue, _camera.Position(), static_cast<float>(glfwGetTime()), lights,
-                              {projection * view, Math::Frustum::NearNO, _queueStats.frustumCulling});
+                              {projection * view, Math::Frustum::NearNO, _queueStats.frustumCulling},
+                              _model.Bounds());
             const auto order = _sortPanes ? TransparentOrder::BackToFront : TransparentOrder::Submission;
 
             OpenGL::Commands::Viewport(0, 0, width(), height());

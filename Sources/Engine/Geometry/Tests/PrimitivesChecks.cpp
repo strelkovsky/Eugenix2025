@@ -1,5 +1,6 @@
 #include "Engine/Geometry/VertexFormats.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -129,10 +130,49 @@ namespace
         return near(mesh.vertices.front().position.y, halfHeight + radius) &&
                near(mesh.vertices.back().position.y, -halfHeight - radius);
     }
+
+    void checkBounds()
+    {
+        check(!MeshData{}.Bounds(), "Empty mesh has no bounds");
+        const auto point = ComputeBounds(std::array{vec3(-7, 3, 5)});
+        check(point && point->box.center == vec3(-7, 3, 5) && point->box.extents == vec3(0) &&
+                  point->sphere.radius == 0,
+              "Single point");
+
+        const auto flat = ComputeBounds(std::array{vec3(-4, 2, 0), vec3(-2, 4, 0), vec3(0, 2, 0)});
+        check(flat && flat->box.center == vec3(-2, 3, 0) && flat->box.extents == vec3(2, 1, 0) &&
+                  flat->sphere.center == flat->box.center && near(flat->sphere.radius, std::sqrt(5.f)),
+              "Off-center planar mesh");
+        if (point && flat)
+        {
+            const auto joined = MergeBounds(*point, *flat);
+            check(joined && joined->box.center == vec3(-3.5f, 3, 2.5f) &&
+                      joined->box.extents == vec3(3.5f, 1, 2.5f) &&
+                      joined->sphere.radius >= glm::length(joined->box.extents),
+                  "Combined bounds enclose both mesh parts");
+        }
+
+        const auto generated = CreateSphere(48, 32, 1);
+        const auto sphere = generated ? generated->Bounds() : std::nullopt;
+        check(sphere && near(sphere->sphere.radius, 1), "Sphere follows the vertices, not box corners");
+
+        const auto next = std::nextafter(1.f, 2.f);
+        const auto narrow = ComputeBounds(std::array{vec3(1), vec3(next)});
+        check(narrow && narrow->box.extents.x >= next - 1.f && narrow->sphere.radius > 0,
+              "Rounded center still encloses adjacent floats");
+        const float max = std::numeric_limits<float>::max();
+        const auto large = ComputeBounds(std::array{vec3(max, 0, 0), vec3(-max, 0, 0)});
+        check(large && large->sphere.radius == max, "Avoid overflowing intermediate distances");
+        check(!ComputeBounds(std::array{vec3(-max), vec3(max)}) &&
+                  !ComputeBounds(std::array{vec3(0), vec3(std::numeric_limits<float>::infinity())}) &&
+                  !ComputeBounds(std::array{vec3(std::numeric_limits<float>::quiet_NaN())}),
+              "No partial or unrepresentable bounds");
+    }
 } // namespace
 
 int main()
 {
+    checkBounds();
     const auto plane = CreatePlane(6, 4, 3, 2);
     check(validMesh(plane, 12, 12) && plane->vertices.front().position == vec3(-3, 0, 2) &&
               plane->vertices.back().position == vec3(3, 0, -2),

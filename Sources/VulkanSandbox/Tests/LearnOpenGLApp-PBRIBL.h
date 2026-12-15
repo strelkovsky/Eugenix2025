@@ -72,7 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
 
-            EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+            EX_TRY(uploadGeometry(Sandbox::Scenes::PBRSphereMesh().data, Geometry::VertexFormat::PositionNormal,
                                   _array, _indexCount));
 
             EX_ASSIGN(_diffuse, texture({32, 32}, hdr, 6));

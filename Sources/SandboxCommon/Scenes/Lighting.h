@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include "SceneMesh.h"
 #include "Engine/Render/RenderQueue.h"
 
 #include <algorithm>
@@ -79,12 +80,13 @@ namespace Eugenix::Sandbox::Scenes
                              const Render::QueueFrustum& frustum = {})
     {
         const auto& grid = PBRGrid();
+        const auto& bounds = PBRSphereMesh().bounds;
         queue.Begin(eye, grid.size(), Render::QueueSubmission::Direct, frustum);
         for (uint32_t i = 0; i < grid.size(); ++i)
         {
             // Spheres in one row share metallic. Roughness varies per sphere.
-            queue.SubmitBounded({.material = i / pbrGridSide, .model = grid[i].model, .dataIndex = i},
-                                Math::BoundingSphere{{}, 1.f});
+            SubmitMesh(queue, {.material = i / pbrGridSide, .model = grid[i].model, .dataIndex = i}, bounds,
+                       BoundingVolume::Sphere);
         }
     }
 

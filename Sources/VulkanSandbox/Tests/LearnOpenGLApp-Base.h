@@ -160,6 +160,7 @@ namespace Eugenix::Vulkan::Tutorial
                 auto verticesResult = model.load(folder / "nanosuit.obj", false);
                 if (!verticesResult)
                     return std::unexpected(std::move(verticesResult.error()));
+                suitBounds = model.bounds;
                 auto vertices = std::move(*verticesResult);
                 for (unsigned i = 0; i < model.source->mNumMeshes; ++i)
                 {
@@ -233,6 +234,7 @@ namespace Eugenix::Vulkan::Tutorial
             Texture* albedo;
             Texture* highlight;
         };
+        std::optional<Geometry::MeshBounds> suitBounds;
         std::vector<SuitPart> suit;
         Texture *container{}, *specular{}, *floorMap{};
     };

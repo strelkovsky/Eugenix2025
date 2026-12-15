@@ -1,12 +1,13 @@
 #pragma once
 
-#include "Engine/Render/RenderQueue.h"
+#include "SandboxCommon/Scenes/SceneMesh.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <glm/gtc/matrix_transform.hpp>
 
 namespace Eugenix::Sandbox::Simulation::Indirect
@@ -44,6 +45,8 @@ namespace Eugenix::Sandbox::Simulation::Indirect
         Cube,
         Pyramid
     };
+
+    constexpr int32_t pyramidBase = 8;
 
     // A cube followed by a pyramid. Each mesh uses local indices.
     inline const std::array<glm::vec3, 13> vertices = {{{-0.5f, -0.5f, -0.5f},
@@ -94,14 +97,14 @@ namespace Eugenix::Sandbox::Simulation::Indirect
             _queue.Begin(eye, maxDraws,
                          multiDraw ? Render::QueueSubmission::MultiDraw : Render::QueueSubmission::Direct,
                          frustum);
-            const Math::BoundingBox cube{{}, glm::vec3(0.5f)};
-            const Math::BoundingBox pyramid{{0, 0.1f, 0}, glm::vec3(0.6f)};
+            static const auto cube = Geometry::ComputeBounds(std::span(vertices).first<pyramidBase>());
+            static const auto pyramid = Geometry::ComputeBounds(std::span(vertices).subspan<pyramidBase>());
             for (int i = 0; i < candidates; ++i)
             {
                 const auto object = ObjectAt(i, time);
                 const bool isCube = i % 2 == 0;
-                _queue.SubmitBounded(
-                    {.mesh = isCube ? Cube : Pyramid, .model = object.model, .color = object.color},
+                Scenes::SubmitMesh(
+                    _queue, {.mesh = isCube ? Cube : Pyramid, .model = object.model, .color = object.color},
                     isCube ? cube : pyramid);
             }
 
@@ -109,8 +112,8 @@ namespace Eugenix::Sandbox::Simulation::Indirect
             int slot = 0;
             for (const auto group : _queue.Batches({}, stats))
             {
-                const auto command =
-                    group.front().mesh == Cube ? DrawCommand{36, 1, 0, 0, 0} : DrawCommand{18, 1, 36, 8, 0};
+                const auto command = group.front().mesh == Cube ? DrawCommand{36, 1, 0, 0, 0}
+                                                                : DrawCommand{18, 1, 36, pyramidBase, 0};
                 for (const auto& item : group)
                 {
                     commands[slot] = command;

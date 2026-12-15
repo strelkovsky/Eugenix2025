@@ -1,7 +1,7 @@
 #pragma once
 
 #include "LitCubes.h"
-#include "Engine/Render/RenderQueue.h"
+#include "SceneMesh.h"
 #include "SandboxCommon/Lighting/Light.h"
 
 #include <span>
@@ -36,7 +36,8 @@ namespace Eugenix::Sandbox::Scenes::Blending
                                                      glm::vec3(0.5f, 0, -0.6f)};
 
     inline void BuildQueue(Render::RenderQueue& queue, glm::vec3 eye, float time,
-                           std::span<const Light> lights, const Render::QueueFrustum& frustum = {})
+                           std::span<const Light> lights, const Render::QueueFrustum& frustum = {},
+                           const std::optional<Geometry::MeshBounds>& suitBounds = {})
     {
         using Render::RenderLayer;
         queue.Begin(eye, cubePositions.size() + 2 + lights.size() + windows.size(),
@@ -46,12 +47,13 @@ namespace Eugenix::Sandbox::Scenes::Blending
         for (std::size_t i = 0; i < cubePositions.size(); ++i)
             queue.SubmitBounded({RenderLayer::Opaque, Lit, Container, Cube, CubeModel(i, time)}, cube);
 
-        // The imported multi-mesh suit has no shared bounds. Keep it visible.
-        queue.Submit({.pipeline = Lit,
-                      .material = Suit,
-                      .mesh = Nanosuit,
-                      .model = glm::scale(glm::mat4(1), glm::vec3(0.1f)),
-                      .batchable = false});
+        const Render::RenderItem suit{.pipeline = Lit,
+                                      .material = Suit,
+                                      .mesh = Nanosuit,
+                                      .model = glm::scale(glm::mat4(1), glm::vec3(0.1f)),
+                                      .batchable = false};
+        SubmitMesh(queue, suit, suitBounds);
+
         queue.SubmitBounded({RenderLayer::Opaque, Lit, Metal, Floor},
                             Math::BoundingBox{{0, -0.5f, 0}, {5, 0, 5}});
 

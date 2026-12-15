@@ -107,7 +107,7 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(Tutorial::pbrVertex, LearnPBRIBL::fragment);
-            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+            if (!Tutorial::UploadGeometry(Sandbox::Scenes::PBRSphereMesh().data, Geometry::VertexFormat::PositionNormal,
                                           _array, _vertices, _indices, _indexCount))
                 return false;
             _wasSeamless = glIsEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) == GL_TRUE;

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <span>
 
+#include "Engine/Geometry/MeshBounds.h"
 #include "Render/Types.h"
 
 #include "Render/OpenGL/Buffer.h"
@@ -18,6 +19,11 @@ namespace Eugenix::Render
 		void Build(std::span<const TVertex, N> verts,
 			std::span<const uint32_t> indices = {})
 		{
+			if constexpr (requires(const TVertex& v) { glm::vec3(v.pos); })
+				_bounds = Geometry::ComputeBounds(verts, &TVertex::pos);
+			else
+				_bounds.reset();
+
 			_vbo.Create();
 			_vbo.Storage(Eugenix::Core::MakeData(verts));
 
@@ -43,6 +49,11 @@ namespace Eugenix::Render
 			}
 		}
 
+		[[nodiscard]] const std::optional<Geometry::MeshBounds>& Bounds() const
+		{
+			return _bounds;
+		}
+
 		void Bind(OpenGL::StateCache* cache = nullptr)
 		{ 
 			_vao.Bind(cache);
@@ -62,12 +73,14 @@ namespace Eugenix::Render
 
 		void Destroy() 
 		{ 
+			_bounds.reset();
 			_vao.Destroy();
 			_vbo.Destroy();
 			_ebo.Destroy(); 
 		}
 
 	private:
+		std::optional<Geometry::MeshBounds> _bounds;
 		Render::OpenGL::VertexArray _vao{};
 		Render::OpenGL::Buffer _vbo{};
 		Render::OpenGL::Buffer _ebo{};

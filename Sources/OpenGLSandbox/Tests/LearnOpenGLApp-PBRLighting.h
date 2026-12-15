@@ -90,7 +90,7 @@ namespace Eugenix
         bool onInit() override
         {
             _program = MakeShaderProgram(Tutorial::pbrVertex, LearnPBRLighting::fragment);
-            if (!Tutorial::UploadGeometry(Geometry::CreateSphere(48, 32, 1.f), Geometry::VertexFormat::PositionNormal,
+            if (!Tutorial::UploadGeometry(Sandbox::Scenes::PBRSphereMesh().data, Geometry::VertexFormat::PositionNormal,
                                           _array, _vertices, _indices, _indexCount))
                 return false;
             glfwSetInputMode(WindowHandle(), GLFW_CURSOR, GLFW_CURSOR_NORMAL);

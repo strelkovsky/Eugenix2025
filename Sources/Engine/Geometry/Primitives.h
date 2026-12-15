@@ -1,5 +1,6 @@
 #pragma once
 #include "TangentSpace.h"
+#include "MeshBounds.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -23,6 +24,11 @@ namespace Eugenix::Geometry
     {
         std::vector<Vertex> vertices;
         std::vector<uint32_t> indices;
+
+        [[nodiscard]] std::optional<MeshBounds> Bounds() const
+        {
+            return ComputeBounds(vertices, &Vertex::position);
+        }
 
         // Keep the compact GPU layouts of the samples that only need part of the vertex.
         template <class T> std::vector<T> PositionNormals() const

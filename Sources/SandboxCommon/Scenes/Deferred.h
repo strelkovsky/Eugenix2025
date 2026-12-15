@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Object.h"
+#include "SceneMesh.h"
 #include "Engine/Render/RenderQueue.h"
 
 #include <algorithm>
@@ -23,9 +24,9 @@ namespace Eugenix::Sandbox::Scenes
         queue.Begin(eye, objects.size(), Render::QueueSubmission::Direct, frustum);
 
         // One cube mesh and checker material, with a different tint per instance.
+        const auto& bounds = DeferredCube().bounds;
         for (const auto& object : objects)
-            queue.SubmitBounded({.model = object.model, .color = glm::vec4(object.color, 1.0f)},
-                                Math::BoundingBox{{}, glm::vec3(1)});
+            SubmitMesh(queue, {.model = object.model, .color = glm::vec4(object.color, 1.0f)}, bounds);
     }
 
     struct PointLight

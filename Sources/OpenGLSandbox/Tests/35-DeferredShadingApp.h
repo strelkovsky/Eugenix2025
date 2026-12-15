@@ -120,7 +120,7 @@ namespace Eugenix
         {
             _geometryProgram = MakeShaderProgram(Deferred35::geometryVertex, Deferred35::geometryFragment);
             _displayProgram = MakeShaderProgram(Deferred35::displayVertex, Deferred35::displayFragment);
-            if (!Tutorial::UploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
+            if (!Tutorial::UploadGeometry(Sandbox::Scenes::DeferredCube().data, Geometry::VertexFormat::Textured,
                                           _meshVao, _vertexBuffer, _indexBuffer, _indexCount))
                 return false;
             Tutorial::UploadTexture(_checkerTexture, Sandbox::Patterns::DeferredChecker());

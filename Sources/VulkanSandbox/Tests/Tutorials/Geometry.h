@@ -1,6 +1,7 @@
 #pragma once
 #include "Renderer.h"
 #include "Engine/Assets/Assimp.h"
+#include "Engine/Geometry/MeshBounds.h"
 #include <random>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -109,7 +110,7 @@ namespace Eugenix::Vulkan::Tutorial
         const aiScene* source{};
         std::map<std::string, int> joints;
         std::vector<mat4> offsets, pose;
-        mat4 fit{1};
+        std::optional<Geometry::MeshBounds> bounds;
 
         Result<Vertices> load(const fs::path& path, bool skinned, bool bakeTransforms = true)
         {
@@ -120,6 +121,7 @@ namespace Eugenix::Vulkan::Tutorial
                 flags |= aiProcess_PreTransformVertices;
 
             source = nullptr;
+            bounds.reset();
             joints.clear();
             offsets.clear();
             pose.clear();
@@ -131,7 +133,6 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Asset, "Missing animation in " + path.string());
 
             Vertices result;
-            vec3 lo(1e9f), hi(-1e9f);
             for (unsigned i = 0; i < source->mNumMeshes; i++)
             {
                 auto& m = *source->mMeshes[i];
@@ -141,8 +142,6 @@ namespace Eugenix::Vulkan::Tutorial
                 for (unsigned k = 0; k < m.mNumVertices; k++)
                 {
                     const auto vertex = Assets::ReadVertex(m, k);
-                    lo = glm::min(lo, vertex.position);
-                    hi = glm::max(hi, vertex.position);
                     unique.emplace_back(vertex.position, vertex.normal, vec2(vertex.uv.x, 1 - vertex.uv.y));
                     unique.back().uv.z = float(i);
                 }
@@ -179,7 +178,9 @@ namespace Eugenix::Vulkan::Tutorial
                         return fail(ErrorKind::Asset, "Missing animation keys");
                 }
             pose.resize(joints.size(), mat4(1));
-            fit = translate(scale(mat4(1), vec3(3.8f / length(hi - lo))), -(lo + hi) * .5f);
+            // Only baked static vertices share a single, pose-independent model space.
+            if (bakeTransforms && !skinned)
+                bounds = Geometry::ComputeBounds(result, &Vertex::position);
             return result;
         }
 

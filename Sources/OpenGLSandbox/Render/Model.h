@@ -15,22 +15,35 @@ namespace Eugenix::Render
 	{
 		void AddPart(const Eugenix::Render::ModelPart& part)
 		{
-			_parts.push_back(part);
+			AddPart(ModelPart(part));
 		}
 
 		void AddPart(Eugenix::Render::ModelPart&& part)
 		{
+			const auto& bounds = part.mesh.Bounds();
+			if (_parts.empty())
+				_bounds = bounds;
+			else if (_bounds && bounds)
+				_bounds = Geometry::MergeBounds(*_bounds, *bounds);
+			else
+				_bounds.reset();
+
 			_parts.push_back(std::move(part));
 		}
 
 		void AddPart(const Eugenix::Render::Mesh& mesh, int materialIndex = -1)
 		{
-			_parts.push_back(Eugenix::Render::ModelPart{ mesh, materialIndex });
+			AddPart(Eugenix::Render::ModelPart{ mesh, materialIndex });
 		}
 
 		void AddPart(Eugenix::Render::Mesh&& mesh, int materialIndex = -1)
 		{
-			_parts.push_back(Eugenix::Render::ModelPart{ std::move(mesh), materialIndex });
+			AddPart(Eugenix::Render::ModelPart{ std::move(mesh), materialIndex });
+		}
+
+		[[nodiscard]] const std::optional<Geometry::MeshBounds>& Bounds() const
+		{
+			return _bounds;
 		}
 
 		void AddMaterial(const Eugenix::Render::Material& material)
@@ -70,11 +83,13 @@ namespace Eugenix::Render
 				m.Destroy();
 			}
 
+			_bounds.reset();
 			_parts.clear();
 			_materials.clear();
 		}
 
 	private:
+		std::optional<Geometry::MeshBounds> _bounds;
 		std::vector<Eugenix::Render::ModelPart> _parts;
 		std::vector<Eugenix::Render::Material> _materials;
 	};

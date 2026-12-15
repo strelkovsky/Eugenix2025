@@ -400,6 +400,20 @@ namespace
                   items[items.size() - 2].model[3].z == -.6f && items.back().model[3].z == .7f,
               "Surviving panes use original sort origins");
 
+        // The suit is scaled by 0.1 in the scene. Its local-space box is tested as one object.
+        for (const float x : {10.f, 15.f})
+        {
+            stats = {};
+            const auto suit =
+                Geometry::ComputeBounds(std::array{glm::vec3(x - 1, 0, 0), glm::vec3(x + 1, 2, 0)});
+            Blending::BuildQueue(queue, {0, 0, 4}, 0, {}, clipped, suit);
+            const auto visible = queue.Sorted(stats);
+            const auto parts = std::ranges::count_if(
+                visible, [](const auto& item) { return item.mesh == Blending::Nanosuit && !item.batchable; });
+            check(stats.tested == 17 && stats.culled + visible.size() == 17 && parts == (x == 10.f ? 1 : 0),
+                  "Cull complete model after applying its transform");
+        }
+
         namespace Indirect = Sandbox::Simulation::Indirect;
         Indirect::DrawBatch reference, batch;
         const auto vp = glm::scale(glm::mat4(1), glm::vec3(.2f));
