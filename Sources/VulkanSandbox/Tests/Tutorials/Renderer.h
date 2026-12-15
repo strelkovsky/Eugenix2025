@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
+#include "DescriptorCache.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/ShaderModule.h"
@@ -136,6 +137,7 @@ namespace Eugenix::Vulkan::Tutorial
         VkPipelineLayout layout{};
         VkDescriptorSetLayout bindings{};
         std::vector<VkDescriptorPool> descriptorPools;
+        DescriptorCache descriptorCache;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
         uint32_t maxDraws = 512;

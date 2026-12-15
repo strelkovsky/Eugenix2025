@@ -17,6 +17,8 @@ namespace Eugenix::Vulkan
         uint32_t drawCalls{}, draws{}, dispatches{}, passes{};
         uint64_t triangles{}, instances{};
         Render::BindingStats bindings;
+        bool descriptorCacheEnabled = true;
+        uint32_t setAllocations{}, setUpdates{}, setHits{}, skippedSetBinds{};
         uint32_t descriptorSets{}, sampledImages{}, uniformBuffers{};
 
         // Count input primitives before geometry or tessellation shaders. No primitive restart.

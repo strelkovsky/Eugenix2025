@@ -26,6 +26,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     firstDispatch = true;
     debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
+    descriptorCache.reset();
     EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
                        "vkResetDescriptorPool"));
     EX_TRY(updateUi());

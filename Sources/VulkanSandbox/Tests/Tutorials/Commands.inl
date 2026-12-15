@@ -1,3 +1,16 @@
+static constexpr VkDescriptorType descriptorType(uint32_t slot)
+{
+    if (slot == 0)
+        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    if (slot == 14)
+        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+    if (slot <= 4)
+        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+    if (slot == 12)
+        return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+}
+
 Result<> createBindings()
 {
     VkDescriptorSetLayoutBinding entries[15]{};
@@ -7,10 +20,7 @@ Result<> createBindings()
         e.binding = i;
         e.descriptorCount = i == 13 ? 4 : 1;
         e.stageFlags = VK_SHADER_STAGE_ALL;
-        e.descriptorType = (i == 0 || i == 14) ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER
-                           : i <= 4            ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER
-                           : i == 12           ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
-                                               : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        e.descriptorType = descriptorType(i);
     }
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     ci.bindingCount = 15;
@@ -25,13 +35,14 @@ Result<> createBindings()
     pi.pPushConstantRanges = &range;
     EX_TRY(checkResult(vkCreatePipelineLayout(_device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
     const uint32_t sets = maxDraws;
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 2 * sets},
+    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets},
+                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
                                     {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 11 * sets}};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = sets;
-    poolInfo.poolSizeCount = 4;
+    poolInfo.poolSizeCount = uint32_t(std::size(sizes));
     poolInfo.pPoolSizes = sizes;
     descriptorPools.resize(frameCount());
     for (auto& pool : descriptorPools)
@@ -62,7 +73,7 @@ Result<> createBindings()
     return {};
 }
 
-Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+Result<VkDescriptorSet> createSet(const DescriptorKey& key)
 {
     VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     alloc.descriptorPool = descriptorPools[_frameIndex];
@@ -70,29 +81,53 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     alloc.pSetLayouts = &bindings;
     VkDescriptorSet set{};
     EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &alloc, &set), "vkAllocateDescriptorSets"));
-    VkDescriptorBufferInfo bufferInfo[5]{};
-    VkDescriptorImageInfo imageInfo[17]{};
+    ++_stats.setAllocations;
+
     VkWriteDescriptorSet writes[15]{};
     uint32_t count = 0;
-    uint32_t sampledImages = 0;
-    auto write = [&](uint32_t slot, VkDescriptorType type) -> VkWriteDescriptorSet&
+    auto write = [&](uint32_t slot, uint32_t length = 1) -> VkWriteDescriptorSet&
     {
         auto& w = writes[count++];
         w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w.dstSet = set;
         w.dstBinding = slot;
-        w.descriptorCount = 1;
-        w.descriptorType = type;
+        w.descriptorCount = length;
+        w.descriptorType = descriptorType(slot);
         return w;
     };
-    Buffer* sources[] = {uniforms, in.vertices, in.instances, in.extra, in.auxiliary};
-    for (uint32_t i = 0; i < 5; i++)
-        if (auto b = sources[i])
-        {
-            bufferInfo[i] = (i == 0 && in.constants.buffer) ? in.constants : b->descriptor();
-            write(i, i ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo =
-                &bufferInfo[i];
-        }
+    for (uint32_t i = 0; i < 5; ++i)
+        if (key.buffers[i].buffer)
+            write(i).pBufferInfo = &key.buffers[i];
+    for (uint32_t i = 0; i < 8; ++i)
+        if (key.images[i].imageView)
+            write(i + 5).pImageInfo = &key.images[i];
+    if (key.images[8].imageView)
+        write(13, 4).pImageInfo = &key.images[8];
+    if (key.buffers[5].buffer)
+        write(14).pBufferInfo = &key.buffers[5];
+
+    vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
+    ++_stats.setUpdates;
+    return set;
+}
+
+Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+{
+    DescriptorKey key;
+    key.buffers[0] = in.constants.buffer ? in.constants : uniforms->descriptor();
+    // RasterLesson already aligns and bounds-checks each slice of the per-frame UBO.
+    if (key.buffers[0].offset > UINT32_MAX)
+        return fail(ErrorKind::InvalidState, "Dynamic uniform offset exceeds 32 bits");
+    const auto offset = uint32_t(key.buffers[0].offset);
+    key.buffers[0].offset = 0;
+    Buffer* sources[] = {in.vertices, in.instances, in.extra, in.auxiliary};
+    for (uint32_t i = 0; i < 4; ++i)
+        if (sources[i])
+            key.buffers[i + 1] = sources[i]->descriptor();
+    if (in.camera)
+        key.buffers[5] = in.camera->descriptor();
+
+    uint32_t sampledImages = 0;
     for (uint32_t i = 5; i <= 12; i++)
     {
         auto t = i == 12 ? in.output : i == 11 ? in.cube : in.textures[i - 5];
@@ -109,28 +144,38 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
         if (i == 12 && t->levels > 1 && in.outputLevel >= t->mipViews.size())
             return fail(ErrorKind::InvalidState, "Invalid storage image mip level");
-        imageInfo[i] = {filter, (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view,
-                        t->layout};
-        write(i, i == 12 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER)
-            .pImageInfo = &imageInfo[i];
+        key.images[i - 5] = {i == 12 ? VK_NULL_HANDLE : filter,
+                             (i == 12 && t->levels > 1) ? t->mipViews[in.outputLevel] : t->view,
+                             t->layout};
     }
     if (in.table[0])
     {
-        for (int i = 0; i < 4; i++)
-            imageInfo[13 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
-        auto& w = write(13, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER);
-        w.descriptorCount = 4;
-        sampledImages += w.descriptorCount;
-        w.pImageInfo = &imageInfo[13];
+        for (uint32_t i = 0; i < 4; ++i)
+        {
+            if (!in.table[i])
+                return fail(ErrorKind::InvalidState, "Incomplete descriptor image table");
+            key.images[8 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
+        }
+        sampledImages += 4;
     }
-    VkDescriptorBufferInfo cameraInfo{};
-    if (in.camera)
+
+    const bool enabled = _stats.descriptorCacheEnabled;
+    VkDescriptorSet set = enabled ? descriptorCache.find(key) : VK_NULL_HANDLE;
+    if (set)
+        ++_stats.setHits;
+    else
     {
-        cameraInfo = in.camera->descriptor();
-        write(14, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).pBufferInfo = &cameraInfo;
+        EX_ASSIGN(set, createSet(key));
+        if (enabled)
+            descriptorCache.insert(key, set);
     }
-    vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
-    vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 0, nullptr);
+
+    if (enabled && !descriptorCache.bind(point, set, offset))
+    {
+        ++_stats.skippedSetBinds;
+        return {};
+    }
+    vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 1, &offset);
     _stats.bindSet(sampledImages, in.camera ? 2 : 1);
     return {};
 }

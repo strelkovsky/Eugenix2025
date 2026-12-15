@@ -12,13 +12,15 @@ namespace Eugenix::Vulkan
         bool visible = true;
         bool sortOpaque = true;
         bool cacheEnabled = true;
+        bool descriptorCacheEnabled = true;
 
         // Publish counts for the last completed submission. Average timings to keep them readable.
         void publish(const RenderStats& frame)
         {
-            // Compare completed frames only. An older frame can still be in flight after F6 or F7.
+            // Compare completed frames only. An older frame can still be in flight after a mode change.
             if (_latest && (_latest->queue.sortOpaque != frame.queue.sortOpaque ||
-                            _latest->bindings.enabled != frame.bindings.enabled))
+                            _latest->bindings.enabled != frame.bindings.enabled ||
+                            _latest->descriptorCacheEnabled != frame.descriptorCacheEnabled))
             {
                 _hasInterval = false;
                 _nextRefresh = _cpuSum = _gpuSum = _sortSum = 0;
@@ -63,6 +65,8 @@ namespace Eugenix::Vulkan
                 sortOpaque = !sortOpaque;
             if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
                 cacheEnabled = !cacheEnabled;
+            if (_latest && _latest->setAllocations && ImGui::IsKeyPressed(ImGuiKey_F8, false))
+                descriptorCacheEnabled = !descriptorCacheEnabled;
             if (!visible)
                 return;
 
@@ -97,7 +101,15 @@ namespace Eugenix::Vulkan
                     ImGui::Separator();
                     Sandbox::UI::DrawBindingStats(s.bindings, "Pipeline", "Vertex", "Index");
                     ImGui::Separator();
-                    ImGui::Text("Set binds      %9u", s.descriptorSets);
+                    if (s.setAllocations)
+                    {
+                        ImGui::Text("Set cache     %3s   [F8]", s.descriptorCacheEnabled ? "ON" : "OFF");
+                        ImGui::Text("Alloc / update %4u/%4u", s.setAllocations, s.setUpdates);
+                        ImGui::Text("Set hits       %9u", s.setHits);
+                        ImGui::Text("Bind / skip    %4u/%4u", s.descriptorSets, s.skippedSetBinds);
+                    }
+                    else
+                        ImGui::Text("Set binds      %9u", s.descriptorSets);
                     ImGui::Text("Sampled images %9u", s.sampledImages);
                     ImGui::Text("UBO binds      %9u", s.uniformBuffers);
                     if (s.queue.queues)
