@@ -74,7 +74,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         void sample(std::span<const double> intervals, size_t expected)
         {
-            // Forward + startup and steady-state soft shadows both have eleven intervals.
+            // The startup counts of forward and deferred can also occur in steady-state ray modes.
             if (intervals.size() == expected + PassTimings::startupCount)
             {
                 // Initial uploads, the sun shadow and all probe faces are recorded only once.

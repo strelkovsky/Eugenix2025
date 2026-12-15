@@ -22,12 +22,7 @@ vec2 vertexUV(uint i)
 #endif
 }
 
-layout(push_constant) uniform Sampling
-{
-    mat4 model;
-    vec4 color;
-    vec4 params; // Tangent of the angular radius and sample phase.
-};
+#include "BistroShadowSampling.glsl"
 
 // A different low-discrepancy sequence per pixel, uniform in projected disc area.
 vec3 lightDirection(uvec2 pixel)
@@ -70,7 +65,7 @@ float sunlight(vec3 world, vec3 geometric, vec3 direction)
 
 void main()
 {
-    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 pixel = shadowPixel(false);
     ivec2 size = imageSize(mask);
     if (any(greaterThanEqual(pixel, size)))
         return;
@@ -82,7 +77,7 @@ void main()
         vec2 uv = (vec2(pixel) + .5) / vec2(size);
         uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).ba * 255.0));
         lit = sunlight(worldPosition(uv, z), geometricNormal(high),
-                       lightDirection(gl_GlobalInvocationID.xy));
+                       lightDirection(uvec2(pixel)));
     }
     imageStore(mask, pixel, vec4(lit));
 }

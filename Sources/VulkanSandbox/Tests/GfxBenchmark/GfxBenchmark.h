@@ -542,9 +542,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto shadows = Bistro::environment("EUGENIX_BISTRO_SHADOWS");
-            if (!shadows.empty() && shadows != "pcf" && shadows != "ray" && shadows != "soft")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADOWS must be pcf, ray or soft");
-            _soft = shadows == "soft";
+            _checkerboard = shadows == "checkerboard";
+            if (!shadows.empty() && shadows != "pcf" && shadows != "ray" && shadows != "soft" && !_checkerboard)
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_SHADOWS must be pcf, ray, soft or checkerboard");
+            _soft = shadows == "soft" || _checkerboard;
             _rayEnabled = shadows == "ray" || _soft;
 
             const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
@@ -667,6 +669,20 @@ namespace Eugenix::Vulkan::Tutorial
             return _rayEnabled && _soft;
         }
 
+        bool checkerboardShadows() const
+        {
+            return softShadows() && _checkerboard;
+        }
+
+        const char* shadowMode() const
+        {
+            if (checkerboardShadows())
+                return "checkerboard";
+            if (softShadows())
+                return "soft";
+            return _rayEnabled ? "ray" : "pcf";
+        }
+
         void resetHistory()
         {
             _historyValid = false;
@@ -735,7 +751,9 @@ namespace Eugenix::Vulkan::Tutorial
             // Ignore slots submitted before a resize or a manual restart.
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
-            _profiler.sample(intervals, Bistro::PassTimings::count(usesGBuffer(), _rayEnabled, _soft));
+            const auto passes = Bistro::PassTimings::common + usesGBuffer() + _rayEnabled + softShadows() +
+                                checkerboardShadows();
+            _profiler.sample(intervals, passes);
             if (_pending[_frameIndex])
             {
                 _run.complete(frame, extent, intervals, *_pending[_frameIndex]);
@@ -810,12 +828,18 @@ namespace Eugenix::Vulkan::Tutorial
                                     group, group, grid.width, grid.height);
                     }
                     std::printf("Bistro shadows %s | AS %.2f MiB | mask %.2f MiB\n",
-                                softShadows() ? "soft" : _rayEnabled ? "ray" : "pcf",
+                                shadowMode(),
                                 Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
                     if (softShadows())
                         std::printf("Bistro denoise | %.2f deg radius | 16 samples max | 5x5 | %.2f MiB extra\n",
                                     _sunRadius, Bistro::VideoMemory::mib(filterBytes()));
+                    if (checkerboardShadows())
+                    {
+                        const auto grid = Bistro::shadowGrid(extent, true);
+                        std::printf("Bistro checkerboard | %ux%u groups/pass | alternating parity | 1 fill\n",
+                                    grid.width, grid.height);
+                    }
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
@@ -933,11 +957,14 @@ namespace Eugenix::Vulkan::Tutorial
                                 _shadowFrame = 0;
                             if (ImGui::IsItemDeactivatedAfterEdit())
                                 restart();
+                            if (ImGui::Checkbox("Checkerboard shadows", &_checkerboard))
+                                restart();
                         }
                         static constexpr const char* views[] = {
                             "Lit", "Albedo", "Shading normal", "Geometric normal", "Roughness / metal",
-                            "Emission", "Foliage / glass", "Sun visibility", "Raw shadow rays"};
-                        const int count = softShadows() ? IM_ARRAYSIZE(views) : IM_ARRAYSIZE(views) - 1;
+                            "Emission", "Foliage / glass", "Sun visibility", "Raw shadow rays",
+                            "Reconstructed mask"};
+                        const int count = IM_ARRAYSIZE(views) - !softShadows() - !checkerboardShadows();
                         ImGui::Combo("G-Buffer", &_inspect, views, count);
                     }
                     if (!_indirectFrames.empty())
@@ -1026,8 +1053,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                     ImGui::Text("Shading   %s", usesGBuffer() ? "Deferred / 12 B per pixel" : "Forward");
-                ImGui::Text("Sun shadows   %s",
-                            softShadows() ? "Soft + denoise" : _rayEnabled ? "Ray query" : "PCF 3x3");
+                ImGui::Text("Sun shadows   %s", shadowMode());
                 if (_filteredMask)
                     ImGui::Text("Shadow filter   %.2f MiB", Bistro::VideoMemory::mib(filterBytes()));
                 if (_rays)
@@ -1606,7 +1632,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> traceShadows(const Params& p)
+        Result<> traceShadows(const Params& p, float phase)
         {
             const auto stride = _city.layout.strides[0];
             const bool packed = stride == 16;
@@ -1634,14 +1660,22 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 // Additive R2 sequence with a separate per-pixel rotation in BistroRay.comp.
                 sampling.params = vec4(std::tan(radians(_sunRadius)), fract(.7548776662466927 * _shadowFrame),
-                                       fract(.5698402909980533 * _shadowFrame), 0.f);
+                                       fract(.5698402909980533 * _shadowFrame), phase);
             }
             _sunMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             Inputs inputs{.vertices = &_rays->offsets, .instances = vertices, .extra = _city.indices,
                           .textures = {nullptr, _gbuffer[1], nullptr, _depth}, .output = _sunMask};
             EX_ASSIGN(inputs.constants, writeUniforms(&p, sizeof(p)));
+            const auto grid = Bistro::shadowGrid(extent, checkerboardShadows());
             EX_TRY(dispatch(packed ? "BistroRay_vertices.comp" : "BistroRay.comp", inputs, sampling,
-                            (extent.width + 7) / 8, (extent.height + 7) / 8, 1, &_rays->table));
+                            grid.width, grid.height, 1, &_rays->table));
+            if (checkerboardShadows())
+            {
+                EX_TRY(gpuCheckpoint(cmd));
+                // dispatch() already barriers compute writes. Keep the mask in GENERAL for in-place fill.
+                Inputs fill{.textures = inputs.textures, .output = _sunMask, .constants = inputs.constants};
+                EX_TRY(dispatch("BistroShadowFill.comp", fill, sampling, grid.width, grid.height));
+            }
             sample(_sunMask);
             return {};
         }
@@ -1688,6 +1722,8 @@ namespace Eugenix::Vulkan::Tutorial
                 resetHistory();
             _lastShot = size_t(cursor);
             const auto p = camera(cursor);
+            // Capture the phase before denoiseShadows advances the history for the next frame.
+            const float phase = checkerboardShadows() ? Bistro::shadowPhase(extent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
             EX_TRY(renderCity(p, visibility));
@@ -1696,7 +1732,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (_rayEnabled)
                 {
-                    EX_TRY(traceShadows(p));
+                    EX_TRY(traceShadows(p, phase));
                     EX_TRY(gpuCheckpoint(cmd));
                     if (softShadows())
                     {
@@ -1722,7 +1758,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 auto view = p;
                 view.settings.w = float(_inspect);
-                const auto inputs = lightingInputs(view, _inspect == 8);
+                view.material.w = phase;
+                const auto inputs = lightingInputs(view, _inspect == 8 || _inspect == 9);
                 EX_TRY(screenPass(_inspector, view, color, inputs));
             }
             else
@@ -1776,7 +1813,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 4> _bloom{};
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
-        bool _canTrace{}, _rayEnabled{}, _soft{};
+        bool _canTrace{}, _rayEnabled{}, _soft{}, _checkerboard{};
         float _sunRadius = .5f;
         uint32_t _shadowFrame{};
         mat4 _previousVP{1.f};

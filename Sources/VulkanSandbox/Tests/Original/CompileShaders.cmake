@@ -108,10 +108,11 @@ file(READ "${bistro}/BistroGBuffer.glsl" gbufferHeader)
 file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
 file(READ "${bistro}/BistroDeferred.glsl" deferredHeader)
 file(READ "${bistro}/BistroShadowHistory.glsl" shadowHistory)
+file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
                       BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
-                      BistroShadowTemporal.comp BistroShadowSpatial.comp)
+                      BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp)
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
@@ -119,6 +120,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroLighting.glsl\"" "${lightingHeader}" source "${source}")
     string(REPLACE "#include \"BistroDeferred.glsl\"" "${deferredHeader}" source "${source}")
     string(REPLACE "#include \"BistroShadowHistory.glsl\"" "${shadowHistory}" source "${source}")
+    string(REPLACE "#include \"BistroShadowSampling.glsl\"" "${shadowSampling}" source "${source}")
     compile_stage("${name}" "${source}")
     if(name MATCHES "^Bistro[.](vert|frag)$")
         set(stage "${CMAKE_MATCH_1}")

@@ -102,7 +102,7 @@ namespace
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
         // A 32-bit counter rolls over inside the second interval.
         const uint64_t ticks[] = {0xfffffffc, 0xfffffffe, 2, 4, 6, 8, 12, 14, 16};
-        double intervals[PassTimings::count(false, false, false)]{};
+        double intervals[PassTimings::common]{};
         const auto total = GpuTimestamps::split(ticks, intervals, 32, 500'000);
         PassTimings passes;
         passes.add(intervals);
@@ -123,14 +123,33 @@ namespace
         constexpr double filtered[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
         soft.add(filtered);
         soft.add(traced);
-        return soft.frames == 1 && soft.filtered && soft.average(3) == 4 && soft.average(4) == 5 &&
-               soft.average(5) == 6 && soft.average(10) == 11 &&
+        PassTimings checkerboard;
+        constexpr double filled[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+        checkerboard.add(filled);
+        checkerboard.add(filtered);
+        soft.add(filled);
+        return checkerboard.frames == 1 && checkerboard.checkerboard && checkerboard.average(4) == 5 &&
+               checkerboard.average(5) == 6 && checkerboard.average(6) == 7 && checkerboard.average(11) == 12 &&
+               soft.frames == 1 && soft.filtered && soft.average(3) == 4 && soft.average(4) == 0 &&
+               soft.average(5) == 5 && soft.average(6) == 6 && soft.average(11) == 11 &&
                rays.frames == 1 && rays.deferred && rays.rays && !rays.filtered && rays.average(3) == 4 &&
-               rays.average(4) == 0 && rays.average(5) == 5 && rays.average(10) == 10 &&
+               rays.average(5) == 0 && rays.average(6) == 5 && rays.average(11) == 10 &&
                passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2 &&
-               !passes.deferred && passes.average(5) == 0 && passes.average(6) == 1 &&
+               !passes.deferred && passes.average(6) == 0 && passes.average(7) == 1 &&
                deferred.deferred && deferred.frames == 1 && deferred.average(3) == 0 &&
-               deferred.average(4) == 0 && deferred.average(5) == 4 && deferred.average(10) == 9;
+               deferred.average(5) == 0 && deferred.average(6) == 4 && deferred.average(11) == 9;
+    }
+
+    constexpr bool checkShadowGrid()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        const auto half = shadowGrid({1920, 1080}, true);
+        const auto odd = shadowGrid({1441, 813}, true);
+        return half.width == 120 && half.height == 135 && odd.width == 91 && odd.height == 102 &&
+               shadowGrid({17, 1}, true).width == 2 && shadowGrid({17, 1}, false).width == 3 &&
+               shadowGrid({1, 1}, true).width == 1 && shadowGrid({0, 1}, true).width == 0 &&
+               shadowPhase({1, 1}, 1) == 1.f && shadowPhase({1, 3}, 1) == -1.f &&
+               shadowPhase({17, 1}, 0) == 1.f && shadowPhase({17, 1}, 1) == -1.f;
     }
 
     constexpr bool checkLocalMemory()
@@ -283,6 +302,7 @@ namespace
     static_assert(checkIndirectCounters());
     static_assert(checkBistroReduction());
     static_assert(checkPassTimings());
+    static_assert(checkShadowGrid());
     static_assert(checkLightingGrid());
     static_assert(checkLocalMemory());
 

@@ -45,43 +45,54 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {1 + (size.width - 1) / group, 1 + (size.height - 1) / group};
     }
 
+    constexpr VkExtent2D shadowGrid(VkExtent2D size, bool checkerboard)
+    {
+        if (checkerboard)
+            size.width = size.width / 2 + size.width % 2;
+        return lightingGrid(size, Shading::Compute);
+    }
+
+    constexpr float shadowPhase(VkExtent2D size, uint32_t frame)
+    {
+        // A 1x1 image has no neighbours. Always trace the sole receiver.
+        return (size.width == 1 && size.height == 1) || !(frame & 1) ? 1.f : -1.f;
+    }
+
     struct PassTimings
     {
         static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
-                                             "Ray shadows", "Shadow denoise", "Deferred lighting",
-                                             "SSAO + atmosphere", "Bloom (4 levels)", "Composite + tone map",
-                                             "FXAA + debug", "ImGui + transition"};
+                                             "Ray shadows", "Shadow fill", "Shadow denoise",
+                                             "Deferred lighting", "SSAO + atmosphere", "Bloom (4 levels)",
+                                             "Composite + tone map", "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
-        static constexpr unsigned denoise = 4;
-        static constexpr unsigned lighting = 5;
+        static constexpr unsigned fill = 4;
+        static constexpr unsigned denoise = 5;
+        static constexpr unsigned lighting = 6;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1;
+        static constexpr size_t common = names.size() - 4;
 
         std::array<double, names.size()> sums{};
         unsigned frames{};
-        bool deferred{}, rays{}, filtered{};
-
-        static constexpr size_t count(bool separate, bool trace, bool soft)
-        {
-            constexpr auto common = names.size() - 3;
-            return common + separate + (separate && trace) + (separate && trace && soft);
-        }
+        bool deferred{}, rays{}, filtered{}, checkerboard{};
 
         constexpr bool active(size_t index) const
         {
-            return (index != shadows || rays) && (index != denoise || filtered) &&
-                   (index != lighting || deferred);
+            return (index != shadows || rays) && (index != fill || checkerboard) &&
+                   (index != denoise || filtered) && (index != lighting || deferred);
         }
 
         constexpr void add(std::span<const double> intervals)
         {
+            // Each successive mode adds one interval, though fill runs before the filter.
             const size_t n = intervals.size();
-            if (n < count(false, false, false) || n > names.size() ||
-                (frames && n != count(deferred, rays, filtered)))
+            if (n < common || n > names.size() ||
+                (frames && n != common + deferred + rays + filtered + checkerboard))
                 return;
-            deferred = n >= count(true, false, false);
-            rays = n >= count(true, true, false);
-            filtered = n == names.size();
+            deferred = n >= common + 1;
+            rays = n >= common + 2;
+            filtered = n >= common + 3;
+            checkerboard = n == names.size();
             size_t source = 0;
             for (size_t i = 0; i < names.size(); ++i)
                 if (active(i))

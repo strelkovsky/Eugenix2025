@@ -15,6 +15,11 @@ vec4 resolveBistro(ivec2 pixel, vec2 uv)
     float lit = sun.w > .5 ? texelFetch(shadowMap, pixel, 0).r : visibility(world, g);
 #ifdef INSPECT
     int view = int(settings.w);
+    if (view == 8 && material.w != 0.0 && ((pixel.x ^ pixel.y) & 1) != int(material.w < 0.0))
+        return vec4(.04, .18, .45, 1); // Reconstructed pixels in the raw ray inspector.
+    if (view == 9 && lit < 0.0)
+        return vec4(1, .2, .05, 1); // No suitable neighbour, history decides.
+
     vec3 value = view == 1 ? base :
                  view == 2 ? n * 0.5 + 0.5 :
                  view == 3 ? g * 0.5 + 0.5 :

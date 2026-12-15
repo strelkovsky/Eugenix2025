@@ -31,7 +31,7 @@ vec2 reproject(vec4 clip, vec3 normal, ivec2 size)
         if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
             continue;
         vec4 old = texelFetch(previous, at, 0);
-        if (old.y <= 0.0 || abs(old.y - clip.w) > .003 * clip.w + .003 ||
+        if (sampleCount(old) == 0.0 || abs(old.y - clip.w) > .003 * clip.w + .003 ||
             dot(normal, receiverNormal(old)) < .93)
             continue;
         float w = (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
@@ -61,6 +61,13 @@ void main()
     uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).ba * 255.0));
     vec2 history = reproject(previousVP * (world * depth), geometricNormal(high), size);
     float count = min(round(history.y) + 1.0, 16.0);
-    float mean = mix(history.x, texelFetch(noisy, pixel, 0).r, 1.0 / count);
+    float value = texelFetch(noisy, pixel, 0).r;
+    float mean = mix(history.x, value, 1.0 / count);
+    if (value < 0.0)
+    {
+        // Missing checkerboard sample. Never accumulate a fabricated observation.
+        count = round(history.y);
+        mean = count > 0.0 ? history.x : .5;
+    }
     imageStore(accumulated, pixel, packShadow(mean, depth, vec2(high >> 2), count));
 }

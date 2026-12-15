@@ -1,0 +1,55 @@
+#version 460
+#include "Bistro.glsl"
+#include "BistroGBuffer.glsl"
+#include "BistroShadowSampling.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 12, r32f) uniform image2D mask;
+
+float viewDepth(float z)
+{
+    // Standard perspective projection. Convert nonlinear depth to the same units as history.
+    return 1.0 / (inverseVP[2].w * z + inverseVP[3].w);
+}
+
+vec3 receiver(ivec2 pixel)
+{
+    return geometricNormal(uvec2(round(texelFetch(surfaceNormals, pixel, 0).ba * 255.0)));
+}
+
+float reconstruct(ivec2 pixel, ivec2 size)
+{
+    float z = texelFetch(depthMap, pixel, 0).r;
+    if (z >= 1.0)
+        return 1.0;
+
+    // Axial neighbours always belong to the traced half, including at the image boundary.
+    const ivec2 offsets[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+    float depth = viewDepth(z);
+    vec3 normal = receiver(pixel);
+    float sum = 0.0, weight = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        ivec2 at = pixel + offsets[i];
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+            continue;
+        float other = texelFetch(depthMap, at, 0).r;
+        if (other >= 1.0)
+            continue;
+        float dz = (viewDepth(other) - depth) / (.003 * depth + .003);
+        float w = exp2(-dz * dz) * smoothstep(.85, .99, dot(normal, receiver(at)));
+        sum += w * imageLoad(mask, at).r;
+        weight += w;
+    }
+    // A thin, isolated surface can have no matching neighbours. Defer to reprojection.
+    return weight > .01 ? sum / weight : -1.0;
+}
+
+void main()
+{
+    ivec2 pixel = shadowPixel(true);
+    ivec2 size = imageSize(mask);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+    imageStore(mask, pixel, vec4(reconstruct(pixel, size)));
+}
