@@ -106,6 +106,7 @@ namespace Eugenix::Vulkan
 		bool memoryBudget{};
 		bool rayQuery{};
 		bool opacityMicromap{};
+		bool clusterAcceleration{};
 		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
@@ -535,6 +536,8 @@ namespace Eugenix::Vulkan
 					extensionSupported2(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
 					extensionSupported2(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
 					extensionSupported2(extensions, VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+				config.clusterAcceleration = config.clusterAcceleration && config.rayQuery &&
+					extensionSupported2(extensions, VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 				config.opacityMicromap = config.opacityMicromap && config.rayQuery &&
 					config.apiVersion >= VK_API_VERSION_1_3 && config.synchronization2 &&
 					extensionSupported2(extensions, VK_EXT_OPACITY_MICROMAP_EXTENSION_NAME);
@@ -652,6 +655,7 @@ namespace Eugenix::Vulkan
 			VkPhysicalDeviceBufferDeviceAddressFeatures address{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES };
 			VkPhysicalDeviceAccelerationStructureFeaturesKHR acceleration{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR };
 			VkPhysicalDeviceRayQueryFeaturesKHR queries{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR };
+			VkPhysicalDeviceClusterAccelerationStructureFeaturesNV clusters{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CLUSTER_ACCELERATION_STRUCTURE_FEATURES_NV };
 			VkPhysicalDeviceOpacityMicromapFeaturesEXT opacity{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT };
 			if (config.rayQuery)
 			{
@@ -661,9 +665,15 @@ namespace Eugenix::Vulkan
 				acceleration.pNext = &address;
 				if (config.opacityMicromap)
 					address.pNext = &opacity;
+				if (config.clusterAcceleration)
+				{
+					clusters.pNext = address.pNext;
+					address.pNext = &clusters;
+				}
 				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
 				config.rayQuery = queries.rayQuery && acceleration.accelerationStructure && address.bufferDeviceAddress;
 				config.opacityMicromap = config.opacityMicromap && config.rayQuery && opacity.micromap;
+				config.clusterAcceleration = config.clusterAcceleration && config.rayQuery && clusters.clusterAccelerationStructure;
 				if (config.rayQuery)
 				{
 					if (config.drawIndirectCount)
@@ -678,6 +688,11 @@ namespace Eugenix::Vulkan
 					acceleration.accelerationStructure = VK_TRUE;
 					chain(&acceleration);
 					chain(&queries);
+					if (config.clusterAcceleration)
+					{
+						chain(&clusters);
+						deviceExtensions.push_back(VK_NV_CLUSTER_ACCELERATION_STRUCTURE_EXTENSION_NAME);
+					}
 					if (config.opacityMicromap)
 					{
 						opacity = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_OPACITY_MICROMAP_FEATURES_EXT };

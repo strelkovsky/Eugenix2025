@@ -1,15 +1,36 @@
 #version 460
+#ifndef UNPACKED_SOURCE
 #define PACKED_VERTICES
+#endif
 #include "Bistro.glsl"
 
 // Expand only the positions needed during the one-time BLAS build.
 layout(local_size_x = 128) in;
 layout(std430, binding = 1) readonly buffer Source { uvec4 vertices[]; };
+#ifdef CLUSTER_RAYS
+// The same source vertex may appear in several clusters. Emit tightly packed RGB32.
+layout(std430, binding = 2) writeonly buffer Destination { float positions[]; };
+layout(std430, binding = 3) readonly buffer Remap { uint source[]; };
+#else
 layout(std430, binding = 2) writeonly buffer Destination { vec4 positions[]; };
+#endif
 
 void main()
 {
     uint id = gl_GlobalInvocationID.x;
+#ifdef CLUSTER_RAYS
+    if (id >= source.length())
+        return;
+#ifdef PACKED_VERTICES
+    vec3 p = decodePosition(vertices[source[id]]);
+#else
+    vec3 p = uintBitsToFloat(vertices[source[id] * 2u].xyz);
+#endif
+    positions[3u * id] = p.x;
+    positions[3u * id + 1u] = p.y;
+    positions[3u * id + 2u] = p.z;
+#else
     if (id < vertices.length())
         positions[id] = vec4(decodePosition(vertices[id]), 1);
+#endif
 }

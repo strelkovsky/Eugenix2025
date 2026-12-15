@@ -19,6 +19,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     static_assert(sizeof(Meshlet) == 48 && offsetof(Meshlet, first) == 12 && offsetof(Meshlet, count) == 28 &&
                   offsetof(Meshlet, wasVisible) == 40);
 
+    // Retain just the LOD0 topology for rebuilding ray structures from the benchmark panel.
+    struct ClusterGeometry
+    {
+        struct Range
+        {
+            uint32_t first, group, vertexCount, triangleCount;
+        };
+        std::vector<Range> ranges;
+        std::vector<uint32_t> remap;
+        std::vector<uint8_t> indices;
+    };
+
     struct MeshletData
     {
         static constexpr uint32_t maxVertices = 64, maxTriangles = 124, batchSize = 128;
@@ -53,7 +65,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
-                       std::span<const Material> coneMaterials, bool compact)
+                       std::span<const Material> coneMaterials, bool compact, ClusterGeometry* rays = nullptr)
         {
             // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
             // a vertex lookup table for one primitive, even when the global buffer is large.
@@ -110,6 +122,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             }
                             clusters.push_back({bounds->box.center, first + consumed, bounds->box.extents,
                                                 length, i, level});
+                            if (rays && level == 0)
+                            {
+                                if (first + consumed != rays->indices.size())
+                                    return fail(ErrorKind::Asset, "Non-contiguous LOD0 cluster range");
+                                rays->ranges.push_back(
+                                    {first + consumed, material, m.vertex_count, m.triangle_count});
+                                for (uint32_t id : ids)
+                                    rays->remap.push_back(low + id);
+                                const auto* begin = triangles.data() + m.triangle_offset;
+                                rays->indices.insert(rays->indices.end(), begin, begin + length);
+                            }
                             if (packGeometry)
                             {
                                 // Reserve for the largest representation including the optional cone.
