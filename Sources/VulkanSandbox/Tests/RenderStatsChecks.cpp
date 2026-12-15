@@ -224,6 +224,16 @@ namespace
         auto culled = split;
         auto after = temporal;
         resolveCones(after, culled, cones);
+        MeshCounters counters{};
+        counters.primitives[0] = {35, 3, 5, 7};
+        counters.primitives[1] = {10, 4, 5, 1};
+        counters.resolvePrimitives(culled);
+        if (culled.primitiveMismatch || culled.primitives != std::array<uint32_t, 4>{45, 7, 10, 8})
+            return false;
+        Visibility incorrect{};
+        counters.resolvePrimitives(incorrect);
+        if (!incorrect.primitiveMismatch)
+            return false;
         if (culled.coneRejected != 2 || culled.coneTriangles != 70 || culled.earlyTriangles != 70 ||
             culled.triangles != 70 || after.triangles != 70 || culled.levels[0] != 1 || culled.levels[1] != 0)
             return false;

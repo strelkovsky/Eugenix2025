@@ -16,12 +16,60 @@ layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
 struct Payload { uvec2 entries[32]; };
 taskPayloadSharedEXT Payload payload;
 layout(location = 4) flat out uint singleSided[];
-#else
-layout(std430, binding = 4) readonly buffer MeshStream
+#endif
+
+// Same prefix as BistroGather.comp. Only the diagnostic variant writes to binding 4.
+#if !defined(TASK_SHADER) || defined(TRIANGLE_STATS)
+layout(std430, binding = 4)
+#ifndef TRIANGLE_STATS
+readonly
+#endif
+buffer MeshStream
 {
-    uvec4 header; // Indirect command xyz, followed by the unpadded meshlet count.
+    uvec4 header;
+    uvec4 rejected[2];
+    uvec4 triangles[2];
     uvec2 visible[];
 };
+#endif
+
+#ifdef TRIANGLE_CULL
+shared vec4 projected[64];
+
+// Conservative single-sample tests. A primitive crossing the near plane still needs clipping.
+uint classifyTriangle(uvec3 indices, bool oneSided)
+{
+    vec4 a = projected[indices.x], b = projected[indices.y], c = projected[indices.z];
+    if (min(a.z, min(b.z, c.z)) <= 0.0 || min(a.w, min(b.w, c.w)) <= 0.0)
+        return 0;
+
+    vec2 lo = min(a.xy, min(b.xy, c.xy));
+    vec2 hi = max(a.xy, max(b.xy, c.xy));
+    float pad = settings.z;
+    vec2 size = settings.xy;
+    if (any(lessThan(hi, vec2(-pad))) || any(greaterThan(lo, size + pad)))
+        return 1;
+
+    // Leave partial clipping and the resulting new vertices to the rasterizer.
+    if (any(lessThan(lo, vec2(0))) || any(greaterThan(hi, size)) ||
+        a.z >= a.w || b.z >= b.w || c.z >= c.w)
+        return 0;
+
+    // Pixel centers are at n + 0.5. Expand both ends for subpixel snapping.
+    if (any(greaterThan(ceil(lo - pad - 0.5), floor(hi + pad - 0.5))))
+        return 2;
+
+    if (oneSided)
+    {
+        vec2 u = b.xy - a.xy, v = c.xy - a.xy;
+        // RasterLesson::bindDraw sets VK_FRONT_FACE_CLOCKWISE with a positive-height viewport.
+        // Each component of each edge can move by up to twice the vertex tolerance.
+        float bound = 2.0 * pad * (dot(abs(u) + abs(v), vec2(1)) + 4.0 * pad);
+        if (u.x * v.y - u.y * v.x < -bound)
+            return 3;
+    }
+    return 0;
+}
 #endif
 
 layout(location = 0) out vec3 world[];
@@ -85,8 +133,20 @@ void main()
         vec4 clip = vp * vec4(position, 1);
         clip.z = .5 * (clip.z + clip.w);
         gl_MeshVerticesEXT[i].gl_Position = clip;
+#ifdef TRIANGLE_CULL
+        vec2 pixel = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * settings.xy : vec2(0);
+        projected[i] = vec4(pixel, clip.zw);
+#endif
     }
 
+#ifdef TRIANGLE_CULL
+    barrier();
+#ifdef TASK_SHADER
+    bool oneSided = (entry.y >> 31) != 0;
+#else
+    const bool oneSided = false;
+#endif
+#endif
     for (uint i = lane; i < triangleCount; i += gl_WorkGroupSize.x)
     {
 #ifdef PACKED_MESHLETS
@@ -99,6 +159,14 @@ void main()
 #else
         uint packed = words[firstTriangle + i];
 #endif
-        gl_PrimitiveTriangleIndicesEXT[i] = uvec3(packed, packed >> 8, packed >> 16) & 255u;
+        uvec3 indices = uvec3(packed, packed >> 8, packed >> 16) & 255u;
+        gl_PrimitiveTriangleIndicesEXT[i] = indices;
+#ifdef TRIANGLE_CULL
+        uint reason = classifyTriangle(indices, oneSided);
+        gl_MeshPrimitivesEXT[i].gl_CullPrimitiveEXT = reason != 0;
+#ifdef TRIANGLE_STATS
+        atomicAdd(triangles[uint(material.z)][reason], 1u);
+#endif
+#endif
     }
 }

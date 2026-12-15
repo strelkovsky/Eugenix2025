@@ -331,6 +331,22 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro task shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroTriangleCulling COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroTriangleCulling PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_TRIANGLES=stats;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_LOD=auto"
+            PASS_REGULAR_EXPRESSION "Bistro triangle culling stats.*[1-9][0-9]* kept [|] [1-9][0-9]* outside [|] [1-9][0-9]* subpixel [|] [1-9][0-9]* back-facing [|] 0 mismatched frames.*Bistro submission taskshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|taskshader|triangle counters) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroTriangleMesh COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroTriangleMesh PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_TRIANGLES=on;EUGENIX_BISTRO_TASK_SHADER=off;EUGENIX_BISTRO_LOD=off"
+            PASS_REGULAR_EXPRESSION "Bistro triangle culling on.*Bistro submission meshshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroTextureFallback COMMAND VulkanSandbox 81 --frames 4)
         set_tests_properties(BistroTextureFallback PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_DDS=${CMAKE_CURRENT_BINARY_DIR}/missing-dds;EUGENIX_BISTRO_SUBMISSION=direct"

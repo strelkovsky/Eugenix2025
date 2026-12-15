@@ -63,6 +63,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
         uint32_t coneRejected{}, coneTriangles{};
+        bool primitiveMismatch{};
+        std::array<uint32_t, 4> primitives{}; // Kept, outside viewport, no sample center, back-facing.
         uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         std::array<uint32_t, 3> levels{};
     };
@@ -140,6 +142,23 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     };
     static_assert(sizeof(ConeCounts) == 16);
 
+    struct MeshCounters
+    {
+        std::array<ConeCounts, 2> cones;
+        std::array<std::array<uint32_t, 4>, 2> primitives;
+
+        // Count actual rasterizer input separately from the work submitted to mesh shaders.
+        constexpr void resolvePrimitives(Visibility& camera) const
+        {
+            for (const auto& pass : primitives)
+                for (size_t i = 0; i < pass.size(); ++i)
+                    camera.primitives[i] += pass[i];
+            const auto& [kept, outside, small, back] = camera.primitives;
+            camera.primitiveMismatch = kept + outside + small + back != camera.triangles;
+        }
+    };
+    static_assert(sizeof(MeshCounters) == 64);
+
     // Counters from both task passes arrive after the frame fence. Frustum/Hi-Z totals
     // are measured before cone rejection, while actual mesh work excludes rejected clusters.
     constexpr void resolveCones(RenderStats& frame, Visibility& camera, std::span<const ConeCounts> rejected)
@@ -180,6 +199,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
         double coneRejected{}, coneTriangles{};
+        unsigned primitiveMismatches{};
+        std::array<double, 4> primitives{};
         double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         bool culling{}, temporal{};
         unsigned queries{};
@@ -215,6 +236,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneTriangles += camera.triangles;
             coneRejected += camera.coneRejected;
             coneTriangles += camera.coneTriangles;
+            primitiveMismatches += camera.primitiveMismatch;
+            for (size_t i = 0; i < primitives.size(); ++i)
+                primitives[i] += camera.primitives[i];
             hidden += camera.hidden;
             saved += camera.saved;
             depthTriangles += camera.depthTriangles;
@@ -237,6 +261,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             sceneTriangles /= samples;
             coneRejected /= samples;
             coneTriangles /= samples;
+            for (auto& count : primitives)
+                count /= samples;
             hidden /= samples;
             saved /= samples;
             depthTriangles /= samples;

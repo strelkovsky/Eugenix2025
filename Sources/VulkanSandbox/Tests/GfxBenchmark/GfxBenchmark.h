@@ -4,6 +4,8 @@
 #include "GpuProfiler.h"
 #include "Engine/Math/Cubemap.h"
 #include <chrono>
+#include <cmath>
+#include <limits>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -114,6 +116,15 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        void selectTriangleShaders()
+        {
+            std::string suffix = _packing == "off" ? "" : "_" + _packing;
+            if (_triangleMode != 0)
+                suffix += _triangleMode == 1 ? "_on" : "_stats";
+            _meshSurface.program.vertex = "Bistro" + suffix + ".mesh";
+            _taskSurface.program.vertex = "BistroTask" + suffix + ".mesh";
+        }
+
         Result<> prepareMeshShader(const Bistro::MeshletData& data, const VkPhysicalDeviceLimits& limits)
         {
             if (!_config.vulkan.meshShader ||
@@ -148,11 +159,15 @@ namespace Eugenix::Vulkan::Tutorial
                         _packMeshlets ? "on" : "off", data.shortCount, count,
                         Bistro::VideoMemory::mib(data.unpackedWords * sizeof(uint32_t)),
                         Bistro::VideoMemory::mib(_meshData->size()));
-            if (_packing != "off")
+            // The diagnostic shader writes SSBO counters. The task path enables vertexPipelineStoresAndAtomics.
+            _canCountTriangles = _config.vulkan.taskShader;
+            if (_triangleMode == 2 && !_canCountTriangles)
             {
-                _meshSurface.program.vertex = "Bistro_" + _packing + ".mesh";
-                _taskSurface.program.vertex = "BistroTask_" + _packing + ".mesh";
+                std::puts("Bistro triangle counters unavailable, using on");
+                _triangleMode = 1;
             }
+            _pixelPad = std::ldexp(1.f, -int(limits.subPixelPrecisionBits));
+            selectTriangleShaders();
             _meshSurface.program.usesTextureTable = true;
             _meshSurface.program.meshShader = true;
 
@@ -210,6 +225,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!pyramid.empty() && pyramid != "mips" && pyramid != "spd")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PYRAMID must be mips or spd");
             _requestSpd = pyramid == "spd";
+
+            const auto triangles = Bistro::environment("EUGENIX_BISTRO_TRIANGLES");
+            if (!triangles.empty() && triangles != "off" && triangles != "on" && triangles != "stats")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TRIANGLES must be off, on or stats");
+            _triangleMode = triangles == "stats" ? 2 : triangles == "on" ? 1 : 0;
 
             const auto cones = Bistro::environment("EUGENIX_BISTRO_CONES");
             if (!cones.empty() && cones != "materials" && cones != "off" && cones != "single" &&
@@ -325,17 +345,22 @@ namespace Eugenix::Vulkan::Tutorial
             for (auto& slot : _indirectFrames)
             {
                 EX_ASSIGN(slot.commands, commandBuffer(slots));
-                // The task stream needs a 16-byte indirect header and two 16-byte counters
-                // before the visible list. Three indexed command slots cover this prefix.
+                // Mesh streams reserve the indirect header and two sets of pass counters before visible[].
+                constexpr size_t prefix = sizeof(uvec4) + sizeof(Bistro::MeshCounters);
+                constexpr size_t stride = sizeof(VkDrawIndexedIndirectCommand);
+                const bool readback = _canTask || _canCountTriangles;
                 if (textureTable.set)
-                    EX_ASSIGN(slot.gathered, commandBuffer(capacity + (_canTask ? 3 : 1), _canTask));
-                if (_canTask)
+                {
+                    constexpr size_t meshSlots = (prefix + stride - 1) / stride;
+                    EX_ASSIGN(slot.gathered, commandBuffer(capacity + (_drawMesh ? meshSlots : 1), readback));
+                }
+                if (readback)
                 {
                     auto& counters = buffers.emplace_back();
-                    EX_TRY(counters.init(_device, _deviceMemoryProperties, 2 * sizeof(Bistro::ConeCounts),
+                    EX_TRY(counters.init(_device, _deviceMemoryProperties, sizeof(Bistro::MeshCounters),
                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT));
-                    slot.coneCounters = &counters;
-                    EX_ASSIGN(slot.coneResults, counters.mapped<Bistro::ConeCounts>());
+                    slot.meshCounters = &counters;
+                    EX_ASSIGN(slot.meshResults, counters.mapped<Bistro::MeshCounters>());
                 }
                 if (_canHiZ)
                 {
@@ -597,7 +622,9 @@ namespace Eugenix::Vulkan::Tutorial
                         Bistro::resolveIndirect(frame, slot.results.first(batches), slot.byMaterial, parts,
                                                 slot.compact, early, materials, slot.meshShader);
                     if (slot.taskShader)
-                        Bistro::resolveCones(frame, camera, slot.coneResults);
+                        Bistro::resolveCones(frame, camera, slot.meshResults[0].cones);
+                    if (slot.triangleStats)
+                        slot.meshResults[0].resolvePrimitives(camera);
                     if (slot.hiz)
                         Bistro::resolveDepth(frame, camera, slot.earlyResults.first(batches));
                     if (auto& pending = _pending[_frameIndex])
@@ -660,6 +687,17 @@ namespace Eugenix::Vulkan::Tutorial
                             "Bistro cones %s | %.1f rejected | %.0f triangles skipped | %.1f emitted\n",
                             coneMode(), _run.coneRejected, _run.coneTriangles,
                             _run.levels[0] + _run.levels[1] + _run.levels[2]);
+                    if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
+                    {
+                        std::printf("Bistro triangle culling %s\n", triangleModes[_triangleMode]);
+                        if (_triangleMode == 2)
+                        {
+                            const auto& [kept, outside, small, back] = _run.primitives;
+                            std::printf("Bistro primitives | %.0f kept | %.0f outside | %.0f subpixel | "
+                                        "%.0f back-facing | %u mismatched frames\n",
+                                        kept, outside, small, back, _run.primitiveMismatches);
+                        }
+                    }
                     if (_run.culling && usesPyramid())
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
                                     useSpd() ? 1u : _pyramid->levels);
@@ -770,6 +808,24 @@ namespace Eugenix::Vulkan::Tutorial
                             restart();
                         if (ImGui::Checkbox("Force single-sided (experiment)", &_forceSingle))
                             restart();
+                    }
+                    if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
+                    {
+                        if (ImGui::Combo("Triangle culling", &_triangleMode, triangleModes,
+                                         _canCountTriangles ? 3 : 2))
+                        {
+                            selectTriangleShaders();
+                            restart();
+                        }
+                        if (_triangleMode == 2 && _run.finished)
+                        {
+                            const auto& [kept, outside, small, back] = _run.primitives;
+                            ImGui::Text("Kept %.0f | Outside %.0f", kept, outside);
+                            ImGui::Text("Subpixel %.0f | Back-facing %.0f", small, back);
+                            if (_run.primitiveMismatches)
+                                ImGui::Text("Counter mismatch in %u frames", _run.primitiveMismatches);
+                            ImGui::TextDisabled("Counters affect GPU time");
+                        }
                     }
                     if (_canSpd && usesPyramid() &&
                         ImGui::Button(useSpd() ? "Benchmark per-mip Hi-Z" : "Benchmark single-pass Hi-Z"))
@@ -931,8 +987,14 @@ namespace Eugenix::Vulkan::Tutorial
             surface.params = p;
             // Bindless shading gets material flags from the table. The task stage uses these
             // spare uniforms for cone tests, the material override and the early/late counter index.
-            if (_submission == Submission::TaskShader)
+            if (_submission == Submission::TaskShader || _submission == Submission::MeshShader)
+            {
                 surface.params.material = vec4(_testCones && _cull.params.culling, _forceSingle, load, 0);
+                // Exposure, bloom and haze are only read in separate post-processing passes.
+                constexpr float tolerance = 4.f * std::numeric_limits<float>::epsilon();
+                const float pad = _pixelPad + tolerance * float(std::max(width(), height()));
+                surface.params.settings = vec4(float(width()), float(height()), pad, 0);
+            }
         }
 
         Result<> drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
@@ -1090,6 +1152,7 @@ namespace Eugenix::Vulkan::Tutorial
             slot.meshlets = usesMeshlets();
             slot.taskShader = _submission == Submission::TaskShader;
             slot.meshShader = _submission == Submission::MeshShader || slot.taskShader;
+            slot.triangleStats = slot.meshShader && _triangleMode == 2;
             slot.byMaterial = _byMaterial && !slot.meshlets;
             slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
@@ -1117,7 +1180,7 @@ namespace Eugenix::Vulkan::Tutorial
                         (slot.taskShader ? VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT : 0),
                     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT |
                         (slot.meshShader ? VK_ACCESS_2_SHADER_READ_BIT : 0) |
-                        (slot.taskShader ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),
+                        (slot.taskShader || slot.triangleStats ? VK_ACCESS_2_SHADER_WRITE_BIT : 0),
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -1270,15 +1333,17 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(drawDirect(p, focalPixels, visibility));
             }
             end();
-            if (_submission == Submission::TaskShader)
+            const bool tasks = _submission == Submission::TaskShader;
+            if (tasks || (_submission == Submission::MeshShader && _triangleMode == 2))
             {
                 // Both pass counters follow the indirect header. Read only after this slot's fence.
                 auto& slot = _indirectFrames[_frameIndex];
-                barrier(VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                barrier((tasks ? VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT : 0) |
+                            VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                         VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT);
-                const VkBufferCopy copy{sizeof(uvec4), 0, slot.coneCounters->size()};
-                vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.coneCounters->handle(), 1, &copy);
+                const VkBufferCopy copy{sizeof(uvec4), 0, slot.meshCounters->size()};
+                vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.meshCounters->handle(), 1, &copy);
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
@@ -1345,6 +1410,10 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Submission _submission = Submission::Direct;
+        static constexpr const char* triangleModes[] = {"off", "on", "stats"};
+        int _triangleMode{};
+        float _pixelPad{};
+        bool _canCountTriangles{};
         bool _canTask{}, _testCones{}, _forceSingle{};
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};
