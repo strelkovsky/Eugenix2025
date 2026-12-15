@@ -11,6 +11,7 @@ namespace Eugenix::Vulkan::Tutorial
       public:
         GfxBenchmark(const char* title, int frames) : RasterLesson(title, frames)
         {
+            _byMaterial = Bistro::environment("EUGENIX_BISTRO_CULLING") == "material";
             _config.window = {title, 1920, 1080};
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
@@ -56,8 +57,9 @@ namespace Eugenix::Vulkan::Tutorial
             Bistro::Model model;
             std::vector<Bistro::Map> maps;
             EX_TRY(Bistro::read(directory, model, maps));
-            std::printf("Bistro | %zu triangles | %zu parts | %zu maps\n", model.indices.size() / 3,
-                        model.parts.size(), maps.size());
+            _totalTriangles = uint32_t(model.indices.size() / 3);
+            std::printf("Bistro | %u triangles | %zu primitives | %zu groups | %zu maps\n", _totalTriangles,
+                        model.primitives.size(), model.groups.size(), maps.size());
             using V = Assets::MeshVertex;
             Buffer* vb{};
             EX_ASSIGN(vb, geometryBuffer(model.vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
@@ -76,7 +78,8 @@ namespace Eugenix::Vulkan::Tutorial
                                     }));
             for (const auto& map : maps)
                 _profiler.memory.maps += (*map.destination)->allocationBytes();
-            _parts = std::move(model.parts);
+            _primitives = std::move(model.primitives);
+            _groups = std::move(model.groups);
             _materials = std::move(model.materials);
             EX_ASSIGN(_probe, texture({768, 768}, hdr, 6));
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
@@ -113,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.reset();
             refreshMemory();
             _panelVisible = false;
-            _pending.assign(frameCount(), false);
+            _pending.assign(frameCount(), std::nullopt);
             _preview = 0;
         }
 
@@ -132,17 +135,32 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.sample(intervals);
             if (_pending[_frameIndex])
             {
-                _pending[_frameIndex] = false;
-                _run.complete(frame, extent, intervals);
+                _run.complete(frame, extent, intervals, *_pending[_frameIndex]);
+                _pending[_frameIndex].reset();
                 if (_run.finished)
                 {
                     refreshMemory();
+                    std::printf("Bistro culling | %s %s | %.1f / %zu visible | %.1f scene draws | %.0f scene "
+                                "triangles | %.2f%% rejected\n",
+                                modeName(), _run.culling ? "on" : "off", _run.visibleParts,
+                                cameraParts().size(), _run.sceneDraws, _run.sceneTriangles,
+                                _run.rejectedPercent(_totalTriangles));
                     _profiler.memory.print();
                     _panelVisible = true;
                 }
             }
             else if (_panelVisible && glfwGetTime() >= _nextMemoryUpdate)
                 refreshMemory();
+        }
+
+        const std::vector<Bistro::Part>& cameraParts() const
+        {
+            return _byMaterial ? _groups : _primitives;
+        }
+
+        const char* modeName() const
+        {
+            return _byMaterial ? "Material groups" : "Primitives";
         }
 
         void update(float dt) override
@@ -173,7 +191,17 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
                                     _run.percentile(99));
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
-                    ImGui::Text("%.2f M triangles per frame", _run.triangles / 1e6);
+                    ImGui::Text("%s   %.1f / %zu visible", modeName(), _run.visibleParts,
+                                cameraParts().size());
+                    ImGui::Text("%.3f M triangles   %.1f%% rejected", _run.sceneTriangles / 1e6,
+                                _run.rejectedPercent(_totalTriangles));
+                    if (!_run.culling)
+                        ImGui::TextDisabled("Frustum culling was off (F10)");
+                    if (ImGui::Button(_byMaterial ? "Benchmark primitives" : "Benchmark material groups"))
+                    {
+                        _byMaterial = !_byMaterial;
+                        restart();
+                    }
                     ImGui::Checkbox("Pause camera", &_paused);
                     ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f);
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
@@ -183,6 +211,7 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
+                ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
                 _profiler.draw(_run);
                 ImGui::Separator();
                 if (ImGui::Button("F2   Run benchmark"))
@@ -215,13 +244,13 @@ namespace Eugenix::Vulkan::Tutorial
             return p;
         }
 
-        Result<> drawPart(Pass<Params>& pass, const Bistro::Part& part)
+        Result<> bindMaterial(Pass<Params>& pass, uint32_t material)
         {
-            const auto& m = _materials[part.material];
+            const auto& m = _materials[material];
             pass.params.material = vec4(m.foliage, m.glass, m.emission != nullptr, m.properties != nullptr);
             bindings.textures = {m.albedo, m.normal, m.properties ? m.properties : m.normal,
                                  m.emission ? m.emission : m.albedo, _shadow};
-            return indexed(part.count, 1, part.first, part.base);
+            return bindDraw();
         }
 
         Result<> captureStreet(Params p)
@@ -236,15 +265,18 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_probe}, _probeDepth, false, nullptr, face);
                 p.vp = faces[face];
                 _capture.params = p;
-                for (const auto& part : _parts)
-                    EX_TRY(drawPart(_capture, part));
+                for (const auto& part : _groups)
+                {
+                    EX_TRY(bindMaterial(_capture, part.material));
+                    drawIndexedBound(part.count, 1, part.first, 0);
+                }
                 end();
             }
             sample(_probe);
             return {};
         }
 
-        Result<> renderCity(const Params& p)
+        Result<> renderCity(const Params& p, Bistro::Visibility& visibility)
         {
             select(_city);
             if (!_lightingReady)
@@ -253,10 +285,10 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({}, _shadow);
                 use(_sunPass);
                 _sunPass.params = p;
-                for (const auto& part : _parts)
+                for (const auto& part : _groups)
                 {
                     bindings.textures[0] = _materials[part.material].albedo;
-                    EX_TRY(indexed(part.count, 1, part.first, part.base));
+                    EX_TRY(indexed(part.count, 1, part.first));
                 }
                 end();
                 sample(_shadow);
@@ -266,11 +298,12 @@ namespace Eugenix::Vulkan::Tutorial
                 _lightingReady = true;
             }
 
-            _queue.Begin(vec3(p.eye), _parts.size(), Render::QueueSubmission::Direct,
+            const auto& parts = cameraParts();
+            _queue.Begin(vec3(p.eye), parts.size(), Render::QueueSubmission::Direct,
                          {p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
-            for (uint32_t i = 0; i < _parts.size(); ++i)
+            for (uint32_t i = 0; i < parts.size(); ++i)
             {
-                const auto& part = _parts[i];
+                const auto& part = parts[i];
                 _queue.SubmitBounded(
                     {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false}, part.bounds,
                     part.bounds.center);
@@ -281,10 +314,29 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.cube = _probe;
             use(_surface);
             _surface.params = p;
-            for (const auto& item : _queue.Sorted(_stats.queue))
+            // Each primitive is tested independently. Only merge consecutive visible indices.
+            const auto sameMaterial = [](const Render::RenderItem& a, const Render::RenderItem& b)
+            { return a.material == b.material; };
+            for (auto batch : _queue.Sorted(_stats.queue) | std::views::chunk_by(sameMaterial))
             {
-                const auto& part = _parts[item.dataIndex];
-                EX_TRY(drawPart(_surface, part));
+                EX_TRY(bindMaterial(_surface, batch.front().material));
+                uint32_t first = 0, count = 0;
+                for (const auto& item : batch)
+                {
+                    const auto& part = parts[item.dataIndex];
+                    if (count && first + count != part.first)
+                    {
+                        drawIndexedBound(count, 1, first, 0);
+                        ++visibility.draws;
+                        count = 0;
+                    }
+                    if (!count)
+                        first = part.first;
+                    count += part.count;
+                    visibility.triangles += part.count / 3;
+                }
+                drawIndexedBound(count, 1, first, 0);
+                ++visibility.draws;
             }
             end();
             sample(_hdr);
@@ -314,8 +366,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            // Do not mix F10 settings in a single measurement.
+            if (!_run.finished && _run.submitted && _lastCulling != _stats.queue.frustumCulling)
+                restart();
+            _lastCulling = _stats.queue.frustumCulling;
+
             const auto p = camera();
-            EX_TRY(renderCity(p));
+            Bistro::Visibility visibility;
+            EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Geometry + lighting
             EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
             EX_TRY(gpuCheckpoint(cmd)); // SSAO and scattering share the same fragment shader.
@@ -332,7 +390,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
             {
-                _pending[_frameIndex] = true;
+                _pending[_frameIndex] = visibility;
                 ++_run.submitted;
             }
             return {};
@@ -340,7 +398,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Mesh _city, _quad;
         std::vector<Bistro::Material> _materials;
-        std::vector<Bistro::Part> _parts;
+        std::vector<Bistro::Part> _primitives, _groups;
+        uint32_t _totalTriangles{};
+        bool _byMaterial{}, _lastCulling{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
@@ -353,7 +413,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::Measurement _run;
         Bistro::GpuProfiler _profiler;
         double _nextMemoryUpdate{};
-        std::vector<bool> _pending;
+        std::vector<std::optional<Bistro::Visibility>> _pending;
         bool _panelVisible{}, _paused{}, _lightingReady{};
         float _preview{}, _exposure = 1.f, _glow = .085f, _haze = 1.f;
     };

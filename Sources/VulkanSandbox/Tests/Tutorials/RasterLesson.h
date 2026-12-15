@@ -304,9 +304,15 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
         {
             EX_TRY(bindDraw());
+            drawIndexedBound(n, instances, first, base);
+            return {};
+        }
+
+        // Reuse a single material and uniform binding for multiple disjoint index ranges.
+        void drawIndexedBound(uint32_t n, uint32_t instances, uint32_t first, int base)
+        {
             vkCmdDrawIndexed(cmd, n, instances, first, base, 0);
             _stats.draw(n, instances, active->inputTopology());
-            return {};
         }
         Result<> present() override
         {

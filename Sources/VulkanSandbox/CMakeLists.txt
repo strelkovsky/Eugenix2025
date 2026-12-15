@@ -220,8 +220,8 @@ if(BUILD_TESTING)
        OR EXISTS "${assetRoot}/../../../Repo/Bin/x64/Niagara/Bistro/bistro.gltf")
         add_test(NAME BistroBenchmark COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroBenchmark PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
-            PASS_REGULAR_EXPRESSION "Bistro [0-9]+x[0-9]+ [|] 600 frames"
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_CULLING=primitive"
+            PASS_REGULAR_EXPRESSION "Bistro [0-9]+x[0-9]+ [|] 600 frames.*Bistro culling [|] Primitives on [|].*scene triangles [|] [1-9][0-9]*[.][0-9]+% rejected"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
     endif()

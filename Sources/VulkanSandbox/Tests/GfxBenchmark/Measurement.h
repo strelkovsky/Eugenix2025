@@ -11,8 +11,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 {
     struct PassTimings
     {
-        static constexpr std::array names = {"Geometry + lighting", "SSAO + atmosphere", "Bloom (4 levels)",
-                                              "Composite + tone map", "FXAA + debug", "ImGui + transition"};
+        static constexpr std::array names = {"Geometry + lighting", "SSAO + atmosphere",
+                                             "Bloom (4 levels)",    "Composite + tone map",
+                                             "FXAA + debug",        "ImGui + transition"};
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1;
 
@@ -47,6 +48,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     };
 
+    // Only the camera pass. Exclude fullscreen triangles, the probe and the sun shadow.
+    struct Visibility
+    {
+        uint32_t triangles{}, draws{};
+    };
+
     class Measurement
     {
       public:
@@ -55,6 +62,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool finished{};
         double fps{}, gpu{}, cpu{}, triangles{}, draws{};
         std::array<double, samples> times{};
+        double visibleParts{}, sceneDraws{}, sceneTriangles{};
+        bool culling{};
         unsigned queries{};
         PassTimings passes;
 
@@ -65,7 +74,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return float(std::min(submitted - warmup, samples - 1)) / samples;
         }
 
-        void complete(const RenderStats& frame, VkExtent2D extent, std::span<const double> intervals)
+        void complete(const RenderStats& frame, VkExtent2D extent, std::span<const double> intervals,
+                      Visibility camera)
         {
             if (finished)
                 return;
@@ -80,6 +90,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 times[queries++] = *frame.gpuMs;
                 gpu += *frame.gpuMs;
             }
+            culling = frame.queue.frustumCulling;
+            visibleParts += double(frame.queue.opaque);
+            sceneDraws += camera.draws;
+            sceneTriangles += camera.triangles;
             cpu += frame.cpuMs;
             triangles += double(frame.triangles);
             draws += frame.drawCalls;
@@ -88,6 +102,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             finished = true;
             const auto seconds = std::chrono::duration<double>(Clock::now() - _start).count();
             fps = samples / seconds;
+            visibleParts /= samples;
+            sceneDraws /= samples;
+            sceneTriangles /= samples;
             cpu /= samples;
             triangles /= samples;
             draws /= samples;
@@ -104,6 +121,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::puts("");
             passes.print();
             std::fflush(stdout);
+        }
+
+        double rejectedPercent(uint32_t totalTriangles) const
+        {
+            return totalTriangles ? (1.0 - sceneTriangles / totalTriangles) * 100.0 : 0.;
         }
 
         double percentile(unsigned p) const

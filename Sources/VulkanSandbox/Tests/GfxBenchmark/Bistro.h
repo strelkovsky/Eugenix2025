@@ -3,22 +3,29 @@
 #include "../Tutorials/RasterLesson.h"
 #include "Engine/Assets/Assimp.h"
 #include "Engine/Geometry/MeshBounds.h"
+#include <assimp/config.h>
 #include <cstdlib>
 #include <execution>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
-    inline fs::path directory()
+    inline std::string environment(const char* key)
     {
         char* value{};
         size_t length{};
-        if (_dupenv_s(&value, &length, "EUGENIX_BISTRO") == 0 && value)
-        {
-            fs::path overridePath(value);
-            std::free(value);
-            if (!overridePath.empty())
-                return overridePath;
-        }
+        if (_dupenv_s(&value, &length, key) != 0 || !value)
+            return {};
+
+        std::string result(value);
+        std::free(value);
+        return result;
+    }
+
+    inline fs::path directory()
+    {
+        const auto overridePath = environment("EUGENIX_BISTRO");
+        if (!overridePath.empty())
+            return overridePath;
 
         const auto assets = fs::path(SANDBOX_ASSETS).lexically_normal();
         const auto local = assets / "Niagara/Bistro";
@@ -37,7 +44,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct Part
     {
         uint32_t material, first, count;
-        int base;
         Math::BoundingBox bounds;
     };
 
@@ -45,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
-        std::vector<Part> parts;
+        std::vector<Part> primitives, groups;
         std::vector<Material> materials;
     };
 
@@ -56,43 +62,89 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Texture** destination;
     };
 
+    // Keep Assimp's depth-first draw order within each material, including repeated node references.
+    using MaterialMeshes = std::vector<std::vector<const aiMesh*>>;
+
+    inline Result<> collectMeshes(const aiScene& scene, const aiNode& node, MaterialMeshes& groups)
+    {
+        for (unsigned i = 0; i < node.mNumMeshes; ++i)
+        {
+            if (node.mMeshes[i] >= scene.mNumMeshes)
+                return fail(ErrorKind::Asset, "Invalid Bistro mesh reference");
+
+            const auto* mesh = scene.mMeshes[node.mMeshes[i]];
+            groups[mesh->mMaterialIndex].push_back(mesh);
+        }
+
+        for (unsigned i = 0; i < node.mNumChildren; ++i)
+            EX_TRY(collectMeshes(scene, *node.mChildren[i], groups));
+        return {};
+    }
+
+    inline Result<> appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes)
+    {
+        const auto groupStart = uint32_t(model.indices.size());
+        std::optional<Geometry::MeshBounds> groupBounds;
+        for (const auto* mesh : meshes)
+        {
+            const auto base = uint32_t(model.vertices.size());
+            const auto first = uint32_t(model.indices.size());
+            Assets::AppendMesh(*mesh, model.vertices, model.indices, [](auto v) { return v; });
+
+            // Absolute indices let one indexed draw span adjacent primitives without repacking each frame.
+            for (auto& index : std::span(model.indices).subspan(first))
+                index += base;
+
+            const auto bounds = Geometry::ComputeBounds(std::span(model.vertices).subspan(base),
+                                                        &Assets::MeshVertex::position);
+            if (!bounds)
+                return fail(ErrorKind::Asset, "Invalid Bistro primitive bounds");
+
+            model.primitives.push_back({material, first, mesh->mNumFaces * 3, bounds->box});
+            groupBounds = groupBounds ? Geometry::MergeBounds(*groupBounds, *bounds) : bounds;
+            if (!groupBounds)
+                return fail(ErrorKind::Asset, "Invalid Bistro group bounds");
+        }
+
+        const auto count = uint32_t(model.indices.size()) - groupStart;
+        model.groups.push_back({material, groupStart, count, groupBounds->box});
+        return {};
+    }
+
     inline Result<> read(const fs::path& directory, Model& model, std::vector<Map>& maps)
     {
         Assimp::Importer importer;
+        // PreTransformVertices still bakes the node transforms, but must not merge distant meshes.
+        importer.SetPropertyBool(AI_CONFIG_PP_PTV_KEEP_HIERARCHY, true);
         auto imported = Assets::ReadScene(importer, directory / "bistro.gltf", Assets::StaticGltfFlags);
         if (!imported)
             return fail(ErrorKind::Asset, imported.error() + ". Set EUGENIX_BISTRO to the Bistro directory.");
         const auto& scene = **imported;
         model.materials.resize(scene.mNumMaterials);
-        std::vector<bool> used(scene.mNumMaterials);
+        MaterialMeshes groups(scene.mNumMaterials);
+        EX_TRY(collectMeshes(scene, *scene.mRootNode, groups));
         size_t vertexCount = 0, indexCount = 0;
-        for (unsigned i = 0; i < scene.mNumMeshes; ++i)
+        for (const auto& group : groups)
         {
-            const auto& mesh = *scene.mMeshes[i];
-            vertexCount += mesh.mNumVertices;
-            indexCount += 3ull * mesh.mNumFaces;
-            used[mesh.mMaterialIndex] = true;
+            for (const auto* mesh : group)
+            {
+                vertexCount += mesh->mNumVertices;
+                indexCount += 3ull * mesh->mNumFaces;
+            }
         }
+        if (!indexCount || vertexCount > UINT32_MAX || indexCount > UINT32_MAX)
+            return fail(ErrorKind::Asset, "Invalid Bistro geometry size");
 
         model.vertices.reserve(vertexCount);
         model.indices.reserve(indexCount);
-        for (unsigned i = 0; i < scene.mNumMeshes; ++i)
-        {
-            const auto& mesh = *scene.mMeshes[i];
-            const auto base = int(model.vertices.size());
-            const auto first = uint32_t(model.indices.size());
-            Assets::AppendMesh(mesh, model.vertices, model.indices, [](auto v) { return v; });
-            const auto bounds = Geometry::ComputeBounds(std::span(model.vertices).subspan(base),
-                                                        &Assets::MeshVertex::position);
-            if (!bounds)
-                return fail(ErrorKind::Asset, "Invalid Bistro mesh bounds");
-            model.parts.push_back({mesh.mMaterialIndex, first, mesh.mNumFaces * 3, base, bounds->box});
-        }
-
+        model.primitives.reserve(scene.mNumMeshes);
+        model.groups.reserve(groups.size());
         for (unsigned i = 0; i < scene.mNumMaterials; ++i)
         {
-            if (!used[i])
+            if (groups[i].empty())
                 continue;
+            EX_TRY(appendGroup(model, i, groups[i]));
+
             const auto& source = *scene.mMaterials[i];
             auto& target = model.materials[i];
             const std::string name = source.GetName().C_Str();
