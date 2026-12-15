@@ -228,11 +228,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawDeferredScene(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
         {
-            for (const auto& item : queue.Sorted(_stats.queue))
+            for (const auto batch : queue.Batches(_stats.queue))
             {
-                pass.params.world = item.model;
-                pass.params.tint = glm::vec3(item.color);
-                EX_TRY(indexed(indexCount));
+                for (const auto& item : batch)
+                {
+                    pass.params.world = item.model;
+                    pass.params.tint = glm::vec3(item.color);
+                    EX_TRY(indexed(indexCount));
+                }
             }
             return {};
         }
@@ -240,13 +243,15 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> drawPBRGrid(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
         {
             const auto& grid = Sandbox::Scenes::PBRGrid();
-            for (const auto& item : queue.Sorted(_stats.queue))
+            for (const auto batch : queue.Batches(_stats.queue))
             {
-                const auto& sphere = grid[item.dataIndex];
-                pass.params.model = item.model;
-                pass.params.metallic = sphere.metallic;
-                pass.params.roughness = sphere.roughness;
-                EX_TRY(indexed(indexCount));
+                pass.params.metallic = grid[batch.front().dataIndex].metallic;
+                for (const auto& item : batch)
+                {
+                    pass.params.model = item.model;
+                    pass.params.roughness = grid[item.dataIndex].roughness;
+                    EX_TRY(indexed(indexCount));
+                }
             }
             return {};
         }

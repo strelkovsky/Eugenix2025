@@ -44,7 +44,11 @@ namespace Eugenix::Sandbox::Scenes::Blending
         for (std::size_t i = 0; i < cubePositions.size(); ++i)
             queue.Submit({RenderLayer::Opaque, Lit, Container, Cube, CubeModel(i, time)});
 
-        queue.Submit({RenderLayer::Opaque, Lit, Suit, Nanosuit, glm::scale(glm::mat4(1), glm::vec3(0.1f))});
+        queue.Submit({.pipeline = Lit,
+                      .material = Suit,
+                      .mesh = Nanosuit,
+                      .model = glm::scale(glm::mat4(1), glm::vec3(0.1f)),
+                      .batchable = false});
         queue.Submit({RenderLayer::Opaque, Lit, Metal, Floor});
 
         for (const auto& light : lights)

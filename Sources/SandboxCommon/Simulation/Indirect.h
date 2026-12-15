@@ -86,11 +86,13 @@ namespace Eugenix::Sandbox::Simulation::Indirect
         std::array<ObjectData, maxDraws> objects{};
         int count{};
 
-        void Build(glm::vec3 eye, float time, int requested, Render::RenderQueueStats* stats = nullptr)
+        void Build(glm::vec3 eye, float time, int requested, Render::RenderQueueStats* stats = nullptr,
+                   bool multiDraw = false)
         {
             // The slider selects the first N grid cells, not the first N sorted objects.
             count = std::clamp(requested, 0, maxDraws);
-            _queue.Begin(eye, maxDraws);
+            _queue.Begin(eye, maxDraws, multiDraw ? Render::QueueSubmission::MultiDraw
+                                                   : Render::QueueSubmission::Direct);
             for (int i = 0; i < count; ++i)
             {
                 const auto object = ObjectAt(i, time);
@@ -99,11 +101,16 @@ namespace Eugenix::Sandbox::Simulation::Indirect
 
             // gl_DrawID and directObjectIndex both address the packed, sorted array.
             int slot = 0;
-            for (const auto& item : _queue.Sorted({}, stats))
+            for (const auto group : _queue.Batches({}, stats))
             {
-                commands[slot] = item.mesh == Cube ? DrawCommand{36, 1, 0, 0, 0} : DrawCommand{18, 1, 36, 8, 0};
-                objects[slot] = {item.model, item.color};
-                ++slot;
+                const auto command = group.front().mesh == Cube ? DrawCommand{36, 1, 0, 0, 0}
+                                                                : DrawCommand{18, 1, 36, 8, 0};
+                for (const auto& item : group)
+                {
+                    commands[slot] = command;
+                    objects[slot] = {item.model, item.color};
+                    ++slot;
+                }
             }
         }
 

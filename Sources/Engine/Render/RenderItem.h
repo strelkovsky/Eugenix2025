@@ -22,5 +22,7 @@ namespace Eugenix::Render
         glm::vec4 color{1.0f};
         // Optional index into per-object data owned by the pass. It never affects ordering.
         uint32_t dataIndex{};
+        // Opt out for compound draws or state not represented by the three IDs.
+        bool batchable = true;
     };
 } // namespace Eugenix::Render

@@ -44,6 +44,9 @@ namespace Eugenix::Sandbox::UI
         ImGui::Text("Pipeline    %4zu -> %4zu", a.pipelines, b.pipelines);
         ImGui::Text("Material    %4zu -> %4zu", a.materials, b.materials);
         ImGui::Text("Mesh        %4zu -> %4zu", a.meshes, b.meshes);
+        ImGui::Text("Batches     %4zu -> %4zu", a.batches, b.batches);
+        ImGui::Text("Largest batch  %9zu", stats.largestBatch);
+        ImGui::Text("Est. fewer calls %7zu", stats.potentialDrawSavings);
     }
 
     // Standalone overlay for samples without the Vulkan command counters.

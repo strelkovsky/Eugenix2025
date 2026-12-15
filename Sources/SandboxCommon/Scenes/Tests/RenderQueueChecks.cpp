@@ -135,6 +135,63 @@ namespace
               "Independent transparent ordering with opaque sorting disabled");
     }
 
+    void checkBatches()
+    {
+        constexpr auto opaque = RenderLayer::Opaque;
+        constexpr auto alpha = RenderLayer::Transparent;
+        RenderQueue queue;
+        RenderQueueStats stats;
+        queue.Begin({});
+        check(queue.Batches(stats).empty() && !stats.ordered.batches && !stats.largestBatch,
+              "Empty queue produces no batches");
+
+        queue.Submit(item(0, opaque, 0, 0, 0, 2));
+        queue.Submit(item(1, opaque, 1, 0, 0, 1));
+        queue.Submit(item(2, opaque, 0, 0, 0, 1));
+        queue.Submit(item(3, opaque, 0, 1, 0, 1));
+        queue.Submit(item(4, opaque, 0, 1, 1, 1));
+        queue.Submit(item(5, alpha, 1, 0, 0, 1));
+        queue.Submit(item(6, alpha, 1, 0, 0, 3));
+
+        constexpr std::array expected{2, 0, 3, 4, 1, 6, 5};
+        std::size_t groups = 0, items = 0;
+        for (const auto batch : queue.Batches(stats))
+        {
+            check(batch.size() == (groups == 0 ? 2 : 1), "Split on any ID change or transparent item");
+            for (const auto& entry : batch)
+            {
+                check(items < expected.size() && entry.color.x == expected[items], "Preserve sorted order");
+                ++items;
+            }
+            ++groups;
+        }
+        check(items == expected.size() && groups == 6 && stats.submitted.batches == 7 &&
+                  stats.ordered.batches == groups && stats.largestBatch == 2 &&
+                  stats.potentialDrawSavings == 1,
+              "Only one adjacent pair can be instanced");
+
+        RenderQueueStats off{.sortOpaque = false};
+        items = 0;
+        for (const auto batch : queue.Batches(off, TransparentOrder::Submission))
+        {
+            check(batch.size() == 1 && batch.front().color.x == items,
+                  "No regrouping across intervening items");
+            ++items;
+        }
+        check(items == 7 && off.ordered.batches == 7 && !off.potentialDrawSavings,
+              "Disabling both sorts restores submission order");
+
+        queue.Begin({});
+        auto single = item(1, opaque, 1, 0, 0, 0);
+        single.batchable = false;
+        queue.Submit(item(0, opaque, 1, 0, 0, 0));
+        queue.Submit(single);
+        queue.Submit(item(2, opaque, 1, 0, 0, 0));
+        check(std::ranges::distance(queue.Batches(stats)) == 3 && stats.ordered.batches == 9 &&
+                  stats.largestBatch == 2 && stats.potentialDrawSavings == 1,
+              "Opt-out isolates both neighbors and independent passes accumulate");
+    }
+
     void checkScene()
     {
         std::array<Sandbox::Light, 3> lights{};
@@ -245,6 +302,16 @@ namespace
                 lastDistance = distance;
             }
             check(groups == 7, "One material group per PBR row");
+            RenderQueueStats stats;
+            for (const auto batch : queue.Batches(stats))
+            {
+                check(batch.size() == 7, "One complete PBR row");
+                for (const auto& sphere : batch)
+                    check(sphere.material == batch.front().material &&
+                              sphere.dataIndex / 7 == sphere.material,
+                          "Per-instance roughness index stays in its material row");
+            }
+            check(stats.ordered.batches == 7 && stats.potentialDrawSavings == 42, "PBR instancing estimate");
         }
     }
 
@@ -263,6 +330,14 @@ namespace
                   "Indirect mesh runs collapse to at most two");
             const int count = std::clamp(requested, 0, Indirect::maxDraws);
             check(batch.count == count, "Active indirect prefix");
+            check(stats.ordered.batches == std::size_t(std::min(count, 2)) &&
+                      stats.largestBatch == std::size_t((count + 1) / 2) &&
+                      stats.potentialDrawSavings == std::size_t(count) - stats.ordered.batches,
+                  "Only active direct draws contribute to the estimate");
+            RenderQueueStats indirect;
+            batch.Build(eye, time, requested, &indirect, true);
+            check(indirect.ordered.batches == stats.ordered.batches && !indirect.potentialDrawSavings,
+                  "Multi-draw already issues a single API call");
             std::array<bool, Indirect::maxDraws> seen{};
             float lastDistance = -1;
             for (int slot = 0; slot < count; ++slot)
@@ -296,7 +371,9 @@ namespace
 
             RenderQueueStats off{.sortOpaque = false};
             batch.Build(eye, time, requested, &off);
-            check(off.ordered.meshes == stats.submitted.meshes && off.moved == 0, "Indirect baseline");
+            check(off.ordered.meshes == stats.submitted.meshes && off.moved == 0 &&
+                      off.ordered.batches == std::size_t(count) && !off.potentialDrawSavings,
+                  "Indirect baseline");
             for (int i = 0; i < count; ++i)
                 check(batch.commands[i].count == (i % 2 == 0 ? 36u : 18u) &&
                           batch.objects[i].model == Indirect::ObjectAt(i, time).model,
@@ -324,9 +401,10 @@ namespace
             const auto& a = stats.submitted;
             const auto& b = stats.ordered;
             std::printf("%-10s %-3s  sort us p50 %.2f p95 %.2f  pipeline %zu->%zu  material %zu->%zu  mesh "
-                        "%zu->%zu\n",
+                        "%zu->%zu  batches %zu->%zu  largest %zu  potential savings %zu\n",
                         name, enabled ? "on" : "off", times[times.size() / 2], times[times.size() * 95 / 100],
-                        a.pipelines, b.pipelines, a.materials, b.materials, a.meshes, b.meshes);
+                        a.pipelines, b.pipelines, a.materials, b.materials, a.meshes, b.meshes, a.batches,
+                        b.batches, stats.largestBatch, stats.potentialDrawSavings);
         }
     }
 
@@ -364,6 +442,7 @@ int main(int argc, char** argv)
 {
     checkOrdering();
     checkStats();
+    checkBatches();
     checkScene();
     checkDeferred();
     checkPBR();

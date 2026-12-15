@@ -97,7 +97,8 @@ namespace Eugenix
         {
             using namespace Render;
 
-            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_queueStats);
+            _batch.Build(_camera.getCameraPosition(), _time, _settings.drawCount, &_queueStats,
+                         _settings.indirect);
             if (_batch.count == 0)
                 return;
 

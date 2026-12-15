@@ -25,12 +25,15 @@ namespace Eugenix::Tutorial
     inline void DrawDeferredScene(Render::OpenGL::ShaderProgram& program, Render::RenderQueue& queue,
                                   uint32_t indexCount, Render::RenderQueueStats& stats)
     {
-        for (const auto& item : queue.Sorted(stats))
+        for (const auto batch : queue.Batches(stats))
         {
-            program.SetUniform("world", item.model);
-            program.SetUniform("tint", glm::vec3(item.color));
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, indexCount,
-                                                  Render::DataType::UInt);
+            for (const auto& item : batch)
+            {
+                program.SetUniform("world", item.model);
+                program.SetUniform("tint", glm::vec3(item.color));
+                Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, indexCount,
+                                                      Render::DataType::UInt);
+            }
         }
     }
 
@@ -38,18 +41,16 @@ namespace Eugenix::Tutorial
                             uint32_t indexCount, Render::RenderQueueStats& stats)
     {
         const auto& grid = Sandbox::Scenes::PBRGrid();
-        const Render::RenderItem* previous = nullptr;
-        for (const auto& item : queue.Sorted(stats))
+        for (const auto batch : queue.Batches(stats))
         {
-            const auto& sphere = grid[item.dataIndex];
-            if (!previous || previous->material != item.material)
-                program.SetUniform("metallic", sphere.metallic);
-
-            program.SetUniform("model", item.model);
-            program.SetUniform("roughness", sphere.roughness);
-            Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, indexCount,
-                                                  Render::DataType::UInt);
-            previous = &item;
+            program.SetUniform("metallic", grid[batch.front().dataIndex].metallic);
+            for (const auto& item : batch)
+            {
+                program.SetUniform("model", item.model);
+                program.SetUniform("roughness", grid[item.dataIndex].roughness);
+                Render::OpenGL::Commands::DrawIndexed(Render::PrimitiveType::Triangles, indexCount,
+                                                      Render::DataType::UInt);
+            }
         }
     }
 

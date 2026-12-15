@@ -88,40 +88,44 @@ namespace Eugenix
             prepareLighting(view, projection);
 
             const RenderItem* previous = nullptr;
-            for (const auto& item : _queue.Sorted(_queueStats, order))
+            for (const auto batch : _queue.Batches(_queueStats, order))
             {
-                if (!previous || previous->pipeline != item.pipeline)
+                const auto& first = batch.front();
+                if (!previous || previous->pipeline != first.pipeline)
                 {
-                    if (item.pipeline == Scene::Unlit)
+                    if (first.pipeline == Scene::Unlit)
                     {
                         _lampShader.Bind(&_stateCache);
                         _lampShader.SetUniform("view", view);
                         _lampShader.SetUniform("projection", projection);
                     }
-                    else if (item.pipeline == Scene::Alpha)
+                    else if (first.pipeline == Scene::Alpha)
                     {
                         OpenGL::Pipeline::Enable(PipelineFeature::Blend);
                         OpenGL::Commands::DepthMask(false);
                         _defaultShader.Bind(&_stateCache);
                     }
                 }
-                if (!previous || previous->material != item.material)
-                    bindMaterial(item.material);
+                if (!previous || previous->material != first.material)
+                    bindMaterial(first.material);
 
-                if (item.pipeline == Scene::Unlit)
+                for (const auto& item : batch)
                 {
-                    _lampShader.SetUniform("model", item.model);
-                    _lampShader.SetUniform("lightColor", glm::vec3(item.color));
+                    if (item.pipeline == Scene::Unlit)
+                    {
+                        _lampShader.SetUniform("model", item.model);
+                        _lampShader.SetUniform("lightColor", glm::vec3(item.color));
+                    }
+                    else
+                        _defaultShader.SetUniform("model", item.model);
+
+                    if (item.mesh == Scene::Nanosuit)
+                        _model.Render(&_stateCache);
+                    else
+                        OpenGL::Commands::DrawVertices(PrimitiveType::Triangles,
+                                                      item.mesh == Scene::Cube ? 36 : 6);
                 }
-                else
-                    _defaultShader.SetUniform("model", item.model);
-
-                if (item.mesh == Scene::Nanosuit)
-                    _model.Render(&_stateCache);
-                else
-                    OpenGL::Commands::DrawVertices(PrimitiveType::Triangles, item.mesh == Scene::Cube ? 36 : 6);
-
-                previous = &item;
+                previous = &first;
             }
 
             OpenGL::Commands::DepthMask(true);

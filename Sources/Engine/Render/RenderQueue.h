@@ -10,13 +10,21 @@
 
 namespace Eugenix::Render
 {
+    enum class QueueSubmission
+    {
+        Direct,
+        MultiDraw
+    };
+
     // One queue per camera and pass. Only keys move during sorting.
     class RenderQueue
     {
       public:
-        void Begin(glm::vec3 eye, std::size_t expectedCount = 0)
+        void Begin(glm::vec3 eye, std::size_t expectedCount = 0,
+                   QueueSubmission submission = QueueSubmission::Direct)
         {
             _eye = eye;
+            _submission = submission;
             _transparent = 0;
             _items.clear();
             _keys.clear();
@@ -62,11 +70,19 @@ namespace Eugenix::Render
                 stats->transparent += _transparent;
                 stats->opaque += _items.size() - _transparent;
                 const RenderItem* previous = nullptr;
-                std::size_t i = 0;
+                std::size_t i = 0, batchSize = 0;
                 for (const auto& item : items)
                 {
                     countRun(stats->submitted, i ? &_items[i - 1] : nullptr, _items[i]);
-                    countRun(stats->ordered, previous, item);
+                    if (countRun(stats->ordered, previous, item))
+                    {
+                        ++batchSize;
+                        if (_submission == QueueSubmission::Direct)
+                            ++stats->potentialDrawSavings;
+                    }
+                    else
+                        batchSize = 1;
+                    stats->largestBatch = std::max(stats->largestBatch, batchSize);
                     stats->moved += &item != &_items[i];
                     previous = &item;
                     ++i;
@@ -81,14 +97,39 @@ namespace Eugenix::Render
             return Sorted(order, &stats);
         }
 
+        // Each batch is a non-empty view into the ordered items. Keep the outer view alive
+        // while consuming its batches, and do not modify or sort the queue in the meantime.
+        [[nodiscard]] auto Batches(TransparentOrder order = TransparentOrder::BackToFront,
+                                   RenderQueueStats* stats = nullptr) &
+        {
+            return Sorted(order, stats) | std::views::chunk_by(canBatch);
+        }
+
+        [[nodiscard]] auto Batches(RenderQueueStats& stats,
+                                   TransparentOrder order = TransparentOrder::BackToFront) &
+        {
+            return Batches(order, &stats);
+        }
+
       private:
-        static void countRun(RenderQueueRuns& runs, const RenderItem* previous, const RenderItem& item)
+        static bool canBatch(const RenderItem& a, const RenderItem& b)
+        {
+            return a.layer == RenderLayer::Opaque && b.layer == RenderLayer::Opaque && a.batchable &&
+                   b.batchable && a.pipeline == b.pipeline && a.material == b.material && a.mesh == b.mesh;
+        }
+
+        // Return whether the item extends the preceding batch.
+        static bool countRun(RenderQueueRuns& runs, const RenderItem* previous, const RenderItem& item)
         {
             runs.pipelines += !previous || previous->pipeline != item.pipeline;
             runs.materials += !previous || previous->material != item.material;
             runs.meshes += !previous || previous->mesh != item.mesh;
+            const bool joined = previous && canBatch(*previous, item);
+            runs.batches += !joined;
+            return joined;
         }
 
+        QueueSubmission _submission = QueueSubmission::Direct;
         std::size_t _transparent{};
         glm::vec3 _eye{};
         std::vector<RenderItem> _items;

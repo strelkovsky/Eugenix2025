@@ -37,27 +37,32 @@ namespace Eugenix::Vulkan::Tutorial
             alpha.depthWrite = false;
 
             begin({color}, depth);
-            for (const auto& item : _queue.Sorted(_stats.queue, order))
+            for (const auto batch : _queue.Batches(_stats.queue, order))
             {
-                switch (item.material)
+                switch (batch.front().material)
                 {
                 case Scene::Container:
-                    EX_TRY(object(cube, item.model, item.color, 0, lit,
-                                  {.instances = lightBuffer, .textures = {container, specular}}));
+                    for (const auto& item : batch)
+                        EX_TRY(object(cube, item.model, item.color, 0, lit,
+                                      {.instances = lightBuffer, .textures = {container, specular}}));
                     break;
                 case Scene::Suit:
-                    EX_TRY(drawSuit(item.model, lit));
+                    for (const auto& item : batch)
+                        EX_TRY(drawSuit(item.model, lit));
                     break;
                 case Scene::Metal:
-                    EX_TRY(object(floorMesh, item.model, item.color, 1, lit,
-                                  {.instances = lightBuffer, .textures = {floorMap, specular}}));
+                    for (const auto& item : batch)
+                        EX_TRY(object(floorMesh, item.model, item.color, 1, lit,
+                                      {.instances = lightBuffer, .textures = {floorMap, specular}}));
                     break;
                 case Scene::Lamp:
-                    EX_TRY(object(cube, item.model, item.color, 2));
+                    for (const auto& item : batch)
+                        EX_TRY(object(cube, item.model, item.color, 2));
                     break;
                 case Scene::Window:
-                    EX_TRY(object(plane, item.model, item.color, 0, alpha,
-                                  {.instances = lightBuffer, .textures = {windowMap, specular}}));
+                    for (const auto& item : batch)
+                        EX_TRY(object(plane, item.model, item.color, 0, alpha,
+                                      {.instances = lightBuffer, .textures = {windowMap, specular}}));
                     break;
                 }
             }
