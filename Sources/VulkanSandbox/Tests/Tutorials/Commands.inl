@@ -243,26 +243,31 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
     vkCmdPipelineBarrier2(cmd, &info);
 }
 
+Result<VkPipeline> createCompute(const std::string& name, const TextureTable* table, const fs::path& directory)
+{
+    VkPipeline pipeline{};
+    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    ci.layout = table ? table->layout : layout;
+    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    ci.stage.pName = "main";
+    ShaderModule module;
+    EX_TRY(module.load(_device, nullptr, shaderPath(name, directory)));
+    ci.stage.module = module.Get();
+    VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
+    if (heaps)
+        heaps->configure(flags, ci, {&ci.stage, 1});
+    auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
+    EX_TRY(checkResult(result, "vkCreateComputePipelines"));
+    return pipeline;
+}
+
 Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
     auto& pipeline = kernels[name];
     if (!pipeline)
-    {
-        VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-        ci.layout = table ? table->layout : layout;
-        ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        ci.stage.pName = "main";
-        ShaderModule module;
-        EX_TRY(module.load(_device, nullptr, fs::path(TUTORIAL_SPV) / (name + ".spv")));
-        ci.stage.module = module.Get();
-        VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
-        if (heaps)
-            heaps->configure(flags, ci, {&ci.stage, 1});
-        auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
-        EX_TRY(checkResult(result, "vkCreateComputePipelines"));
-    }
+        EX_ASSIGN(pipeline, createCompute(name, table, shaderDirectory));
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     if (table && !heaps)

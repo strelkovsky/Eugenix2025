@@ -162,6 +162,21 @@ namespace Eugenix::Vulkan::Tutorial
                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage()));
             return &item;
         }
+        // Optional per-sample shader snapshot. All other stages keep their build outputs.
+        fs::path shaderDirectory;
+
+        static fs::path shaderPath(const std::string& name, const fs::path& directory)
+        {
+            const auto file = name + ".spv";
+            if (!directory.empty())
+            {
+                std::error_code ec;
+                if (fs::is_regular_file(directory / file, ec))
+                    return directory / file;
+            }
+            return fs::path(TUTORIAL_SPV) / file;
+        }
+
         std::map<Program, VkPipeline> pipelines;
         std::map<std::string, VkPipeline> kernels;
         VkPipelineLayout layout{};
@@ -314,6 +329,13 @@ namespace Eugenix::Vulkan::Tutorial
             auto& result = pipelines[p];
             if (result)
                 return result;
+            EX_ASSIGN(result, createGraphics(p, shaderDirectory));
+            return result;
+        }
+
+        Result<VkPipeline> createGraphics(const Program& p, const fs::path& directory)
+        {
+            VkPipeline result{};
             std::vector<VkPipelineShaderStageCreateInfo> stages;
             stages.reserve(5);
             std::deque<ShaderModule> modules;
@@ -323,7 +345,7 @@ namespace Eugenix::Vulkan::Tutorial
                 stage.stage = type;
                 stage.pName = "main";
                 auto& module = modules.emplace_back();
-                EX_TRY(module.load(_device, nullptr, fs::path(TUTORIAL_SPV) / (name + ".spv")));
+                EX_TRY(module.load(_device, nullptr, shaderPath(name, directory)));
                 stage.module = module.Get();
                 stages.push_back(stage);
                 return {};

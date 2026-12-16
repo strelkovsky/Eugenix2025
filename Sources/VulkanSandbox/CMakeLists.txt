@@ -293,6 +293,17 @@ if(BUILD_TESTING)
             set_tests_properties(BistroShadowAlpha PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
+            if(WIN32)
+                find_program(BISTRO_SPIRV_CROSS spirv-cross HINTS "$ENV{VULKAN_SDK}/Bin")
+                find_program(BISTRO_SPIRV_VAL spirv-val HINTS "$ENV{VULKAN_SDK}/Bin")
+                if(BISTRO_SPIRV_CROSS AND BISTRO_SPIRV_VAL)
+                    add_test(NAME BistroShaderReload COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    set_tests_properties(BistroShaderReload PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+                        ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
+                endif()
+            endif()
+
             add_test(NAME BistroGeometryCache COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GeometryCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(BistroGeometryCache PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE

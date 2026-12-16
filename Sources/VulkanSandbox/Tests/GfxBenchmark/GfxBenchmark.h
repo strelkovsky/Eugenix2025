@@ -3,6 +3,7 @@
 #include "GeometryCache.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
+#include "ShaderReload.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -640,6 +641,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            EX_TRY(_reload.init());
             const auto heap = Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP");
             if (!heap.empty() && heap != "on" && heap != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DESCRIPTOR_HEAP must be on or off");
@@ -1383,8 +1385,92 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        void discardRayScene()
+        {
+            if (!_rays)
+                return;
+            // The cached ray pipeline uses the layout owned by this scene's table.
+            if (auto kernel = kernels.find(rayKernel()); kernel != kernels.end())
+            {
+                vkDestroyPipeline(_device, kernel->second, nullptr);
+                kernels.erase(kernel);
+            }
+            _profiler.memory.lighting -= _rays->residentBytes();
+            if (heaps)
+                heaps->invalidate();
+            _rays.reset();
+        }
+
+        Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed)
+        {
+            if (changed.empty())
+                return 0;
+
+            // Stage replacements before touching a live handle. On failure release the
+            // candidates, on success release the old handles after both fences signal.
+            struct Replacements
+            {
+                VkDevice device;
+                std::vector<std::pair<VkPipeline*, VkPipeline>> items;
+
+                ~Replacements()
+                {
+                    for (auto& item : items)
+                        vkDestroyPipeline(device, item.second, nullptr);
+                }
+            } pending{_device, {}};
+            auto affected = [&](const Program& p)
+            {
+                return changed.contains(p.vertex) || changed.contains(p.fragment) ||
+                       changed.contains(p.task) || changed.contains(p.geometry);
+            };
+            for (auto& [program, pipeline] : pipelines)
+            {
+                if (pipeline && affected(program))
+                {
+                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
+                    EX_ASSIGN(item.second, createGraphics(program, directory));
+                }
+            }
+            for (auto& [name, pipeline] : kernels)
+            {
+                if (pipeline && changed.contains(name))
+                {
+                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
+                    const auto* table = _rays && name == rayKernel() ? &_rays->table : nullptr;
+                    EX_ASSIGN(item.second, createCompute(name, table, directory));
+                }
+            }
+            EX_TRY(waitForFrames());
+            for (auto& [live, replacement] : pending.items)
+                std::swap(*live, replacement);
+            if (affected(_capture.program) || affected(_sunPass.program))
+                _lightingReady = false;
+            for (const auto& name : changed)
+            {
+                if (name.starts_with("BistroRayPositions") || name.starts_with("BistroOpacity"))
+                {
+                    discardRayScene();
+                    break;
+                }
+            }
+            restart();
+            return pending.items.size();
+        }
+
         Result<> drawGui() override
         {
+            if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+                _reload.request();
+            if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
+                _reload.watch = !_reload.watch;
+            const bool failed = _reload.failed;
+            EX_TRY(_reload.update(glfwGetTime(), shaderDirectory, [this](const auto& path, const auto& changed)
+            {
+                return applyShaders(path, changed);
+            }));
+            if (!failed && _reload.failed)
+                _panelVisible = true;
             if (!_panelVisible)
                 return {};
             ImGui::SetNextWindowPos({24, 24}, ImGuiCond_FirstUseEver);
@@ -1393,6 +1479,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (ImGui::Begin("GfxBenchmark  /  Bistro", &_panelVisible, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::Text("%d x %d   |   %u frames in flight", width(), height(), frameCount());
+                if (!_reload.status.empty())
+                {
+                    ImGui::PushTextWrapPos(420.f);
+                    ImGui::TextColored(_reload.failed ? ImVec4(1, .4f, .3f, 1) : ImVec4(.6f, .9f, .7f, 1),
+                                       "Shaders: %s", _reload.status.c_str());
+                    ImGui::PopTextWrapPos();
+                }
                 if (_run.finished)
                 {
                     ImGui::TextColored({1.f, .78f, .38f, 1.f}, "%.1f FPS   /   %u frames", _run.fps,
@@ -1525,19 +1618,7 @@ namespace Eugenix::Vulkan::Tutorial
                             // These options change the initial BLAS build. The panel is shown
                             // after measurement, before recording this frame or resetting its fence.
                             EX_TRY(waitForFrames());
-                            if (_rays)
-                            {
-                                // The cached ray pipeline uses the layout owned by this scene's table.
-                                if (auto kernel = kernels.find(rayKernel()); kernel != kernels.end())
-                                {
-                                    vkDestroyPipeline(_device, kernel->second, nullptr);
-                                    kernels.erase(kernel);
-                                }
-                                _profiler.memory.lighting -= _rays->residentBytes();
-                                if (heaps)
-                                    heaps->invalidate();
-                                _rays.reset();
-                            }
+                            discardRayScene();
                             restart();
                         }
                         if (_rayEnabled && !_canOmm)
@@ -1810,6 +1891,10 @@ namespace Eugenix::Vulkan::Tutorial
                                 Bistro::VideoMemory::mib(after.fetchedBytes));
                     ImGui::TreePop();
                 }
+                if (ImGui::Button("F5   Reload shaders"))
+                    _reload.request();
+                ImGui::SameLine();
+                ImGui::Checkbox("F6   Watch GLSL", &_reload.watch);
                 _profiler.draw(_run);
                 ImGui::Separator();
                 if (ImGui::Button("F2   Run benchmark"))
@@ -2688,6 +2773,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};
         Bistro::Measurement _run;
+        Bistro::ShaderReload _reload;
         Bistro::GpuProfiler _profiler;
         double _nextMemoryUpdate{};
         std::vector<std::optional<Bistro::Visibility>> _pending;
