@@ -15,7 +15,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // Serialized in the geometry cache key starting at bit 11.
         Scan = 0,
         Spatial = 1,
-        Raster = 2
+        Raster = 2,
+        Hybrid = 3
     };
 
     constexpr const char* meshletBuildName(MeshletBuild mode)
@@ -28,8 +29,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return "spatial";
         case MeshletBuild::Raster:
             return "raster";
+        case MeshletBuild::Hybrid:
+            return "hybrid";
         }
         return "unknown";
+    }
+
+    constexpr MeshletBuild buildForLevel(MeshletBuild mode, uint32_t level, uint32_t rayLevel)
+    {
+        if (mode == MeshletBuild::Hybrid)
+            return level == rayLevel ? MeshletBuild::Spatial : MeshletBuild::Raster;
+        return mode;
     }
 
     // Reuse scratch storage across primitives. Each call owns exactly one LOD index range.
@@ -48,6 +58,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         [[nodiscard]] std::expected<void, const char*> split(
             std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices, MeshletBuild mode)
         {
+            if (mode == MeshletBuild::Hybrid)
+                return std::unexpected("Missing Bistro meshlet LOD selection");
             if (indices.empty() || indices.size() % 3 || indices.size() > UINT32_MAX)
                 return std::unexpected("Invalid Bistro meshlet index count");
 

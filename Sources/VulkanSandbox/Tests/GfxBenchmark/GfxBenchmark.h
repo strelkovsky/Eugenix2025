@@ -647,9 +647,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _meshletBuild = Bistro::MeshletBuild::Spatial;
             else if (build == "raster")
                 _meshletBuild = Bistro::MeshletBuild::Raster;
+            else if (build == "hybrid")
+                _meshletBuild = Bistro::MeshletBuild::Hybrid;
             else
                 return fail(ErrorKind::Initialization,
-                            "EUGENIX_BISTRO_MESHLET_BUILD must be scan, spatial or raster");
+                            "EUGENIX_BISTRO_MESHLET_BUILD must be scan, spatial, raster or hybrid");
+
+            // Hybrid keeps the same partition when switching between CLAS and BLAS in ImGui.
+            if (_config.vulkan.rayQuery || _meshletBuild == Bistro::MeshletBuild::Hybrid)
+                EX_TRY(_rayLod.policy.configure());
 
             const auto order = Bistro::environment("EUGENIX_BISTRO_MESHLET_ORDER");
             if (!order.empty() && order != "scan" && order != "level1")
@@ -663,6 +669,7 @@ namespace Eugenix::Vulkan::Tutorial
                                               .lodError = _lodError,
                                               .meshletOrder = _meshletOrder,
                                               .meshletBuild = _meshletBuild,
+                                              .rayLod = _rayLod.policy,
                                               .packVertices = compress,
                                               .packMeshlets = _packMeshlets,
                                               .meshShader = _config.vulkan.meshShader,
@@ -682,6 +689,14 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro LOD0 vertex references | %llu local | %.4f per triangle\n",
                             static_cast<unsigned long long>(_lod0.vertexRefs),
                             double(_lod0.vertexRefs) / _totalTriangles);
+
+            if (_meshletBuild == Bistro::MeshletBuild::Hybrid)
+            {
+                _hybrid = cooked.meshlets.hybridStats(cooked.rayLevels);
+                std::printf("Bistro hybrid meshlets | %u spatial | %u raster | spatial LOD 0/1/2 %u / %u / %u\n",
+                            _hybrid.spatial, _hybrid.raster, _hybrid.levels[0], _hybrid.levels[1],
+                            _hybrid.levels[2]);
+            }
 
             // Count generated levels on both import and cache hits, independently of camera selection.
             std::array<uint32_t, 2> lodTriangles{};
@@ -1336,10 +1351,10 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("Sun shadows   %s", shadowMode());
                 if (_rayEnabled && _rays)
                 {
-                    ImGui::Text("RT LOD %s   %u triangles   %.2f%% saved", _rayLod.adaptive ? "auto" : "off",
+                    ImGui::Text("RT LOD %s   %u triangles   %.2f%% saved", _rayLod.policy.adaptive ? "auto" : "off",
                                 _rayLod.triangles, _rayLod.saved(_totalTriangles));
-                    if (_rayLod.adaptive)
-                        ImGui::Text("Error %.5g   LOD 0 / 1 / 2   %u / %u / %u", _rayLod.budget,
+                    if (_rayLod.policy.adaptive)
+                        ImGui::Text("Error %.5g   LOD 0 / 1 / 2   %u / %u / %u", _rayLod.policy.budget,
                                     _rayLod.levels[0], _rayLod.levels[1], _rayLod.levels[2]);
                 }
                 if (_rayEnabled && _rays && _rays->opacity)
@@ -1384,6 +1399,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled("RGBA fallback for %u maps", _fallbackCount);
                 ImGui::Text("Meshlet build %s | LOD0 %.2f tris/cluster",
                             Bistro::meshletBuildName(_meshletBuild), _lod0.trianglesPerMeshlet);
+                if (_meshletBuild == Bistro::MeshletBuild::Hybrid)
+                {
+                    ImGui::Text("Hybrid   %u spatial / %u raster", _hybrid.spatial, _hybrid.raster);
+                    ImGui::Text("Spatial LOD 0 / 1 / 2   %u / %u / %u", _hybrid.levels[0],
+                                _hybrid.levels[1], _hybrid.levels[2]);
+                }
                 ImGui::Text("LOD0 total AABB area   %.2f", _lod0.area);
                 if (_lod0.vertexRefs)
                     ImGui::Text("LOD0 vertex refs   %llu | %.3f / triangle",
@@ -2209,6 +2230,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::MeshletOrder _meshletOrder{};
         Bistro::MeshletBuild _meshletBuild{};
         Bistro::MeshletData::Lod0Stats _lod0;
+        Bistro::MeshletData::HybridStats _hybrid;
         vec3 _positionStep{1.f};
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";

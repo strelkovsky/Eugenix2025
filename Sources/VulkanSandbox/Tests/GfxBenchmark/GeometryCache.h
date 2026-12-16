@@ -372,6 +372,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (options.taskShader << 5) | (options.clusters << 6) |
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
                           (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11);
+            // Only hybrid topology depends on the RT error budget. Zero denotes fixed LOD0.
+            if (options.meshletBuild == MeshletBuild::Hybrid && options.rayLod.adaptive)
+                key.options |= uint64_t(std::bit_cast<uint32_t>(options.rayLod.budget)) << 32;
             const bool enabled = mode == "on" || mode == "rebuild";
             const bool available = enabled && Cache::fingerprint(directory, key.source);
             fs::path path;
@@ -385,7 +388,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 path = folder / ("bistro-" + std::to_string(key.options) + ".cache");
             }
             if (available && mode == "on" && Cache::load(path, key, options, scene, bytes))
+            {
+                scene.selectRayLevels(options.rayLod);
                 status = "hit";
+            }
             else
             {
                 EX_TRY(scene.cook(directory, options));

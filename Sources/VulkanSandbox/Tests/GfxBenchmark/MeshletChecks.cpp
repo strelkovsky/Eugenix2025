@@ -78,6 +78,19 @@ namespace
 
 int main()
 {
+    for (uint32_t rayLevel = 0; rayLevel < 3; ++rayLevel)
+    {
+        for (uint32_t level = 0; level < 3; ++level)
+        {
+            const auto expected = level == rayLevel ? MeshletBuild::Spatial : MeshletBuild::Raster;
+            if (buildForLevel(MeshletBuild::Hybrid, level, rayLevel) != expected)
+                return 1;
+            for (auto mode : {MeshletBuild::Scan, MeshletBuild::Raster, MeshletBuild::Spatial})
+                if (buildForLevel(mode, level, rayLevel) != mode)
+                    return 1;
+        }
+    }
+
     // Interleave two distant surfaces and leave an unused prefix in the global vertex buffer.
     constexpr uint32_t base = 13;
     std::vector<Vertex> vertices(base);

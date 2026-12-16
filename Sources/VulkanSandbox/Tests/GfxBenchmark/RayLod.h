@@ -1,7 +1,6 @@
 #pragma once
 
 #include "CookedScene.h"
-#include <charconv>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -16,62 +15,30 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<RayRange> ranges;
         std::array<uint32_t, 3> levels{};
         uint32_t triangles{};
-        float budget = .003f;
-        bool adaptive{};
+        RayLodPolicy policy;
 
         double saved(uint32_t original) const
         {
             return original ? 100. * (1. - double(triangles) / original) : 0.;
         }
 
-        // Assimp has already applied the node transforms. Use world error even for
-        // off-screen casters, so the static BLAS stays valid throughout the flight.
-        uint32_t select(const Part& part, const Material& material) const
-        {
-            if (adaptive && !material.foliage && !material.glass)
-            {
-                for (uint32_t i = uint32_t(part.lods.size()); i > 0; --i)
-                {
-                    const auto& lod = part.lods[i - 1];
-                    if (lod.count && lod.error >= 0.f && lod.error <= budget)
-                        return i;
-                }
-            }
-            return 0;
-        }
-
         Result<> prepare(CookedScene& scene)
         {
-            const auto mode = environment("EUGENIX_BISTRO_RT_LOD");
-            if (!mode.empty() && mode != "auto" && mode != "off")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_RT_LOD must be auto or off");
-            adaptive = mode == "auto";
-            const auto error = environment("EUGENIX_BISTRO_RT_LOD_ERROR");
-            if (!error.empty())
-            {
-                const auto end = error.data() + error.size();
-                const auto result = std::from_chars(error.data(), end, budget);
-                if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(budget) || budget <= 0.f)
-                    return fail(ErrorKind::Initialization,
-                                "EUGENIX_BISTRO_RT_LOD_ERROR must be finite and positive");
-            }
-
             const auto& model = scene.model;
-            std::vector<uint8_t> selected(model.primitives.size());
+
             for (uint32_t i = 0; i < model.groups.size(); ++i)
             {
                 const auto& group = model.groups[i];
                 for (uint32_t j = group.primitiveStart; j < group.primitiveStart + group.primitiveCount; ++j)
                 {
                     const auto& part = model.primitives[j];
-                    const auto level = select(part, model.materials[group.material]);
+                    const auto level = scene.rayLevels[j];
                     const auto first = level ? part.lods[level - 1].first : part.first;
                     const auto count = level ? part.lods[level - 1].count : part.count;
                     if (!count || count % 3 || count > part.count ||
                         size_t(first) + count > model.indices.size())
                         return fail(ErrorKind::Asset, "Invalid Bistro ray LOD range");
 
-                    selected[j] = uint8_t(level);
                     ++levels[level];
                     triangles += count / 3;
                     if (!ranges.empty() && ranges.back().group == i &&
@@ -83,10 +50,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
 
             if ((levels[1] || levels[2]) && !scene.clusters.ranges.empty())
-                EX_TRY(repack(scene, selected));
+                EX_TRY(repack(scene, scene.rayLevels));
             std::printf("Bistro RT LOD %s | error %.6g | %u / %u / %u primitives | %u -> %u triangles | "
                         "%.2f%% saved | %zu ranges\n",
-                        adaptive ? "auto" : "off", adaptive ? budget : 0.f, levels[0], levels[1], levels[2],
+                        policy.adaptive ? "auto" : "off", policy.adaptive ? policy.budget : 0.f,
+                        levels[0], levels[1], levels[2],
                         scene.triangles, triangles, saved(scene.triangles), ranges.size());
             return {};
         }

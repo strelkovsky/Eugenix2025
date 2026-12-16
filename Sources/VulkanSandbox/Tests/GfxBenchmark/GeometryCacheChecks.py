@@ -2,17 +2,19 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
-        order="scan", build="scan"):
+        order="scan", build="scan", rt_lod="off", budget="0.003"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
+               EUGENIX_BISTRO_RT_LOD=rt_lod, EUGENIX_BISTRO_RT_LOD_ERROR=budget,
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_MESHOPT="full",
                EUGENIX_BISTRO_SUBMISSION="meshshader", EUGENIX_BISTRO_SHADOWS="pcf")
     app = subprocess.run([sys.argv[1], "81", "--frames", "4"], env=env, timeout=90,
@@ -25,7 +27,12 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
     return [line for line in log.splitlines() if line.startswith(
         ("Bistro |", "Bistro LOD error ", "Bistro index filter ", "Bistro meshopt ", "Bistro meshlets |",
          "Bistro meshlet build ", "Bistro LOD0 vertex references ", "Bistro meshlet order ",
-         "Bistro packing ", "Bistro LOD indices"))]
+         "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
+
+
+def meshlet_counts(lines):
+    line = next(line for line in lines if line.startswith("Bistro meshlets |"))
+    return tuple(map(int, re.findall(r"[0-9]+", line)[:3]))
 
 
 with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
@@ -66,14 +73,32 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
                               for line in baseline] or
                 run(root, "hit", order="level1") != optimized):
             raise RuntimeError("Meshlet reordering changed the layout or reused another cache entry")
-    for build in ("spatial", "raster"):
+    counts = {}
+    for build in ("spatial", "raster", "hybrid"):
         entries = len(list(root.glob("*.cache")))
         cooked = run(root, "miss", build=build)
         if (len(list(root.glob("*.cache"))) != entries + 1 or
                 not any(line.startswith(f"Bistro meshlet build {build} |") for line in cooked) or
                 run(root, "hit", build=build) != cooked):
             raise RuntimeError(f"Incorrect cache entry for {build} meshlets")
-    if run(root, "hit") != baseline:
+        counts[build] = meshlet_counts(cooked)
+
+    # Fixed ray LOD0 must match the spatial builder only at level zero.
+    if counts["hybrid"] != counts["spatial"][:1] + counts["raster"][1:]:
+        raise RuntimeError("Incorrect fixed hybrid partition")
+    if run(root, "hit", build="hybrid", budget="0.01") != cooked:
+        raise RuntimeError("Inactive budget affected fixed hybrid geometry")
+
+    for budget in ("0.003", "0.01"):
+        entries = len(list(root.glob("*.cache")))
+        options = dict(build="hybrid", rt_lod="auto", budget=budget)
+        adaptive = run(root, "miss", **options)
+        if (len(list(root.glob("*.cache"))) != entries + 1 or
+                not any(line.startswith("Bistro hybrid meshlets |") for line in adaptive) or
+                meshlet_counts(adaptive) == counts["hybrid"] or run(root, "hit", **options) != adaptive):
+            raise RuntimeError(f"Incorrect hybrid geometry for error {budget}")
+        counts["hybrid"] = meshlet_counts(adaptive)
+    if run(root, "hit", rt_lod="auto", budget="0.01") != baseline:
         raise RuntimeError("A cooking variant changed the reference cache")
 
     # A file in place of the cache directory must not prevent rendering.

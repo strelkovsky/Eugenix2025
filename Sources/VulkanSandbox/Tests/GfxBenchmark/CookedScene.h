@@ -1,9 +1,50 @@
 #pragma once
 
 #include "Meshlets.h"
+#include <charconv>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
+    struct RayLodPolicy
+    {
+        float budget = .003f;
+        bool adaptive{};
+
+        Result<> configure()
+        {
+            const auto mode = environment("EUGENIX_BISTRO_RT_LOD");
+            if (!mode.empty() && mode != "auto" && mode != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_RT_LOD must be auto or off");
+            adaptive = mode == "auto";
+            const auto error = environment("EUGENIX_BISTRO_RT_LOD_ERROR");
+            if (!error.empty())
+            {
+                const auto end = error.data() + error.size();
+                const auto result = std::from_chars(error.data(), end, budget);
+                if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(budget) || budget <= 0.f)
+                    return fail(ErrorKind::Initialization,
+                                "EUGENIX_BISTRO_RT_LOD_ERROR must be finite and positive");
+            }
+            return {};
+        }
+
+        // Assimp has already applied the node transforms. Use world error even for
+        // off-screen casters, so the static BLAS stays valid throughout the flight.
+        uint32_t select(const Part& part, const Material& material) const
+        {
+            if (adaptive && !material.foliage && !material.glass)
+            {
+                for (uint32_t i = uint32_t(part.lods.size()); i > 0; --i)
+                {
+                    const auto& lod = part.lods[i - 1];
+                    if (lod.count && lod.error >= 0.f && lod.error <= budget)
+                        return i;
+                }
+            }
+            return 0;
+        }
+    };
+
     struct CookOptions
     {
         Geometry::MeshOptimization optimization;
@@ -11,6 +52,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Geometry::LodErrorMode lodError;
         MeshletOrder meshletOrder;
         MeshletBuild meshletBuild;
+        RayLodPolicy rayLod;
         bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
 
@@ -25,6 +67,19 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t triangles{};
         MeshletData meshlets;
         ClusterGeometry clusters;
+
+        // Transient. Recompute from the cached LOD errors on a hit, without changing the file layout.
+        std::vector<uint8_t> rayLevels;
+
+        void selectRayLevels(const RayLodPolicy& policy)
+        {
+            rayLevels.resize(model.primitives.size());
+            for (size_t i = 0; i < rayLevels.size(); ++i)
+            {
+                const auto& part = model.primitives[i];
+                rayLevels[i] = uint8_t(policy.select(part, model.materials[part.material]));
+            }
+        }
 
         Result<> quantize()
         {
@@ -77,12 +132,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (options.packVertices)
                 EX_TRY(quantize());
 
+            selectRayLevels(options.rayLod);
             std::span<const Material> coneMaterials;
             if (options.taskShader)
                 coneMaterials = model.materials;
             EX_TRY(meshlets.build(model.vertices, model.indices, model.primitives, model.groups,
                                   options.meshShader, coneMaterials, options.packMeshlets,
-                                  options.meshletOrder, options.meshletBuild,
+                                  options.meshletOrder, options.meshletBuild, rayLevels,
                                   options.clusters ? &clusters : nullptr));
             if (options.packVertices)
                 std::vector<Assets::MeshVertex>().swap(model.vertices);

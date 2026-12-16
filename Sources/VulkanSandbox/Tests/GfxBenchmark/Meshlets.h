@@ -44,6 +44,29 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         size_t unpackedWords{};
         std::array<uint32_t, 3> levels{};
 
+        struct HybridStats
+        {
+            uint32_t spatial{}, raster{};
+            std::array<uint32_t, 3> levels{};
+        };
+
+        HybridStats hybridStats(std::span<const uint8_t> rayLevels) const
+        {
+            HybridStats stats;
+            for (const auto& cluster : clusters)
+            {
+                const auto rayLevel = rayLevels[cluster.parent - batchCount];
+                if (buildForLevel(MeshletBuild::Hybrid, cluster.level, rayLevel) == MeshletBuild::Spatial)
+                {
+                    ++stats.spatial;
+                    ++stats.levels[cluster.level];
+                }
+                else
+                    ++stats.raster;
+            }
+            return stats;
+        }
+
         struct Lod0Stats
         {
             double area{}, trianglesPerMeshlet{};
@@ -95,8 +118,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
                        std::span<const Material> coneMaterials, bool compact, MeshletOrder order,
-                       MeshletBuild mode, ClusterGeometry* rays = nullptr)
+                       MeshletBuild mode, std::span<const uint8_t> rayLevels, ClusterGeometry* rays = nullptr)
         {
+            if (rayLevels.size() != primitives.size())
+                return fail(ErrorKind::Asset, "Missing Bistro ray LODs");
+
             MeshletBuilder builder;
             for (uint32_t material = 0; material < materials.size(); ++material)
             {
@@ -114,7 +140,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         if (count % 3 || size_t(first) + count > indices.size())
                             return fail(ErrorKind::Asset, "Invalid Bistro meshlet index range");
 
-                        const auto split = builder.split(vertices, indices.subspan(first, count), mode);
+                        const auto algorithm = buildForLevel(mode, level, rayLevels[i]);
+                        const auto split = builder.split(vertices, indices.subspan(first, count), algorithm);
                         if (!split)
                             return fail(ErrorKind::Asset, split.error());
 
