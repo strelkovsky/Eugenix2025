@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (data.ranges.empty() || data.ranges.size() > UINT32_MAX || !groups ||
                 groups - 1 >= caps.maxClusterGeometryIndex ||
                 caps.maxVerticesPerCluster < MeshletData::maxVertices ||
-                caps.maxTrianglesPerCluster < MeshletData::maxTriangles || !caps.clusterByteAlignment ||
+                caps.maxTrianglesPerCluster < data.maxTriangles || !caps.clusterByteAlignment ||
                 !caps.clusterScratchByteAlignment || !caps.clusterBottomLevelByteAlignment ||
                 data.remap.size() > limits.maxStorageBufferRange / 12 ||
                 (data.remap.size() + 127) / 128 > limits.maxComputeWorkGroupCount[0])
@@ -69,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
             triangles.maxGeometryIndexValue = groups - 1;
             triangles.maxClusterUniqueGeometryCount = 1;
-            triangles.maxClusterTriangleCount = MeshletData::maxTriangles;
+            triangles.maxClusterTriangleCount = data.maxTriangles;
             triangles.maxClusterVertexCount = MeshletData::maxVertices;
             triangles.maxTotalTriangleCount = uint32_t(data.indices.size() / 3);
             triangles.maxTotalVertexCount = vertexCount;

@@ -2,8 +2,12 @@
 #extension GL_EXT_mesh_shader : require
 #include "Bistro.glsl"
 
+#ifndef MESHLET_TRIANGLES
+#define MESHLET_TRIANGLES 124
+#endif
+
 layout(local_size_x = 32) in;
-layout(triangles, max_vertices = 64, max_primitives = 124) out;
+layout(triangles, max_vertices = 64, max_primitives = MESHLET_TRIANGLES) out;
 
 #ifdef PACKED_VERTICES
 layout(std430, binding = 2) readonly buffer Vertices { uvec4 vertices[]; };

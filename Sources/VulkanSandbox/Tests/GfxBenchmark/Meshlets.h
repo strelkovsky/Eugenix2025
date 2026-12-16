@@ -27,6 +27,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             uint32_t first, group, vertexCount, triangleCount;
         };
+        uint32_t maxTriangles = MeshletBuilder::defaultTriangles;
         std::vector<Range> ranges;
         std::vector<uint32_t> remap;
         std::vector<uint8_t> indices;
@@ -35,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct MeshletData
     {
         static constexpr uint32_t maxVertices = MeshletBuilder::maxVertices;
-        static constexpr uint32_t maxTriangles = MeshletBuilder::maxTriangles, batchSize = 128;
+        static constexpr uint32_t batchSize = 128;
         std::vector<Meshlet> clusters;
         std::vector<uint32_t> words;
         std::vector<CullGroup> groups;
@@ -71,10 +72,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             double area{}, trianglesPerMeshlet{};
             uint64_t vertexRefs{};
+            uint32_t peakTriangles{}, atLimit{};
         };
 
         // Read the cooked representation so cache hits and fresh imports report the same totals.
-        Lod0Stats lod0Stats() const
+        Lod0Stats lod0Stats(uint32_t maxTriangles) const
         {
             Lod0Stats stats;
             uint64_t triangles = 0;
@@ -82,7 +84,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 if (cluster.level != 0)
                     continue;
-                triangles += cluster.count / 3;
+                const auto count = cluster.count / 3;
+                triangles += count;
+                stats.peakTriangles = std::max(stats.peakTriangles, count);
+                stats.atLimit += count == maxTriangles;
                 const auto& e = cluster.extents;
                 stats.area += 8. * (double(e.x) * e.y + double(e.y) * e.z + double(e.z) * e.x);
                 // Each local vertex contributes once per meshlet, regardless of reference packing.
@@ -118,12 +123,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
                        std::span<const Material> coneMaterials, bool compact, MeshletOrder order,
-                       MeshletBuild mode, std::span<const uint8_t> rayLevels, ClusterGeometry* rays = nullptr)
+                       MeshletBuild mode, uint32_t maxTriangles, std::span<const uint8_t> rayLevels,
+                       ClusterGeometry* rays = nullptr)
         {
             if (rayLevels.size() != primitives.size())
                 return fail(ErrorKind::Asset, "Missing Bistro ray LODs");
 
-            MeshletBuilder builder;
+            MeshletBuilder builder(maxTriangles);
             for (uint32_t material = 0; material < materials.size(); ++material)
             {
                 const auto& group = materials[material];

@@ -256,15 +256,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (const auto& cluster : mesh.clusters)
                 if (cluster.parent < mesh.batchCount || cluster.parent >= mesh.groups.size() ||
                     cluster.level >= mesh.levels.size() ||
+                    !cluster.count || cluster.count % 3 || cluster.count > 3 * options.maxTriangles ||
                     size_t(cluster.first) + cluster.count > m.indices.size() ||
-                    (options.meshShader && cluster.dataOffset >= mesh.words.size()))
+                    (options.meshShader && (cluster.dataOffset >= mesh.words.size() ||
+                                            ((mesh.words[cluster.dataOffset] >> 8) & 255u) != cluster.count / 3)))
                     return false;
             size_t indexBase = 0, vertexBase = 0;
             for (const auto& range : ray.ranges)
             {
                 if (range.group >= m.groups.size() || range.first != indexBase || !range.vertexCount ||
                     range.vertexCount > MeshletData::maxVertices || !range.triangleCount ||
-                    range.triangleCount > MeshletData::maxTriangles)
+                    range.triangleCount > options.maxTriangles)
                     return false;
                 const size_t end = indexBase + 3 * range.triangleCount;
                 if (end > ray.indices.size() || end > m.indices.size() ||
@@ -372,6 +374,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (options.taskShader << 5) | (options.clusters << 6) |
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
                           (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11);
+            // Keep the original 64/124 keys. Bit 13 selects the 64/96 shader and topology.
+            if (options.maxTriangles == MeshletBuilder::niagaraTriangles)
+                key.options |= 1ull << 13;
             // Only hybrid topology depends on the RT error budget. Zero denotes fixed LOD0.
             if (options.meshletBuild == MeshletBuild::Hybrid && options.rayLod.adaptive)
                 key.options |= uint64_t(std::bit_cast<uint32_t>(options.rayLod.budget)) << 32;
@@ -400,6 +405,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 else if (enabled)
                     status = "bypass";
             }
+            // CLAS can be rebuilt later from either a fresh import or a cache hit.
+            scene.clusters.maxTriangles = options.maxTriangles;
             elapsedMs = duration<double, std::milli>(steady_clock::now() - start).count();
             std::printf("Bistro geometry cache %s | %.2f MiB | %.3f ms\n", status, double(bytes) / 1048576.,
                         elapsedMs);

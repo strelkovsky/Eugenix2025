@@ -9,11 +9,12 @@ import tempfile
 
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
-        order="scan", build="scan", rt_lod="off", budget="0.003"):
+        order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
+               EUGENIX_BISTRO_MESHLET_TRIANGLES=triangles,
                EUGENIX_BISTRO_RT_LOD=rt_lod, EUGENIX_BISTRO_RT_LOD_ERROR=budget,
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_MESHOPT="full",
                EUGENIX_BISTRO_SUBMISSION="meshshader", EUGENIX_BISTRO_SHADOWS="pcf")
@@ -27,7 +28,7 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
     return [line for line in log.splitlines() if line.startswith(
         ("Bistro |", "Bistro LOD error ", "Bistro index filter ", "Bistro meshopt ", "Bistro meshlets |",
          "Bistro meshlet build ", "Bistro LOD0 vertex references ", "Bistro meshlet order ",
-         "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
+         "Bistro meshlet size ", "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
 
 
 def meshlet_counts(lines):
@@ -98,6 +99,15 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
                 meshlet_counts(adaptive) == counts["hybrid"] or run(root, "hit", **options) != adaptive):
             raise RuntimeError(f"Incorrect hybrid geometry for error {budget}")
         counts["hybrid"] = meshlet_counts(adaptive)
+    # The size bit must coexist with the hybrid RT error in the high bits of the key.
+    entries = len(list(root.glob("*.cache")))
+    options = dict(build="hybrid", rt_lod="auto", budget="0.01")
+    small = run(root, "miss", triangles="96", **options)
+    if (len(list(root.glob("*.cache"))) != entries + 1 or
+            not any(line.startswith("Bistro meshlet size | 64 vertices / 96 triangles |") for line in small) or
+            run(root, "hit", triangles="96", **options) != small or
+            run(root, "hit", triangles="124", **options) != adaptive):
+        raise RuntimeError("Meshlet triangle limits shared or lost a cache entry")
     if run(root, "hit", rt_lod="auto", budget="0.01") != baseline:
         raise RuntimeError("A cooking variant changed the reference cache")
 

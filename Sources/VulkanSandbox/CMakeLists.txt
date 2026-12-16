@@ -586,6 +586,14 @@ if(BUILD_TESTING)
                 TIMEOUT 180 RUN_SERIAL TRUE)
         endforeach()
 
+        add_test(NAME BistroMeshlet96 COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroMeshlet96 PROPERTIES
+            ENVIRONMENT "${mesh_query_env};${ray_lod_env};EUGENIX_BISTRO_MESHLET_BUILD=hybrid;EUGENIX_BISTRO_MESHLET_TRIANGLES=96;EUGENIX_BISTRO_MESHLET_ORDER=level1;EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
+            PASS_REGULAR_EXPRESSION "Bistro meshlet size [|] 64 vertices / 96 triangles .*Bistro meshlet order level1.*${mesh_query_result} [|] 0 frames differ from visibility.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|taskshader|meshshader|mesh queries|triangle counters) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set(clamped_result "Bistro LOD error clamped [|] LOD1 / LOD2 [|] [1-9][0-9]* / [1-9][0-9]* primitives")

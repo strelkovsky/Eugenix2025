@@ -81,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (m.level != selected[part])
                     continue;
                 if (run >= ranges.size() || m.first != ranges[run].first + consumed || !m.count ||
-                    m.count % 3 || m.count > 3 * MeshletData::maxTriangles ||
+                    m.count % 3 || m.count > 3 * dst.maxTriangles ||
                     m.count > ranges[run].count - consumed)
                     return fail(ErrorKind::Asset, "Invalid Bistro ray meshlet coverage");
 

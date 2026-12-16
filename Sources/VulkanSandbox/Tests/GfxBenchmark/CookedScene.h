@@ -52,6 +52,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Geometry::LodErrorMode lodError;
         MeshletOrder meshletOrder;
         MeshletBuild meshletBuild;
+        uint32_t maxTriangles;
         RayLodPolicy rayLod;
         bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
@@ -138,7 +139,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 coneMaterials = model.materials;
             EX_TRY(meshlets.build(model.vertices, model.indices, model.primitives, model.groups,
                                   options.meshShader, coneMaterials, options.packMeshlets,
-                                  options.meshletOrder, options.meshletBuild, rayLevels,
+                                  options.meshletOrder, options.meshletBuild, options.maxTriangles, rayLevels,
                                   options.clusters ? &clusters : nullptr));
             if (options.packVertices)
                 std::vector<Assets::MeshVertex>().swap(model.vertices);

@@ -142,6 +142,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::string suffix = _packing == "off" ? "" : "_" + _packing;
             if (_triangleMode != 0)
                 suffix += _triangleMode == 1 ? "_on" : "_stats";
+            if (_maxTriangles == Bistro::MeshletBuilder::niagaraTriangles)
+                suffix += "_96";
             _meshSurface.program.vertex = "Bistro" + suffix + ".mesh";
             _taskSurface.program.vertex = "BistroTask" + suffix + ".mesh";
         }
@@ -166,7 +168,7 @@ namespace Eugenix::Vulkan::Tutorial
                 mesh.maxMeshWorkGroupCount[1] < rows || mesh.maxMeshWorkGroupTotalCount < count + rows - 1 ||
                 mesh.maxMeshWorkGroupInvocations < 32 || mesh.maxMeshWorkGroupSize[0] < 32 ||
                 mesh.maxMeshOutputVertices < data.maxVertices ||
-                mesh.maxMeshOutputPrimitives < data.maxTriangles)
+                mesh.maxMeshOutputPrimitives < _maxTriangles)
                 return {};
 
             _drawMesh = reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(
@@ -232,7 +234,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _batchMaterials.push_back(batch.range.z);
             std::printf("Bistro meshlets | %u / %u / %u by LOD | %u batches | %u vertices / %u triangles max\n",
                         data.levels[0], data.levels[1], data.levels[2], data.batchCount,
-                        data.maxVertices, data.maxTriangles);
+                        data.maxVertices, _maxTriangles);
             return {};
         }
 
@@ -640,6 +642,14 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
+            const auto size = Bistro::environment("EUGENIX_BISTRO_MESHLET_TRIANGLES");
+            if (size.empty() || size == "124")
+                _maxTriangles = Bistro::MeshletBuilder::defaultTriangles;
+            else if (size == "96")
+                _maxTriangles = Bistro::MeshletBuilder::niagaraTriangles;
+            else
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_TRIANGLES must be 96 or 124");
+
             const auto build = Bistro::environment("EUGENIX_BISTRO_MESHLET_BUILD");
             if (build.empty() || build == "scan")
                 _meshletBuild = Bistro::MeshletBuild::Scan;
@@ -669,6 +679,7 @@ namespace Eugenix::Vulkan::Tutorial
                                               .lodError = _lodError,
                                               .meshletOrder = _meshletOrder,
                                               .meshletBuild = _meshletBuild,
+                                              .maxTriangles = _maxTriangles,
                                               .rayLod = _rayLod.policy,
                                               .packVertices = compress,
                                               .packMeshlets = _packMeshlets,
@@ -680,7 +691,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
-            _lod0 = cooked.meshlets.lod0Stats();
+            _lod0 = cooked.meshlets.lod0Stats(_maxTriangles);
             std::printf("Bistro meshlet build %s | %u LOD0 clusters | %.2f triangles/cluster | "
                         "%.2f total AABB area\n",
                         Bistro::meshletBuildName(_meshletBuild), cooked.meshlets.levels[0],
@@ -697,6 +708,9 @@ namespace Eugenix::Vulkan::Tutorial
                             _hybrid.spatial, _hybrid.raster, _hybrid.levels[0], _hybrid.levels[1],
                             _hybrid.levels[2]);
             }
+
+            std::printf("Bistro meshlet size | %u vertices / %u triangles | LOD0 peak %u | %u at limit\n",
+                        Bistro::MeshletData::maxVertices, _maxTriangles, _lod0.peakTriangles, _lod0.atLimit);
 
             // Count generated levels on both import and cache hits, independently of camera selection.
             std::array<uint32_t, 2> lodTriangles{};
@@ -1405,6 +1419,8 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Spatial LOD 0 / 1 / 2   %u / %u / %u", _hybrid.levels[0],
                                 _hybrid.levels[1], _hybrid.levels[2]);
                 }
+                ImGui::Text("Meshlet limit %u / %u   LOD0 peak %u | %u at limit",
+                            Bistro::MeshletData::maxVertices, _maxTriangles, _lod0.peakTriangles, _lod0.atLimit);
                 ImGui::Text("LOD0 total AABB area   %.2f", _lod0.area);
                 if (_lod0.vertexRefs)
                     ImGui::Text("LOD0 vertex refs   %llu | %.3f / triangle",
@@ -2229,6 +2245,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _packMeshlets{};
         Bistro::MeshletOrder _meshletOrder{};
         Bistro::MeshletBuild _meshletBuild{};
+        uint32_t _maxTriangles = Bistro::MeshletBuilder::defaultTriangles;
         Bistro::MeshletData::Lod0Stats _lod0;
         Bistro::MeshletData::HybridStats _hybrid;
         vec3 _positionStep{1.f};

@@ -37,6 +37,31 @@ namespace
         return cursor == indices.size();
     }
 
+    bool checkTriangleLimits()
+    {
+        // Repeated faces force a split on triangles alone, independent of the vertex limit.
+        const std::vector<Vertex> vertices{{{0, 0, 0}}, {{1, 0, 0}}, {{0, 1, 0}}};
+        std::vector<uint32_t> source;
+        for (uint32_t i = 0; i < 249; ++i)
+            source.insert(source.end(), {0, 1, 2});
+
+        for (uint32_t limit : {96u, 124u})
+        {
+            MeshletBuilder builder(limit);
+            for (auto mode : {MeshletBuild::Scan, MeshletBuild::Raster, MeshletBuild::Spatial})
+            {
+                auto indices = source;
+                if (!builder.split(vertices, indices, mode) || !verify(builder, indices) || indices != source)
+                    return false;
+                if (mode == MeshletBuild::Scan &&
+                    (builder.descriptors.size() != 3 || builder.descriptors.front().triangle_count != limit ||
+                     builder.descriptors.back().triangle_count != 249 - 2 * limit))
+                    return false;
+            }
+        }
+        return !MeshletBuilder(97).split(vertices, source, MeshletBuild::Scan);
+    }
+
     bool checkReuse()
     {
         constexpr uint32_t side = 16, stride = side + 1;
@@ -151,5 +176,5 @@ int main()
         builder.split(vertices, std::span(tiny).first(2), MeshletBuild::Scan) ||
         builder.split(vertices, {}, MeshletBuild::Spatial))
         return 1;
-    return checkReuse() ? 0 : 1;
+    return checkTriangleLimits() && checkReuse() ? 0 : 1;
 }

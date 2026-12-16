@@ -172,6 +172,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
                     endif()
                     string(REPLACE "#version 460" "${flags}" code "${source}")
                     compile_stage("${variant}.mesh" "${code}")
+                    string(REPLACE "#version 460" "#version 460\n#define MESHLET_TRIANGLES 96" small "${code}")
+                    compile_stage("${variant}_96.mesh" "${small}")
                 endforeach()
             endforeach()
         endforeach()

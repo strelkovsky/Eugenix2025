@@ -45,11 +45,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     // Reuse scratch storage across primitives. Each call owns exactly one LOD index range.
     struct MeshletBuilder
     {
-        static constexpr uint32_t maxVertices = 64, maxTriangles = 124;
-        static constexpr uint32_t minTriangles = maxTriangles / 4;
+        static constexpr uint32_t maxVertices = 64, defaultTriangles = 124, niagaraTriangles = 96;
         static constexpr float fillWeight = .5f;
         static constexpr float coneWeight = .25f;
 
+        explicit MeshletBuilder(uint32_t limit = defaultTriangles) : maxTriangles(limit)
+        {
+        }
+
+        const uint32_t maxTriangles;
         std::vector<meshopt_Meshlet> descriptors;
         std::vector<uint32_t> remap;
         std::vector<unsigned char> triangles;
@@ -58,6 +62,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         [[nodiscard]] std::expected<void, const char*> split(
             std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices, MeshletBuild mode)
         {
+            if (maxTriangles != defaultTriangles && maxTriangles != niagaraTriangles)
+                return std::unexpected("Unsupported Bistro meshlet size");
             if (mode == MeshletBuild::Hybrid)
                 return std::unexpected("Missing Bistro meshlet LOD selection");
             if (indices.empty() || indices.size() % 3 || indices.size() > UINT32_MAX)
@@ -77,6 +83,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
             // The spatial bound uses the minimum split target, even on a short final cluster.
             const bool spatial = mode == MeshletBuild::Spatial;
+            const auto minTriangles = maxTriangles / 4;
             const auto bound = meshopt_buildMeshletsBound(count, maxVertices,
                                                           spatial ? minTriangles : maxTriangles);
             descriptors.resize(bound);
