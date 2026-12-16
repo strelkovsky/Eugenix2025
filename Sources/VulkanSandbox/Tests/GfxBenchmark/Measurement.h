@@ -245,6 +245,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         constexpr const char* label(size_t index, bool temporal, Shading shading) const
         {
+            // The common timeline retains two timestamp intervals even on a single pass.
+            if (index < 2 && !temporal && !layout.cull.depth)
+                return index == 0 ? "Depth skipped" : "Hi-Z skipped";
             if (index == lighting && lightingGroup(shading))
                 return "Compute lighting";
             if (layout.mode >= PassMode::Deferred && index == 0 && temporal)
@@ -468,8 +471,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         unsigned primitiveMismatches{};
         MeshQueryStats meshQueries;
         std::array<double, 4> primitives{};
-        double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
-        bool culling{}, temporal{};
+        double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{}, outsideTriangles{};
+        bool culling{}, occlusion{}, temporal{};
         unsigned queries{};
         Shading shading{};
         PassTimings passes;
@@ -533,6 +536,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             visibleParts /= samples;
             sceneDraws /= samples;
             indirectCommands /= samples;
+            // Subtract exact triangle totals before averaging. Subtracting separately rounded
+            // averages can report negative zero when the frustum test is disabled.
+            if (candidates)
+                outsideTriangles = (visibleTriangles - sceneTriangles - saved - coneTriangles) / samples;
             sceneTriangles /= samples;
             coneRejected /= samples;
             coneTriangles /= samples;

@@ -749,6 +749,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD_BOUNDS must be aabb or sphere");
             _sphereLod = bounds == "sphere";
 
+            const auto frustumTest = Bistro::environment("EUGENIX_BISTRO_FRUSTUM");
+            if (!frustumTest.empty() && frustumTest != "on" && frustumTest != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_FRUSTUM must be on or off");
+            _frustumEnabled = frustumTest != "off";
+            const auto occlusion = Bistro::environment("EUGENIX_BISTRO_OCCLUSION");
+            if (!occlusion.empty() && occlusion != "on" && occlusion != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_OCCLUSION must be on or off");
+            _occlusionEnabled = occlusion != "off";
+
             const auto frustum = Bistro::environment("EUGENIX_BISTRO_FRUSTUM_BOUNDS");
             if (!frustum.empty() && frustum != "aabb" && frustum != "sphere")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb or sphere");
@@ -1222,15 +1231,14 @@ namespace Eugenix::Vulkan::Tutorial
                                     _heapStats.binds, _heapStats.resourceHits, _heapStats.uniformHits,
                                     _heapStats.calls, _heapStats.writes);
                     }
+                    std::printf("Bistro visibility tests | frustum %s | Hi-Z %s\n",
+                                _run.culling ? "on" : "off", _run.occlusion ? "on" : "off");
                     if (usesMeshlets())
                     {
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
                                     "%.0f outside | %.0f rendered triangles\n",
                                     _run.culling ? "on" : "off", _run.visibleParts, _run.candidates,
-                                    _run.visibleTriangles,
-                                    _run.visibleTriangles - _run.sceneTriangles - _run.saved -
-                                        _run.coneTriangles,
-                                    _run.sceneTriangles);
+                                    _run.visibleTriangles, _run.outsideTriangles, _run.sceneTriangles);
                         std::printf("Bistro LOD %s | %.1f / %.1f / %.1f rendered meshlets | %.2f%% saved\n",
                                     _autoLod ? "auto" : "off", _run.levels[0], _run.levels[1], _run.levels[2],
                                     _run.lodReduction(_totalTriangles));
@@ -1250,7 +1258,7 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro camera LOD budget | %.9g px\n", cameraPixelBudget());
                     if (_submission == Submission::HiZ)
                         std::printf("Bistro Hi-Z %s | %.1f hidden | %.0f triangles skipped | %.0f depth "
-                                    "triangles | %.0f net saved\n", _run.culling ? "on" : "off",
+                                    "triangles | %.0f net saved\n", _run.occlusion ? "on" : "off",
                                     _run.hidden, _run.saved, _run.depthTriangles, _run.saved - _run.depthTriangles);
                     if (_run.temporal)
                         std::printf("Bistro temporal on | %.0f early | %.0f late | %.1f hidden | "
@@ -1288,7 +1296,7 @@ namespace Eugenix::Vulkan::Tutorial
                                         kept, outside, small, back, _run.primitiveMismatches);
                         }
                     }
-                    if (_run.culling && usesPyramid())
+                    if (_run.occlusion)
                     {
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
                                     useSpd() ? 1u : _pyramid->levels);
@@ -1394,8 +1402,21 @@ namespace Eugenix::Vulkan::Tutorial
                 _panelVisible = !_panelVisible;
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 restart();
+            const auto& io = ImGui::GetIO();
+            const bool shortcuts = !io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive();
+            if (shortcuts && _stats.queue.frustumCulling)
+            {
+                const bool frustum = ImGui::IsKeyPressed(ImGuiKey_C, false);
+                const bool occlusion = supportsOcclusion() && ImGui::IsKeyPressed(ImGuiKey_O, false);
+                if (frustum)
+                    _frustumEnabled = !_frustumEnabled;
+                if (occlusion)
+                    _occlusionEnabled = !_occlusionEnabled;
+                if (frustum || occlusion)
+                    restart();
+            }
             // Niagara's number-row shortcuts select 1, 2, ... 512 pixels.
-            if (_autoLod && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive())
+            if (_autoLod && shortcuts)
             {
                 for (int step = 0; step < 10; ++step)
                 {
@@ -1411,8 +1432,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_run.finished)
                 return;
 
-            const auto& io = ImGui::GetIO();
-            if (!io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive())
+            if (shortcuts)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
                     toggleCamera();
@@ -1572,6 +1592,18 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (_viewpoint.status)
                         ImGui::Text("Camera: %s", _viewpoint.status);
+                    ImGui::Text("Measured culling   Frustum %s   Hi-Z %s",
+                                _run.culling ? "on" : "off", _run.occlusion ? "on" : "off");
+                    ImGui::BeginDisabled(!_stats.queue.frustumCulling);
+                    if (ImGui::Checkbox("C   Frustum culling", &_frustumEnabled))
+                        restart();
+                    if (supportsOcclusion())
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::Checkbox("O   Hi-Z occlusion", &_occlusionEnabled))
+                            restart();
+                    }
+                    ImGui::EndDisabled();
                     if (_submission != Submission::Direct &&
                         ImGui::Checkbox("GPU culling profiler", &_profileCulling))
                         restart();
@@ -1623,12 +1655,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD 0 / 1 / 2   %.0f / %.0f / %.0f", _run.levels[0], _run.levels[1],
                                 _run.levels[2]);
                     ImGui::Text("LOD saved %.1f%%", _run.lodReduction(_totalTriangles));
-                    if (_run.temporal || _submission == Submission::HiZ)
+                    if (_run.occlusion)
                         ImGui::Text("Hi-Z   %.1f hidden   |   %.0f tris skipped", _run.hidden, _run.saved);
                     if (_run.temporal)
                         ImGui::Text("Early %.0f tris   |   Late %.0f tris", _run.earlyTriangles,
                                     _run.sceneTriangles - _run.earlyTriangles);
-                    if (_submission == Submission::HiZ)
+                    if (_run.occlusion && _submission == Submission::HiZ)
                         ImGui::Text("Depth pass %.0f tris   |   Net %.0f", _run.depthTriangles,
                                     _run.saved - _run.depthTriangles);
                     if (_submission != Submission::Direct)
@@ -1779,13 +1811,14 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::TextDisabled("Counters affect GPU time");
                         }
                     }
-                    if (_canSpd && usesPyramid() &&
+                    ImGui::BeginDisabled(!_stats.queue.frustumCulling || !_occlusionEnabled);
+                    if (_canSpd && supportsOcclusion() &&
                         ImGui::Button(useSpd() ? "Benchmark per-mip Hi-Z" : "Benchmark single-pass Hi-Z"))
                     {
                         _requestSpd = !_requestSpd;
                         restart();
                     }
-                    if (usesPyramid())
+                    if (supportsOcclusion())
                     {
                         if (ImGui::Combo("Hi-Z mip", &_hizMode, hizModes, IM_ARRAYSIZE(hizModes)))
                             restart();
@@ -1793,6 +1826,7 @@ namespace Eugenix::Vulkan::Tutorial
                                          IM_ARRAYSIZE(hizBoundsNames)))
                             restart();
                     }
+                    ImGui::EndDisabled();
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
                     {
                         _autoLod = !_autoLod;
@@ -1810,8 +1844,6 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     ImGui::TextDisabled("0-9   1 to 512 px   |   Lower keeps more detail");
                     ImGui::EndDisabled();
-                    if (!_run.culling)
-                        ImGui::TextDisabled("Frustum culling was off (F10)");
                     if (!usesMeshlets() &&
                         ImGui::Button(_byMaterial ? "Benchmark primitives" : "Benchmark material groups"))
                     {
@@ -1825,8 +1857,9 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
-                ImGui::TextDisabled("F10   Frustum culling   %s",
-                                    _stats.queue.frustumCulling ? frustumBoundsName() : "off");
+                ImGui::TextDisabled("F10   Culling %s   |   Frustum %s",
+                                    _stats.queue.frustumCulling ? "on" : "off",
+                                    _stats.queue.frustumCulling && _frustumEnabled ? frustumBoundsName() : "off");
                 if (heaps)
                 {
                     ImGui::Text("Descriptor heaps   %.2f MiB   peak %u / %u rows",
@@ -1951,8 +1984,9 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Mesh shader payload order   %s", meshletOrderName());
                 if (_packMeshlets && !_meshData)
                     ImGui::TextDisabled("Meshlet storage unavailable");
-                if (usesPyramid())
-                    ImGui::Text("Pyramid   %s", useSpd() ? "Single pass (SPD)" : "Per mip");
+                if (supportsOcclusion())
+                    ImGui::Text("Pyramid   %s", !_stats.queue.frustumCulling || !_occlusionEnabled ? "Off"
+                                                : useSpd() ? "Single pass (SPD)" : "Per mip");
                 if (usesBindless())
                     ImGui::Text("Texture table   %u maps / %zu materials", textureTable.size, _groups.size());
                 if (ImGui::TreeNode("Mesh traffic model"))
@@ -2038,7 +2072,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         const char* coneMode() const
         {
-            if (!_run.culling)
+            if (!_masterCulling)
                 return "disabled";
             if (_forceSingle)
                 return _testCones ? "single" : "reference";
@@ -2051,7 +2085,8 @@ namespace Eugenix::Vulkan::Tutorial
                    _submission == Submission::TaskShader;
         }
 
-        bool usesPyramid() const
+        // The selected path still uses bindless materials when Hi-Z is switched off.
+        bool supportsOcclusion() const
         {
             return _submission == Submission::HiZ || _submission == Submission::Temporal || usesMeshlets();
         }
@@ -2063,7 +2098,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool usesBindless() const
         {
-            return _submission == Submission::Bindless || usesPyramid();
+            return _submission == Submission::Bindless || supportsOcclusion();
         }
 
         void beginCity(const Params& p, bool load = false)
@@ -2084,7 +2119,7 @@ namespace Eugenix::Vulkan::Tutorial
             // spare uniforms for cone tests, the material override and the early/late counter index.
             if (_submission == Submission::TaskShader || _submission == Submission::MeshShader)
             {
-                surface.params.material = vec4(_testCones && _cull.params.culling, _forceSingle, load, 0);
+                surface.params.material = vec4(_testCones && _masterCulling, _forceSingle, load, 0);
                 // Exposure, bloom and haze are only read in separate post-processing passes.
                 constexpr float tolerance = 4.f * std::numeric_limits<float>::epsilon();
                 const float pad = _pixelPad + tolerance * float(std::max(width(), height()));
@@ -2256,8 +2291,10 @@ namespace Eugenix::Vulkan::Tutorial
             slot.triangleStats = slot.meshShader && _triangleMode == 2;
             slot.byMaterial = _byMaterial && !slot.meshlets;
             slot.compact = usesBindless() || _submission == Submission::Compact;
-            slot.hiz = _submission == Submission::HiZ && frustum.cull;
-            slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && frustum.cull;
+            // Keep the submission path and its material table when bypassing the depth pyramid.
+            const bool occlusion = _masterCulling && _occlusionEnabled;
+            slot.hiz = _submission == Submission::HiZ && occlusion;
+            slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && occlusion;
             slot.profile = {_profileCulling, usesBindless(), slot.hiz, slot.temporal};
             slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
                                       ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
@@ -2313,7 +2350,10 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(drawStream(p, slot, visibility, Stream::Single));
             }
             if (!_run.finished)
+            {
                 _run.temporal = slot.temporal;
+                _run.occlusion = slot.hiz || slot.temporal;
+            }
             _historyValid = slot.temporal;
             slot.pending = true;
             return {};
@@ -2696,10 +2736,17 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
-            // Do not mix F10 settings in a single measurement.
-            if (!_run.finished && _run.submitted && _lastCulling != _stats.queue.frustumCulling)
-                restart();
-            _lastCulling = _stats.queue.frustumCulling;
+            // VulkanSampleApp supplies the global F10 switch each frame. Record only the
+            // effective frustum test in the queue, independently of Hi-Z and task cones.
+            if (_masterCulling != _stats.queue.frustumCulling)
+            {
+                _masterCulling = _stats.queue.frustumCulling;
+                if (!_run.finished && _run.submitted)
+                    restart();
+                else
+                    resetHistory();
+            }
+            _stats.queue.frustumCulling = _masterCulling && _frustumEnabled;
 
             // Start each shot in the original draw order. A cut has no useful temporal coherence.
             // A fixed view has no cuts at the tour's quarter points.
@@ -2815,7 +2862,8 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::VertexRemapStats _remapping;
         Bistro::GeometryCache _geometryCache;
         Bistro::RayLod _rayLod;
-        bool _byMaterial{}, _lastCulling{}, _autoLod{};
+        bool _byMaterial{}, _autoLod{};
+        bool _masterCulling = true, _frustumEnabled = true, _occlusionEnabled = true;
         float _lodPixels = 1.f;
         bool _sphereLod{}, _sphereFrustum{};
         bool _profileCulling = true;
