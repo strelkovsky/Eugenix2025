@@ -259,12 +259,16 @@ namespace Eugenix::Vulkan::Tutorial
                 _meshGroupSize = 32;
             }
 
+            // ImGui can enable triangle culling on either path. Match projected and clipFlags in Bistro.mesh.
+            constexpr auto triangleScratch = Bistro::MeshletData::maxVertices * (2 * sizeof(float) + sizeof(uint32_t));
+
             // Match the row split in BistroGather.comp, including possible padding on the final row.
             const auto count = data.clusters.size();
             const auto rows = (count + 65534) / 65535;
             if (mesh.maxMeshWorkGroupCount[0] < std::min<size_t>(count, 65535) ||
                 mesh.maxMeshWorkGroupCount[1] < rows || mesh.maxMeshWorkGroupTotalCount < count + rows - 1 ||
                 meshLimit < _meshGroupSize ||
+                mesh.maxMeshSharedMemorySize < triangleScratch ||
                 mesh.maxMeshOutputVertices < data.maxVertices ||
                 mesh.maxMeshOutputPrimitives < _maxTriangles)
                 return {};
@@ -310,12 +314,10 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto payload = lanes * taskEntryWords(packed) * sizeof(uint32_t);
                 // ImGui can switch paths. The mask variant needs the most shared memory.
                 const auto masks = (lanes / 32) * sizeof(uint32_t);
-                // Triangle culling can be enabled later in ImGui.
-                const auto projected = data.maxVertices * sizeof(vec4);
                 return mesh.maxTaskWorkGroupInvocations >= lanes && mesh.maxTaskWorkGroupSize[0] >= lanes &&
                        mesh.maxTaskPayloadSize >= payload && mesh.maxTaskSharedMemorySize >= masks &&
                        mesh.maxTaskPayloadAndSharedMemorySize >= payload + masks &&
-                       mesh.maxMeshPayloadAndSharedMemorySize >= payload + projected &&
+                       mesh.maxMeshPayloadAndSharedMemorySize >= payload + triangleScratch &&
                        mesh.maxTaskWorkGroupCount[0] >= std::min<size_t>(tasks, 65535) &&
                        mesh.maxTaskWorkGroupCount[1] >= taskRows &&
                        mesh.maxTaskWorkGroupTotalCount >= tasks + taskRows - 1 &&

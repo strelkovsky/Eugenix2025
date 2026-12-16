@@ -4373,3 +4373,60 @@ foreach ($path in "meshshader", "taskshader") {
 ```
 
 Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(NativeMeshFetch|NativeTaskFetch|FetchNoStorage|FetchUnpacked)$" --output-on-failure`.
+
+## Этап 61 · Niagara — Compact Triangle Culling
+
+В [mesh shader Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.mesh.glsl#L79-L140) для проверки треугольников сохраняются экранные координаты вершины и `clip.w`. В Bistro проверяются обе плоскости отсечения по глубине. [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) теперь вычисляет признаки пересечения один раз на вершину и передаёт их через общую память рабочей группы.
+
+- `projected[64]` содержит экранные координаты в пикселях (`vec2`). В `clipFlags[64]` на вершину приходится один `uint`. Треугольник объединяет флаги трёх вершин побитовым ИЛИ.
+- При `z <= 0` или `w <= 0` треугольник сразу передаётся растеризатору. При `z >= w` можно отбросить треугольник, который целиком лежит за пределами экрана. В остальных случаях с этим флагом пропускаем проверки субпиксельного размера и ориентации.
+- Для `TRIANGLES=on|stats` объём этих массивов уменьшился с **1024 до 768 байт на рабочую группу**. [GfxBenchmark.h](GfxBenchmark.h) учитывает 768 байт при проверке лимита общей памяти mesh shader и суммарного лимита вместе с данными от task shader. Режим можно переключать в ImGui. При `off` массивы отсутствуют в SPIR-V.
+
+### Замеры на RTX 3060
+
+Release, Bistro 1920×1080, два кадра в полёте. Для каждого пути взяли медиану пяти проездов по 600 измеряемых кадров сначала на `ff4ecd3`, затем с флагами. `Total draw` суммирует раннюю и позднюю отрисовку камеры.
+
+| Путь | Total draw до, мс | Total draw после, мс | GPU-кадр до, мс | GPU-кадр после, мс |
+| --- | ---: | ---: | ---: | ---: |
+| `meshshader` | 0,7408 | 0,7359 | 1,927 | 1,923 |
+| `taskshader` | 0,7529 | 0,7501 | 1,939 | 1,935 |
+
+Разница в 0,004 мс на кадр укладывается в разброс прогонов. Практический результат — экономия 25% памяти двух массивов. Настройки по умолчанию сохранены.
+
+### Проверка результата
+
+В режиме `TRIANGLES=stats` сравнили по 25 позиций камеры для каждой комбинации `meshshader|taskshader` и `words|native`. Все 100 пар изображений совпали побайтно с этапом 60. Совпали и счётчики сохранённых, внеэкранных, субпиксельных и обращённых от камеры треугольников. В 48 вариантах SPIR-V с отсечением проверены массивы из 64 `vec2` и 64 `uint`. В 24 вариантах без отсечения этих массивов нет.
+
+### Воспроизведение
+
+```powershell
+$exe = ".\Build\Vulkan\Release\VulkanSandbox.exe"
+$env:EUGENIX_BISTRO_TRIANGLES = "on"
+$env:EUGENIX_BISTRO_MESHLET_FETCH = "native"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "pcf"
+$env:EUGENIX_BISTRO_CLAS = "off"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_FRUSTUM = "on"
+$env:EUGENIX_BISTRO_CONES = "off"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_TASK_GROUP_SIZE = "64"
+$env:EUGENIX_BISTRO_TASK_PAYLOAD = "packed"
+$env:EUGENIX_BISTRO_TASK_COMPACTION = "mask"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_CULL_PROFILER = "on"
+$paths = "taskshader", "meshshader"
+foreach ($i in 1..5) {
+    foreach ($j in 0..1) {
+        $env:EUGENIX_BISTRO_SUBMISSION = $paths[($i + $j - 1) % 2]
+        & $exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
+
+Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(TriangleCulling|TriangleMesh|NativeMeshFetch|NativeTaskFetch)$" --output-on-failure`.

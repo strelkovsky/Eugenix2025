@@ -49,17 +49,21 @@ buffer MeshStream
 #endif
 
 #ifdef TRIANGLE_CULL
-shared vec4 projected[64];
+const uint nearClip = 1u;
+const uint farClip = 2u;
+shared vec2 projected[64];
+shared uint clipFlags[64];
 
 // Conservative single-sample tests. A primitive crossing the near plane still needs clipping.
 uint classifyTriangle(uvec3 indices, bool oneSided)
 {
-    vec4 a = projected[indices.x], b = projected[indices.y], c = projected[indices.z];
-    if (min(a.z, min(b.z, c.z)) <= 0.0 || min(a.w, min(b.w, c.w)) <= 0.0)
+    uint flags = clipFlags[indices.x] | clipFlags[indices.y] | clipFlags[indices.z];
+    if ((flags & nearClip) != 0u)
         return 0;
 
-    vec2 lo = min(a.xy, min(b.xy, c.xy));
-    vec2 hi = max(a.xy, max(b.xy, c.xy));
+    vec2 a = projected[indices.x], b = projected[indices.y], c = projected[indices.z];
+    vec2 lo = min(a, min(b, c));
+    vec2 hi = max(a, max(b, c));
     float pad = settings.z;
     vec2 size = settings.xy;
     if (any(lessThan(hi, vec2(-pad))) || any(greaterThan(lo, size + pad)))
@@ -67,7 +71,7 @@ uint classifyTriangle(uvec3 indices, bool oneSided)
 
     // Leave partial clipping and the resulting new vertices to the rasterizer.
     if (any(lessThan(lo, vec2(0))) || any(greaterThan(hi, size)) ||
-        a.z >= a.w || b.z >= b.w || c.z >= c.w)
+        (flags & farClip) != 0u)
         return 0;
 
     // Pixel centers are at n + 0.5. Expand both ends for subpixel snapping.
@@ -76,7 +80,7 @@ uint classifyTriangle(uvec3 indices, bool oneSided)
 
     if (oneSided)
     {
-        vec2 u = b.xy - a.xy, v = c.xy - a.xy;
+        vec2 u = b - a, v = c - a;
         // RasterLesson::bindDraw sets VK_FRONT_FACE_CLOCKWISE with a positive-height viewport.
         // Each component of each edge can move by up to twice the vertex tolerance.
         float bound = 2.0 * pad * (dot(abs(u) + abs(v), vec2(1)) + 4.0 * pad);
@@ -161,8 +165,10 @@ void main()
         clip.z = .5 * (clip.z + clip.w);
         gl_MeshVerticesEXT[i].gl_Position = clip;
 #ifdef TRIANGLE_CULL
-        vec2 pixel = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * settings.xy : vec2(0);
-        projected[i] = vec4(pixel, clip.zw);
+        projected[i] = clip.w > 0.0 ? (clip.xy / clip.w * 0.5 + 0.5) * settings.xy : vec2(0);
+        // Near clipping invalidates screen bounds. Far clipping still permits viewport rejection.
+        clipFlags[i] = (clip.z <= 0.0 || clip.w <= 0.0 ? nearClip : 0u) |
+                       (clip.z >= clip.w ? farClip : 0u);
 #endif
     }
 
