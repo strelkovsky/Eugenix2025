@@ -3533,3 +3533,90 @@ foreach ($offset in 3, 0, 1, 2, 3) {
     }
 }
 ```
+
+## Этап 48 · Niagara — GPU Shadow Profiler
+
+Включён по умолчанию для лучевых теней. После замера переключатель `GPU shadow profiler` в ImGui запускает новый проезд без перезагрузки геометрии. Для запуска из консоли используйте `EUGENIX_BISTRO_SHADOW_PROFILER=on|off`. Флаг независим от `EUGENIX_BISTRO_CULL_PROFILER`.
+
+| Этап | Режимы | Что входит |
+|---|---|---|
+| Trace | ray, soft, checkerboard | [Трассировка](../../Shaders/GfxBenchmark/BistroRay.comp) лучей к солнцу и запись маски |
+| Fill | checkerboard | [Восстановление](../../Shaders/GfxBenchmark/BistroShadowFill.comp) пропущенной половины пикселей |
+| Temporal | soft, checkerboard | [Репроекция](../../Shaders/GfxBenchmark/BistroShadowTemporal.comp), отбраковка истории по глубине и нормали, накопление |
+| Spatial | soft, checkerboard | [Двусторонний фильтр 5×5](../../Shaders/GfxBenchmark/BistroShadowSpatial.comp) |
+
+В ImGui возле каждого этапа указана его доля во времени теней. В заголовке показана доля всех этих этапов во времени GPU-кадра. `Live` показывает средние за последнее окно обновления. В итогах проезда и строке `Bistro GPU shadows` также есть P95 и P99. Для каждого кадра сначала складываем активные этапы, затем находим процентили полученных сумм. Кадры без доступных временных меток в выборку не попадают.
+
+[Дополнительная метка](GfxBenchmark.h) стоит между Temporal и Spatial. В остальных местах используются прежние границы проходов. Интервалы включают попавшие между метками переходы ресурсов. CPU читает результаты после сигнала fence текущего слота. При `off` дополнительная метка и детализация отключены. В общей строке `Bistro GPU passes` сохраняются прежние `Ray shadows`, `Shadow fill` и `Shadow denoise`. Последний равен сумме Temporal и Spatial. Повторно прибавлять детализацию ко времени кадра нельзя.
+
+[PCF 3×3](../../Shaders/GfxBenchmark/BistroLighting.glsl) выполняется внутри освещения. Отдельного замера PCF нет. Время подготовки статической карты теней видно в `Bistro GPU startup`. Построение и компактизация ускоряющих структур и подготовка OMM также измеряются отдельно от покадровой работы.
+
+### На что уходит время
+
+GeForce RTX 3060 12 ГБ, 1920×1080, Release, два кадра в полёте. Mesh shaders, 64 вершины и 96 треугольников на мешлет, hybrid, AABB, SPD, compute lighting, RT LOD auto с ошибкой 0,01. Для каждого режима один прогревочный запуск и шесть зачётных с циклической сменой порядка. Каждый запуск включает 60 кадров прогрева и 600 кадров измерения. В таблице приведены медианы по каждому столбцу в миллисекундах, поэтому суммы могут немного различаться. Прочерк означает отсутствие отдельного прохода или измерения.
+
+| Режим | Trace | Fill | Temporal | Spatial | Тени | P95 теней | P99 теней | Доля GPU | Кадр GPU |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| PCF | — | — | — | — | — | — | — | — | 1,901 |
+| Ray · CLAS | 2,068 | — | — | — | 2,068 | 2,465 | 2,979 | 53,2% | 3,893 |
+| Soft · CLAS | 2,111 | — | 0,205 | 0,344 | 2,660 | 3,298 | 3,657 | 58,9% | 4,514 |
+| Checkerboard · CLAS | 1,067 | 0,104 | 0,198 | 0,345 | 1,715 | 2,065 | 2,331 | 48,1% | 3,555 |
+| Checkerboard · CLAS, детализация выключена | 1,060 | 0,104 | — | — | 1,699 | — | — | — | 3,524 |
+| Checkerboard · BLAS | 0,566 | 0,106 | 0,200 | 0,352 | 1,223 | 1,393 | 1,591 | 39,8% | 3,069 |
+
+- **Checkerboard экономит около 0,95 мс на тенях** относительно soft с CLAS. Trace почти вдвое дешевле. Fill добавляет 0,10 мс, а оба фильтра по-прежнему работают в полном разрешении. На Spatial уходит около 63% времени фильтрации.
+- **На этой сцене и видеокарте обычный BLAS быстрее CLAS** во всех шести парах запусков checkerboard. При одинаковых 2 364 816 треугольниках для RT разница времени кадра в паре составила 0,44–0,54 мс. Почти весь выигрыш приходится на Trace. Обычный BLAS без компактизации вместе с TLAS занимает 157,75 МиБ, вариант с уплотнёнными CLAS — 70,46 МиБ. Это расход на ускоряющие структуры, без временных буферов и текстур. Для выбора режима на другом GPU стоит повторить сравнение, в том числе с компактизацией BLAS.
+- **Стоимость дополнительной метки** оценивал по парам checkerboard с CLAS в одном цикле. Время кадра с детализацией составило 3,523–3,741 мс, без неё 3,521–3,764 мс. Разность в парах менялась от −0,023 до +0,082 мс с медианой около +0,001 мс. Устойчивого замедления в этой серии не видно. Для строки без детализации время теней посчитано по сумме трёх основных проходов каждого запуска.
+
+### Проверка и воспроизведение
+
+[Проверки при компиляции](../RenderStatsChecks.cpp) охватывают в том числе две разные схемы с одинаковым количеством интервалов — soft с раздельной фильтрацией и checkerboard с общей. [BistroShadowProfiler](ShadowProfilerChecks.py) сверяет состав этапов, их сумму, долю GPU и время всего кадра с учётом округления. Проверены Direct и Temporal, один и два кадра в полёте, а также отключение детализации.
+
+На маршруте checkerboard с CLAS все 35 контрольных кадров побайтно совпали при включённой и отключённой детализации, а также с эталоном AABB этапа 46. С аппаратными запросами видимости получено в среднем 455 638 треугольников за кадр и 0 расхождений за 600 кадров. Переключение в ImGui «включено → выключено → включено» дало три замера с одной загрузкой геометрии.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^BistroShadowProfiler$'
+
+$env:EUGENIX_BISTRO_HIZ_MIP = "legacy"
+$env:EUGENIX_BISTRO_FRUSTUM_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_PIXEL_BUDGET = "1"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "default"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_BLAS_COMPACTION = "off"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_HIZ_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_CULL_PROFILER = "on"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+$modes = "pcf:on:on", "ray:on:on", "soft:on:on", "checkerboard:on:on",
+         "checkerboard:off:on", "checkerboard:on:off"
+foreach ($offset in 5, 0, 1, 2, 3, 4, 5) {
+    for ($i = 0; $i -lt $modes.Count; ++$i) {
+        $mode = $modes[($offset + $i) % $modes.Count] -split ":"
+        $env:EUGENIX_BISTRO_SHADOWS = $mode[0]
+        $env:EUGENIX_BISTRO_SHADOW_PROFILER = $mode[1]
+        $env:EUGENIX_BISTRO_CLAS = $mode[2]
+        .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```

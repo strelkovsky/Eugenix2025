@@ -4,7 +4,6 @@
 #include "Render/Vulkan/DeviceMemory.h"
 #include <imgui.h>
 #include <GLFW/glfw3.h>
-#include <numeric>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -119,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             _showLive = false;
         }
 
-        void sample(std::span<const double> intervals, size_t expected, CullLayout profile)
+        void sample(std::span<const double> intervals, size_t expected, PassLayout profile)
         {
             // The startup counts of forward and deferred can also occur in steady-state ray modes.
             if (intervals.size() == expected + PassTimings::startupCount)
@@ -158,9 +157,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto& timings = run.finished && !_showLive ? run.passes : _live;
             if (timings.frames)
             {
-                if (timings.layout.enabled)
+                if (timings.layout.cull.enabled)
                     drawCulling(timings);
-                const double sum = std::accumulate(timings.sums.begin(), timings.sums.end(), 0.);
+                if (timings.layout.profileShadows)
+                    drawShadows(timings, run, run.finished && !_showLive);
+                else if (timings.layout.mode < PassMode::Ray)
+                    ImGui::TextDisabled("PCF included in lighting");
+                const double sum = timings.total();
                 ImGui::Text("Mean %.3f ms   /   %u frames", sum / timings.frames, timings.frames);
                 if (ImGui::BeginTable("Pass timings", 4, ImGuiTableFlags_SizingFixedFit))
                 {
@@ -171,7 +174,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             continue;
                         const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(timings.label(i, timings.layout.temporal, run.shading));
+                        ImGui::TextUnformatted(timings.label(i, timings.layout.cull.temporal, run.shading));
                         ImGui::TableNextColumn();
                         ImGui::Text("%.3f ms", timings.average(i));
                         ImGui::TableNextColumn();
@@ -195,6 +198,27 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
       private:
+        static void drawShadows(const PassTimings& timings, const Measurement& run, bool measured)
+        {
+            ImGui::Text("GPU shadows   %.4f ms   (%.1f%% GPU)", timings.shadowTotal() / timings.frames,
+                        timings.shadowPercent());
+            if (measured)
+                ImGui::Text("P95 %.4f ms   P99 %.4f ms", run.shadowPercentile(95), run.shadowPercentile(99));
+            if (!ImGui::BeginTable("Shadow timings", 3, ImGuiTableFlags_SizingFixedFit))
+                return;
+            const double total = timings.shadowTotal() / timings.frames;
+            timings.shadowStages([total](const char* name, double ms)
+            {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(name);
+                ImGui::TableNextColumn();
+                ImGui::Text("%.4f ms", ms);
+                ImGui::TableNextColumn();
+                ImGui::Text("%.1f%%", total > 0. ? 100. * ms / total : 0.);
+            });
+            ImGui::EndTable();
+        }
+
         static void drawCulling(const PassTimings& timings)
         {
             ImGui::TextUnformatted("GPU culling (ms, included in geometry passes)");

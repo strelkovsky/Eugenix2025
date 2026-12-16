@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <numeric>
 #include <optional>
 #include <span>
 
@@ -100,6 +101,38 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     };
 
+    // Interval count alone is ambiguous: soft with a split filter has as many
+    // timestamps as checkerboard without the split.
+    enum class PassMode
+    {
+        Forward,
+        Deferred,
+        Ray,
+        Soft,
+        Checkerboard
+    };
+
+    struct PassLayout
+    {
+        CullLayout cull{};
+        PassMode mode{};
+        bool profileShadows{};
+
+        constexpr bool splitFilter() const
+        {
+            return profileShadows && mode >= PassMode::Soft;
+        }
+
+        constexpr bool operator==(const PassLayout&) const = default;
+
+        constexpr size_t intervals() const
+        {
+            constexpr size_t common = 8; // Geometry, Hi-Z and five final passes.
+            return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray) +
+                   (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter();
+        }
+    };
+
     struct PassTimings
     {
         static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
@@ -112,56 +145,97 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned lighting = 6;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
-        static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 + maxCullCheckpoints;
-        static constexpr size_t common = names.size() - 4;
+        static constexpr auto common = PassLayout{}.intervals();
+        static_assert(common + 4 == names.size());
+        static constexpr unsigned maxShadowCheckpoints = 1;
+        static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
+                                                maxCullCheckpoints + maxShadowCheckpoints;
 
         std::array<double, names.size()> sums{};
         unsigned frames{};
-        bool deferred{}, rays{}, filtered{}, checkerboard{};
-        CullLayout layout{};
+        PassLayout layout{};
         StreamTimings first, main;
+        double historyMs{}, spatialMs{};
 
-        // Only the two geometry intervals are subdivided. Keep their original totals
-        // in sums[] so frame time, percentages and old log parsers remain comparable.
+        // Keep the original pass totals in sums[] for frame percentages and log parsers.
         constexpr void addGeometry(std::span<const double> intervals, size_t& source)
         {
-            if (layout.enabled && (layout.temporal || layout.depth))
-                sums[0] += first.add(intervals, source, layout.temporal && layout.gather);
+            if (layout.cull.enabled && (layout.cull.temporal || layout.cull.depth))
+                sums[0] += first.add(intervals, source, layout.cull.temporal && layout.cull.gather);
             else
                 sums[0] += intervals[source++];
             sums[1] += intervals[source++]; // Hi-Z build
-            if (layout.enabled)
-                sums[2] += main.add(intervals, source, layout.gather);
+            if (layout.cull.enabled)
+                sums[2] += main.add(intervals, source, layout.cull.gather);
             else
                 sums[2] += intervals[source++];
         }
 
         constexpr bool active(size_t index) const
         {
-            return (index != shadows || rays) && (index != fill || checkerboard) &&
-                   (index != denoise || filtered) && (index != lighting || deferred);
+            return (index != shadows || layout.mode >= PassMode::Ray) &&
+                   (index != fill || layout.mode == PassMode::Checkerboard) &&
+                   (index != denoise || layout.mode >= PassMode::Soft) &&
+                   (index != lighting || layout.mode >= PassMode::Deferred);
         }
 
-        constexpr void add(std::span<const double> intervals, CullLayout profile = {})
+        // Return this frame's shadow cost for percentiles, excluding lighting and AS setup.
+        constexpr std::optional<double> add(std::span<const double> intervals, PassLayout profile = {})
         {
-            if (intervals.size() < profile.checkpoints() || (frames && profile != layout))
-                return;
-            // Each successive mode adds one interval, though fill runs before the filter.
-            const size_t n = intervals.size() - profile.checkpoints();
-            if (n < common || n > names.size() ||
-                (frames && n != common + deferred + rays + filtered + checkerboard))
-                return;
-            deferred = n >= common + 1;
-            rays = n >= common + 2;
-            filtered = n >= common + 3;
-            checkerboard = n == names.size();
+            if (intervals.size() != profile.intervals() || (frames && profile != layout))
+                return std::nullopt;
             layout = profile;
             size_t source = 0;
             addGeometry(intervals, source);
+            double shadowMs = 0.;
             for (size_t i = shadows; i < names.size(); ++i)
-                if (active(i))
-                    sums[i] += intervals[source++];
+            {
+                if (!active(i))
+                    continue;
+                double ms = intervals[source++];
+                if (i == denoise && layout.splitFilter())
+                {
+                    historyMs += ms;
+                    const double spatial = intervals[source++];
+                    spatialMs += spatial;
+                    ms += spatial;
+                }
+                if (i < lighting)
+                    shadowMs += ms;
+                sums[i] += ms;
+            }
             ++frames;
+            return shadowMs;
+        }
+
+        constexpr double shadowTotal() const
+        {
+            return sums[shadows] + sums[fill] + sums[denoise];
+        }
+
+        constexpr double total() const
+        {
+            return std::accumulate(sums.begin(), sums.end(), 0.);
+        }
+
+        constexpr double shadowPercent() const
+        {
+            const double frame = total();
+            return frame > 0. ? 100. * shadowTotal() / frame : 0.;
+        }
+
+        void shadowStages(const auto& emit) const
+        {
+            if (!frames || !layout.profileShadows)
+                return;
+            emit("Trace", average(shadows));
+            if (layout.mode == PassMode::Checkerboard)
+                emit("Fill", average(fill));
+            if (layout.mode >= PassMode::Soft)
+            {
+                emit("Temporal", historyMs / frames);
+                emit("Spatial", spatialMs / frames);
+            }
         }
 
         constexpr double average(size_t i) const
@@ -173,9 +247,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             if (index == lighting && lightingGroup(shading))
                 return "Compute lighting";
-            if (deferred && index == 0 && temporal)
+            if (layout.mode >= PassMode::Deferred && index == 0 && temporal)
                 return "Early G-Buffer";
-            if (deferred && index == 2)
+            if (layout.mode >= PassMode::Deferred && index == 2)
                 return temporal ? "Late G-Buffer" : "G-Buffer";
             if (temporal && index == 0)
                 return "Early geometry";
@@ -187,13 +261,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // Both the panel and the log show the same non-overlapping intervals.
         void streams(const auto& emit) const
         {
-            if (!frames || !layout.enabled)
+            const auto& cull = layout.cull;
+            if (!frames || !cull.enabled)
                 return;
-            if (layout.temporal || layout.depth)
-                emit(layout.temporal ? "Early" : "Depth", first.mean(frames), layout.temporal && layout.gather);
-            emit(layout.temporal ? "Late" : "Main", main.mean(frames), layout.gather);
-            if (layout.temporal || layout.depth)
-                emit("Total", (first + main).mean(frames), layout.gather);
+            if (cull.temporal || cull.depth)
+                emit(cull.temporal ? "Early" : "Depth", first.mean(frames), cull.temporal && cull.gather);
+            emit(cull.temporal ? "Late" : "Main", main.mean(frames), cull.gather);
+            if (cull.temporal || cull.depth)
+                emit("Total", (first + main).mean(frames), cull.gather);
         }
 
         void print(bool temporal, Shading shading) const
@@ -208,7 +283,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (active(i))
                     std::printf(" | %s %.4f ms", label(i, temporal, shading), average(i));
             std::puts("");
-            if (layout.enabled)
+            if (layout.cull.enabled)
             {
                 std::printf("Bistro GPU culling (%u frames)", frames);
                 streams([](const char* name, StreamTimings times, bool gathered)
@@ -386,7 +461,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         unsigned submitted{};
         bool finished{};
         double fps{}, gpu{}, cpu{}, triangles{}, draws{};
-        std::array<double, samples> times{};
+        std::array<double, samples> times{}, shadowTimes{};
         double visibleParts{}, sceneDraws{}, sceneTriangles{}, visibleTriangles{}, indirectCommands{};
         std::array<double, 3> levels{};
         double coneRejected{}, coneTriangles{};
@@ -412,7 +487,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         void complete(const RenderStats& frame, VkExtent2D extent, std::span<const double> intervals,
-                      Visibility camera, CullLayout profile)
+                      Visibility camera, PassLayout profile)
         {
             if (finished)
                 return;
@@ -423,7 +498,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             if (frame.gpuMs)
             {
-                passes.add(intervals, profile);
+                if (auto shadow = passes.add(intervals, profile); shadow && profile.profileShadows)
+                    shadowTimes[passes.frames - 1] = *shadow;
                 times[queries++] = *frame.gpuMs;
                 gpu += *frame.gpuMs;
             }
@@ -485,6 +561,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             std::puts("");
             passes.print(temporal, shading);
+            if (passes.frames && passes.layout.profileShadows)
+            {
+                std::sort(shadowTimes.begin(), shadowTimes.begin() + passes.frames);
+                std::printf("Bistro GPU shadows (%u frames)", passes.frames);
+                passes.shadowStages([](const char* name, double ms)
+                {
+                    std::printf(" | %s %.4f ms", name, ms);
+                });
+                std::printf(" | Total %.4f ms | %.2f%% GPU | p95 %.4f ms | p99 %.4f ms\n",
+                            passes.shadowTotal() / passes.frames, passes.shadowPercent(),
+                            shadowPercentile(95), shadowPercentile(99));
+            }
             std::fflush(stdout);
         }
 
@@ -505,6 +593,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             return candidates ? reduction(totalTriangles, visibleTriangles)
                               : reduction(visibleTriangles, sceneTriangles + saved + coneTriangles);
+        }
+
+        double shadowPercentile(unsigned p) const
+        {
+            return passes.frames ? shadowTimes[(passes.frames * p + 99) / 100 - 1] : 0;
         }
 
         double percentile(unsigned p) const

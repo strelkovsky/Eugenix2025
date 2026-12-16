@@ -739,6 +739,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CULL_PROFILER must be on or off");
             _profileCulling = cullProfiler != "off";
 
+            const auto shadowProfiler = Bistro::environment("EUGENIX_BISTRO_SHADOW_PROFILER");
+            if (!shadowProfiler.empty() && shadowProfiler != "on" && shadowProfiler != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADOW_PROFILER must be on or off");
+            _profileShadows = shadowProfiler != "off";
+
             const auto hiz = Bistro::environment("EUGENIX_BISTRO_HIZ_BOUNDS");
             if (!hiz.empty() && hiz != "aabb" && hiz != "sphere" && hiz != "hybrid")
                 return fail(ErrorKind::Initialization,
@@ -1014,13 +1019,31 @@ namespace Eugenix::Vulkan::Tutorial
             return softShadows() && _checkerboard;
         }
 
+        Bistro::PassMode passMode() const
+        {
+            using Bistro::PassMode;
+            if (checkerboardShadows())
+                return PassMode::Checkerboard;
+            if (softShadows())
+                return PassMode::Soft;
+            if (_rayEnabled)
+                return PassMode::Ray;
+            return usesGBuffer() ? PassMode::Deferred : PassMode::Forward;
+        }
+
         const char* shadowMode() const
         {
-            if (checkerboardShadows())
+            switch (passMode())
+            {
+            case Bistro::PassMode::Checkerboard:
                 return "checkerboard";
-            if (softShadows())
+            case Bistro::PassMode::Soft:
                 return "soft";
-            return _rayEnabled ? "ray" : "pcf";
+            case Bistro::PassMode::Ray:
+                return "ray";
+            default:
+                return "pcf";
+            }
         }
 
         void resetHistory()
@@ -1101,8 +1124,9 @@ namespace Eugenix::Vulkan::Tutorial
             // Ignore slots submitted before a resize or a manual restart.
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
-            const auto passes = Bistro::PassTimings::common + usesGBuffer() + _rayEnabled + softShadows() +
-                                checkerboardShadows() + profile.checkpoints();
+            // Shadow settings change only on restart, which invalidates every pending slot.
+            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows};
+            const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
             if (completed != Completion::None)
@@ -1133,10 +1157,10 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
                 if (startup)
-                    _profiler.sample(intervals, passes + extra, profile);
+                    _profiler.sample(intervals, passes + extra, layout);
             }
             else
-                _profiler.sample(intervals, passes, profile);
+                _profiler.sample(intervals, passes, layout);
             if (_pending[_frameIndex])
             {
                 // Report the same starting view for short comparisons, outside the timed interval.
@@ -1150,7 +1174,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 view.levels[1], view.levels[2], usesMeshlets() ? "meshlets" : "primitives",
                                 view.triangles);
                 }
-                _run.complete(frame, extent, intervals, *_pending[_frameIndex], profile);
+                _run.complete(frame, extent, intervals, *_pending[_frameIndex], layout);
                 _pending[_frameIndex].reset();
                 if (_run.finished)
                 {
@@ -1352,6 +1376,8 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
                     if (_submission != Submission::Direct &&
                         ImGui::Checkbox("GPU culling profiler", &_profileCulling))
+                        restart();
+                    if (_rayEnabled && ImGui::Checkbox("GPU shadow profiler", &_profileShadows))
                         restart();
                     const bool clusters = usesMeshlets();
                     if (clusters)
@@ -2278,6 +2304,8 @@ namespace Eugenix::Vulkan::Tutorial
                         .output = current};
             EX_TRY(run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height));
             sample(current);
+            if (_profileShadows)
+                EX_TRY(gpuCheckpoint(cmd)); // Reprojection and accumulation, before the spatial filter.
 
             // Only the temporal result feeds the next frame, avoiding repeated spatial blur.
             _filteredMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -2548,6 +2576,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _lodPixels = 1.f;
         bool _sphereLod{}, _sphereFrustum{};
         bool _profileCulling = true;
+        bool _profileShadows = true;
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};

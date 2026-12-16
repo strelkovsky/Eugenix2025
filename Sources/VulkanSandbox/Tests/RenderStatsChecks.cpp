@@ -113,30 +113,32 @@ namespace
             sum += passes.average(i);
         PassTimings deferred;
         constexpr double split[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
-        deferred.add(split);
+        deferred.add(split, {{}, PassMode::Deferred});
         deferred.add(intervals); // Do not mix recording layouts after a mode switch.
         PassTimings rays;
         constexpr double traced[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-        rays.add(traced);
-        rays.add(split);
+        rays.add(traced, {{}, PassMode::Ray});
+        rays.add(split, {{}, PassMode::Deferred});
         PassTimings soft;
         constexpr double filtered[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
-        soft.add(filtered);
-        soft.add(traced);
+        soft.add(filtered, {{}, PassMode::Soft});
+        soft.add(traced, {{}, PassMode::Ray});
         PassTimings checkerboard;
         constexpr double filled[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-        checkerboard.add(filled);
-        checkerboard.add(filtered);
-        soft.add(filled);
-        return checkerboard.frames == 1 && checkerboard.checkerboard && checkerboard.average(4) == 5 &&
+        checkerboard.add(filled, {{}, PassMode::Checkerboard});
+        checkerboard.add(filtered, {{}, PassMode::Soft});
+        soft.add(filled, {{}, PassMode::Checkerboard});
+        return checkerboard.frames == 1 && checkerboard.layout.mode == PassMode::Checkerboard &&
+               checkerboard.average(4) == 5 &&
                checkerboard.average(5) == 6 && checkerboard.average(6) == 7 && checkerboard.average(11) == 12 &&
-               soft.frames == 1 && soft.filtered && soft.average(3) == 4 && soft.average(4) == 0 &&
+               soft.frames == 1 && soft.layout.mode == PassMode::Soft &&
+               soft.average(3) == 4 && soft.average(4) == 0 &&
                soft.average(5) == 5 && soft.average(6) == 6 && soft.average(11) == 11 &&
-               rays.frames == 1 && rays.deferred && rays.rays && !rays.filtered && rays.average(3) == 4 &&
+               rays.frames == 1 && rays.layout.mode == PassMode::Ray && rays.average(3) == 4 &&
                rays.average(5) == 0 && rays.average(6) == 5 && rays.average(11) == 10 &&
                passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2 &&
-               !passes.deferred && passes.average(6) == 0 && passes.average(7) == 1 &&
-               deferred.deferred && deferred.frames == 1 && deferred.average(3) == 0 &&
+               passes.layout.mode == PassMode::Forward && passes.average(6) == 0 && passes.average(7) == 1 &&
+               deferred.layout.mode == PassMode::Deferred && deferred.frames == 1 && deferred.average(3) == 0 &&
                deferred.average(5) == 0 && deferred.average(6) == 4 && deferred.average(11) == 9;
     }
 
@@ -149,10 +151,10 @@ namespace
         constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
         constexpr auto full = std::size(values);
         PassTimings passes;
-        passes.add(values, temporal);
-        passes.add({}, temporal);
-        passes.add(values, temporal);
-        passes.add(std::span(values).first(full - 1), depth); // Same shading, different layout.
+        passes.add(values, {temporal, PassMode::Checkerboard});
+        passes.add({}, {temporal, PassMode::Checkerboard});
+        passes.add(values, {temporal, PassMode::Checkerboard});
+        passes.add(std::span(values).first(full - 1), {depth, PassMode::Checkerboard});
         const auto total = (passes.first + passes.main).mean(passes.frames);
         if (passes.frames != 2 || total.cull != 6 || total.gather != 8 || total.draw != 10 ||
             passes.average(0) != 6 || passes.average(1) != 4 || passes.average(2) != 18 ||
@@ -163,11 +165,12 @@ namespace
         {
             PassTimings forward;
             const size_t count = PassTimings::common + layout.checkpoints();
-            forward.add(std::span(values).first(count), layout);
+            forward.add(std::span(values).first(count), {layout});
             double sum = 0;
             for (double ms : forward.sums)
                 sum += ms;
-            if (forward.frames != 1 || forward.deferred || sum != double(count * (count + 1)) / 2)
+            if (forward.frames != 1 || forward.layout.mode != PassMode::Forward ||
+                sum != double(count * (count + 1)) / 2)
                 return false;
             if (layout == depth && (forward.first.cull != 1 || forward.first.gather != 0 ||
                                     forward.first.draw != 2 || forward.average(1) != 3 ||
@@ -181,6 +184,35 @@ namespace
                 return false;
         }
         return true;
+    }
+
+    constexpr bool checkShadowTimings()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        constexpr PassLayout soft{{}, PassMode::Soft, true};
+        constexpr PassLayout unsplit{{}, PassMode::Checkerboard};
+        static_assert(soft.intervals() == unsplit.intervals());
+        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
+        const auto frame = std::span(values).first(soft.intervals());
+        PassTimings passes;
+        if (passes.add(frame, soft) != 15 || passes.historyMs != 5 || passes.spatialMs != 6 ||
+            passes.average(PassTimings::denoise) != 11 || passes.average(PassTimings::lighting) != 7)
+            return false;
+        passes.add(frame, unsplit); // Equal size, different meaning.
+        passes.add(frame.first(11), soft);
+        if (passes.frames != 1 || passes.total() != 78 || passes.shadowTotal() != 15)
+            return false;
+
+        constexpr PassLayout full{{true, true, false, true}, PassMode::Checkerboard, true};
+        static_assert(full.intervals() + PassTimings::startupCount - 1 == PassTimings::checkpoints);
+        PassTimings combined;
+        combined.add(values, full);
+        combined.add(values, full);
+        return combined.frames == 2 && combined.total() == 306 && combined.shadowTotal() == 76 &&
+               combined.average(PassTimings::shadows) == 8 && combined.average(PassTimings::fill) == 9 &&
+               combined.historyMs == 20 && combined.spatialMs == 22 &&
+               combined.average(PassTimings::denoise) == 21 && combined.average(PassTimings::lighting) == 12 &&
+               combined.average(11) == 17 && PassTimings{}.shadowPercent() == 0;
     }
 
     constexpr bool checkShadowGrid()
@@ -374,6 +406,7 @@ namespace
     static_assert(checkBistroReduction());
     static_assert(checkPassTimings());
     static_assert(checkCullingTimings());
+    static_assert(checkShadowTimings());
     static_assert(checkShadowGrid());
     static_assert(checkLightingGrid());
     static_assert(checkLocalMemory());
