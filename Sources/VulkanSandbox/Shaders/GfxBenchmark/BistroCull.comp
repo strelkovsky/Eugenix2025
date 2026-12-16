@@ -18,6 +18,8 @@ layout(std140, binding = 0) uniform Camera
     ivec2 viewport;
     int hizMode; // 0: legacy scan, 1: coarse 2x2, 2: adaptive 2x2.
     uint sphereLod;
+    vec2 clipRange;
+    uint sphereHiz;
 };
 
 struct Group
@@ -132,11 +134,33 @@ uint selectLod(vec4 center, vec4 extents, vec4 sphere, uint lod1, uint lod2)
 }
 
 #ifdef HIZ
-bool occluded(vec3 center, vec3 extents)
+// Tangent bounds for Bistro's symmetric perspective projection. Clip w is
+// the positive view depth. A sphere crossing the near plane must survive.
+bool projectSphere(vec4 sphere, out vec2 lo, out vec2 hi, out float nearest)
 {
-    vec2 lo = vec2(1);
-    vec2 hi = vec2(-1);
-    float nearest = 1.0;
+    vec4 clip = vp * vec4(sphere.xyz, 1.0);
+    float r = sphere.w;
+    float front = clip.w - r;
+    if (front <= clipRange.x)
+        return false;
+
+    // Solve the two tangent slopes per axis, already scaled to NDC.
+    vec2 scale = (2.0 * eyeFocal.w) / vec2(viewport);
+    float denominator = front * (clip.w + r);
+    vec2 delta = r * sqrt(clip.xy * clip.xy + scale * scale * denominator);
+    lo = max((clip.xy * clip.w - delta) / denominator, vec2(-1.0));
+    hi = min((clip.xy * clip.w + delta) / denominator, vec2(1.0));
+
+    // Standard Vulkan depth [0,1] after Bistro's NO-to-ZO conversion.
+    nearest = (1.0 - clipRange.x / front) * (clipRange.y / (clipRange.y - clipRange.x));
+    return all(lessThanEqual(lo, hi));
+}
+
+bool projectBox(vec3 center, vec3 extents, out vec2 lo, out vec2 hi, out float nearest)
+{
+    lo = vec2(1);
+    hi = vec2(-1);
+    nearest = 1.0;
     for (int i = 0; i < 8; ++i)
     {
         vec3 signCorner = vec3((i & 1) != 0 ? 1 : -1, (i & 2) != 0 ? 1 : -1, (i & 4) != 0 ? 1 : -1);
@@ -150,6 +174,20 @@ bool occluded(vec3 center, vec3 extents)
         hi = max(hi, ndc.xy);
         nearest = min(nearest, ndc.z * 0.5 + 0.5);
     }
+    return true;
+}
+
+bool occluded(vec3 center, vec3 extents, vec4 sphere)
+{
+    vec2 lo, hi;
+    float nearest;
+    if (sphereHiz != 0u)
+    {
+        if (!projectSphere(sphere, lo, hi, nearest))
+            return false;
+    }
+    else if (!projectBox(center, extents, lo, hi, nearest))
+        return false;
 
     // Expand by a pixel to cover rounding at projected edges. The Vulkan viewport is positive.
     ivec2 last = viewport - 1;
@@ -295,7 +333,7 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 #endif
 #endif
 #ifdef HIZ
-    bool blocked = occluded(center, extents);
+    bool blocked = occluded(center, extents, sphere);
 #ifdef TEMPORAL_LATE
     setHistory(index, !blocked);
     if (early)

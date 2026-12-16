@@ -1,0 +1,50 @@
+"""Compare the two Hi-Z projections with the same frustum, camera LOD and draw order."""
+
+import os
+import re
+import subprocess
+import sys
+
+
+def run(submission, shape):
+    env = dict(os.environ, EUGENIX_BISTRO_SUBMISSION=submission, EUGENIX_BISTRO_HIZ_BOUNDS=shape,
+               EUGENIX_BISTRO_CULLING="primitive", EUGENIX_BISTRO_FRUSTUM_BOUNDS="aabb",
+               EUGENIX_BISTRO_LOD="auto", EUGENIX_BISTRO_LOD_BOUNDS="aabb",
+               EUGENIX_BISTRO_LOD_PIXEL_BUDGET="1", EUGENIX_BISTRO_PYRAMID="mips",
+               EUGENIX_BISTRO_HIZ_MIP="legacy", EUGENIX_BISTRO_GEOMETRY_CACHE="on",
+               EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_SHADOWS="pcf")
+    app = subprocess.run([sys.argv[1], "81", "--frames-in-flight", "2", "--frames", "664"],
+                         env=env, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors="replace")
+    log = app.stdout
+    if app.returncode or any(s in log for s in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]")):
+        raise RuntimeError(log)
+    if "Bistro GPU indirect unavailable" in log or f"Bistro {submission} unavailable" in log:
+        print(f"{submission} unavailable")
+        sys.exit(77)
+    if (f"Bistro Hi-Z bounds | {shape}" not in log or f"Bistro submission {submission} |" not in log or
+            "Bistro frustum bounds | aabb" not in log or "Bistro camera LOD bounds | aabb" not in log):
+        raise RuntimeError(log)
+
+    if submission == "hiz":
+        visible = re.search(r"Bistro culling \| Primitives on \| ([\d.]+) / \d+ visible .*? (\d+) scene triangles", log)
+    else:
+        visible = re.search(r"Bistro meshlet culling on \| ([\d.]+) / .*? (\d+) rendered triangles", log)
+    skipped = re.search(r"(\d+) triangles skipped", log)
+    if not visible or not skipped:
+        raise RuntimeError(log)
+    drawn, hidden = int(visible[2]), int(skipped[1])
+    if not drawn or not hidden:
+        raise RuntimeError(log)
+    print(submission, shape, visible[1], "in frustum,", drawn, "drawn,", hidden, "skipped", flush=True)
+    return visible[1], drawn, hidden
+
+
+for mode in ("hiz", "meshlets"):
+    box = run(mode, "aabb")
+    sphere = run(mode, "sphere")
+    # Drawn and skipped counts are independently rounded averages over 600 frames.
+    if box[0] != sphere[0] or abs(sum(box[1:]) - sum(sphere[1:])) > 1:
+        raise RuntimeError(f"{mode}: changing Hi-Z altered the input geometry")
+    if box[2] == sphere[2]:
+        raise RuntimeError(f"{mode}: projection did not change occlusion on the Bistro tour")

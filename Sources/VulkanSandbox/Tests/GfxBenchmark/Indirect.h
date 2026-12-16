@@ -69,6 +69,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         alignas(16) ivec2 viewport{};
         int32_t hizMode{};
         uint32_t sphereLod{};
+        alignas(8) vec2 clipRange{};
+        uint32_t sphereHiz{};
     };
 
     struct alignas(16) CullGroup
@@ -85,10 +87,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         vec4 sphere;
     };
 
-    static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
+    static_assert(sizeof(CullCamera) == 224 && offsetof(CullCamera, vp) == 128);
     static_assert(offsetof(CullCamera, historyValid) == 124);
     static_assert(offsetof(CullCamera, viewport) == 192 && offsetof(CullCamera, hizMode) == 200);
     static_assert(offsetof(CullCamera, sphereLod) == 204);
+    static_assert(offsetof(CullCamera, clipRange) == 208 && offsetof(CullCamera, sphereHiz) == 216);
     static_assert(sizeof(CullGroup) == 64 && offsetof(CullGroup, sphere) == 48);
     static_assert(sizeof(CullPrimitive) == 80 && offsetof(CullPrimitive, sphere) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);

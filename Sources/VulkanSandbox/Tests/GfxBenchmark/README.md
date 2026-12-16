@@ -3221,3 +3221,109 @@ Measure-BistroFrustum -Modes $modes -Offsets 3,0,1,2,3
 [array]::Reverse($modes)
 Measure-BistroFrustum -Modes $modes -Offsets 0,1,2,3
 ```
+
+## Этап 45 · Niagara — Bounding Sphere Occlusion Culling
+
+В тесте 81 появилась независимая настройка `EUGENIX_BISTRO_HIZ_BOUNDS=aabb|sphere`. В ImGui после замера переключи **Bounding sphere Hi-Z** рядом с выбором уровня пирамиды. Переключатель доступен в режимах с Hi-Z. Он сбрасывает историю видимости и запускает новый замер без перезагрузки сцены.
+
+По умолчанию используется AABB. Чтобы сравнить только проекцию для Hi-Z, оставь `EUGENIX_BISTRO_FRUSTUM_BOUNDS=aabb` и `EUGENIX_BISTRO_LOD_BOUNDS=aabb`. В режиме `hiz` пирамиду строим после отдельного прохода глубины. В режимах с историей видимости проверка выполняется в позднем проходе. При отключении отсечения через F10 проверка Hi-Z также выключается.
+
+### Проекция сферы
+
+В [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/math.h#L1-L20) экранные границы получаются из касательных к сфере. В [BistroCull.comp](../../Shaders/GfxBenchmark/BistroCull.comp) используется эквивалентная формула для симметричной перспективной камеры Bistro. Для примитива берём сферу этапа 43. Для каждого мешлета берём его собственную сферу этапа 44. Буферы геометрии и кэш версии 5 не изменились.
+
+Обозначим через `q` проекцию центра до деления на `w`, через `r` радиус в мировых единицах, через `f` фокусное расстояние в пикселях. По каждой оси вычисляем границы в NDC.
+
+```text
+front = q.w − r
+D = (q.w − r) × (q.w + r)
+scale = 2 × f / размер кадра по оси
+delta = r × sqrt(q.axis² + scale² × D)
+min, max = (q.axis × q.w ± delta) / D
+depth = (1 − near / front) × far / (far − near)
+```
+
+Если `front ≤ near`, объект остаётся видимым. Это также покрывает случай, когда камера внутри сферы. В [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/drawcull.comp.glsl#L82-L91) применяется обратная глубина. В Bistro ближней плоскости соответствует 0, дальней — 1. Границы берутся из тех же констант, что и при создании матрицы камеры. Объект скрыт, только если его ближайшая глубина больше максимума в проверяемых ячейках с запасом 0,00001.
+
+У AABB и сферы общий код расширения прямоугольника на один пиксель, выбора mip и чтения глубины. Поддерживаются `legacy`, `coarse`, `adaptive`, обычные mip-уровни и атлас SPD.
+
+### Видимость на Bistro
+
+GeForce RTX 3060, Release, 1920 × 1080. Гибридные мешлеты 64/96, mesh-шейдеры, SPD, compute-освещение и шахматные тени. Бюджет камеры равен 1 px. Для LOD и отсечения по пирамиде видимости использован AABB. Во всех четырёх сериях до проверки Hi-Z оставалось в среднем 22 399,8 мешлета и 843 055 треугольников за кадр.
+
+| Выбор mip | Границы Hi-Z | Скрыто мешлетов | Пропущено треугольников | Отрисовано треугольников |
+|---|---|---:|---:|---:|
+| legacy | AABB | 10 341,6 | 387 417 | 455 638 |
+| legacy | Сфера | 9 692,1 | 364 790 | 478 265 |
+| adaptive | AABB | 9 253,1 | 347 907 | 495 148 |
+| adaptive | Сфера | 8 708,8 | 328 221 | 514 834 |
+
+В каждом запуске аппаратные запросы совпали с расчётом видимости на всех 600 измеренных кадрах. В режиме `legacy` сфера добавила 22 627 треугольников за кадр (+4,97%), в `adaptive` — 19 686 (+3,98%). У вытянутых мешлетов сфера может занимать большую площадь на экране и давать меньшую глубину ближайшей точки. Оба эффекта делают отсечение более осторожным.
+
+### Сравнение изображений
+
+Снимки сделаны с одним кадром в полёте на 35 позициях маршрута, включая смены ракурса.
+
+- Вариант AABB с `legacy` побайтно совпал с этапом 44. При `adaptive` совпали все 35 пар AABB и сферы. При одновременном включении сфер для LOD, frustum и Hi-Z все 35 кадров совпали с тем же вариантом этапа 44, где для Hi-Z использовался AABB.
+- В первом прогоне сферы с `legacy` отличались 239 пикселей суммарно на шести кадрах. Максимальная разница составила 19 из 255 на канал. При повторном запуске с теми же настройками все 35 кадров совпали с AABB. Причина разового расхождения не установлена.
+- С отдельным проходом глубины (`hiz`) обе проекции совпали с контрольной отрисовкой `bindless` без Hi-Z во всех 35 кадрах.
+
+### Время GPU
+
+Захват и счётчики примитивов отключены, два кадра в полёте. После прогрева каждой конфигурации выполнено по четыре запуска в циклическом порядке с 600 измеренными кадрами на запуск. В таблице приведены медианы по запускам. Время G-Buffer включает ранний и поздний проходы.
+
+| Выбор mip | Границы Hi-Z | G-Buffer, мс | GPU за кадр, мс | Диапазон средних, мс | p95, мс |
+|---|---|---:|---:|---:|---:|
+| legacy | AABB | 0,8176 | 3,5570 | 3,539–3,656 | 4,0355 |
+| legacy | Сфера | 0,8314 | 3,5945 | 3,572–3,617 | 4,1405 |
+| adaptive | AABB | 0,8410 | 3,6255 | 3,623–3,662 | 4,1630 |
+| adaptive | Сфера | 0,8470 | 3,6250 | 3,587–3,633 | 4,1130 |
+
+**Оставляем AABB и legacy по умолчанию.** На этом маршруте они дают меньше всего отрисованных треугольников. В режиме `legacy` медиана времени кадра со сферой выше на 0,0375 мс. В `adaptive` разница составляет 0,0005 мс в пользу сферы. Диапазоны времени в обеих парах пересекаются. Замер всего кадра включает и стоимость проекции, и последующую отрисовку, поэтому по нему нельзя судить о скорости формулы в отдельности.
+
+### Проверка и воспроизведение
+
+[HiZBoundsChecks.py](HiZBoundsChecks.py) запускает обе проекции в режимах `hiz` и `meshlets`. Тест сравнивает число видимых объектов до Hi-Z и сумму отрисованных и скрытых треугольников. Допускается расхождение в один треугольник из-за округления средних значений. Тест также проверяет, что на маршруте Bistro смена проекции действительно меняет число скрытых треугольников.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^BistroHiZSphere$'
+
+$env:EUGENIX_BISTRO_FRUSTUM_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_PIXEL_BUDGET = "1"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "default"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_CLAS = "on"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "checkerboard"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+$modes = "legacy:aabb", "legacy:sphere", "adaptive:aabb", "adaptive:sphere"
+foreach ($offset in 3, 0, 1, 2, 3) {
+    for ($i = 0; $i -lt $modes.Count; ++$i) {
+        $mode = $modes[($offset + $i) % $modes.Count] -split ":"
+        $env:EUGENIX_BISTRO_HIZ_MIP = $mode[0]
+        $env:EUGENIX_BISTRO_HIZ_BOUNDS = $mode[1]
+        .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
