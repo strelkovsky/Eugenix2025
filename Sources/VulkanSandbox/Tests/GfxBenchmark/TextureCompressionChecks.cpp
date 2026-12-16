@@ -1,4 +1,5 @@
 #include "Dds.h"
+#include "ShadowAlpha.h"
 
 using namespace Eugenix::Vulkan;
 using Tutorial::Bistro::DdsImage;
@@ -59,8 +60,54 @@ constexpr bool checkHeader()
     return DdsImage::valid(h, VK_FORMAT_BC5_UNORM_BLOCK, 148 + 16, 1);
 }
 
+constexpr bool checkAlbedo()
+{
+    using namespace Eugenix::Vulkan::Tutorial::Bistro;
+    std::array<uint8_t, 8> rgba{0, 0, 0, 128, 0, 0, 0, 255};
+    if (!opaqueRgba(rgba) || opaqueRgba({}))
+        return false;
+    rgba[7] = 127;
+    if (opaqueRgba(rgba))
+        return false;
+
+    std::array<uint8_t, 32> data{};
+    data[0] = 1;
+    // A second block is ignored for mip zero of a 4x4 image, but needed at width 5.
+    if (!opaqueBc7(data, 4, 4) || opaqueBc7(data, 5, 4) || opaqueBc7(data, 9, 4))
+        return false;
+    for (unsigned mode = 0; mode < 4; ++mode)
+    {
+        data[0] = uint8_t(1u << mode);
+        if (!opaqueBc7(data, 1, 1))
+            return false;
+    }
+
+    auto check = [](uint8_t header, std::initializer_list<unsigned> highBits)
+    {
+        std::array<uint8_t, 16> block{};
+        block[0] = header;
+        for (auto bit : highBits)
+            block[bit / 8] |= uint8_t(1u << (bit % 8));
+        if (!opaqueBc7(block, 4, 4))
+            return false;
+        for (auto bit : highBits)
+        {
+            auto mixed = block;
+            mixed[bit / 8] ^= uint8_t(1u << (bit % 8));
+            if (opaqueBc7(mixed, 4, 4))
+                return false;
+        }
+        return true;
+    };
+    return check(0x10, {43, 49}) && check(0x30, {12, 17}) && check(0x50, {22, 27}) &&
+           check(0x70, {32, 37}) && check(0x20, {57, 65}) && check(0x60, {14, 21}) &&
+           check(0xa0, {28, 35}) && check(0xe0, {42, 49}) && check(0x40, {55, 62}) &&
+           check(0x80, {78, 83, 88, 93});
+}
+
 int main()
 {
+    static_assert(checkAlbedo());
     static_assert(checkCopies());
     static_assert(checkHeader());
 }

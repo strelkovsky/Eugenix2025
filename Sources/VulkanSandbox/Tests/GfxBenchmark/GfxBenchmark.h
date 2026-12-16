@@ -664,6 +664,15 @@ namespace Eugenix::Vulkan::Tutorial
             if (!preference)
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AS_BUILD must be trace, default or build");
             _buildPreference = *preference;
+            const auto alpha = Bistro::environment("EUGENIX_BISTRO_SHADOW_ALPHA");
+            if (alpha == "mixed")
+                _shadowAlpha = Bistro::ShadowAlpha::Mixed;
+            else if (alpha == "opaque")
+                _shadowAlpha = Bistro::ShadowAlpha::Opaque;
+            else if (!alpha.empty() && alpha != "alpha")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_SHADOW_ALPHA must be alpha, mixed or opaque");
+
             const auto clas = Bistro::environment("EUGENIX_BISTRO_CLAS");
             if (!clas.empty() && clas != "on" && clas != "raw" && clas != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CLAS must be on, raw or off");
@@ -1287,6 +1296,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 _rayEnabled && _rays && !clustered && _rays->savedBytes ? "on" : "off");
                     if (_rayEnabled && _rays)
                     {
+                        std::printf("Bistro shadow alpha | %s | %u / %zu opaque groups | %u / %u triangles\n",
+                                    Bistro::alphaName(_rays->alpha), _rays->opaqueGroups, _groups.size(),
+                                    _rays->opaqueTriangles, _rayLod.triangles);
                         std::printf("Bistro AS tuning | %s | scratch %.2f MiB | AS + OMM %.2f MiB",
                                     Bistro::preferenceName(_buildPreference),
                                     Bistro::VideoMemory::mib(_rays->scratchBytes),
@@ -1409,6 +1421,25 @@ namespace Eugenix::Vulkan::Tutorial
                                 rebuild = true;
                             }
                         }
+                        const bool micromaps = _omm && !_clas;
+                        ImGui::BeginDisabled(micromaps);
+                        ImGui::TextUnformatted("Ray alpha");
+                        for (auto mode : {Bistro::ShadowAlpha::Alpha, Bistro::ShadowAlpha::Mixed,
+                                          Bistro::ShadowAlpha::Opaque})
+                        {
+                            ImGui::SameLine();
+                            if (ImGui::RadioButton(Bistro::alphaName(mode), mode == _shadowAlpha) &&
+                                mode != _shadowAlpha)
+                            {
+                                _shadowAlpha = mode;
+                                rebuild = true;
+                            }
+                        }
+                        ImGui::EndDisabled();
+                        if (micromaps)
+                            ImGui::TextDisabled("OMM active, alpha test for unknown hits");
+                        else if (_shadowAlpha == Bistro::ShadowAlpha::Opaque)
+                            ImGui::TextDisabled("Skips all cutout casters");
                     }
                     const bool clusters = usesMeshlets();
                     if (clusters)
@@ -1711,6 +1742,10 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("CLAS %u   %.2f / %.2f MiB payload / reserved", _rays->clusterCount,
                                     Bistro::VideoMemory::mib(_rays->clusterPayload),
                                     Bistro::VideoMemory::mib(_rays->clusterBytes));
+                    if (_rays->alpha != Bistro::ShadowAlpha::Alpha)
+                        ImGui::Text("Opaque   %u / %zu groups   |   %.1f%% RT triangles",
+                                    _rays->opaqueGroups, _groups.size(),
+                                    100. * _rays->opaqueTriangles / _rayLod.triangles);
                     ImGui::Text("Acceleration structures %.2f MiB", Bistro::VideoMemory::mib(_rays->bytes));
                     ImGui::Text("AS + OMM %.2f MiB   |   Scratch %.2f MiB",
                                 Bistro::VideoMemory::mib(_rays->residentBytes()),
@@ -2356,6 +2391,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         const char* rayKernel() const
         {
+            if (_rays->alpha == Bistro::ShadowAlpha::Opaque)
+                return "BistroRay_opaque.comp";
             const bool packed = _city.layout.strides[0] == 16;
             if (_rays->clusterCount)
                 return packed ? "BistroRay_clas_vertices.comp" : "BistroRay_clas.comp";
@@ -2373,6 +2410,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _rays = std::make_unique<Bistro::RayScene>();
                     const Bistro::RayBuildOptions options{.preference = _buildPreference,
+                                                          .alpha = _shadowAlpha,
                                                           .opacity = _omm,
                                                           .compactBlas = _compactBlas,
                                                           .clusters = _clas ? &_clusterGeometry : nullptr,
@@ -2625,6 +2663,7 @@ namespace Eugenix::Vulkan::Tutorial
         Shading _shading{};
         bool _canTrace{}, _rayEnabled{}, _soft{}, _checkerboard{};
         Bistro::BuildPreference _buildPreference = Bistro::BuildPreference::Trace;
+        Bistro::ShadowAlpha _shadowAlpha{};
         bool _canOmm{}, _omm{}, _compactBlas{};
         bool _canClas{}, _clas{}, _packClas{};
         Bistro::ClusterGeometry _clusterGeometry;

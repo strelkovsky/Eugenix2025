@@ -288,6 +288,11 @@ if(BUILD_TESTING)
             set_tests_properties(BistroRayBuild PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
+            add_test(NAME BistroShadowAlpha COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ShadowAlphaChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(BistroShadowAlpha PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
+
             add_test(NAME BistroGeometryCache COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GeometryCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(BistroGeometryCache PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE

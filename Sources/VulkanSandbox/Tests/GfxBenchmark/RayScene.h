@@ -185,6 +185,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         };
         VkDeviceSize bytes{}, savedBytes{}, scratchBytes{};
         std::optional<double> compactMs, buildMs;
+        ShadowAlpha alpha{};
+        uint32_t opaqueGroups{}, opaqueTriangles{};
         uint32_t clusterCount{};
         VkDeviceSize clusterBytes{}, clusterPayload{};
 
@@ -269,16 +271,28 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 opacity = std::make_unique<OpacityMicromap>();
                 EX_TRY(opacity->init(device, gpu, memory, groups, materials, ranges));
             }
+            // OMM classifies individual microtriangles. Never override this classification
+            // with whole-geometry flags or discard its unknown candidates.
+            alpha = opacity ? ShadowAlpha::Alpha : options.alpha;
             std::vector<Texture*> textures;
+            std::vector<uint8_t> opaque;
             for (const auto& group : groups)
-                textures.push_back(materials[group.material].albedo);
+            {
+                const auto& material = materials[group.material];
+                textures.push_back(material.albedo);
+                opaque.push_back(alpha != ShadowAlpha::Alpha && material.opaqueAlbedo);
+                opaqueGroups += opaque.back();
+            }
+            for (const auto& range : ranges)
+                if (opaque[range.group])
+                    opaqueTriangles += range.count / 3;
             const auto flags = options.bottomFlags(sizeQuery != VK_NULL_HANDLE);
             if (options.clusters)
             {
                 temp->clusters = std::make_unique<ClusterBuild>();
                 auto& plan = *temp->clusters;
                 plan.pack = options.packClusters;
-                EX_TRY(plan.init(device, gpu, memory, *options.clusters, uint32_t(groups.size()), flags,
+                EX_TRY(plan.init(device, gpu, memory, *options.clusters, opaque, flags,
                                  clas, temp->positions));
                 EX_TRY(createStorage(bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.bottomSize,
                                      memory));
@@ -311,6 +325,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 for (const auto& range : ranges)
                 {
                     // Unknown microtriangles still use the same exact alpha test as the baseline.
+                    geometry.flags = opaque[range.group] ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
                     triangles.pNext = opacity ? opacity->link(starts.size()) : nullptr;
                     triangles.indexData.deviceAddress = indexBase + sizeof(uint32_t) * range.first;
                     temp->bottom.append(geometry, range.count / 3);

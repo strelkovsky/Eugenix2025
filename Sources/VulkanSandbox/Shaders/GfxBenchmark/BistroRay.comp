@@ -8,12 +8,14 @@
 #include "BistroGBuffer.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
+#ifndef OPAQUE_RAYS
 #ifndef CLUSTER_RAYS
 layout(std430, binding = 1) readonly buffer Groups { uvec2 ranges[]; };
 #endif
 #include "BistroRayUV.glsl"
-layout(binding = 12, r32f) uniform writeonly image2D mask;
 layout(set = 1, binding = 0) uniform sampler2D albedos[256];
+#endif
+layout(binding = 12, r32f) uniform writeonly image2D mask;
 layout(set = 1, binding = 1) uniform accelerationStructureEXT scene;
 
 #include "BistroShadowSampling.glsl"
@@ -39,6 +41,12 @@ float sunlight(vec3 world, vec3 geometric, vec3 direction)
     // Offset towards the light on both sides of thin, two-sided surfaces.
     vec3 offset = geometric * (dot(geometric, direction) < 0.0 ? -.01 : .01);
     rayQueryEXT query;
+#ifdef OPAQUE_RAYS
+    // Niagara low quality: skip entire non-opaque geometries, including their solid texels.
+    rayQueryInitializeEXT(query, scene, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsCullNoOpaqueEXT,
+                          0xff, world + offset, .002, direction, 1000.0);
+    rayQueryProceedEXT(query);
+#else
     rayQueryInitializeEXT(query, scene, gl_RayFlagsTerminateOnFirstHitEXT, 0xff,
                           world + offset, .002, direction, 1000.0);
     while (rayQueryProceedEXT(query))
@@ -61,6 +69,7 @@ float sunlight(vec3 world, vec3 geometric, vec3 direction)
         if (textureLod(albedos[nonuniformEXT(group)], uv, 0).a >= .38)
             rayQueryConfirmIntersectionEXT(query);
     }
+#endif
     return rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT ? 1.0 : 0.0;
 }
 

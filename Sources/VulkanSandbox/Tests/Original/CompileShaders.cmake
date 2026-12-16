@@ -222,6 +222,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
         string(REPLACE ".comp" "_vertices.comp" packedName "${name}")
         compile_stage("${packedName}" "${packed}")
         if(name STREQUAL "BistroRay.comp")
+            string(REPLACE "#version 460" "#version 460\n#define OPAQUE_RAYS" opaque "${source}")
+            compile_stage("BistroRay_opaque.comp" "${opaque}")
             string(REPLACE "#version 460" "#version 460\n#define CLUSTER_RAYS" cluster "${source}")
             compile_stage("BistroRay_clas.comp" "${cluster}")
             string(REPLACE "#version 460" "#version 460\n#define PACKED_VERTICES" clusterPacked "${cluster}")

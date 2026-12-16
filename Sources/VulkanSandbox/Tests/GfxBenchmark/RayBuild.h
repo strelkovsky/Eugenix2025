@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShadowAlpha.h"
 #include <vulkan/vulkan_core.h>
 #include <optional>
 #include <string_view>
@@ -41,6 +42,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     struct RayBuildOptions
     {
         BuildPreference preference = BuildPreference::Trace;
+        ShadowAlpha alpha{};
         bool opacity{}, compactBlas{};
         const ClusterGeometry* clusters{};
         bool packClusters{};

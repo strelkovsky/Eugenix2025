@@ -2,6 +2,7 @@
 
 #include "../Tutorials/RasterLesson.h"
 #include "Dds.h"
+#include "ShadowAlpha.h"
 #include "IndexFilter.h"
 #include "VertexRemap.h"
 #include "Engine/Geometry/MeshBounds.h"
@@ -44,6 +45,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Texture *albedo{}, *normal{}, *properties{}, *emission{};
         bool foliage{}, glass{}, doubleSided{};
+        bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
     };
 
     struct Part
@@ -86,6 +88,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         fs::path path;
         VkFormat compressedFormat;
         Texture** destination;
+        bool* opaqueAlbedo{};
     };
 
     // Keep Assimp's depth-first draw order within each material, including repeated node references.
@@ -307,7 +310,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             const auto& files = model.sources[group.material];
             auto& target = model.materials[group.material];
-            maps.push_back({directory / files.albedo, VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo});
+            maps.push_back({directory / files.albedo, VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo,
+                            &target.opaqueAlbedo});
             maps.push_back({directory / files.normal, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
             if (!files.properties.empty())
                 maps.push_back({directory / files.properties, VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
@@ -322,7 +326,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         ImageData rgba;
         DdsImage dds;
         VkFormat format{};
-        bool fallback{};
+        bool fallback{}, opaque{};
     };
 
     struct TextureCache
@@ -382,6 +386,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (load(map, image.dds))
                 {
                     image.format = map.compressedFormat;
+                    if (map.opaqueAlbedo)
+                    {
+                        const auto& dds = image.dds;
+                        image.opaque = opaqueBc7(dds.blocks, dds.extent.width, dds.extent.height);
+                    }
                     return image;
                 }
                 image.fallback = true;
@@ -389,6 +398,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             image.format = map.compressedFormat == VK_FORMAT_BC7_SRGB_BLOCK ? VK_FORMAT_R8G8B8A8_SRGB
                                                                             : VK_FORMAT_R8G8B8A8_UNORM;
             EX_ASSIGN(image.rgba, loadRgba(map.path));
+            if (map.opaqueAlbedo)
+                image.opaque = opaqueRgba({image.rgba.pixels.get(), image.rgba.size()});
             return image;
         }
     };
@@ -410,6 +421,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 const auto& map = current[i];
                 EX_ASSIGN(*map.destination, upload(*images[i], map.path));
                 (*map.destination)->repeat = true;
+                if (map.opaqueAlbedo)
+                    *map.opaqueAlbedo = images[i]->opaque;
             }
             maps = maps.subspan(current.size());
         }

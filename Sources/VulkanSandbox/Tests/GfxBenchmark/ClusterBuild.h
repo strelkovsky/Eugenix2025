@@ -40,9 +40,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t count{}, vertexCount{};
 
         Result<> init(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                      const ClusterGeometry& data, uint32_t groups, VkBuildAccelerationStructureFlagsKHR flags,
-                      Buffer& clas, Buffer& positions)
+                      const ClusterGeometry& data, std::span<const uint8_t> opaque,
+                      VkBuildAccelerationStructureFlagsKHR flags, Buffer& clas, Buffer& positions)
         {
+            const auto groups = uint32_t(opaque.size());
             auto getSizes = reinterpret_cast<PFN_vkGetClusterAccelerationStructureBuildSizesNV>(
                 vkGetDeviceProcAddr(device, "vkGetClusterAccelerationStructureBuildSizesNV"));
             execute = reinterpret_cast<PFN_vkCmdBuildClusterAccelerationStructureIndirectNV>(
@@ -146,6 +147,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 // Both builders store triangles in the order used for UV lookup in the cooked index buffer.
                 item.clusterID = range.first;
                 item.baseGeometryIndexAndGeometryFlags.geometryIndex = range.group;
+                if (opaque[range.group])
+                    item.baseGeometryIndexAndGeometryFlags.geometryFlags =
+                        VK_CLUSTER_ACCELERATION_STRUCTURE_GEOMETRY_OPAQUE_BIT_NV;
                 item.triangleCount = range.triangleCount;
                 item.vertexCount = range.vertexCount;
                 item.indexType = VK_CLUSTER_ACCELERATION_STRUCTURE_INDEX_FORMAT_8BIT_NV;
