@@ -137,6 +137,16 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        static Result<uint32_t> groupSize(const char* key)
+        {
+            const auto value = Bistro::environment(key);
+            if (value.empty() || value == "32")
+                return 32u;
+            if (value == "64")
+                return 64u;
+            return fail(ErrorKind::Initialization, std::string(key) + " must be 32 or 64");
+        }
+
         void selectTriangleShaders()
         {
             std::string suffix = _packing == "off" ? "" : "_" + _packing;
@@ -144,7 +154,12 @@ namespace Eugenix::Vulkan::Tutorial
                 suffix += _triangleMode == 1 ? "_on" : "_stats";
             if (_maxTriangles == Bistro::MeshletBuilder::niagaraTriangles)
                 suffix += "_96";
+            if (_meshGroupSize == 64)
+                suffix += "_m64";
             _meshSurface.program.vertex = "Bistro" + suffix + ".mesh";
+            // The mesh stage consuming the payload must match its producer.
+            if (_taskGroupSize == 64)
+                suffix += "_t64";
             _taskSurface.program.vertex = "BistroTask" + suffix + ".mesh";
         }
 
@@ -161,12 +176,19 @@ namespace Eugenix::Vulkan::Tutorial
             props.pNext = &mesh;
             vkGetPhysicalDeviceProperties2(_physicalDevice, &props);
 
+            const auto meshLimit = std::min(mesh.maxMeshWorkGroupInvocations, mesh.maxMeshWorkGroupSize[0]);
+            if (_meshGroupSize == 64 && meshLimit < 64)
+            {
+                std::puts("Bistro mesh group size 64 unavailable, trying 32");
+                _meshGroupSize = 32;
+            }
+
             // Match the row split in BistroGather.comp, including possible padding on the final row.
             const auto count = data.clusters.size();
             const auto rows = (count + 65534) / 65535;
             if (mesh.maxMeshWorkGroupCount[0] < std::min<size_t>(count, 65535) ||
                 mesh.maxMeshWorkGroupCount[1] < rows || mesh.maxMeshWorkGroupTotalCount < count + rows - 1 ||
-                mesh.maxMeshWorkGroupInvocations < 32 || mesh.maxMeshWorkGroupSize[0] < 32 ||
+                meshLimit < _meshGroupSize ||
                 mesh.maxMeshOutputVertices < data.maxVertices ||
                 mesh.maxMeshOutputPrimitives < _maxTriangles)
                 return {};
@@ -192,29 +214,45 @@ namespace Eugenix::Vulkan::Tutorial
                 _triangleMode = 1;
             }
             _pixelPad = std::ldexp(1.f, -int(limits.subPixelPrecisionBits));
-            selectTriangleShaders();
             _meshSurface.program.usesTextureTable = true;
             _meshSurface.program.meshShader = true;
 
-            const auto tasks = (count + 31) / 32;
-            const auto taskRows = (tasks + 65534) / 65535;
-            _canTask = _config.vulkan.taskShader && mesh.maxTaskWorkGroupInvocations >= 32 &&
-                       mesh.maxTaskWorkGroupSize[0] >= 32 && mesh.maxTaskPayloadSize >= 256 &&
-                       mesh.maxTaskSharedMemorySize >= 4 && mesh.maxTaskPayloadAndSharedMemorySize >= 260 &&
+            const auto supportsTask = [&](uint32_t lanes)
+            {
+                const auto tasks = (count + lanes - 1) / lanes;
+                const auto taskRows = (tasks + 65534) / 65535;
+                const auto payload = lanes * sizeof(glm::uvec2);
+                const auto masks = (lanes / 32) * sizeof(uint32_t);
+                // Triangle culling can be enabled later in ImGui.
+                const auto projected = data.maxVertices * sizeof(vec4);
+                return mesh.maxTaskWorkGroupInvocations >= lanes && mesh.maxTaskWorkGroupSize[0] >= lanes &&
+                       mesh.maxTaskPayloadSize >= payload && mesh.maxTaskSharedMemorySize >= masks &&
+                       mesh.maxTaskPayloadAndSharedMemorySize >= payload + masks &&
+                       mesh.maxMeshPayloadAndSharedMemorySize >= payload + projected &&
                        mesh.maxTaskWorkGroupCount[0] >= std::min<size_t>(tasks, 65535) &&
                        mesh.maxTaskWorkGroupCount[1] >= taskRows &&
                        mesh.maxTaskWorkGroupTotalCount >= tasks + taskRows - 1 &&
-                       mesh.maxMeshWorkGroupCount[0] >= 32 && mesh.maxMeshWorkGroupTotalCount >= 32;
+                       mesh.maxMeshWorkGroupCount[0] >= lanes && mesh.maxMeshWorkGroupTotalCount >= lanes;
+            };
+            if (_config.vulkan.taskShader && _taskGroupSize == 64 && !supportsTask(64))
+            {
+                std::puts("Bistro task group size 64 unavailable, trying 32");
+                _taskGroupSize = 32;
+            }
+            _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize);
+            selectTriangleShaders();
             if (_canTask)
             {
                 _taskSurface.program.usesTextureTable = true;
                 _taskSurface.program.meshShader = true;
-                _taskSurface.program.task = "Bistro.task";
-                std::printf("Bistro task shader | 32 lanes | %u material cones | %u experimental cones\n",
-                            data.singleSidedCones, data.coneCount);
+                _taskSurface.program.task = _taskGroupSize == 64 ? "Bistro_t64.task" : "Bistro.task";
+                std::printf("Bistro task shader | %u lanes | %u material cones | %u experimental cones\n",
+                            _taskGroupSize, data.singleSidedCones, data.coneCount);
             }
-            std::printf("Bistro mesh shader | VK_EXT_mesh_shader | 32 lanes | %.2f MiB geometry\n",
-                        Bistro::VideoMemory::mib(_meshData->size()));
+            std::printf("Bistro mesh shader | VK_EXT_mesh_shader | %u lanes | %.2f MiB geometry\n",
+                        _meshGroupSize, Bistro::VideoMemory::mib(_meshData->size()));
+            std::printf("Bistro preferred group size | mesh %u | task %u\n",
+                        mesh.maxPreferredMeshWorkGroupInvocations, mesh.maxPreferredTaskWorkGroupInvocations);
             return {};
         }
 
@@ -641,6 +679,9 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_PACKING must be off, vertices, meshlets or full");
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
+
+            EX_ASSIGN(_meshGroupSize, groupSize("EUGENIX_BISTRO_MESH_GROUP_SIZE"));
+            EX_ASSIGN(_taskGroupSize, groupSize("EUGENIX_BISTRO_TASK_GROUP_SIZE"));
 
             const auto size = Bistro::environment("EUGENIX_BISTRO_MESHLET_TRIANGLES");
             if (size.empty() || size == "124")
@@ -1419,6 +1460,10 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Spatial LOD 0 / 1 / 2   %u / %u / %u", _hybrid.levels[0],
                                 _hybrid.levels[1], _hybrid.levels[2]);
                 }
+                if (_meshData)
+                    ImGui::Text("Mesh group   %u lanes", _meshGroupSize);
+                if (_canTask)
+                    ImGui::Text("Task group   %u lanes", _taskGroupSize);
                 ImGui::Text("Meshlet limit %u / %u   LOD0 peak %u | %u at limit",
                             Bistro::MeshletData::maxVertices, _maxTriangles, _lod0.peakTriangles, _lod0.atLimit);
                 ImGui::Text("LOD0 total AABB area   %.2f", _lod0.area);
@@ -1809,7 +1854,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _gather.shader = slot.taskShader   ? "BistroTaskGather.comp"
                                  : slot.meshShader ? "BistroMeshGather.comp"
                                                    : "BistroGather.comp";
-                _gather.params = uvec4(capacity, stream == Stream::Late, 0, 0);
+                _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
                 bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
                 EX_TRY(run(_gather, batches));
             }
@@ -2217,6 +2262,7 @@ namespace Eugenix::Vulkan::Tutorial
         int _triangleMode{};
         float _pixelPad{};
         bool _canCountTriangles{};
+        uint32_t _meshGroupSize = 32, _taskGroupSize = 32;
         bool _canTask{}, _testCones{}, _forceSingle{};
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};

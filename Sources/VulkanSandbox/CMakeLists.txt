@@ -586,13 +586,32 @@ if(BUILD_TESTING)
                 TIMEOUT 180 RUN_SERIAL TRUE)
         endforeach()
 
-        add_test(NAME BistroMeshlet96 COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
-        set_tests_properties(BistroMeshlet96 PROPERTIES
-            ENVIRONMENT "${mesh_query_env};${ray_lod_env};EUGENIX_BISTRO_MESHLET_BUILD=hybrid;EUGENIX_BISTRO_MESHLET_TRIANGLES=96;EUGENIX_BISTRO_MESHLET_ORDER=level1;EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
-            PASS_REGULAR_EXPRESSION "Bistro meshlet size [|] 64 vertices / 96 triangles .*Bistro meshlet order level1.*${mesh_query_result} [|] 0 frames differ from visibility.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
-            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|taskshader|meshshader|mesh queries|triangle counters) unavailable"
-            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
+        set(group_env "${mesh_query_env};${ray_lod_env};EUGENIX_BISTRO_MESHLET_BUILD=hybrid;EUGENIX_BISTRO_MESHLET_TRIANGLES=96;EUGENIX_BISTRO_MESHLET_ORDER=level1")
+        set(group_size_check "Bistro meshlet size [|] 64 vertices / 96 triangles")
+        set(group_checks "Bistro meshlet order level1.*${mesh_query_result} [|] 0 frames differ from visibility")
+        set(group_errors "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed")
+        set(group_skip "Bistro (GPU indirect|meshshader|mesh queries|mesh group size 64) unavailable")
+        add_test(NAME BistroGroupsM64 COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroGroupsM64 PROPERTIES
+            ENVIRONMENT "${group_env};EUGENIX_BISTRO_MESH_GROUP_SIZE=64;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_TASK_SHADER=off;EUGENIX_BISTRO_TRIANGLES=off"
+            PASS_REGULAR_EXPRESSION "${group_size_check}.*Bistro mesh shader [|] VK_EXT_mesh_shader [|] 64 lanes.*${group_checks}.*Bistro submission meshshader"
+            SKIP_REGULAR_EXPRESSION "${group_skip}"
+            FAIL_REGULAR_EXPRESSION "${group_errors}"
             TIMEOUT 180 RUN_SERIAL TRUE)
+
+        function(add_bistro_task_groups name mesh_size task_size)
+            add_test(NAME ${name} COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+            set_tests_properties(${name} PROPERTIES
+                ENVIRONMENT "${group_env};EUGENIX_BISTRO_MESH_GROUP_SIZE=${mesh_size};EUGENIX_BISTRO_TASK_GROUP_SIZE=${task_size};EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
+                PASS_REGULAR_EXPRESSION "${group_size_check}.*Bistro task shader [|] ${task_size} lanes.*Bistro mesh shader [|] VK_EXT_mesh_shader [|] ${mesh_size} lanes.*${group_checks}.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
+                SKIP_REGULAR_EXPRESSION "${group_skip};Bistro (taskshader|triangle counters|task group size 64) unavailable"
+                FAIL_REGULAR_EXPRESSION "${group_errors}"
+                TIMEOUT 180 RUN_SERIAL TRUE)
+        endfunction()
+        add_bistro_task_groups(BistroMeshlet96 32 32)
+        add_bistro_task_groups(BistroGroupsM32T64 32 64)
+        add_bistro_task_groups(BistroGroupsM64T32 64 32)
+        add_bistro_task_groups(BistroGroupsM64T64 64 64)
 
         add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)

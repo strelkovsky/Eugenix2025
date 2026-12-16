@@ -1,8 +1,9 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+#define BISTRO_TASK_PAYLOAD
 #include "Bistro.glsl"
 
-layout(local_size_x = 32) in;
+layout(local_size_x = TASK_GROUP_SIZE) in;
 layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
 layout(std430, binding = 4) buffer TaskStream
 {
@@ -12,9 +13,8 @@ layout(std430, binding = 4) buffer TaskStream
     uvec2 visible[];
 };
 
-struct Payload { uvec2 entries[32]; };
-taskPayloadSharedEXT Payload payload;
-shared uint mask;
+// One word per 32 invocations, independent of the hardware subgroup size.
+shared uint masks[TASK_GROUP_SIZE / 32];
 
 bool backFacing(uint start)
 {
@@ -29,13 +29,14 @@ bool backFacing(uint start)
 void main()
 {
     uint lane = gl_LocalInvocationID.x;
-    if (lane == 0)
-        mask = 0;
+    uint word = lane / 32u;
+    uint bit = 1u << (lane & 31u);
+    if ((lane & 31u) == 0u)
+        masks[word] = 0u;
     barrier();
 
     uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
-    uint index = group * 32 + lane;
-    uint bit = 1u << lane;
+    uint index = group * gl_WorkGroupSize.x + lane;
     uvec2 entry;
     if (index < header.w)
     {
@@ -52,12 +53,19 @@ void main()
             atomicAdd(rejected[pass].w, (counts >> 8) & 255u);
         }
         else
-            atomicOr(mask, bit);
+            atomicOr(masks[word], bit);
     }
     barrier();
 
-    // Stable compaction also works when a workgroup spans multiple subgroups.
-    if ((mask & bit) != 0)
-        payload.entries[bitCount(mask & (bit - 1))] = entry;
-    EmitMeshTasksEXT(bitCount(mask), 1, 1);
+    // Compact in input order. The second word starts after all survivors of the first.
+    uint mask = masks[word];
+    uint total = bitCount(masks[0]);
+    uint offset = 0u;
+#if TASK_GROUP_SIZE == 64
+    offset = word == 0u ? 0u : total;
+    total += bitCount(masks[1]);
+#endif
+    if ((mask & bit) != 0u)
+        payload.entries[offset + bitCount(mask & (bit - 1u))] = entry;
+    EmitMeshTasksEXT(total, 1, 1);
 }

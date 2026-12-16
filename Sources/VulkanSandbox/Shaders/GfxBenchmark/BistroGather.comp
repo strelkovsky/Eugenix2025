@@ -9,6 +9,7 @@ layout(std140, binding = 0) uniform Gather
     uint capacity;
 #ifdef MESH_SHADER
     uint latePass;
+    uint taskGroupSize;
 #endif
 };
 
@@ -85,7 +86,7 @@ void main()
             triangles[1] = uvec4(0);
         }
 #ifdef TASK_SHADER
-        uint work = (n + 31u) / 32u;
+        uint work = (n + taskGroupSize - 1u) / taskGroupSize;
 #else
         uint work = n;
 #endif
