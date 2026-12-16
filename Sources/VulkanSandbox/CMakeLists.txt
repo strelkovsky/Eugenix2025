@@ -258,6 +258,11 @@ if(BUILD_TESTING)
     if(EXISTS "$ENV{EUGENIX_BISTRO}/bistro.gltf" OR EXISTS "${assetRoot}/Niagara/Bistro/bistro.gltf"
        OR EXISTS "${assetRoot}/../../../Repo/Bin/x64/Niagara/Bistro/bistro.gltf")
         if(Python3_Interpreter_FOUND)
+            add_test(NAME BistroLodPixelBudget COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LodPixelBudgetChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(BistroLodPixelBudget PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
+
             add_test(NAME BistroGeometryCache COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GeometryCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(BistroGeometryCache PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE

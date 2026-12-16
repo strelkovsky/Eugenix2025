@@ -312,6 +312,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Shading shading{};
         PassTimings passes;
 
+        bool awaitingFirstFrame() const
+        {
+            return _completed == 0;
+        }
+
         float position() const
         {
             if (submitted < warmup)

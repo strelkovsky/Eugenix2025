@@ -197,6 +197,12 @@ int main()
           "Incorrect LOD based on projected error");
     check(SelectLod(lods, 41, 2000, 1) == 1 && SelectLod(lods, 41, 1000, 0) == 0,
           "Resolution or pixel budget ignored");
+    check(SelectLod(lods, 10, 1000, .5f) == 0 && SelectLod(lods, 10, 1000, 1.f) == 1 &&
+              SelectLod(lods, 10, 1000, 2.f) == 1 && SelectLod(lods, 10, 1000, 4.f) == 2,
+          "Incorrect LOD at pixel budget thresholds");
+    check(SelectLod(lods, 10, 2000, 2.f) == SelectLod(lods, 10, 1000, 1.f) &&
+              SelectLod(lods, 0, 1000, 512.f) == 0 && SelectLod(lods, 1000, 1000, 0.f) == 0,
+          "Pixel budget changed LOD0 override or did not scale with resolution");
     lods.back() = {};
     check(SelectLod(lods, 100, 1000, 1) == 1 && SelectLod({}, 100, 1000, 1) == 0, "Missing LOD selected");
     const auto seam = uint32_t(source.vertices.size());

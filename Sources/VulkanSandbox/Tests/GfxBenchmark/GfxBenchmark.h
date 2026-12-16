@@ -4,6 +4,7 @@
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Engine/Math/Cubemap.h"
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -52,7 +53,14 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 eye, sun, settings, material, positionStep;
         };
         static constexpr float verticalFov = 60.f;
-        static constexpr float pixelBudget = 1.f;
+        static constexpr float minLodPixels = .125f;
+        static constexpr float maxLodPixels = 512.f;
+
+        // Zero disables camera LOD on both draw paths without losing the selected budget.
+        float cameraPixelBudget() const
+        {
+            return _autoLod ? _lodPixels : 0.f;
+        }
 
         struct Shot
         {
@@ -684,6 +692,16 @@ namespace Eugenix::Vulkan::Tutorial
             if (!lod.empty() && lod != "auto" && lod != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
             _autoLod = lod != "off";
+            const auto pixels = Bistro::environment("EUGENIX_BISTRO_LOD_PIXEL_BUDGET");
+            if (!pixels.empty())
+            {
+                const auto end = pixels.data() + pixels.size();
+                const auto parsed = std::from_chars(pixels.data(), end, _lodPixels);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(_lodPixels) ||
+                    _lodPixels < minLodPixels || _lodPixels > maxLodPixels)
+                    return fail(ErrorKind::Initialization,
+                                "EUGENIX_BISTRO_LOD_PIXEL_BUDGET must be between 0.125 and 512 pixels");
+            }
 
             const auto generation = Bistro::environment("EUGENIX_BISTRO_LOD_GENERATION");
             if (generation.empty() || generation == "independent")
@@ -1066,6 +1084,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _profiler.sample(intervals, passes);
             if (_pending[_frameIndex])
             {
+                // Report the same starting view for short comparisons, outside the timed interval.
+                if (_run.awaitingFirstFrame())
+                {
+                    const auto& view = *_pending[_frameIndex];
+                    std::printf("Bistro initial LOD | %s | %.9g px | %u / %u / %u %s | %u triangles\n",
+                                Bistro::submissionName(_submission), cameraPixelBudget(), view.levels[0],
+                                view.levels[1], view.levels[2], usesMeshlets() ? "meshlets" : "primitives",
+                                view.triangles);
+                }
                 _run.complete(frame, extent, intervals, *_pending[_frameIndex]);
                 _pending[_frameIndex].reset();
                 if (_run.finished)
@@ -1105,6 +1132,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     _run.levels[2], _run.visibleTriangles, _run.sceneTriangles + _run.saved,
                                     _run.lodReduction(_totalTriangles));
                     }
+                    std::printf("Bistro camera LOD budget | %.9g px\n", cameraPixelBudget());
                     if (_submission == Submission::HiZ)
                         std::printf("Bistro Hi-Z %s | %.1f hidden | %.0f triangles skipped | %.0f depth "
                                     "triangles | %.0f net saved\n", _run.culling ? "on" : "off",
@@ -1219,6 +1247,20 @@ namespace Eugenix::Vulkan::Tutorial
                 _panelVisible = !_panelVisible;
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 restart();
+            // Niagara's number-row shortcuts select 1, 2, ... 512 pixels.
+            if (_autoLod && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive())
+            {
+                for (int step = 0; step < 10; ++step)
+                {
+                    const float pixels = float(1u << step);
+                    if (_lodPixels != pixels && ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_0 + step), false))
+                    {
+                        _lodPixels = pixels;
+                        restart();
+                        break;
+                    }
+                }
+            }
             if (_run.finished && !_paused)
                 _preview = fract(_preview + dt / 32.f);
         }
@@ -1441,6 +1483,14 @@ namespace Eugenix::Vulkan::Tutorial
                         _autoLod = !_autoLod;
                         restart();
                     }
+                    ImGui::BeginDisabled(!_autoLod);
+                    if (ImGui::SliderFloat("Camera LOD budget", &_lodPixels, minLodPixels, maxLodPixels,
+                                           "%.3f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
+                        resetHistory();
+                    if (ImGui::IsItemDeactivatedAfterEdit())
+                        restart();
+                    ImGui::TextDisabled("0-9   1 to 512 px   |   Lower keeps more detail");
+                    ImGui::EndDisabled();
                     if (!_run.culling)
                         ImGui::TextDisabled("Frustum culling was off (F10)");
                     if (!usesMeshlets() &&
@@ -1477,7 +1527,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
-                ImGui::Text("LOD generation   %s", lodGenerationName());
+                ImGui::Text("LOD generation   %s   |   camera %.3f px", lodGenerationName(),
+                            cameraPixelBudget());
                 ImGui::Text("LOD weights %s   normal %.1f   UV %.1f", _lodProfile.name,
                             _lodProfile.weights.normal, _lodProfile.weights.uv);
                 ImGui::Text("LOD error %s   LOD1 / LOD2   %u / %u primitives", lodErrorName(),
@@ -1744,7 +1795,7 @@ namespace Eugenix::Vulkan::Tutorial
                             const auto& box = primitive.bounds;
                             const auto delta = glm::max(glm::abs(vec3(p.eye) - box.center) - box.extents, vec3(0));
                             level = Geometry::SelectLod(primitive.lods, glm::length(delta), focalPixels,
-                                                        pixelBudget);
+                                                        cameraPixelBudget());
                         }
                         ++visibility.levels[level];
                         const auto range = level ? primitive.lods[level - 1]
@@ -1873,7 +1924,7 @@ namespace Eugenix::Vulkan::Tutorial
                                       ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
                                       : 0;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
-                            _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(slot.byMaterial),
+                            cameraPixelBudget(), uint32_t(frustum.cull), uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode};
 
             if (slot.temporal)
@@ -2408,6 +2459,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::GeometryCache _geometryCache;
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
+        float _lodPixels = 1.f;
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
