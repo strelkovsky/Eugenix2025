@@ -10,10 +10,10 @@ import tempfile
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
         order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off",
-        generation="independent"):
+        generation="independent", weights="default"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
-               EUGENIX_BISTRO_LOD_GENERATION=generation,
+               EUGENIX_BISTRO_LOD_GENERATION=generation, EUGENIX_BISTRO_LOD_WEIGHTS=weights,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
                EUGENIX_BISTRO_MESHLET_TRIANGLES=triangles, EUGENIX_BISTRO_VERTEX_REMAP=remap,
@@ -27,12 +27,13 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
     if (app.returncode or f"Bistro geometry cache {expected} |" not in log or
             any(error in log for error in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]"))):
         raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
-    if (f"Bistro LOD generation {generation} |" not in log or
+    if (f"Bistro LOD weights {weights} |" not in log or
+            f"Bistro LOD generation {generation} |" not in log or
             ("Bistro LOD build |" in log) != (expected != "hit")):
         raise RuntimeError(f"Incorrect LOD generation or timing for {generation} on {expected}")
     return [line for line in log.splitlines() if line.startswith(
         ("Bistro |", "Bistro LOD generation ", "Bistro LOD error ", "Bistro index filter ", "Bistro vertex remap ",
-         "Bistro meshopt ", "Bistro meshlets |",
+         "Bistro LOD weights ", "Bistro meshopt ", "Bistro meshlets |",
          "Bistro meshlet build ", "Bistro LOD0 vertex references ", "Bistro meshlet order ",
          "Bistro meshlet size ", "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
 
@@ -133,6 +134,15 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
             run(root, "hit", **progressive) != chain or
             run(root, "hit", triangles="96", remap="packed", **options) != variants["packed"]):
         raise RuntimeError("Progressive LOD corrupted the cached independent chain")
+    for weights in ("no_uv", "unit", "niagara"):
+        entries = len(list(root.glob("*.cache")))
+        weighted = run(root, "miss", weights=weights, **progressive)
+        if (len(list(root.glob("*.cache"))) != entries + 1 or original_counts not in weighted or
+                meshlet_counts(weighted)[1:] == meshlet_counts(chain)[1:] or
+                run(root, "hit", weights=weights, **progressive) != weighted):
+            raise RuntimeError(f"Incorrect LOD weights cache entry for {weights}")
+    if run(root, "hit", **progressive) != chain:
+        raise RuntimeError("LOD weight profiles changed the default progressive chain")
     if run(root, "hit", triangles="96", **options) != small:
         raise RuntimeError("Vertex remapping changed the original hybrid cache")
     if run(root, "hit", rt_lod="auto", budget="0.01") != baseline:

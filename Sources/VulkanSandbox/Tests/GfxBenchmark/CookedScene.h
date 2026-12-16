@@ -45,6 +45,21 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     };
 
+    struct LodWeightProfile
+    {
+        const char* name;
+        Geometry::LodWeights weights;
+        uint32_t cacheKey;
+    };
+
+    // Keep the original key at zero. The two controls isolate the changes made by Niagara.
+    inline constexpr std::array lodWeightProfiles{
+        LodWeightProfile{"default", {}, 0},
+        LodWeightProfile{"no_uv", {.1f, 0.f}, 1},
+        LodWeightProfile{"unit", {1.f, 1.f}, 2},
+        LodWeightProfile{"niagara", {1.f, 0.f}, 3},
+    };
+
     struct CookOptions
     {
         Geometry::MeshOptimization optimization;
@@ -52,6 +67,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         VertexRemap remap;
         Geometry::LodErrorMode lodError;
         Geometry::LodGeneration lodGeneration;
+        LodWeightProfile lodProfile;
         MeshletOrder meshletOrder;
         MeshletBuild meshletBuild;
         uint32_t maxTriangles;
@@ -130,6 +146,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             model.filter = options.filter;
             model.remap = options.remap;
             model.lodGeneration = options.lodGeneration;
+            model.lodWeights = options.lodProfile.weights;
             EX_TRY(read(directory, model, options.packVertices, options.lodError));
             triangles = uint32_t(model.indices.size() / 3);
             EX_TRY(packLods(model));

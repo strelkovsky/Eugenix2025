@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 namespace
@@ -98,7 +99,7 @@ int main()
         tiled->vertices[i].uv = {float(x % 2) * 32.f, float(y % 2) * 32.f};
     }
 
-    auto simplify = [&](LodErrorMode mode)
+    auto simplify = [&](LodErrorMode mode, LodWeights weights = {})
     {
         size_t best = tiled->indices.size();
         const auto reduced = GenerateLods(
@@ -111,7 +112,7 @@ int main()
                 best = indices.size();
                 checkGrid(indices, cells);
             },
-            mode);
+            mode, LodGeneration::Independent, weights);
         check(reduced.has_value(), "UV grid simplification failed");
         return best / 3;
     };
@@ -120,6 +121,31 @@ int main()
     std::printf("UV grid | %zu original | %zu standard | %zu clamped triangles\n",
                 tiled->indices.size() / 3, standard, clamped);
     check(clamped < standard, "Clamping did not reduce the high-variance UV grid");
+
+    const auto noUv = simplify(LodErrorMode::Standard, {.1f, 0.f});
+    const auto niagara = simplify(LodErrorMode::Standard, {1.f, 0.f});
+    check(noUv < standard && niagara == noUv, "Ignoring UVs did not unblock the tiled grid");
+    check(simplify(LodErrorMode::Standard, {1.f, 1.f}) == standard, "Unit weights lost the UV cost");
+
+    // Keep the plane and indices fixed, now alternating only the normals.
+    for (size_t i = 0; i < tiled->vertices.size(); ++i)
+    {
+        const float x = i % stride % 2 ? .25f : -.25f;
+        const float z = i / stride % 2 ? .25f : -.25f;
+        tiled->vertices[i].normal = glm::normalize(glm::vec3(x, 1.f, z));
+        tiled->vertices[i].uv = {};
+    }
+    const auto light = simplify(LodErrorMode::Standard, {.1f, 0.f});
+    const auto unit = simplify(LodErrorMode::Standard, {1.f, 0.f});
+    std::printf("LOD weights | UV ignored %zu | normal 0.1 / 1.0 %zu / %zu triangles\n", noUv, light, unit);
+    check(unit > light, "Normal weight did not affect simplification");
+
+    for (auto weights : {LodWeights{-.1f, 1.f}, LodWeights{1.f, -1.f},
+                         LodWeights{std::numeric_limits<float>::quiet_NaN(), 1.f},
+                         LodWeights{.1f, std::numeric_limits<float>::infinity()}})
+        check(!GenerateLods(vertices, source.indices, false, unexpected, LodErrorMode::Standard,
+                            LodGeneration::Independent, weights),
+              "Invalid LOD weights accepted");
 
     // A curved surface gives a nonzero first-step error. Replay the second step
     // starting at LOD1 to check both ancestry and accumulation in scene units.

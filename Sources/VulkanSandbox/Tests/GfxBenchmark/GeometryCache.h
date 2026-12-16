@@ -321,6 +321,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             decoded.model.filter = options.filter;
             decoded.model.remap = options.remap;
             decoded.model.lodGeneration = options.lodGeneration;
+            decoded.model.lodWeights = options.lodProfile.weights;
             if (!transfer(reader, decoded) || !reader.data.empty() || !valid(decoded, options))
                 return false;
             scene = std::move(decoded);
@@ -385,7 +386,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (options.taskShader << 5) | (options.clusters << 6) |
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
                           (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11) |
-                          (uint32_t(options.remap) << 14) | (uint32_t(options.lodGeneration) << 16);
+                          (uint32_t(options.remap) << 14) | (uint32_t(options.lodGeneration) << 16) |
+                          (options.lodProfile.cacheKey << 17);
             // Keep the original 64/124 keys. Bit 13 selects the 64/96 shader and topology.
             if (options.maxTriangles == MeshletBuilder::niagaraTriangles)
                 key.options |= 1ull << 13;

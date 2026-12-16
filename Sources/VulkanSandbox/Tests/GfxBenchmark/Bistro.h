@@ -69,6 +69,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         VertexRemap remap = VertexRemap::Off;
         VertexRemapStats remapping;
         Geometry::LodGeneration lodGeneration = Geometry::LodGeneration::Independent;
+        Geometry::LodWeights lodWeights;
         double lodGenerationMs{}; // Fresh imports only, never persisted in the geometry cache.
         std::optional<VertexCodec> grid; // Cooking only. The cache stores the final position step.
         std::vector<Assets::MeshVertex> vertices;
@@ -156,7 +157,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     for (auto index : indices)
                         dst.push_back(index + base);
                 },
-                lodError, model.lodGeneration);
+                lodError, model.lodGeneration, model.lodWeights);
             model.lodGenerationMs +=
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             if (!generated)

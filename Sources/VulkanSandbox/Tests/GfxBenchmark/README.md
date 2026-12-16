@@ -2845,3 +2845,91 @@ foreach ($cache in "off", "on") {
     }
 }
 ```
+
+## Этап 41 · Niagara — LOD Attribute Weight Tuning
+
+[Niagara](https://github.com/zeux/niagara/blob/master/src/scene.cpp#L204-L225) передаёт в `meshopt_simplifyWithAttributes` три компоненты нормали с единичным весом. В Bistro исходная схема использует вес 0,1 для каждой компоненты нормали и 1 для каждой координаты UV. Чтобы разделить влияние изменений, добавлены два промежуточных профиля.
+
+### Управление
+
+```powershell
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "niagara"
+.\Build\Vulkan\Release\VulkanSandbox.exe 81
+```
+
+| Профиль | Вес X, Y, Z нормали | Вес U, V | Что проверяем |
+|---|---:|---:|---|
+| `default` | 0,1 | 1 | Прежний режим Eugenix. Используется, если переменная не задана. |
+| `no_uv` | 0,1 | 0 | Исключаем UV при прежнем весе нормали. |
+| `unit` | 1 | 1 | Повышаем вес нормали с сохранением UV. |
+| `niagara` | 1 | 0 | Используем веса из Niagara. |
+
+Профиль читается при старте. Выбор и фактические веса видны в ImGui и в строке `Bistro LOD weights` консоли. Веса действуют при обоих способах генерации LOD и обоих режимах оценки ошибки. Сам профиль не меняет эти настройки.
+
+В [MeshLod.h](../../../Engine/Geometry/MeshLod.h) `Geometry::LodWeights` задаёт два неотрицательных конечных числа. При нулевом весе UV упрощение получает только три канала нормали. Координаты текстур остаются в вершинах и по-прежнему используются при отрисовке. Позиции участвуют во всех режимах, фиксация граничных вершин сохраняется. [CookedScene.h](CookedScene.h) определяет четыре профиля, [GeometryCache.h](GeometryCache.h) разделяет их битами 17–18 ключа. Профиль `default` совместим с прежним кэшем.
+
+### Геометрия и изображение на Bistro
+
+GeForce RTX 3060, Release, 1920 × 1080. Основная серия использует `independent` и `standard`, полную упаковку, оптимизацию кэша и выборки, гибридные мешлеты 64/96, mesh-шейдеры, CLAS, SPD, compute-освещение и шахматные тени. Дедупликация и фильтрация индексов отключены. Выбор LOD камеры и трассировки автоматический, порог для лучей равен 0,01.
+
+| Профиль | Примитивов с LOD1 / LOD2 | Треугольников камеры за кадр | Треугольников для лучей | MAE RGB из 255 | PSNR, дБ |
+|---|---:|---:|---:|---:|---:|
+| `default` | 903 / 551 | 455 638 | 2 364 816 | 0,440 | 39,16 |
+| `no_uv` | 903 / 552 | 444 176 | 2 287 946 | 0,498 | 39,01 |
+| `unit` | 864 / 451 | 555 800 | 2 701 152 | 0,164 | 43,91 |
+| `niagara` | 864 / 457 | 553 581 | 2 688 430 | 0,202 | 43,60 |
+
+Сравнение выполнено по 35 кадрам с одним кадром в полёте. Эталон — LOD0 камеры и трассировки на том же маршруте. Чем меньше MAE и выше PSNR, тем ближе итоговая картинка к эталону. Оценка включает тени. Камерные треугольники измерены аппаратными запросами по 600 кадрам без треугольников полноэкранных проходов.
+
+Больше всего на результат влияет вес нормали. При его увеличении с 0,1 до 1 упрощение чаще останавливается раньше, а выбор уровня по ошибке чаще оставляет исходную геометрию. Например, для лучей при `default` на LOD0 остаются 1 204 примитива из 1 591, при `niagara` — 1 366. Поэтому более близкое к эталону изображение получено при большем количестве треугольников. Это сравнение при одинаковых порогах ошибки. При одинаковом бюджете треугольников результат может быть другим.
+
+В дополнительной серии с `progressive` и `clamped` эффект сохранился. При переходе от `default` к `niagara` число треугольников камеры выросло с 439 345 до 533 771, PSNR с 38,47 до 42,86 дБ. Веса совпадают с Niagara, при этом действуют ограничения Eugenix на количество уровней, границы и допустимую ошибку.
+
+Все 35 кадров `default` побайтно совпали с контрольной серией этапа 40. При принудительном LOD0 камеры и трассировки все 35 кадров `niagara` совпали с эталоном. Во всех семи сериях счётчики mesh-шейдера совпали с расчётом видимости на всех 600 измеренных кадрах.
+
+### Время GPU и выбор профиля
+
+Перед запуском серии при закрытых тестовых приложениях загрузка GPU составляла 91–100%. Выполнен один проход на профиль с готовым кэшем, двумя кадрами в полёте, без захвата кадров и дополнительных запросов количества примитивов. На каждом проходе после прогрева измерено 600 кадров. Среднее время кадра составило 109,62 мс для `default`, 179,94 мс для `no_uv`, 135,21 мс для `unit` и 111,90 мс для `niagara`. Из-за высокой фоновой нагрузки эти данные непригодны для сравнения производительности. Для оценки скорости стоит повторить серию на свободной GPU с чередованием порядка профилей.
+
+Для Bistro оставляем `default` по умолчанию. Если важнее близость к LOD0, в этой серии лучший PSNR у `unit` с ростом числа треугольников камеры на 21,98%. При отключении UV без изменения веса нормалей (`no_uv`) число треугольников снижается на 2,52%, а PSNR падает на 0,15 дБ.
+
+### Проверка и воспроизведение
+
+`MeshOptimizerGeometry` проверяет веса на плоскости из 8 192 треугольников. При сильных перепадах UV в режиме `standard` исходные веса блокируют упрощение, а при исключении UV остаётся 2 048 треугольников. Затем тест изменяет только нормали при постоянных UV, проверяет сохранение границ и отказ при отрицательных или неконечных весах.
+
+`BistroLodWeightsNoUv` проверяет прямую отрисовку, `BistroLodWeightsNiagara` — `progressive`, `clamped`, фильтрацию по позиции, дедупликацию упакованных вершин, гибридные мешлеты и CLAS. `BistroGeometryCache` проверяет отдельные записи для каждого профиля, повторную загрузку и сохранность исходного варианта.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(MeshOptimizerGeometry|BistroLodWeightsNiagara|BistroLodWeightsNoUv|BistroGeometryCache)$'
+
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_CLAS = "on"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_HIZ_MIP = "legacy"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "checkerboard"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+foreach ($profile in "default", "no_uv", "unit", "niagara") {
+    $env:EUGENIX_BISTRO_LOD_WEIGHTS = $profile
+    .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+}
+```
