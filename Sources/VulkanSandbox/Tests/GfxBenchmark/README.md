@@ -390,7 +390,7 @@ $env:EUGENIX_BISTRO_PACKING = 'full'
 
 Как и в [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.mesh.glsl), [сборщик мешлетов](Meshlets.h) и [mesh shader](../../Shaders/GfxBenchmark/Bistro.mesh) поддерживают ссылки разной ширины. Если в кластере хотя бы четыре вершины и разность максимального и минимального индексов не превышает 65 535, после заголовка записывается базовый индекс, затем по два 16-битных смещения на слово. Бит 21 заголовка указывает на этот формат. В остальных случаях остаётся по одному абсолютному индексу на слово.
 
-Локальные индексы треугольников записываются подряд по байту. До границы слова дополняется только конец списка. Декодер читает следующее слово, только если тройка пересекает границу. Варианты шейдеров собираются из общего исходника. Дополнительные возможности 8- и 16-битного доступа к SSBO не требуются.
+Локальные индексы треугольников записываются подряд по байту. До границы слова дополняется только конец списка. Декодер читает следующее слово, только если тройка пересекает границу. Варианты шейдеров собираются из общего исходника. Режим `words` работает без 8- и 16-битного доступа к SSBO. На этапе 60 добавлен прямой доступ через `EUGENIX_BISTRO_MESHLET_FETCH=native`.
 
 Упаковка этого буфера влияет на чтение геометрии в `meshshader` и `taskshader`. Индексированный режим `meshlets` использует обычный индексный буфер. Если mesh-стадия недоступна, отдельный поток мешлетов не создаётся. Режим `full` в таком случае сохраняет сжатие вершин.
 
@@ -4302,3 +4302,74 @@ foreach ($occlusion in "on", "off") {
 ```
 
 Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(FrustumSphere|FrustumSymmetric|HiZSphere)$" --output-on-failure`.
+
+## Этап 60 · Niagara — Native 8/16-bit Meshlet Fetch
+
+В [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.mesh.glsl#L37-L50) один буфер мешлетов доступен через массивы с разной шириной элемента. В [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) те же данные из этапа 14 теперь можно читать двумя способами. За выбор отвечает `EUGENIX_BISTRO_MESHLET_FETCH`. Для интерактивного сравнения есть флажок **Native 8/16-bit meshlet fetch** в ImGui. Переключение перезапускает замер.
+
+| Режим | Ссылки на вершины | Локальные индексы треугольника |
+| --- | --- | --- |
+| `words` (по умолчанию) | Сдвиг и маска для пары 16-битных смещений | Одно или два 32-битных слова в зависимости от выравнивания |
+| `native` | Одно 16-битное смещение плюс базовый индекс | Три 8-битных значения |
+
+Оба варианта читают 32-битные абсолютные ссылки, когда разность индексов мешлета слишком велика для короткой записи или упаковка не даёт экономии. В Bistro при `PACKING=full` и лимите 124 треугольника короткие ссылки используют 84 060 из 84 093 мешлетов. Оставшиеся 33 мешлета проходят через ветку абсолютной адресации.
+
+### Реализация и совместимость
+
+- Заголовок, ссылки и треугольники используют один дескриптор в binding 3. Для адресации смещение в словах умножается на два для `uint16_t` и на четыре для `uint8_t`. Арифметика выполняется в 32 битах. Кэш сцены, порядок треугольников и размер GPU-буфера сохраняются.
+- [SandboxApp.h](../../App/SandboxApp.h) по запросу Bistro проверяет [storageBuffer8BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice8BitStorageFeatures.html) и [storageBuffer16BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice16BitStorageFeatures.html). Если в цепочке уже есть `VkPhysicalDeviceVulkan12Features`, 8-битный доступ включается в ней. Другие примеры эти возможности по умолчанию не запрашивают.
+- Новый режим доступен при `SUBMISSION=meshshader|taskshader` и `PACKING=meshlets|full`. Если данных или возможностей устройства недостаточно, [GfxBenchmark.h](GfxBenchmark.h) выбирает `words` и пишет причину в журнал. Итоговый режим показывает строка `Bistro meshlet fetch`. Для проверки перехода на любом устройстве с mesh shader задай `EUGENIX_BISTRO_NARROW_STORAGE=off`.
+- [CompileShaders.cmake](../Original/CompileShaders.cmake) собирает 24 дополнительных варианта для разных режимов упаковки, отсечения треугольников и лимитов 96/124 с task shader и без него. Выбор отдельного модуля позволяет использовать прежний путь на устройствах без поддержки узких типов.
+
+### Измерения
+
+RTX 3060, Release, 1920 × 1080, маршрут Bistro, два кадра в полёте, mesh/task 32/64, `PACKING=full`, `TASK_PAYLOAD=packed`, descriptor heaps, автоматический LOD, SPD и compute lighting с тенями PCF. Для каждого варианта выполнено пять проездов по 600 измеряемых кадров после прогрева с чередованием порядка. Отсечение конусами и отдельных треугольников, захват кадров и запросы числа примитивов выключены.
+
+`Total draw` объединяет раннюю и позднюю отрисовку камеры. Время включает работу шейдеров и растеризацию, поэтому по нему можно оценить влияние способа чтения на весь проход.
+
+| Путь | Чтение | Total draw, медиана, мс | GPU за кадр, медиана, мс | Диапазон GPU, мс |
+| --- | --- | ---: | ---: | ---: |
+| `meshshader` | `words` | 0,7269 | 1,915 | 1,899–1,918 |
+| `meshshader` | `native` | 0,7294 | 1,916 | 1,913–1,920 |
+| `taskshader` | `words` | 0,7354 | 1,923 | 1,912–1,927 |
+| `taskshader` | `native` | 0,7404 | 1,925 | 1,924–1,928 |
+
+**Оставили `words` по умолчанию.** При одинаковых 565 638 треугольниках за кадр переход на `native` увеличил медиану времени отрисовки камеры на 0,0025 мс для `meshshader` и на 0,0050 мс для `taskshader`. Диапазоны времени полного кадра пересекаются. На этой видеокарте и этом маршруте ускорения от прямого чтения нет.
+
+### Проверки и запуск
+
+[BistroNativeMeshFetch и BistroNativeTaskFetch](../../CMakeLists.txt) проверяют нативное чтение с лимитами 96 и 124 треугольника. `BistroFetchNoStorage` отключает поддержку узких типов, `BistroFetchUnpacked` оставляет упакованными только вершины. В обоих случаях ожидается `words`. Проверки сверяют аппаратные запросы с видимостью за 600 кадров.
+
+На 25 позициях камеры сравнили оба варианта чтения при `TRIANGLES=stats` в двух конфигурациях. Для `taskshader` использовали полную упаковку, односторонние материалы и descriptor heaps. Для `meshshader` использовали упаковку мешлетов и обычные descriptor sets. Совпали все 50 пар изображений. При проверке SPIR-V для всех 24 вариантов `native` подтверждены шаги массивов 1, 2 и 4 байта на binding 3.
+
+После сборки Release запусти сравнение из корня проекта в PowerShell.
+
+```powershell
+$exe = ".\Build\Vulkan\Release\VulkanSandbox.exe"
+$env:EUGENIX_BISTRO_NARROW_STORAGE = "on"
+$env:EUGENIX_BISTRO_TASK_PAYLOAD = "packed"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_TASK_GROUP_SIZE = "64"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_CONES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "pcf"
+$env:EUGENIX_BISTRO_CLAS = "off"
+$env:EUGENIX_BISTRO_CULL_PROFILER = "on"
+foreach ($path in "meshshader", "taskshader") {
+    $env:EUGENIX_BISTRO_SUBMISSION = $path
+    foreach ($fetch in "words", "native") {
+        $env:EUGENIX_BISTRO_MESHLET_FETCH = $fetch
+        & $exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
+
+Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(NativeMeshFetch|NativeTaskFetch|FetchNoStorage|FetchUnpacked)$" --output-on-failure`.

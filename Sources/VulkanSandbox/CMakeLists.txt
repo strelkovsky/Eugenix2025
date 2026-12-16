@@ -447,7 +447,8 @@ if(BUILD_TESTING)
 
         add_test(NAME BistroMeshQueries COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         add_test(NAME BistroTaskQueries COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
-        set(mesh_query_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_MESH_QUERIES=on;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_PYRAMID=spd")
+        set(mesh_query_base "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_MESH_QUERIES=on;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PYRAMID=spd")
+        set(mesh_query_env "${mesh_query_base};EUGENIX_BISTRO_PACKING=full")
         set(mesh_query_result "Bistro mesh queries on [|] 600 samples [|] [1-9][0-9]* generated [|] [1-9][0-9]* early [|] [1-9][0-9]* late")
         set_tests_properties(BistroMeshQueries PROPERTIES
             ENVIRONMENT "${mesh_query_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_TASK_SHADER=off;EUGENIX_BISTRO_TRIANGLES=off"
@@ -460,6 +461,36 @@ if(BUILD_TESTING)
         set_tests_properties(BistroMeshQueries BistroTaskQueries PROPERTIES
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
             TIMEOUT 180 RUN_SERIAL TRUE)
+
+        function(add_bistro_fetch_test name packing storage submission expected)
+            set(env "${mesh_query_base};EUGENIX_BISTRO_SUBMISSION=${submission};EUGENIX_BISTRO_PACKING=${packing}")
+            list(APPEND env "EUGENIX_BISTRO_MESHLET_FETCH=native" "EUGENIX_BISTRO_NARROW_STORAGE=${storage}")
+            set(skip "Bistro (GPU indirect|meshshader|mesh queries) unavailable")
+            set(check "Bistro meshlet fetch ${expected}.*${mesh_query_result} [|] 0 frames differ from visibility")
+            if(expected STREQUAL "native")
+                list(APPEND skip "Bistro native meshlet fetch unavailable")
+            endif()
+            if(submission STREQUAL "taskshader")
+                list(APPEND env "EUGENIX_BISTRO_TASK_PAYLOAD=packed" "EUGENIX_BISTRO_TRIANGLES=stats"
+                                "EUGENIX_BISTRO_CONES=single" "EUGENIX_BISTRO_MESHLET_ORDER=level1")
+                list(APPEND skip "Bistro (taskshader|triangle counters) unavailable")
+                string(APPEND check ".*Bistro primitives .*[|] 0 mismatched frames")
+            else()
+                list(APPEND env "EUGENIX_BISTRO_TASK_SHADER=off" "EUGENIX_BISTRO_TRIANGLES=off"
+                                "EUGENIX_BISTRO_MESHLET_TRIANGLES=96")
+            endif()
+            add_test(NAME ${name} COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+            set_tests_properties(${name} PROPERTIES
+                ENVIRONMENT "${env}"
+                PASS_REGULAR_EXPRESSION "${check}.*Bistro submission ${submission}"
+                SKIP_REGULAR_EXPRESSION "${skip}"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
+                TIMEOUT 180 RUN_SERIAL TRUE)
+        endfunction()
+        add_bistro_fetch_test(BistroNativeMeshFetch meshlets on meshshader native)
+        add_bistro_fetch_test(BistroNativeTaskFetch full on taskshader native)
+        add_bistro_fetch_test(BistroFetchNoStorage full off meshshader words)
+        add_bistro_fetch_test(BistroFetchUnpacked vertices on meshshader words)
 
         add_test(NAME BistroMeshletOrder COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroMeshletOrder PROPERTIES

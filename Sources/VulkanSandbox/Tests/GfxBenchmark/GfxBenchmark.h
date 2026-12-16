@@ -41,6 +41,8 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
             _config.vulkan.taskShader = Bistro::environment("EUGENIX_BISTRO_TASK_SHADER") != "off";
             _config.vulkan.meshShaderQueries = true;
+            _config.vulkan.meshShaderNarrowStorage =
+                Bistro::environment("EUGENIX_BISTRO_NARROW_STORAGE") != "off";
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 2; // Optional OMM bake, then AS build
             // OMM needs one tile dispatch per material and one bake per contiguous ray range.
             maxDraws = 1200 + (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
@@ -219,9 +221,16 @@ namespace Eugenix::Vulkan::Tutorial
             _taskSurface.program.taskEntryWords = taskEntryWords(_packedPayload);
         }
 
+        bool canFetchNative() const
+        {
+            return _packMeshlets && _config.vulkan.meshShaderNarrowStorage;
+        }
+
         void selectTriangleShaders()
         {
             std::string suffix = _packing == "off" ? "" : "_" + _packing;
+            if (_nativeFetch)
+                suffix += "_native";
             if (_triangleMode != 0)
                 suffix += _triangleMode == 1 ? "_on" : "_stats";
             if (_maxTriangles == Bistro::MeshletBuilder::niagaraTriangles)
@@ -319,6 +328,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize, _packedPayload);
             _canSwitchPayload = _canTask && fits && supportsTask(_taskGroupSize, false);
+            if (_nativeFetch && !canFetchNative())
+            {
+                std::puts(_packMeshlets ? "Bistro native meshlet fetch unavailable, using words"
+                                        : "Bistro native meshlet fetch requires packed meshlets, using words");
+                _nativeFetch = false;
+            }
             _meshSurface.program.meshGroupSize = _meshGroupSize;
             selectTriangleShaders();
             if (_canTask)
@@ -387,6 +402,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!payload.empty() && payload != "wide" && payload != "packed")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TASK_PAYLOAD must be wide or packed");
             _packedPayload = payload == "packed";
+
+            const auto fetch = Bistro::environment("EUGENIX_BISTRO_MESHLET_FETCH");
+            if (!fetch.empty() && fetch != "words" && fetch != "native")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_FETCH must be words or native");
+            _nativeFetch = fetch == "native";
 
             const auto compaction = Bistro::environment("EUGENIX_BISTRO_TASK_COMPACTION");
             if (!compaction.empty() && compaction != "mask" && compaction != "atomic")
@@ -1327,6 +1347,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
                     {
+                        std::printf("Bistro meshlet fetch %s\n", _nativeFetch ? "native" : "words");
                         if (_meshQueries.enabled && _meshQueries.pool)
                         {
                             const auto& q = _run.meshQueries;
@@ -1864,6 +1885,16 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
                     {
+                        ImGui::BeginDisabled(!canFetchNative());
+                        if (ImGui::Checkbox("Native 8/16-bit meshlet fetch", &_nativeFetch))
+                        {
+                            selectTriangleShaders();
+                            restart();
+                        }
+                        ImGui::EndDisabled();
+                        if (!canFetchNative())
+                            ImGui::TextDisabled(_packMeshlets ? "8/16-bit storage unavailable"
+                                                             : "Requires meshlets or full packing");
                         if (_meshQueries.pool &&
                             ImGui::Checkbox("Mesh primitive queries", &_meshQueries.enabled))
                             restart();
@@ -2958,7 +2989,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::string _textureMode;
         uint32_t _bc5{}, _bc7Srgb{}, _bc7Linear{}, _rgba{}, _fallbackCount{};
         std::string _packing;
-        bool _packMeshlets{};
+        bool _packMeshlets{}, _nativeFetch{};
         Bistro::ConeLayout _cones;
         uint32_t _coneCount{};
         Bistro::MeshletOrder _meshletOrder{};

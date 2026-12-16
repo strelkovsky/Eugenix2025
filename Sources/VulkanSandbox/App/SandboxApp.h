@@ -104,6 +104,7 @@ namespace Eugenix::Vulkan
 		bool meshShader{};
 		bool taskShader{};
 		bool meshShaderQueries{};
+		bool meshShaderNarrowStorage{};
 		bool memoryBudget{};
 		bool rayQuery{};
 		bool opacityMicromap{};
@@ -535,6 +536,7 @@ namespace Eugenix::Vulkan
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);
 				config.taskShader = config.meshShader && config.taskShader;
 				config.meshShaderQueries = config.meshShader && config.meshShaderQueries;
+				config.meshShaderNarrowStorage = config.meshShader && config.meshShaderNarrowStorage;
 				config.rayQuery = config.rayQuery && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
 					extensionSupported2(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
@@ -743,12 +745,36 @@ namespace Eugenix::Vulkan
 			}
 
 			VkPhysicalDeviceMeshShaderFeaturesEXT mesh{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
+			VkPhysicalDevice8BitStorageFeatures storage8{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES };
+			VkPhysicalDevice16BitStorageFeatures storage16{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
 			if (config.meshShader)
 			{
+				if (config.meshShaderNarrowStorage)
+				{
+					mesh.pNext = &storage8;
+					storage8.pNext = &storage16;
+				}
 				VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
 				available.pNext = &mesh;
 				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
 				config.meshShader = mesh.meshShader == VK_TRUE;
+				config.meshShaderNarrowStorage = config.meshShaderNarrowStorage && config.meshShader &&
+					storage8.storageBuffer8BitAccess && storage16.storageBuffer16BitAccess;
+				if (config.meshShaderNarrowStorage)
+				{
+					// Only enable SSBO access. Vulkan 1.2 already carries the 8-bit flag when chained.
+					storage16 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_16BIT_STORAGE_FEATURES };
+					storage16.storageBuffer16BitAccess = VK_TRUE;
+					chain(&storage16);
+					if (config.drawIndirectCount)
+						v12.storageBuffer8BitAccess = VK_TRUE;
+					else
+					{
+						storage8 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_8BIT_STORAGE_FEATURES };
+						storage8.storageBuffer8BitAccess = VK_TRUE;
+						chain(&storage8);
+					}
+				}
 				config.meshShaderQueries = config.meshShader && config.meshShaderQueries && mesh.meshShaderQueries;
 				config.taskShader = config.taskShader && config.meshShader && mesh.taskShader &&
 					available.features.vertexPipelineStoresAndAtomics;

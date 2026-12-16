@@ -1,5 +1,9 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+#ifdef NATIVE_FETCH
+#extension GL_EXT_shader_8bit_storage : require
+#extension GL_EXT_shader_16bit_storage : require
+#endif
 layout(local_size_x = 32, local_size_x_id = 0) in;
 #ifdef TASK_SHADER
 layout(constant_id = 1) const uint taskGroupSize = 32u;
@@ -20,6 +24,11 @@ layout(std430, binding = 2) readonly buffer Vertices { uvec4 vertices[]; };
 layout(std430, binding = 2) readonly buffer Vertices { vec4 vertices[]; };
 #endif
 layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
+#ifdef NATIVE_FETCH
+// Three read-only views of the same descriptor. Offsets in the header are still in words.
+layout(std430, binding = 3) readonly buffer Geometry16 { uint16_t halfwords[]; };
+layout(std430, binding = 3) readonly buffer Geometry8 { uint8_t bytes[]; };
+#endif
 #ifdef TASK_SHADER
 layout(location = 4) flat out uint singleSided[];
 #endif
@@ -121,7 +130,9 @@ void main()
     uint lane = gl_LocalInvocationID.x;
     for (uint i = lane; i < vertexCount; i += gl_WorkGroupSize.x)
     {
-#ifdef PACKED_MESHLETS
+#ifdef NATIVE_FETCH
+        uint id = shortRefs ? base + uint(halfwords[2u * start + i]) : words[start + i];
+#elif defined(PACKED_MESHLETS)
         uint ref = words[start + (shortRefs ? i / 2 : i)];
         uint id = shortRefs ? base + ((ref >> ((i & 1u) * 16)) & 65535u) : ref;
 #else
@@ -165,6 +176,10 @@ void main()
 #endif
     for (uint i = lane; i < triangleCount; i += gl_WorkGroupSize.x)
     {
+#ifdef NATIVE_FETCH
+        uint address = 4u * firstTriangle + 3u * i;
+        uvec3 indices = uvec3(uint(bytes[address]), uint(bytes[address + 1u]), uint(bytes[address + 2u]));
+#else
 #ifdef PACKED_MESHLETS
         // Three consecutive bytes per triangle. Only read the next word on a straddle.
         uint address = firstTriangle + (3 * i) / 4;
@@ -176,6 +191,7 @@ void main()
         uint packed = words[firstTriangle + i];
 #endif
         uvec3 indices = uvec3(packed, packed >> 8, packed >> 16) & 255u;
+#endif
         gl_PrimitiveTriangleIndicesEXT[i] = indices;
 #ifdef TRIANGLE_CULL
         uint reason = classifyTriangle(indices, oneSided);
