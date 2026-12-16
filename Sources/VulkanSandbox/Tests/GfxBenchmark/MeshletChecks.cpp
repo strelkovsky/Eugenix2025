@@ -36,6 +36,44 @@ namespace
         }
         return cursor == indices.size();
     }
+
+    bool checkReuse()
+    {
+        constexpr uint32_t side = 16, stride = side + 1;
+        std::vector<Vertex> vertices;
+        for (uint32_t y = 0; y <= side; ++y)
+            for (uint32_t x = 0; x <= side; ++x)
+                vertices.push_back({{float(x), float(y), 0}});
+
+        // Visit every quad once, keeping adjacent cells far apart in the input stream.
+        std::vector<uint32_t> source;
+        for (uint32_t i = 0; i < side * side; ++i)
+        {
+            const auto cell = (i * 73) % (side * side);
+            const auto v = cell / side * stride + cell % side;
+            source.insert(source.end(), {v, v + 1, v + stride, v + stride, v + 1, v + stride + 1});
+        }
+
+        MeshletBuilder builder;
+        size_t scanRefs = 0;
+        for (auto mode : {MeshletBuild::Scan, MeshletBuild::Raster})
+        {
+            auto indices = source;
+            if (!builder.split(vertices, indices, mode) || !verify(builder, indices) ||
+                faces(source) != faces(indices))
+                return false;
+
+            size_t refs = 0;
+            for (const auto& m : builder.descriptors)
+                refs += m.vertex_count;
+            std::printf("Bistro grid %s | %zu vertex references\n", meshletBuildName(mode), refs);
+            if (mode == MeshletBuild::Scan)
+                scanRefs = refs;
+            else if (refs >= scanRefs)
+                return false;
+        }
+        return true;
+    }
 } // namespace
 
 int main()
@@ -59,7 +97,7 @@ int main()
     source.insert(source.end(), {base, base + 1, base + 2, base, base + 2, base + 1, base, base, base + 1});
 
     MeshletBuilder builder;
-    for (auto mode : {MeshletBuild::Scan, MeshletBuild::Spatial})
+    for (auto mode : {MeshletBuild::Scan, MeshletBuild::Spatial, MeshletBuild::Raster})
     {
         auto buffer = source;
         buffer.insert(buffer.begin(), UINT32_MAX);
@@ -85,8 +123,8 @@ int main()
             mixed += left && right;
         }
         std::printf("Bistro %s | %zu clusters | %zu mixed\n",
-                    mode == MeshletBuild::Scan ? "scan" : "spatial", builder.descriptors.size(), mixed);
-        if ((mixed != 0) != (mode == MeshletBuild::Scan))
+                    meshletBuildName(mode), builder.descriptors.size(), mixed);
+        if ((mode == MeshletBuild::Scan && !mixed) || (mode == MeshletBuild::Spatial && mixed))
             return 1;
     }
 
@@ -100,5 +138,5 @@ int main()
         builder.split(vertices, std::span(tiny).first(2), MeshletBuild::Scan) ||
         builder.split(vertices, {}, MeshletBuild::Spatial))
         return 1;
-    return 0;
+    return checkReuse() ? 0 : 1;
 }

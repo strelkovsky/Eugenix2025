@@ -641,9 +641,15 @@ namespace Eugenix::Vulkan::Tutorial
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
             const auto build = Bistro::environment("EUGENIX_BISTRO_MESHLET_BUILD");
-            if (!build.empty() && build != "scan" && build != "spatial")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_BUILD must be scan or spatial");
-            _meshletBuild = build == "spatial" ? Bistro::MeshletBuild::Spatial : Bistro::MeshletBuild::Scan;
+            if (build.empty() || build == "scan")
+                _meshletBuild = Bistro::MeshletBuild::Scan;
+            else if (build == "spatial")
+                _meshletBuild = Bistro::MeshletBuild::Spatial;
+            else if (build == "raster")
+                _meshletBuild = Bistro::MeshletBuild::Raster;
+            else
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_MESHLET_BUILD must be scan, spatial or raster");
 
             const auto order = Bistro::environment("EUGENIX_BISTRO_MESHLET_ORDER");
             if (!order.empty() && order != "scan" && order != "level1")
@@ -667,20 +673,15 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
-            // Compare the same LOD on import and cache hits, independently of camera and RT LOD.
-            _lod0Area = 0.;
-            for (const auto& cluster : cooked.meshlets.clusters)
-            {
-                if (cluster.level != 0)
-                    continue;
-                const auto& e = cluster.extents;
-                _lod0Area += 8. * (double(e.x) * e.y + double(e.y) * e.z + double(e.z) * e.x);
-            }
-            const auto count = cooked.meshlets.levels[0];
-            _trianglesPerMeshlet = count ? double(_totalTriangles) / count : 0.;
+            _lod0 = cooked.meshlets.lod0Stats();
             std::printf("Bistro meshlet build %s | %u LOD0 clusters | %.2f triangles/cluster | "
                         "%.2f total AABB area\n",
-                        meshletBuildName(), count, _trianglesPerMeshlet, _lod0Area);
+                        Bistro::meshletBuildName(_meshletBuild), cooked.meshlets.levels[0],
+                        _lod0.trianglesPerMeshlet, _lod0.area);
+            if (_lod0.vertexRefs)
+                std::printf("Bistro LOD0 vertex references | %llu local | %.4f per triangle\n",
+                            static_cast<unsigned long long>(_lod0.vertexRefs),
+                            double(_lod0.vertexRefs) / _totalTriangles);
 
             // Count generated levels on both import and cache hits, independently of camera selection.
             std::array<uint32_t, 2> lodTriangles{};
@@ -1048,11 +1049,6 @@ namespace Eugenix::Vulkan::Tutorial
             return _byMaterial && !usesMeshlets() ? _groups : _primitives;
         }
 
-        const char* meshletBuildName() const
-        {
-            return _meshletBuild == Bistro::MeshletBuild::Spatial ? "spatial" : "scan";
-        }
-
         const char* meshletOrderName() const
         {
             return _meshletOrder == Bistro::MeshletOrder::Level1 ? "level1" : "scan";
@@ -1386,9 +1382,13 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("BC7 %u sRGB / %u linear | BC5 %u | RGBA %u", _bc7Srgb, _bc7Linear, _bc5, _rgba);
                 if (_fallbackCount)
                     ImGui::TextDisabled("RGBA fallback for %u maps", _fallbackCount);
-                ImGui::Text("Meshlet build %s | LOD0 %.2f tris/cluster", meshletBuildName(),
-                            _trianglesPerMeshlet);
-                ImGui::Text("LOD0 total AABB area   %.2f", _lod0Area);
+                ImGui::Text("Meshlet build %s | LOD0 %.2f tris/cluster",
+                            Bistro::meshletBuildName(_meshletBuild), _lod0.trianglesPerMeshlet);
+                ImGui::Text("LOD0 total AABB area   %.2f", _lod0.area);
+                if (_lod0.vertexRefs)
+                    ImGui::Text("LOD0 vertex refs   %llu | %.3f / triangle",
+                                static_cast<unsigned long long>(_lod0.vertexRefs),
+                                double(_lod0.vertexRefs) / _totalTriangles);
                 if (_meshData)
                     ImGui::Text("Mesh shader payload order   %s", meshletOrderName());
                 if (_packMeshlets && !_meshData)
@@ -1400,8 +1400,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::TreeNode("Mesh traffic model"))
                 {
                     const auto& [before, after] = _traffic;
-                    if (_meshletBuild == Bistro::MeshletBuild::Spatial)
-                        ImGui::TextDisabled("Before spatial clustering");
+                    if (_meshletBuild != Bistro::MeshletBuild::Scan)
+                        ImGui::TextDisabled("Before meshlet building");
                     ImGui::Text("ACMR (16)   %.3f -> %.3f", before.acmr(), after.acmr());
                     ImGui::Text("Fetch (32 B source)   %.2f -> %.2f MiB",
                                 Bistro::VideoMemory::mib(before.fetchedBytes),
@@ -2208,7 +2208,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _packMeshlets{};
         Bistro::MeshletOrder _meshletOrder{};
         Bistro::MeshletBuild _meshletBuild{};
-        double _trianglesPerMeshlet{}, _lod0Area{};
+        Bistro::MeshletData::Lod0Stats _lod0;
         vec3 _positionStep{1.f};
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";

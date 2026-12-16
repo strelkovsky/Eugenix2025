@@ -562,20 +562,23 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed;Bistro OMM initialization failed"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
-        add_test(NAME BistroSpatialIndexed COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
-        add_test(NAME BistroSpatialClas COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
-        set(spatial_result "Bistro meshlet build spatial [|] [1-9][0-9]* LOD0 clusters [|] [1-9][0-9.]* triangles/cluster")
-        set_tests_properties(BistroSpatialIndexed PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_MESHLET_BUILD=spatial;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SUBMISSION=meshlets;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full"
-            PASS_REGULAR_EXPRESSION "${spatial_result}.*600 frames.*Bistro meshlet culling on .*Bistro temporal on .*Bistro submission meshlets"
-            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshlets) unavailable")
-        set_tests_properties(BistroSpatialClas PROPERTIES
-            ENVIRONMENT "${mesh_query_env};${ray_lod_env};EUGENIX_BISTRO_MESHLET_BUILD=spatial;EUGENIX_BISTRO_MESHLET_ORDER=level1;EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_OMM=off;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_TRIANGLES=off"
-            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*${spatial_result}.*Bistro meshlet order level1.*${clas_built}.*600 frames.*${mesh_query_result} [|] 0 frames differ from visibility.*Bistro submission meshshader.*Bistro CLAS on"
-            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|mesh queries|CLAS|ray queries) unavailable")
-        set_tests_properties(BistroSpatialIndexed BistroSpatialClas PROPERTIES
-            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed;Bistro mesh query read failed"
-            TIMEOUT 180 RUN_SERIAL TRUE)
+        foreach(builder IN ITEMS Spatial Raster)
+            string(TOLOWER "${builder}" build_mode)
+            add_test(NAME Bistro${builder}Indexed COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+            add_test(NAME Bistro${builder}Clas COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+            set(builder_result "Bistro meshlet build ${build_mode} [|] [1-9][0-9]* LOD0 clusters [|] [1-9][0-9.]* triangles/cluster")
+            set_tests_properties(Bistro${builder}Indexed PROPERTIES
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_MESHLET_BUILD=${build_mode};EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SUBMISSION=meshlets;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full"
+                PASS_REGULAR_EXPRESSION "${builder_result}.*600 frames.*Bistro meshlet culling on .*Bistro temporal on .*Bistro submission meshlets"
+                SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshlets) unavailable")
+            set_tests_properties(Bistro${builder}Clas PROPERTIES
+                ENVIRONMENT "${mesh_query_env};${ray_lod_env};EUGENIX_BISTRO_MESHLET_BUILD=${build_mode};EUGENIX_BISTRO_MESHLET_ORDER=level1;EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_OMM=off;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_TRIANGLES=off"
+                PASS_REGULAR_EXPRESSION "${ray_lod_result}.*${builder_result}.*Bistro LOD0 vertex references [|] [1-9][0-9]* local .*Bistro meshlet order level1.*${clas_built}.*600 frames.*${mesh_query_result} [|] 0 frames differ from visibility.*Bistro submission meshshader.*Bistro CLAS on"
+                SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|mesh queries|CLAS|ray queries) unavailable")
+            set_tests_properties(Bistro${builder}Indexed Bistro${builder}Clas PROPERTIES
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed;Bistro mesh query read failed"
+                TIMEOUT 180 RUN_SERIAL TRUE)
+        endforeach()
 
         add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)

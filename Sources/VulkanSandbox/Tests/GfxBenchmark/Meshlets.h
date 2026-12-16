@@ -44,6 +44,33 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         size_t unpackedWords{};
         std::array<uint32_t, 3> levels{};
 
+        struct Lod0Stats
+        {
+            double area{}, trianglesPerMeshlet{};
+            uint64_t vertexRefs{};
+        };
+
+        // Read the cooked representation so cache hits and fresh imports report the same totals.
+        Lod0Stats lod0Stats() const
+        {
+            Lod0Stats stats;
+            uint64_t triangles = 0;
+            for (const auto& cluster : clusters)
+            {
+                if (cluster.level != 0)
+                    continue;
+                triangles += cluster.count / 3;
+                const auto& e = cluster.extents;
+                stats.area += 8. * (double(e.x) * e.y + double(e.y) * e.z + double(e.z) * e.x);
+                // Each local vertex contributes once per meshlet, regardless of reference packing.
+                if (!words.empty())
+                    stats.vertexRefs += words[cluster.dataOffset] & 255u;
+            }
+            if (levels[0])
+                stats.trianglesPerMeshlet = double(triangles) / levels[0];
+            return stats;
+        }
+
         // The task shader reads optional cone data immediately before the counts word.
         uint32_t packCone(const Material& material, const meshopt_Bounds& bounds)
         {

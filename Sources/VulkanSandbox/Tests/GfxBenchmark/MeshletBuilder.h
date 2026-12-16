@@ -12,9 +12,25 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 {
     enum class MeshletBuild : uint32_t
     {
-        Scan,
-        Spatial
+        // Serialized in the geometry cache key starting at bit 11.
+        Scan = 0,
+        Spatial = 1,
+        Raster = 2
     };
+
+    constexpr const char* meshletBuildName(MeshletBuild mode)
+    {
+        switch (mode)
+        {
+        case MeshletBuild::Scan:
+            return "scan";
+        case MeshletBuild::Spatial:
+            return "spatial";
+        case MeshletBuild::Raster:
+            return "raster";
+        }
+        return "unknown";
+    }
 
     // Reuse scratch storage across primitives. Each call owns exactly one LOD index range.
     struct MeshletBuilder
@@ -22,6 +38,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr uint32_t maxVertices = 64, maxTriangles = 124;
         static constexpr uint32_t minTriangles = maxTriangles / 4;
         static constexpr float fillWeight = .5f;
+        static constexpr float coneWeight = .25f;
 
         std::vector<meshopt_Meshlet> descriptors;
         std::vector<uint32_t> remap;
@@ -57,13 +74,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     descriptors.data(), remap.data(), triangles.data(), local.data(), count,
                     &vertices[base].position.x, vertexCount, sizeof(Assets::MeshVertex),
                     maxVertices, minTriangles, maxTriangles, fillWeight);
+            else if (mode == MeshletBuild::Raster)
+                size = meshopt_buildMeshlets(
+                    descriptors.data(), remap.data(), triangles.data(), local.data(), count,
+                    &vertices[base].position.x, vertexCount, sizeof(Assets::MeshVertex),
+                    maxVertices, maxTriangles, coneWeight);
             else
                 size = meshopt_buildMeshletsScan(descriptors.data(), remap.data(), triangles.data(),
                                                  local.data(), count, vertexCount, maxVertices, maxTriangles);
             descriptors.resize(size);
 
             // Indexed draws, CLAS hit UVs and the OMM bake must agree on every triangle and corner.
-            // Expand spatial clusters back into the same range before any raster-only reordering.
+            // Expand reordered clusters into the same range before the optional payload optimization.
             size_t cursor = 0;
             for (const auto& m : descriptors)
             {
@@ -78,7 +100,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     if (id >= m.vertex_count || remap[m.vertex_offset + id] >= vertexCount)
                         return std::unexpected("Invalid Bistro meshlet reference");
                     const auto vertex = remap[m.vertex_offset + id];
-                    if (spatial)
+                    if (mode != MeshletBuild::Scan)
                         indices[cursor] = base + vertex;
                     else if (vertex != local[cursor])
                         return std::unexpected("Bistro meshlet changed index order");
