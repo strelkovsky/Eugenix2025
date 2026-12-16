@@ -66,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_sphereLod)
             {
-                const auto& sphere = part.lodSphere;
+                const auto& sphere = part.sphere;
                 return std::max(glm::length(eye - sphere.center) - sphere.radius, 0.f);
             }
             const auto& box = part.bounds;
@@ -76,6 +76,20 @@ namespace Eugenix::Vulkan::Tutorial
         const char* lodBoundsName() const
         {
             return _sphereLod ? "sphere" : "aabb";
+        }
+
+        const char* frustumBoundsName() const
+        {
+            return _sphereFrustum ? "sphere" : "aabb";
+        }
+
+        // Preserve the queue sort origin when only the visibility test changes.
+        void withFrustumBounds(const Bistro::Part& part, const auto& visit) const
+        {
+            if (_sphereFrustum)
+                visit(part.sphere);
+            else
+                visit(part.bounds);
         }
 
         struct Shot
@@ -485,7 +499,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<Bistro::CullGroup> groups;
             for (const auto& group : _groups)
                 groups.push_back({{group.bounds.center, 0}, {group.bounds.extents, 0},
-                                  {group.primitiveStart, group.primitiveCount, uint32_t(groups.size()), 0}});
+                                  {group.primitiveStart, group.primitiveCount, uint32_t(groups.size()), 0},
+                                  {group.sphere.center, group.sphere.radius}});
             std::vector<Bistro::CullPrimitive> primitives;
             primitives.reserve(_primitives.size());
             for (const auto& part : _primitives)
@@ -712,6 +727,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!bounds.empty() && bounds != "aabb" && bounds != "sphere")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD_BOUNDS must be aabb or sphere");
             _sphereLod = bounds == "sphere";
+
+            const auto frustum = Bistro::environment("EUGENIX_BISTRO_FRUSTUM_BOUNDS");
+            if (!frustum.empty() && frustum != "aabb" && frustum != "sphere")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb or sphere");
+            _sphereFrustum = frustum == "sphere";
 
             const auto pixels = Bistro::environment("EUGENIX_BISTRO_LOD_PIXEL_BUDGET");
             if (!pixels.empty())
@@ -1109,6 +1129,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.awaitingFirstFrame())
                 {
                     const auto& view = *_pending[_frameIndex];
+                    std::printf("Bistro frustum bounds | %s\n", frustumBoundsName());
                     std::printf("Bistro camera LOD bounds | %s\n", lodBoundsName());
                     std::printf("Bistro initial LOD | %s | %.9g px | %u / %u / %u %s | %u triangles\n",
                                 Bistro::submissionName(_submission), cameraPixelBudget(), view.levels[0],
@@ -1505,6 +1526,8 @@ namespace Eugenix::Vulkan::Tutorial
                         _autoLod = !_autoLod;
                         restart();
                     }
+                    if (ImGui::Checkbox("Bounding sphere frustum", &_sphereFrustum))
+                        restart();
                     ImGui::BeginDisabled(!_autoLod);
                     if (ImGui::Checkbox("Bounding sphere LOD", &_sphereLod))
                         restart();
@@ -1533,7 +1556,8 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
                                 _run.samples + _run.warmup);
-                ImGui::TextDisabled("F10   Frustum culling   %s", _stats.queue.frustumCulling ? "on" : "off");
+                ImGui::TextDisabled("F10   Frustum culling   %s",
+                                    _stats.queue.frustumCulling ? frustumBoundsName() : "off");
                 if (heaps)
                 {
                     ImGui::Text("Descriptor heaps   %.2f MiB   peak %u / %u rows",
@@ -1792,9 +1816,12 @@ namespace Eugenix::Vulkan::Tutorial
             for (uint32_t i = 0; i < parts.size(); ++i)
             {
                 const auto& part = parts[i];
-                _queue.SubmitBounded(
-                    {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false}, part.bounds,
-                    part.bounds.center);
+                withFrustumBounds(part, [&](const auto& bounds)
+                {
+                    _queue.SubmitBounded(
+                        {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false},
+                        bounds, part.bounds.center);
+                });
             }
 
             beginCity(p);
@@ -1931,8 +1958,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 // Only the optional CPU inspector needs a copy of the visibility test.
                 for (const auto& part : cameraParts())
-                    frustum.debug->Record(mat4(1), part.bounds,
-                                          Math::Frustum::Visible(*frustum.planes, mat4(1), part.bounds));
+                    withFrustumBounds(part, [&](const auto& bounds)
+                    {
+                        const bool visible = Math::Frustum::Visible(*frustum.planes, mat4(1), bounds);
+                        frustum.debug->Record(mat4(1), bounds, visible);
+                    });
             }
             slot.meshlets = usesMeshlets();
             slot.taskShader = _submission == Submission::TaskShader;
@@ -1945,8 +1975,9 @@ namespace Eugenix::Vulkan::Tutorial
             slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
                                       ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
                                       : 0;
+            const uint32_t culling = !frustum.cull ? 0u : _sphereFrustum ? 2u : 1u;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
-                            cameraPixelBudget(), uint32_t(frustum.cull), uint32_t(slot.byMaterial),
+                            cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
                             uint32_t(_sphereLod)};
 
@@ -2483,7 +2514,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         float _lodPixels = 1.f;
-        bool _sphereLod{};
+        bool _sphereLod{}, _sphereFrustum{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};

@@ -6,16 +6,17 @@ import subprocess
 import sys
 
 
-bounds = sys.argv[2] if len(sys.argv) > 2 else "aabb"
+mode = sys.argv[2] if len(sys.argv) > 2 else "aabb"
+bounds = "sphere" if mode == "sphere" else "aabb"
 
 
-def run(submission, budget, lod="auto", shape=bounds):
+def run(submission, budget, lod="auto", shape=bounds, frustum="aabb", culling="primitive"):
     env = dict(os.environ, EUGENIX_BISTRO_SUBMISSION=submission, EUGENIX_BISTRO_LOD=lod,
-               EUGENIX_BISTRO_LOD_BOUNDS=shape,
+               EUGENIX_BISTRO_LOD_BOUNDS=shape, EUGENIX_BISTRO_FRUSTUM_BOUNDS=frustum,
                EUGENIX_BISTRO_LOD_GENERATION="independent", EUGENIX_BISTRO_LOD_WEIGHTS="default",
                EUGENIX_BISTRO_LOD_ERROR_MODE="standard", EUGENIX_BISTRO_RT_LOD="off",
                EUGENIX_BISTRO_MESHOPT="full", EUGENIX_BISTRO_INDEX_FILTER="off",
-               EUGENIX_BISTRO_VERTEX_REMAP="off", EUGENIX_BISTRO_CULLING="primitive",
+               EUGENIX_BISTRO_VERTEX_REMAP="off", EUGENIX_BISTRO_CULLING=culling,
                EUGENIX_BISTRO_PACKING="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on",
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_SHADOWS="pcf")
     if budget is None:
@@ -36,11 +37,31 @@ def run(submission, budget, lod="auto", shape=bounds):
     match = re.search(r"Bistro initial LOD \| (\w+) \| ([\d.]+) px \| "
                       r"(\d+) / (\d+) / (\d+) primitives \| (\d+) triangles", log)
     expected = 0 if lod == "off" else (1 if budget is None else budget)
-    if (f"Bistro camera LOD bounds | {shape}" not in log or
+    if (f"Bistro frustum bounds | {frustum}" not in log or
+            f"Bistro camera LOD bounds | {shape}" not in log or
             not match or match[1] != submission or float(match[2]) != expected):
         raise RuntimeError(log)
-    print(match[0], flush=True)
+    print(culling, frustum, shape, match[0], flush=True)
     return tuple(map(int, match.groups()[2:]))
+
+
+if mode == "frustum":
+    for culling in ("primitive", "material"):
+        def compare(frustum, shape):
+            cpu = run("direct", 1, shape=shape, frustum=frustum, culling=culling)
+            gpu = run("mdi", 1, shape=shape, frustum=frustum, culling=culling)
+            if not cpu[3] or cpu != gpu:
+                raise RuntimeError(f"{culling} {frustum} CPU/GPU mismatch: {cpu} vs {gpu}")
+            return cpu
+
+        box = compare("aabb", "aabb")
+        sphere = compare("sphere", "aabb")
+        both = compare("sphere", "sphere")
+        if culling == "primitive" and sum(box[:3]) == sum(sphere[:3]):
+            raise RuntimeError("Frustum shape did not affect primitive visibility")
+        if sum(sphere[:3]) != sum(both[:3]) or sphere[3] == both[3]:
+            raise RuntimeError("LOD distance and frustum shape are not independent")
+    sys.exit(0)
 
 
 for submission in ("direct", "mdi"):

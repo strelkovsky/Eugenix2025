@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Math::Frustum::Planes planes{};
         vec4 eyeFocal{};
         float pixelBudget{};
-        uint32_t culling{}, byMaterial{}, historyValid{};
+        uint32_t culling{}, byMaterial{}, historyValid{}; // Culling: 0 off, 1 box, 2 sphere.
         alignas(16) mat4 vp{1};
         alignas(16) ivec2 viewport{};
         int32_t hizMode{};
@@ -75,22 +75,22 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         vec4 center, extents;
         uvec4 range;
-        vec4 lodSphere{}; // Only parent entries use this field.
+        vec4 sphere{}; // Material groups and meshlet parents.
     };
 
     struct alignas(16) CullPrimitive
     {
         vec4 centerError1, extentsError2;
         uvec4 first, count; // first.w stores GPU visibility history across frame slots.
-        vec4 lodSphere;
+        vec4 sphere;
     };
 
     static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
     static_assert(offsetof(CullCamera, historyValid) == 124);
     static_assert(offsetof(CullCamera, viewport) == 192 && offsetof(CullCamera, hizMode) == 200);
     static_assert(offsetof(CullCamera, sphereLod) == 204);
-    static_assert(sizeof(CullGroup) == 64 && offsetof(CullGroup, lodSphere) == 48);
-    static_assert(sizeof(CullPrimitive) == 80 && offsetof(CullPrimitive, lodSphere) == 64);
+    static_assert(sizeof(CullGroup) == 64 && offsetof(CullGroup, sphere) == 48);
+    static_assert(sizeof(CullPrimitive) == 80 && offsetof(CullPrimitive, sphere) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
     inline CullPrimitive describePrimitive(const Part& p)
@@ -100,7 +100,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 {p.bounds.extents, b.error},
                 {p.first, a.first, b.first, 0},
                 {p.count, a.count, b.count, 0},
-                {p.lodSphere.center, p.lodSphere.radius}};
+                {p.sphere.center, p.sphere.radius}};
     }
 
     // Owned buffers stay in Renderer::buffers. Each frame slot is reused only after its fence.

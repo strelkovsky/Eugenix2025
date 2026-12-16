@@ -262,7 +262,10 @@ if(BUILD_TESTING)
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LodPixelBudgetChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             add_test(NAME BistroLodSphere COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LodPixelBudgetChecks.py" "$<TARGET_FILE:VulkanSandbox>" sphere)
-            set_tests_properties(BistroLodPixelBudget BistroLodSphere PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
+            add_test(NAME BistroFrustumSphere COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LodPixelBudgetChecks.py" "$<TARGET_FILE:VulkanSandbox>" frustum)
+            set_tests_properties(BistroLodPixelBudget BistroLodSphere BistroFrustumSphere PROPERTIES
+                TIMEOUT 240 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
             add_test(NAME BistroGeometryCache COMMAND Python3::Interpreter

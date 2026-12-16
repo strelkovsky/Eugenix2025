@@ -18,7 +18,7 @@ struct Group
     vec4 center;
     vec4 extents;
     uvec4 range;
-    vec4 lodSphere; // Same SSBO stride as BistroCull.comp.
+    vec4 sphere; // Same SSBO stride as BistroCull.comp.
 };
 
 struct Command

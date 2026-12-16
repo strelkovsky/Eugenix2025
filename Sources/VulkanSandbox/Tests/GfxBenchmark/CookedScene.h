@@ -140,13 +140,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> fitLodSpheres()
+        Result<> fitSpheres(std::span<Part> parts)
         {
             // Use each referenced LOD0 vertex once, regardless of triangle valence.
             // Filtered meshes can retain unused vertices when fetch optimization is off.
             std::vector<uint8_t> seen(model.vertices.size());
             std::vector<uint32_t> ids;
-            for (auto& part : model.primitives)
+            for (auto& part : parts)
             {
                 ids.clear();
                 for (auto id : std::span(model.indices).subspan(part.first, part.count))
@@ -160,8 +160,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 const auto sphere = Geometry::ComputeCentroidSphere(
                     ids, [&](uint32_t id) { return model.vertices[id].position; });
                 if (!sphere)
-                    return fail(ErrorKind::Asset, "Invalid Bistro LOD sphere");
-                part.lodSphere = *sphere;
+                    return fail(ErrorKind::Asset, "Invalid Bistro bounding sphere");
+                part.sphere = *sphere;
                 for (auto id : ids)
                     seen[id] = 0;
             }
@@ -182,7 +182,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 EX_TRY(quantize());
 
             // Quantization replaces CPU positions with the actual GPU positions.
-            EX_TRY(fitLodSpheres());
+            EX_TRY(fitSpheres(model.primitives));
+            EX_TRY(fitSpheres(model.groups));
             selectRayLevels(options.rayLod);
             std::span<const Material> coneMaterials;
             if (options.taskShader)

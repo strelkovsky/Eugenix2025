@@ -3126,3 +3126,98 @@ foreach ($offset in 3, 0, 1, 2, 3) {
     }
 }
 ```
+
+## Этап 44 · Niagara — Bounding Sphere Frustum Culling
+
+В тесте 81 можно независимо выбирать форму границ для двух задач. `EUGENIX_BISTRO_FRUSTUM_BOUNDS=aabb|sphere` управляет отсечением по пирамиде видимости. `EUGENIX_BISTRO_LOD_BOUNDS=aabb|sphere` задаёт способ измерения расстояния при выборе LOD. По умолчанию оба используют AABB. Чтобы сравнить только отсечение, оставь `Bounding sphere LOD` выключенным и переключай `Bounding sphere frustum` в ImGui. F10 по-прежнему включает и отключает отсечение. Смена формы перезапускает замер и сбрасывает историю видимости без перезагрузки сцены.
+
+### Проверка видимости
+
+[Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/drawcull.comp.glsl#L70-L78) проверяет сферу в пространстве камеры и объединяет проверки противоположных боковых плоскостей благодаря симметрии проекции. В Bistro [RenderQueue](../../../Engine/Render/RenderQueue.h) и [BistroCull.comp](../../Shaders/GfxBenchmark/BistroCull.comp) используют шесть нормализованных плоскостей из [Frustum.h](../../../Engine/Math/Frustum.h). Сферу отбрасываем, если хотя бы для одной плоскости выполнено условие
+
+```text
+dot(plane.xyz, center) + plane.w < -radius
+```
+
+Касание плоскости сохраняет объект. Тест консервативный, поэтому часть геометрии за краями кадра может пройти дальше. Оставшиеся за границей кадра треугольники отсекаются на следующих стадиях конвейера.
+
+- **Примитивы и группы материалов.** [CookedScene.h](CookedScene.h) строит сферу по используемым вершинам LOD0 после декодирования позиций. Примитив повторно использует сферу этапа 43. Порядок сортировки остаётся прежним. Отладочный вид очереди показывает выбранную форму для примитивов или групп.
+- **Мешлеты.** [Meshlets.h](Meshlets.h) сохраняет для каждого уровня собственный радиус относительно центра AABB мешлета. Это максимальное расстояние до его вершин. LOD по-прежнему выбирается по родительскому примитиву. Проверка Hi-Z использует прежний AABB.
+- **Хранение.** В 48-байтной записи мешлета радиус занимает прежнее место флага видимости. Поздний проход записывает видимость в старший бит поля уровня. При сравнении LOD шейдер маскирует этот бит. [Кэш геометрии](GeometryCache.h) версии 5 автоматически перестраивает старые записи. Все четыре комбинации используют одну запись размером 90,53 МиБ в тестовой конфигурации.
+
+### Результаты на Bistro
+
+GeForce RTX 3060, Release, 1920 × 1080, mesh-шейдеры, гибридные мешлеты 64/96, SPD, compute-освещение и шахматные тени. Бюджет камеры равен 1 px. Для каждой комбинации измерено 600 кадров с аппаратными запросами и одним кадром в полёте. Первые два числовых столбца показывают среднее число мешлетов до проверки Hi-Z. Последний столбец учитывает оба прохода отрисовки.
+
+| Отсечение | Расстояние LOD | После выбора LOD | Прошли проверку пирамиды видимости | Треугольников за кадр |
+|---|---|---:|---:|---:|
+| AABB | AABB | 51 488,9 | 22 399,8 | 455 638 |
+| Сфера | AABB | 51 488,9 | 22 514,8 | 459 276 |
+| AABB | Сфера | 52 974,2 | 22 872,5 | 468 384 |
+| Сфера | Сфера | 52 974,2 | 22 988,1 | 472 009 |
+
+При выборе LOD по AABB сфера в среднем пропустила на 115 мешлетов больше за кадр. После Hi-Z это дало ещё 3 638 треугольников (+0,80%). При обоих способах выбора LOD все 35 контрольных кадров побайтно совпали между режимами отсечения. Серии с отсечением по AABB также совпали с этапом 43. Аппаратные запросы и расчёт видимости совпали на всех 2 400 измеренных кадрах.
+
+### Время GPU
+
+Захват и счётчики примитивов отключены, два кадра в полёте. После прогрева каждой конфигурации выполнено по восемь запусков с 600 измеренными кадрами на запуск. Сначала чередовали четыре режима с циклическим сдвигом начального режима, затем повторили серию в обратном порядке. В таблице приведены медианы по запускам. Время G-Buffer включает ранний и поздний проходы.
+
+| Отсечение | Расстояние LOD | G-Buffer, мс | GPU за кадр, мс | Диапазон средних, мс | p95, мс |
+|---|---|---:|---:|---:|---:|
+| AABB | AABB | 0,8059 | 3,5035 | 3,495–3,530 | 3,9850 |
+| Сфера | AABB | 0,8066 | 3,5045 | 3,462–3,832 | 3,9870 |
+| AABB | Сфера | 0,8120 | 3,5100 | 3,503–3,883 | 4,0145 |
+| Сфера | Сфера | 0,8102 | 3,5100 | 3,505–3,533 | 4,0020 |
+
+**Для Bistro оставляем отсечение по AABB.** Оно отсекает чуть больше мешлетов. При выборе LOD по AABB разница медиан времени GPU составила всего 0,001 мс, а при выборе LOD по сфере медианы совпали. Разброс между запусками значительно больше этих различий. Измерялось время всего кадра, включая освещение и тени. Из этих чисел нельзя определить стоимость отдельной проверки плоскости.
+
+### Проверка и воспроизведение
+
+[BistroFrustumSphere](LodPixelBudgetChecks.py) сравнивает счётчики Direct и MDI в первом ракурсе для примитивов и групп материалов. В Debug и Release при выборе LOD по AABB обе реализации пропустили 1 108 примитивов в режиме AABB и 1 140 в режиме сферы. Смена расстояния LOD при сферическом отсечении сохранила все 1 140 примитивов и изменила распределение по уровням. [BistroGeometryCache](GeometryCacheChecks.py) проверяет повторное использование записи и обработку заголовка версии 4.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(BistroFrustumSphere|BistroLodPixelBudget|BistroLodSphere|BistroGeometryCache)$'
+
+$env:EUGENIX_BISTRO_LOD_PIXEL_BUDGET = "1"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "default"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_CLAS = "on"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_HIZ_MIP = "legacy"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "checkerboard"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+$modes = "aabb:aabb", "sphere:aabb", "aabb:sphere", "sphere:sphere"
+function Measure-BistroFrustum([string[]]$Modes, [int[]]$Offsets) {
+    foreach ($offset in $Offsets) {
+        for ($i = 0; $i -lt $Modes.Count; ++$i) {
+            $mode = $Modes[($offset + $i) % $Modes.Count] -split ":"
+            $env:EUGENIX_BISTRO_FRUSTUM_BOUNDS = $mode[0]
+            $env:EUGENIX_BISTRO_LOD_BOUNDS = $mode[1]
+            .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+        }
+    }
+}
+Measure-BistroFrustum -Modes $modes -Offsets 3,0,1,2,3
+[array]::Reverse($modes)
+Measure-BistroFrustum -Modes $modes -Offsets 0,1,2,3
+```

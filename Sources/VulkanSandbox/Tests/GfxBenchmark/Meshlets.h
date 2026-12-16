@@ -15,10 +15,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t first;
         vec3 extents;
         uint32_t count;
-        uint32_t parent, level, wasVisible{}, dataOffset{};
+        uint32_t parent, level; // GPU uses the high bit of level for temporal visibility.
+        float radius;
+        uint32_t dataOffset{};
     };
     static_assert(sizeof(Meshlet) == 48 && offsetof(Meshlet, first) == 12 && offsetof(Meshlet, count) == 28 &&
-                  offsetof(Meshlet, wasVisible) == 40);
+                  offsetof(Meshlet, level) == 36 && offsetof(Meshlet, radius) == 40);
 
     // Retain just the LOD0 topology for rebuilding ray structures from the benchmark panel.
     struct ClusterGeometry
@@ -164,7 +166,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 return fail(ErrorKind::Asset, "Invalid Bistro meshlet bounds");
 
                             clusters.push_back({bounds->box.center, first + consumed, bounds->box.extents,
-                                                length, i, level});
+                                                length, i, level, bounds->sphere.radius});
                             if (rays && level == 0)
                             {
                                 if (first + consumed != rays->indices.size())
@@ -221,7 +223,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (const auto& part : primitives)
             {
                 const auto p = describePrimitive(part);
-                groups.push_back({p.centerError1, p.extentsError2, {p.count.y, p.count.z, 0, 0}, p.lodSphere});
+                groups.push_back({p.centerError1, p.extentsError2, {p.count.y, p.count.z, 0, 0}, p.sphere});
             }
             return {};
         }

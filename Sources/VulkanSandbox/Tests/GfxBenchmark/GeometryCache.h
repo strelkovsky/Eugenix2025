@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // algorithm, stored layouts, meshlet limits or packing conventions.
         struct Header
         {
-            uint32_t magic{0x4f525442}, version{4}, meshoptimizer{MESHOPTIMIZER_VERSION};
+            uint32_t magic{0x4f525442}, version{5}, meshoptimizer{MESHOPTIMIZER_VERSION};
             uint32_t assimp{aiGetVersionMajor() * 10000 + aiGetVersionMinor() * 100 + aiGetVersionPatch()};
             uint64_t options{}, source{}, checksum{};
         };
@@ -240,20 +240,24 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 (options.clusters &&
                  (ray.ranges.size() != mesh.levels[0] || ray.indices.size() != 3ull * scene.triangles)))
                 return false;
+            const auto validSphere = [](const Math::BoundingSphere& sphere)
+            {
+                return std::isfinite(sphere.radius) && sphere.radius >= 0.f &&
+                       std::isfinite(sphere.center.x) && std::isfinite(sphere.center.y) &&
+                       std::isfinite(sphere.center.z);
+            };
             for (const auto& group : m.groups)
-                if (group.material >= m.materials.size() || m.sources[group.material].albedo.empty() ||
-                    m.sources[group.material].normal.empty() ||
+                if (!validSphere(group.sphere) || group.material >= m.materials.size() ||
+                    m.sources[group.material].albedo.empty() || m.sources[group.material].normal.empty() ||
                     size_t(group.first) + group.count > m.indices.size() ||
                     size_t(group.primitiveStart) + group.primitiveCount > m.primitives.size())
                     return false;
             for (size_t i = 0; i < m.primitives.size(); ++i)
             {
                 const auto& part = m.primitives[i];
-                const auto& sphere = part.lodSphere;
-                if (!std::isfinite(sphere.radius) || sphere.radius < 0.f ||
-                    !std::isfinite(sphere.center.x) || !std::isfinite(sphere.center.y) ||
-                    !std::isfinite(sphere.center.z) ||
-                    mesh.groups[mesh.batchCount + i].lodSphere != vec4(sphere.center, sphere.radius))
+                const auto& sphere = part.sphere;
+                if (!validSphere(sphere) ||
+                    mesh.groups[mesh.batchCount + i].sphere != vec4(sphere.center, sphere.radius))
                     return false;
                 if (part.material >= m.materials.size() || size_t(part.first) + part.count > m.indices.size())
                     return false;
@@ -269,7 +273,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             for (const auto& cluster : mesh.clusters)
                 if (cluster.parent < mesh.batchCount || cluster.parent >= mesh.groups.size() ||
-                    cluster.level >= mesh.levels.size() ||
+                    cluster.level >= mesh.levels.size() || !validSphere({cluster.center, cluster.radius}) ||
                     !cluster.count || cluster.count % 3 || cluster.count > 3 * options.maxTriangles ||
                     size_t(cluster.first) + cluster.count > m.indices.size() ||
                     (options.meshShader && (cluster.dataOffset >= mesh.words.size() ||
