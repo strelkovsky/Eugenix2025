@@ -73,6 +73,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     };
     static_assert(sizeof(glm::uvec4) == 16);
 
+    // The compact task payload addresses geometry in 32-bit words, not bytes.
+    constexpr bool canPackTaskPayload(size_t geometryWords, size_t groups)
+    {
+        return geometryWords <= (1u << 24) && groups <= (1u << 8);
+    }
+
     // Counts word shared with Bistro.task and Bistro.mesh.
     inline constexpr uint32_t hasCone = 1u << 20;
     inline constexpr uint32_t shortReferences = 1u << 21;

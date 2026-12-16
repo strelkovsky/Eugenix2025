@@ -195,12 +195,19 @@ namespace Eugenix::Vulkan::Tutorial
             return _atomicTask ? "atomic" : "mask";
         }
 
+        static uint32_t taskEntryWords(bool packed) { return packed ? 1u : 2u; }
+        uint32_t taskPayloadBytes() const
+        {
+            return _taskGroupSize * taskEntryWords(_packedPayload) * sizeof(uint32_t);
+        }
+
         void selectTaskShader()
         {
             std::string name = "Bistro";
             if (!_testCones || _atomicTask)
                 name += std::string("_") + taskCompaction();
             _taskSurface.program.task = name + ".task";
+            _taskSurface.program.taskEntryWords = taskEntryWords(_packedPayload);
         }
 
         void selectTriangleShaders()
@@ -272,11 +279,17 @@ namespace Eugenix::Vulkan::Tutorial
             _meshSurface.program.usesTextureTable = true;
             _meshSurface.program.meshShader = true;
 
-            const auto supportsTask = [&](uint32_t lanes)
+            const bool fits = Bistro::canPackTaskPayload(data.words.size(), _groups.size());
+            if (_packedPayload && !fits)
+            {
+                std::puts("Bistro packed task payload exceeds 24-bit offsets or 8-bit groups, using wide");
+                _packedPayload = false;
+            }
+            const auto supportsTask = [&](uint32_t lanes, bool packed)
             {
                 const auto tasks = (count + lanes - 1) / lanes;
                 const auto taskRows = (tasks + 65534) / 65535;
-                const auto payload = lanes * sizeof(glm::uvec2);
+                const auto payload = lanes * taskEntryWords(packed) * sizeof(uint32_t);
                 // ImGui can switch paths. The mask variant needs the most shared memory.
                 const auto masks = (lanes / 32) * sizeof(uint32_t);
                 // Triangle culling can be enabled later in ImGui.
@@ -290,12 +303,13 @@ namespace Eugenix::Vulkan::Tutorial
                        mesh.maxTaskWorkGroupTotalCount >= tasks + taskRows - 1 &&
                        mesh.maxMeshWorkGroupCount[0] >= lanes && mesh.maxMeshWorkGroupTotalCount >= lanes;
             };
-            if (_config.vulkan.taskShader && _taskGroupSize == 64 && !supportsTask(64))
+            if (_config.vulkan.taskShader && _taskGroupSize == 64 && !supportsTask(64, _packedPayload))
             {
                 std::puts("Bistro task group size 64 unavailable, trying 32");
                 _taskGroupSize = 32;
             }
-            _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize);
+            _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize, _packedPayload);
+            _canSwitchPayload = _canTask && fits && supportsTask(_taskGroupSize, false);
             _meshSurface.program.meshGroupSize = _meshGroupSize;
             selectTriangleShaders();
             if (_canTask)
@@ -359,6 +373,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!triangles.empty() && triangles != "off" && triangles != "on" && triangles != "stats")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TRIANGLES must be off, on or stats");
             _triangleMode = triangles == "stats" ? 2 : triangles == "on" ? 1 : 0;
+
+            const auto payload = Bistro::environment("EUGENIX_BISTRO_TASK_PAYLOAD");
+            if (!payload.empty() && payload != "wide" && payload != "packed")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TASK_PAYLOAD must be wide or packed");
+            _packedPayload = payload == "packed";
 
             const auto compaction = Bistro::environment("EUGENIX_BISTRO_TASK_COMPACTION");
             if (!compaction.empty() && compaction != "mask" && compaction != "atomic")
@@ -1288,6 +1307,8 @@ namespace Eugenix::Vulkan::Tutorial
                         std::puts("Bistro temporal off | single pass");
                     if (_submission == Submission::TaskShader)
                     {
+                        std::printf("Bistro task payload %s | %u bytes/group | %u lanes\n",
+                                    _packedPayload ? "packed" : "wide", taskPayloadBytes(), _taskGroupSize);
                         std::printf("Bistro task compaction %s\n", taskCompaction());
                         std::printf(
                             "Bistro cones %s | %.1f rejected | %.0f triangles skipped | %.1f emitted\n",
@@ -1807,6 +1828,15 @@ namespace Eugenix::Vulkan::Tutorial
                                     _run.coneTriangles);
                         ImGui::Text("Cone %s / %s | %u B/cone | %.1f KiB saved", coneBoundsName(),
                                     coneFormatName(), coneBytes(), double(coneSavings()) / 1024.);
+                        ImGui::BeginDisabled(!_canSwitchPayload);
+                        if (ImGui::Checkbox("Packed task payload", &_packedPayload))
+                        {
+                            selectTaskShader();
+                            restart();
+                        }
+                        ImGui::EndDisabled();
+                        ImGui::SameLine();
+                        ImGui::Text("%u B/group", taskPayloadBytes());
                         if (ImGui::Checkbox("Cone culling", &_testCones))
                         {
                             selectTaskShader();
@@ -2879,6 +2909,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canCountTriangles{};
         uint32_t _meshGroupSize = 32, _taskGroupSize = 32;
         bool _canTask{}, _testCones{}, _forceSingle{}, _atomicTask{};
+        bool _packedPayload{}, _canSwitchPayload{};
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};

@@ -7,6 +7,10 @@ namespace
 {
     using namespace Eugenix::Vulkan::Tutorial::Bistro;
 
+    static_assert(canPackTaskPayload(1u << 24, 256));
+    static_assert(!canPackTaskPayload((1u << 24) + 1, 256));
+    static_assert(!canPackTaskPayload(1u << 24, 257));
+
     bool vertices()
     {
         const VertexCodec codec({72.f, 0.f, 55.f});

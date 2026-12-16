@@ -97,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool meshShader{};
         std::string task;
         // Part of the pipeline key, including when rebuilding a shader after F5.
-        uint32_t meshGroupSize{}, taskGroupSize{};
+        uint32_t meshGroupSize{}, taskGroupSize{}, taskEntryWords{2};
 
         VkPrimitiveTopology inputTopology() const
         {
@@ -353,16 +353,21 @@ namespace Eugenix::Vulkan::Tutorial
                 stages.push_back(stage);
                 return {};
             };
-            // ID 0 controls the local width of each stage. The mesh stage also needs
-            // the task width (ID 1) to declare the same payload as its producer.
-            constexpr VkSpecializationMapEntry widths[] = {
+            // ID 0 is the local width. Mesh consumes the task width via ID 1.
+            // Both stages use ID 2 for the number of words in each task payload entry.
+            constexpr VkSpecializationMapEntry meshMap[] = {
                 {0, 0, sizeof(uint32_t)},
-                {1, sizeof(uint32_t), sizeof(uint32_t)}
+                {1, sizeof(uint32_t), sizeof(uint32_t)},
+                {2, 2 * sizeof(uint32_t), sizeof(uint32_t)}
             };
-            const uint32_t groups[] = {p.meshGroupSize, p.taskGroupSize};
-            const VkSpecializationInfo taskInfo{1, widths, sizeof(uint32_t), &groups[1]};
-            const uint32_t meshEntries = p.task.empty() || !p.taskGroupSize ? 1u : 2u;
-            const VkSpecializationInfo meshInfo{meshEntries, widths, meshEntries * sizeof(uint32_t), groups};
+            constexpr VkSpecializationMapEntry taskMap[] = {
+                {0, sizeof(uint32_t), sizeof(uint32_t)},
+                {2, 2 * sizeof(uint32_t), sizeof(uint32_t)}
+            };
+            const uint32_t values[] = {p.meshGroupSize, p.taskGroupSize, p.taskEntryWords};
+            const VkSpecializationInfo taskInfo{2, taskMap, sizeof(values), values};
+            const uint32_t meshEntries = p.task.empty() || !p.taskGroupSize ? 1u : 3u;
+            const VkSpecializationInfo meshInfo{meshEntries, meshMap, sizeof(values), values};
 
             if (!p.task.empty())
             {

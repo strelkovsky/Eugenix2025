@@ -52,6 +52,20 @@ bool backFacing(uint start, uint counts)
 }
 #endif
 
+void storeEntry(uint slot, uvec2 entry)
+{
+    if (taskEntryWords == 1u)
+    {
+        // 24-bit geometry word offset and 8-bit group. The mesh stage recovers sidedness.
+        payload.entries[slot] = entry.x | (entry.y << 24);
+    }
+    else
+    {
+        payload.entries[2u * slot] = entry.x;
+        payload.entries[2u * slot + 1u] = entry.y;
+    }
+}
+
 void main()
 {
     uint lane = gl_LocalInvocationID.x;
@@ -76,9 +90,8 @@ void main()
     {
         entry = visible[index];
         uint counts = words[entry.x];
-        bool singleSided = (counts & (1u << 18)) != 0 ||
-                           (material.y != 0 && (counts & (1u << 19)) != 0);
-        if (singleSided)
+        bool singleSided = meshletSingleSided(counts);
+        if (taskEntryWords == 2u && singleSided)
             entry.y |= 0x80000000u;
 #ifndef TASK_DIRECT
         if (singleSided && material.x != 0 && (counts & (1u << 20)) != 0 && backFacing(entry.x, counts))
@@ -94,14 +107,14 @@ void main()
 #ifdef TASK_DIRECT
     // Only the last group can be partial. Padded groups in a 2D dispatch emit nothing.
     if (keep)
-        payload.entries[lane] = entry;
+        storeEntry(lane, entry);
     uint total = min(gl_WorkGroupSize.x, header.w - min(first, header.w));
 #elif defined(TASK_ATOMIC)
     // Each survivor gets a unique slot. Its position need not follow the input order.
     if (keep)
     {
         uint slot = atomicAdd(survivors, 1u);
-        payload.entries[slot] = entry;
+        storeEntry(slot, entry);
     }
     barrier();
     uint total = survivors;
@@ -117,7 +130,7 @@ void main()
     for (uint i = 1u; i < taskGroupSize / 32u; ++i)
         total += bitCount(masks[i]);
     if ((mask & bit) != 0u)
-        payload.entries[offset + bitCount(mask & (bit - 1u))] = entry;
+        storeEntry(offset + bitCount(mask & (bit - 1u)), entry);
 #endif
     EmitMeshTasksEXT(total, 1, 1);
 }

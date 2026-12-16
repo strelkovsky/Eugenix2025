@@ -1,6 +1,7 @@
 // The two stages must agree on the task payload even when their local sizes differ.
 #ifdef BISTRO_TASK_PAYLOAD
-struct Payload { uvec2 entries[taskGroupSize]; };
+layout(constant_id = 2) const uint taskEntryWords = 2u;
+struct Payload { uint entries[taskGroupSize * taskEntryWords]; };
 taskPayloadSharedEXT Payload payload;
 #endif
 
@@ -15,6 +16,13 @@ layout(std140, binding = 0) uniform Frame
     vec4 material; // Foliage, glass, emissive map, packed material map.
     vec4 positionStep;
 };
+
+#ifdef BISTRO_TASK_PAYLOAD
+bool meshletSingleSided(uint counts)
+{
+    return (counts & (1u << 18)) != 0 || (material.y != 0 && (counts & (1u << 19)) != 0);
+}
+#endif
 
 #ifdef PACKED_VERTICES
 // Same 16 bytes for integer vertex fetch and std430. See Packing.h.

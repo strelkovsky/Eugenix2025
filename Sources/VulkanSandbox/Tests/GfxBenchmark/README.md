@@ -2455,7 +2455,7 @@ $env:EUGENIX_BISTRO_TASK_GROUP_SIZE = "64"
 - [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) обрабатывает один мешлет на группу. Потоки обходят вершины и треугольники с шагом `gl_WorkGroupSize.x`. Для 64 вершин группе из 32 потоков нужны две итерации, группе из 64 достаточно одной. В маленьком мешлете часть потоков простаивает.
 - [Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) проверяет по одному мешлету на поток. [BistroGather.comp](../../Shaders/GfxBenchmark/BistroGather.comp) делит число видимых мешлетов на размер task-группы с округлением вверх. Неиспользуемые потоки в последней группе проходят барьеры и не читают данные за концом списка.
 - Для 32 потоков нужна одна 32-битная маска, для 64 — две. Вторая половина группы записывает результат после всех видимых мешлетов первой. Позицию внутри каждой половины задаёт количество установленных младших битов. Это сохраняет порядок входного списка независимо от разбиения на подгруппы.
-- В [Bistro.glsl](../../Shaders/GfxBenchmark/Bistro.glsl) обе стадии используют общий тип передаваемых данных. Размер массива зависит от task-группы. Для 32 записей требуется 256 байт, для 64 — 512 байт. У mesh-шейдера без task-стадии этого массива нет.
+- В [Bistro.glsl](../../Shaders/GfxBenchmark/Bistro.glsl) обе стадии используют общий тип передаваемых данных. Размер массива зависит от task-группы. В режиме `wide` для 32 записей требуется 256 байт, для 64 — 512 байт. На этапе 58 добавлен режим `packed`, который уменьшает оба размера вдвое. У mesh-шейдера без task-стадии этого массива нет.
 
 [CompileShaders.cmake](../Original/CompileShaders.cmake) на этом этапе сохраняет имена прежних вариантов 32/32. Начиная с этапа 52 размер группы задаётся при создании пайплайна. В старой схеме суффикс `_m64` обозначает 64 потока mesh-шейдера, `_t64` — массив на 64 записи для связи с task-шейдером. С учётом двух лимитов треугольников, четырёх вариантов упаковки и трёх режимов отсечения получаются 48 вариантов mesh-шейдера без task-стадии и 96 с ней. На этапе 37 для task-стадии собирались два варианта. Этап 38 добавляет выбор алгоритма уплотнения для каждого размера группы.
 
@@ -3844,7 +3844,7 @@ $env:EUGENIX_BISTRO_HOT_RELOAD = "on"
 
 - [GfxBenchmark.h](GfxBenchmark.h) проверяет лимиты устройства и выбирает ширину каждой группы. [Renderer.h](../Tutorials/Renderer.h) хранит оба значения в ключе графического пайплайна `Program`. При замене через F5 используются те же значения.
 - Для [Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) и [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) константа с ID 0 задаёт ширину собственной группы. По умолчанию обе стадии используют 32 потока. Допустимы все четыре сочетания 32 и 64.
-- Если есть task-стадия, mesh-стадия дополнительно получает ширину task-группы через ID 1. Так обе стадии одинаково определяют размер массива в [Bistro.glsl](../../Shaders/GfxBenchmark/Bistro.glsl). Например, с mesh 32 и task 64 размер передаваемых данных составляет 512 байт. При запуске без task-стадии ID 1 не передаётся.
+- Если есть task-стадия, mesh-стадия дополнительно получает ширину task-группы через ID 1. Так обе стадии одинаково определяют размер массива в [Bistro.glsl](../../Shaders/GfxBenchmark/Bistro.glsl). С этапа 58 обе стадии также получают число слов на запись через ID 2. Например, с mesh 32 и task 64 размер массива составляет 512 байт в режиме `wide` и 256 байт в режиме `packed`. При запуске без task-стадии передаётся только ID 0.
 
 ### Запуск и проверка
 
@@ -4153,3 +4153,69 @@ foreach ($bounds in "apex", "sphere") {
 ```
 
 Команда проверки в отдельном терминале с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(PackingCodec|GeometryCache|ConeSphere|ConeSphereSnorm8|ConeSphereAtomic)$" --output-on-failure`.
+
+## Этап 58 · Niagara — 32-bit Task Shader Payload
+
+[Task-шейдер Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.task.glsl#L124-L133) объединяет номер команды и локальный индекс мешлета в одно 32-битное слово. [Mesh-шейдер](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.mesh.glsl#L88-L97) по этой паре находит мешлет. В Bistro уже есть готовые смещения в общем буфере геометрии, поэтому та же схема 24 + 8 позволяет обойтись без повторного чтения списка видимости.
+
+Выбери `EUGENIX_BISTRO_SUBMISSION=taskshader`. Размер записи задаётся через `EUGENIX_BISTRO_TASK_PAYLOAD` или флажок **Packed task payload** в ImGui. Изменение перезапускает замер. В журнале строка `Bistro task payload` показывает фактический режим и размер массива на одну группу.
+
+| Режим | Поля записи | 32 потока | 64 потока |
+| --- | --- | ---: | ---: |
+| `wide` (по умолчанию) | Смещение и индекс группы с флагом односторонности | 256 Б | 512 Б |
+| `packed` | 24 бита смещения и 8 бит индекса группы | 128 Б | 256 Б |
+
+- [Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) записывает смещение заголовка в 32-битных словах в младшие биты. Старшие восемь бит занимает индекс группы материала. В [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) флаг односторонности восстанавливается по уже загруженному заголовку и текущему режиму материалов. Обе стадии используют одно правило из [Bistro.glsl](../../Shaders/GfxBenchmark/Bistro.glsl).
+- [Packing.h](Packing.h) ограничивает компактный режим буфером до 2²⁴ слов (64 МиБ) и 256 группами. При превышении любого предела [GfxBenchmark.h](GfxBenchmark.h) выбирает `wide` и пишет причину в журнал. Переключение доступно, когда сцена и лимиты устройства допускают оба размера.
+- [Renderer.h](../Tutorials/Renderer.h) передаёт число слов через константу специализации ID 2. Оно входит в ключ пайплайна и сохраняется при F5. Варианты `mask`, `atomic` и `direct` используют общий код записи. Формат буфера видимости, кэш геометрии и количество SPIR-V модулей остались прежними.
+
+### Измерения
+
+RTX 3060, Release, 1920 × 1080, маршрут Bistro, два кадра в полёте, mesh 32, `mask`, `single`, `apex / float`, `PACKING=full`, автоматический LOD, SPD и compute lighting с тенями PCF. Для каждого варианта выполнено пять проездов по 600 измеряемых кадров после прогрева с чередованием порядка. Аппаратные запросы числа примитивов, отсечение отдельных треугольников и захват экрана выключены.
+
+| Потоков task | Режим | Total draw, медиана, мс | GPU за кадр, медиана, мс | Диапазон GPU, мс |
+| ---: | --- | ---: | ---: | ---: |
+| 32 | `wide` | 0,6529 | 1,820 | 1,814–1,835 |
+| 32 | `packed` | 0,6515 | 1,819 | 1,817–1,832 |
+| 64 | `wide` | 0,6569 | 1,831 | 1,819–1,835 |
+| 64 | `packed` | 0,6559 | 1,831 | 1,818–1,835 |
+
+**Оставили `wide` по умолчанию.** Упаковка вдвое уменьшила объём данных на группу, при этом медианы времени кадра различаются максимум на 0,001 мс при одинаковой ширине. Разница укладывается в разброс замеров. Во всех 20 проездах камера отрисовала в среднем 565 031 треугольник за кадр. Сокращение размера массива между стадиями не уменьшает объём постоянных буферов сцены.
+
+### Проверка
+
+На 25 позициях камеры попиксельно сравнили пять пар кадров. Сверили `wide` с этапом 57 и `packed` с `wide` для `mask`. Для `atomic`, `direct` и исходных двусторонних материалов сверили компактный режим с соответствующими кадрами этапа 57. Совпали все 125 пар.
+
+[Проверки упаковки](PackingChecks.cpp) охватывают границы полей. Тесты `BistroPayloadMask`, `BistroPayloadAtomic` и `BistroPayloadDirect` сверяют счётчики видимости с аппаратными запросами. [BistroSpecialization](ShaderReloadChecks.py) проверяет сохранение режима `packed` после F5 при разных размерах mesh- и task-групп.
+
+Из корня проекта после сборки Release можно сравнить оба режима так.
+
+```powershell
+$exe = ".\Build\Vulkan\Release\VulkanSandbox.exe"
+$env:EUGENIX_BISTRO_SUBMISSION = "taskshader"
+$env:EUGENIX_BISTRO_CONES = "single"
+$env:EUGENIX_BISTRO_TASK_COMPACTION = "mask"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "pcf"
+$env:EUGENIX_BISTRO_CLAS = "off"
+$env:EUGENIX_BISTRO_CONE_BOUNDS = "apex"
+$env:EUGENIX_BISTRO_CONE_FORMAT = "float"
+foreach ($lanes in "32", "64") {
+    $env:EUGENIX_BISTRO_TASK_GROUP_SIZE = $lanes
+    foreach ($payload in "wide", "packed") {
+        $env:EUGENIX_BISTRO_TASK_PAYLOAD = $payload
+        & $exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
+
+Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(PackingCodec|PayloadMask|PayloadAtomic|PayloadDirect|Specialization)$" --output-on-failure`.

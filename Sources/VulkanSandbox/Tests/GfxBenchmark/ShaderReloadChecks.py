@@ -46,6 +46,7 @@ def exercise(exe, folder, groups):
         env.update(EUGENIX_BISTRO_SUBMISSION="taskshader", EUGENIX_BISTRO_MESH_GROUP_SIZE="32",
                    EUGENIX_BISTRO_TASK_GROUP_SIZE="64", EUGENIX_BISTRO_TASK_COMPACTION="mask",
                    EUGENIX_BISTRO_CONES="single", EUGENIX_BISTRO_MESH_QUERIES="on",
+                   EUGENIX_BISTRO_TASK_PAYLOAD="packed",
                    EUGENIX_BISTRO_SHADOWS="pcf", EUGENIX_BISTRO_TRIANGLES="stats")
 
     def reload(data, wait, press):
@@ -82,6 +83,7 @@ def exercise(exe, folder, groups):
     data = run_window(exe, folder, env, reload)
     if groups and ("Bistro task shader | 64 lanes" not in data or
                    "Bistro mesh shader | VK_EXT_mesh_shader | 32 lanes" not in data or
+                   data.count("Bistro task payload packed | 256 bytes/group | 64 lanes") != 3 or
                    data.count("Bistro submission taskshader") != 3 or
                    data.count("| 0 frames differ from visibility") != 3):
         raise RuntimeError(data[-4000:])

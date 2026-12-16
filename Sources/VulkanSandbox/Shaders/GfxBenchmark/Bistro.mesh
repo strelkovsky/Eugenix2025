@@ -86,7 +86,13 @@ layout(location = 3) flat out uint materialIndex[];
 void main()
 {
 #ifdef TASK_SHADER
-    uvec2 entry = payload.entries[gl_WorkGroupID.x];
+    uint slot = gl_WorkGroupID.x * taskEntryWords;
+    uint first = payload.entries[slot];
+    uvec2 entry;
+    if (taskEntryWords == 1u)
+        entry = uvec2(first & 0x00ffffffu, first >> 24);
+    else
+        entry = uvec2(first, payload.entries[slot + 1u]);
 #else
     uint index = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
     if (index >= header.w)
@@ -96,6 +102,10 @@ void main()
 #endif
     uint start = entry.x;
     uint counts = words[start++];
+#ifdef TASK_SHADER
+    if (taskEntryWords == 1u && meshletSingleSided(counts))
+        entry.y |= 0x80000000u;
+#endif
     uint vertexCount = counts & 255u;
     uint triangleCount = (counts >> 8) & 255u;
 #ifdef PACKED_MESHLETS
