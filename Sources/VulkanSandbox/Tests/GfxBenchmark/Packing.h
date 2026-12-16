@@ -73,9 +73,34 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     };
     static_assert(sizeof(glm::uvec4) == 16);
 
-    // Flags below bit 21 are shared with Bistro.task. References only use the short form
-    // when the base plus the rounded-up delta array is smaller than the absolute IDs.
+    // Counts word shared with Bistro.task and Bistro.mesh.
+    inline constexpr uint32_t hasCone = 1u << 20;
     inline constexpr uint32_t shortReferences = 1u << 21;
+    inline constexpr uint32_t snormCone = 1u << 22;
+
+    inline constexpr uint32_t coneWords(bool snorm) { return snorm ? 4u : 7u; }
+
+    inline uint32_t appendCone(std::vector<uint32_t>& words, const meshopt_Bounds& bounds, bool snorm)
+    {
+        if (!(bounds.cone_cutoff >= 0.f && bounds.cone_cutoff < 1.f))
+            return 0;
+
+        for (float v : bounds.cone_apex)
+            words.push_back(std::bit_cast<uint32_t>(v));
+        if (snorm)
+        {
+            // meshoptimizer rounds the cutoff up to cover the quantization error in the axis.
+            const auto byte = [](signed char v) { return uint32_t(uint8_t(v)); };
+            const auto& axis = bounds.cone_axis_s8;
+            words.push_back(byte(axis[0]) | (byte(axis[1]) << 8) | (byte(axis[2]) << 16) |
+                            (byte(bounds.cone_cutoff_s8) << 24));
+            return hasCone | snormCone;
+        }
+        for (float v : bounds.cone_axis)
+            words.push_back(std::bit_cast<uint32_t>(v));
+        words.push_back(std::bit_cast<uint32_t>(bounds.cone_cutoff));
+        return hasCone;
+    }
 
     inline bool appendReferences(std::vector<uint32_t>& words, std::span<const uint32_t> ids, uint32_t low,
                                  bool compact)

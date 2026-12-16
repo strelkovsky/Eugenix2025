@@ -22,12 +22,27 @@ shared uint masks[taskGroupSize / 32u];
 #endif
 
 #ifndef TASK_DIRECT
-bool backFacing(uint start)
+bool backFacing(uint start, uint counts)
 {
-    // meshopt_computeMeshletBounds stores a perspective cone just before the counts.
-    vec3 apex = uintBitsToFloat(uvec3(words[start - 7], words[start - 6], words[start - 5]));
-    vec3 axis = uintBitsToFloat(uvec3(words[start - 4], words[start - 3], words[start - 2]));
-    float cutoff = uintBitsToFloat(words[start - 1]);
+    bool snorm = (counts & (1u << 22)) != 0;
+    uint first = start - (snorm ? 4u : 7u);
+    vec3 apex = uintBitsToFloat(uvec3(words[first], words[first + 1], words[first + 2]));
+    vec3 axis;
+    float cutoff;
+    if (snorm)
+    {
+        // Keep the axis unnormalized. A saturated cutoff cannot guarantee a safe rejection.
+        vec4 cone = unpackSnorm4x8(words[start - 1]);
+        if (cone.w >= 1.0)
+            return false;
+        axis = cone.xyz;
+        cutoff = cone.w;
+    }
+    else
+    {
+        axis = uintBitsToFloat(uvec3(words[start - 4], words[start - 3], words[start - 2]));
+        cutoff = uintBitsToFloat(words[start - 1]);
+    }
     vec3 delta = apex - eye.xyz;
     return dot(delta, axis) > cutoff * length(delta) + 1e-5;
 }
@@ -62,7 +77,7 @@ void main()
         if (singleSided)
             entry.y |= 0x80000000u;
 #ifndef TASK_DIRECT
-        if (singleSided && material.x != 0 && (counts & (1u << 20)) != 0 && backFacing(entry.x))
+        if (singleSided && material.x != 0 && (counts & (1u << 20)) != 0 && backFacing(entry.x, counts))
         {
             uint pass = uint(material.z);
             atomicAdd(rejected[pass][(counts >> 16) & 3u], 1u);

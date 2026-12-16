@@ -252,6 +252,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (_config.vulkan.meshShaderQueries)
                 _meshQueries.init(_device, frameCount());
             EX_ASSIGN(_meshData, geometryBuffer(data.words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+            _coneCount = data.coneCount;
+            if (_config.vulkan.taskShader)
+                std::printf("Bistro cone format %s | %u bytes/cone | %llu bytes saved\n",
+                            coneFormatName(), coneBytes(), coneSavings());
             _meshletSavings = (data.unpackedWords - data.words.size()) * sizeof(uint32_t);
             std::printf("Bistro meshlet packing %s | %u / %zu short refs | %.2f -> %.2f MiB\n",
                         _packMeshlets ? "on" : "off", data.shortCount, count,
@@ -832,6 +836,11 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
+            const auto coneFormat = Bistro::environment("EUGENIX_BISTRO_CONE_FORMAT");
+            if (!coneFormat.empty() && coneFormat != "float" && coneFormat != "snorm8")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONE_FORMAT must be float or snorm8");
+            _snormCones = _config.vulkan.taskShader && coneFormat == "snorm8";
+
             const auto remap = Bistro::environment("EUGENIX_BISTRO_VERTEX_REMAP");
             if (remap == "exact")
                 model.remap = Bistro::VertexRemap::Exact;
@@ -894,6 +903,7 @@ namespace Eugenix::Vulkan::Tutorial
                                               .rayLod = _rayLod.policy,
                                               .packVertices = compress,
                                               .packMeshlets = _packMeshlets,
+                                              .snormCones = _snormCones,
                                               .meshShader = _config.vulkan.meshShader,
                                               .taskShader = _config.vulkan.taskShader,
                                               .clusters = _config.vulkan.clusterAcceleration};
@@ -1791,6 +1801,8 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Cones %s | %.1f rejected | %.0f tris", coneMode(), _run.coneRejected,
                                     _run.coneTriangles);
+                        ImGui::Text("Cone format %s | %u B/cone | %.1f KiB saved", coneFormatName(),
+                                    coneBytes(), double(coneSavings()) / 1024.);
                         if (ImGui::Checkbox("Cone culling", &_testCones))
                         {
                             selectTaskShader();
@@ -2095,6 +2107,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             sample(_probe);
             return {};
+        }
+
+        const char* coneFormatName() const { return _snormCones ? "snorm8" : "float"; }
+        uint32_t coneBytes() const { return Bistro::coneWords(_snormCones) * sizeof(uint32_t); }
+        uint64_t coneSavings() const
+        {
+            return uint64_t(_coneCount) * (Bistro::coneWords(false) * sizeof(uint32_t) - coneBytes());
         }
 
         const char* coneMode() const
@@ -2879,7 +2898,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::string _textureMode;
         uint32_t _bc5{}, _bc7Srgb{}, _bc7Linear{}, _rgba{}, _fallbackCount{};
         std::string _packing;
-        bool _packMeshlets{};
+        bool _packMeshlets{}, _snormCones{};
+        uint32_t _coneCount{};
         Bistro::MeshletOrder _meshletOrder{};
         Bistro::MeshletBuild _meshletBuild{};
         uint32_t _maxTriangles = Bistro::MeshletBuilder::defaultTriangles;

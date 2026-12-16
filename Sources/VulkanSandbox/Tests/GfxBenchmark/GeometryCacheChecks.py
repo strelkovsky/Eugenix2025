@@ -10,8 +10,9 @@ import tempfile
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
         order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off",
-        generation="independent", weights="default", bounds="aabb", frustum="aabb"):
+        generation="independent", weights="default", bounds="aabb", frustum="aabb", cones="float"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
+               EUGENIX_BISTRO_CONE_FORMAT=cones,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
                EUGENIX_BISTRO_LOD_BOUNDS=bounds, EUGENIX_BISTRO_FRUSTUM_BOUNDS=frustum,
                EUGENIX_BISTRO_LOD_GENERATION=generation, EUGENIX_BISTRO_LOD_WEIGHTS=weights,
@@ -38,7 +39,7 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
         ("Bistro |", "Bistro LOD generation ", "Bistro LOD error ", "Bistro index filter ", "Bistro vertex remap ",
          "Bistro LOD weights ", "Bistro meshopt ", "Bistro meshlets |",
          "Bistro meshlet build ", "Bistro LOD0 vertex references ", "Bistro meshlet order ",
-         "Bistro meshlet size ", "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
+         "Bistro cone format ", "Bistro meshlet size ", "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
 
 
 def meshlet_counts(lines):
@@ -166,6 +167,15 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
         raise RuntimeError("Vertex remapping changed the original hybrid cache")
     if run(root, "hit", rt_lod="auto", budget="0.01") != baseline:
         raise RuntimeError("A cooking variant changed the reference cache")
+
+    if any(line.startswith("Bistro cone format float | 28 bytes/cone") for line in baseline):
+        entries = len(list(root.glob("*.cache")))
+        packed = run(root, "miss", cones="snorm8")
+        if (len(list(root.glob("*.cache"))) != entries + 1 or
+                not any(line.startswith("Bistro cone format snorm8 | 16 bytes/cone") for line in packed) or
+                meshlet_counts(packed) != meshlet_counts(baseline) or
+                run(root, "hit", cones="snorm8") != packed or run(root, "hit") != baseline):
+            raise RuntimeError("Packed cones shared or changed the float geometry cache")
 
     # A file in place of the cache directory must not prevent rendering.
     run(original, "bypass")

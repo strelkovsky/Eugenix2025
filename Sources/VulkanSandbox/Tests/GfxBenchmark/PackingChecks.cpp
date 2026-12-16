@@ -41,6 +41,44 @@ namespace
         return true;
     }
 
+    bool cones()
+    {
+        std::vector<uint32_t> words;
+        meshopt_Bounds invalid{};
+        invalid.cone_cutoff = 1.f;
+        if (appendCone(words, invalid, true) || appendCone(words, invalid, false) || !words.empty())
+            return false;
+
+        // A tilted pair of faces, including negative axis components and non-zero apex coordinates.
+        constexpr unsigned int indices[] = {0, 1, 2, 0, 2, 3};
+        for (int i = -10; i <= 10; ++i)
+        {
+            const float vertices[][3] = {{1, 2, 3}, {2, 2, 3 + .2f * i}, {2, 3, 4}, {1, 3, 3}};
+            const auto b = meshopt_computeClusterBounds(indices, 6, vertices[0], 4, sizeof(vertices[0]));
+            words.clear();
+            if (appendCone(words, b, false) != hasCone || words.size() != coneWords(false) ||
+                appendCone(words, b, true) != (hasCone | snormCone) ||
+                words.size() != coneWords(false) + coneWords(true))
+                return false;
+            const auto packed = glm::unpackSnorm4x8(words.back());
+            float margin = 0.f;
+            for (int j = 0; j < 3; ++j)
+            {
+                if (words[j] != words[coneWords(false) + j] ||
+                    std::bit_cast<float>(words[j]) != b.cone_apex[j] ||
+                    std::bit_cast<float>(words[3 + j]) != b.cone_axis[j] ||
+                    std::abs(packed[j] - b.cone_axis_s8[j] / 127.f) > 1e-6f)
+                    return false;
+                margin += std::abs(packed[j] - b.cone_axis[j]);
+            }
+            if (std::bit_cast<float>(words[6]) != b.cone_cutoff ||
+                std::abs(packed.w - b.cone_cutoff_s8 / 127.f) > 1e-6f ||
+                (packed.w < 1.f && packed.w + 1e-6f < b.cone_cutoff + margin))
+                return false;
+        }
+        return true;
+    }
+
     bool references()
     {
         constexpr uint32_t low = 123456;
@@ -141,9 +179,9 @@ namespace
 
 int main()
 {
-    const bool v = vertices(), r = references(), t = triangles();
+    const bool v = vertices(), r = references(), t = triangles(), c = cones();
     const bool p = payload(false, false) && payload(true, false) && payload(true, true);
-    std::printf("Bistro packing checks | vertices %d | references %d | triangles %d | payload %d\n",
-                v, r, t, p);
-    return v && r && t && p ? 0 : 1;
+    std::printf("Bistro packing checks | vertices %d | references %d | triangles %d | payload %d | cones %d\n",
+                v, r, t, p, c);
+    return v && r && t && p && c ? 0 : 1;
 }

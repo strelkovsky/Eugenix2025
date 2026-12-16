@@ -271,7 +271,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (size_t(range.x) + range.y > mesh.clusters.size() || range.z >= m.groups.size())
                     return false;
             }
+            uint32_t cones = 0;
             for (const auto& cluster : mesh.clusters)
+            {
                 if (cluster.parent < mesh.batchCount || cluster.parent >= mesh.groups.size() ||
                     cluster.level >= mesh.levels.size() || !validSphere({cluster.center, cluster.radius}) ||
                     !cluster.count || cluster.count % 3 || cluster.count > 3 * options.maxTriangles ||
@@ -279,6 +281,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     (options.meshShader && (cluster.dataOffset >= mesh.words.size() ||
                                             ((mesh.words[cluster.dataOffset] >> 8) & 255u) != cluster.count / 3)))
                     return false;
+                if (options.meshShader)
+                {
+                    const auto header = mesh.words[cluster.dataOffset];
+                    const bool present = (header & hasCone) != 0;
+                    if (bool(header & snormCone) != (present && options.snormCones) ||
+                        (present && (!options.taskShader || cluster.dataOffset < coneWords(options.snormCones))))
+                        return false;
+                    cones += present;
+                }
+            }
+            if (cones != mesh.coneCount || mesh.singleSidedCones > cones)
+                return false;
             size_t indexBase = 0, vertexBase = 0;
             for (const auto& range : ray.ranges)
             {
@@ -394,7 +408,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
                           (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11) |
                           (uint32_t(options.remap) << 14) | (uint32_t(options.lodGeneration) << 16) |
-                          (options.lodProfile.cacheKey << 17);
+                          (options.lodProfile.cacheKey << 17) | (options.snormCones << 19);
             // Keep the original 64/124 keys. Bit 13 selects the 64/96 shader and topology.
             if (options.maxTriangles == MeshletBuilder::niagaraTriangles)
                 key.options |= 1ull << 13;
