@@ -40,7 +40,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t count{}, vertexCount{};
 
         Result<> init(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                      const ClusterGeometry& data, uint32_t groups, Buffer& clas, Buffer& positions)
+                      const ClusterGeometry& data, uint32_t groups, VkBuildAccelerationStructureFlagsKHR flags,
+                      Buffer& clas, Buffer& positions)
         {
             auto getSizes = reinterpret_cast<PFN_vkGetClusterAccelerationStructureBuildSizesNV>(
                 vkGetDeviceProcAddr(device, "vkGetClusterAccelerationStructureBuildSizesNV"));
@@ -75,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             triangles.maxTotalVertexCount = vertexCount;
             auto& first = clusters.input;
             first.sType = VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_INPUT_INFO_NV;
-            first.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+            first.flags = flags;
             first.opType = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_TYPE_BUILD_TRIANGLE_CLUSTER_NV;
             first.opMode = VK_CLUSTER_ACCELERATION_STRUCTURE_OP_MODE_IMPLICIT_DESTINATIONS_NV;
             first.maxAccelerationStructureCount = count;

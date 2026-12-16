@@ -660,6 +660,10 @@ namespace Eugenix::Vulkan::Tutorial
             else
                 std::printf("Bistro descriptor sets%s\n", heap == "on" ? " | descriptor heaps unavailable" : "");
 
+            const auto preference = Bistro::buildPreference(Bistro::environment("EUGENIX_BISTRO_AS_BUILD"));
+            if (!preference)
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AS_BUILD must be trace, default or build");
+            _buildPreference = *preference;
             const auto clas = Bistro::environment("EUGENIX_BISTRO_CLAS");
             if (!clas.empty() && clas != "on" && clas != "raw" && clas != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CLAS must be on, raw or off");
@@ -1281,6 +1285,17 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro CLAS %s\n", clustered ? "on" : "off");
                     std::printf("Bistro BLAS compaction %s\n",
                                 _rayEnabled && _rays && !clustered && _rays->savedBytes ? "on" : "off");
+                    if (_rayEnabled && _rays)
+                    {
+                        std::printf("Bistro AS tuning | %s | scratch %.2f MiB | AS + OMM %.2f MiB",
+                                    Bistro::preferenceName(_buildPreference),
+                                    Bistro::VideoMemory::mib(_rays->scratchBytes),
+                                    Bistro::VideoMemory::mib(_rays->residentBytes()));
+                        if (auto setup = _rays->setupMs())
+                            std::printf(" | GPU setup %.3f ms\n", *setup);
+                        else
+                            std::puts(" | GPU setup N/A");
+                    }
                     if (softShadows())
                         std::printf("Bistro denoise | %.2f deg radius | 16 samples max | 5x5 | %.2f MiB extra\n",
                                     _sunRadius, Bistro::VideoMemory::mib(filterBytes()));
@@ -1379,6 +1394,22 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     if (_rayEnabled && ImGui::Checkbox("GPU shadow profiler", &_profileShadows))
                         restart();
+                    bool rebuild = false;
+                    if (_rayEnabled)
+                    {
+                        ImGui::TextUnformatted("AS hint");
+                        for (auto mode : {Bistro::BuildPreference::Trace, Bistro::BuildPreference::Driver,
+                                          Bistro::BuildPreference::Build})
+                        {
+                            ImGui::SameLine();
+                            if (ImGui::RadioButton(Bistro::preferenceName(mode), mode == _buildPreference) &&
+                                mode != _buildPreference)
+                            {
+                                _buildPreference = mode;
+                                rebuild = true;
+                            }
+                        }
+                    }
                     const bool clusters = usesMeshlets();
                     if (clusters)
                         ImGui::Text("Meshlets   %.1f / %.1f in frustum", _run.visibleParts, _run.candidates);
@@ -1445,7 +1476,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 restart();
                         }
                         ImGui::BeginDisabled(_clas);
-                        bool rebuild = _rayEnabled && _canOmm && ImGui::Checkbox("Opacity micromaps", &_omm);
+                        if (_rayEnabled && _canOmm && ImGui::Checkbox("Opacity micromaps", &_omm))
+                            rebuild = true;
                         if (_rayEnabled && ImGui::Checkbox("BLAS compaction", &_compactBlas))
                             rebuild = true;
                         ImGui::EndDisabled();
@@ -1459,7 +1491,7 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::TextDisabled("OMM and triangle BLAS compaction paused");
                         if (rebuild)
                         {
-                            // Both options change the initial BLAS build. The panel is shown
+                            // These options change the initial BLAS build. The panel is shown
                             // after measurement, before recording this frame or resetting its fence.
                             EX_TRY(waitForFrames());
                             if (_rays)
@@ -1680,6 +1712,11 @@ namespace Eugenix::Vulkan::Tutorial
                                     Bistro::VideoMemory::mib(_rays->clusterPayload),
                                     Bistro::VideoMemory::mib(_rays->clusterBytes));
                     ImGui::Text("Acceleration structures %.2f MiB", Bistro::VideoMemory::mib(_rays->bytes));
+                    ImGui::Text("AS + OMM %.2f MiB   |   Scratch %.2f MiB",
+                                Bistro::VideoMemory::mib(_rays->residentBytes()),
+                                Bistro::VideoMemory::mib(_rays->scratchBytes));
+                    if (auto setup = _rays->setupMs())
+                        ImGui::Text("AS setup total   %.3f ms GPU (once)", *setup);
                     if (_rays->buildMs)
                         ImGui::Text("AS build   %.3f ms GPU (once)", *_rays->buildMs);
                     if (_rays->savedBytes)
@@ -2335,10 +2372,14 @@ namespace Eugenix::Vulkan::Tutorial
                 auto createScene = [&]()
                 {
                     _rays = std::make_unique<Bistro::RayScene>();
+                    const Bistro::RayBuildOptions options{.preference = _buildPreference,
+                                                          .opacity = _omm,
+                                                          .compactBlas = _compactBlas,
+                                                          .clusters = _clas ? &_clusterGeometry : nullptr,
+                                                          .packClusters = _packClas};
                     return _rays->init(_device, _physicalDevice, _deviceMemoryProperties, Renderer::bindings,
                                        repeatSampler, _groups, _materials, _rayLod.ranges,
-                                       *vertices, *_city.indices, stride, _frameIndex, _omm, _compactBlas,
-                                       _clas ? &_clusterGeometry : nullptr, _packClas, heaps.get());
+                                       *vertices, *_city.indices, stride, _frameIndex, options, heaps.get());
                 };
                 auto initialized = createScene();
                 if (!initialized && _clas && initialized.error().result != VK_ERROR_DEVICE_LOST)
@@ -2583,6 +2624,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
         bool _canTrace{}, _rayEnabled{}, _soft{}, _checkerboard{};
+        Bistro::BuildPreference _buildPreference = Bistro::BuildPreference::Trace;
         bool _canOmm{}, _omm{}, _compactBlas{};
         bool _canClas{}, _clas{}, _packClas{};
         Bistro::ClusterGeometry _clusterGeometry;

@@ -3,6 +3,7 @@
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "Render/Vulkan/DeviceMemory.h"
 #include "GfxBenchmark/Measurement.h"
+#include "GfxBenchmark/RayBuild.h"
 
 namespace
 {
@@ -181,6 +182,28 @@ namespace
             if (layout == bindless && forward.main.gather != 4)
                 return false;
             if (!layout.enabled && forward.main.draw != 0)
+                return false;
+        }
+        return true;
+    }
+
+    constexpr bool checkRayBuildOptions()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        constexpr auto trace = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+        constexpr auto build = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR;
+        constexpr auto compact = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+        if (buildPreference("") != BuildPreference::Trace || buildPreference("invalid"))
+            return false;
+        for (auto mode : {BuildPreference::Trace, BuildPreference::Build, BuildPreference::Driver})
+        {
+            const unsigned flags = mode == BuildPreference::Trace ? trace :
+                                   mode == BuildPreference::Build ? build : 0;
+            RayBuildOptions options{.preference = mode};
+            if (buildPreference(preferenceName(mode)) != mode || options.bottomFlags(true) != flags)
+                return false;
+            options.compactBlas = true;
+            if (options.bottomFlags(false) != flags || options.bottomFlags(true) != (flags | compact))
                 return false;
         }
         return true;
@@ -407,6 +430,7 @@ namespace
     static_assert(checkPassTimings());
     static_assert(checkCullingTimings());
     static_assert(checkShadowTimings());
+    static_assert(checkRayBuildOptions());
     static_assert(checkShadowGrid());
     static_assert(checkLightingGrid());
     static_assert(checkLocalMemory());

@@ -2,6 +2,7 @@
 
 #include "OpacityMicromap.h"
 #include "ClusterBuild.h"
+#include "RayBuild.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -62,9 +63,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             auto& info = plan.info;
             info.type = type;
-            info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-            if (sizeQuery && type == VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
-                info.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
+            // The one-instance TLAS keeps its original hint, including after a compact copy.
+            if (type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
+                info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
             info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
             info.geometryCount = uint32_t(plan.geometry.size());
             info.pGeometries = plan.geometry.data();
@@ -182,7 +183,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Build,
             Compact
         };
-        VkDeviceSize bytes{}, savedBytes{};
+        VkDeviceSize bytes{}, savedBytes{}, scratchBytes{};
         std::optional<double> compactMs, buildMs;
         uint32_t clusterCount{};
         VkDeviceSize clusterBytes{}, clusterPayload{};
@@ -225,8 +226,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                       VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
                       std::span<const Material> materials, std::span<const RayRange> ranges,
                       const Buffer& vertices, const Buffer& indices,
-                      uint32_t stride, uint32_t frame, bool enableOpacity, bool compactBlas,
-                      const ClusterGeometry* geometryData, bool packClusters, DescriptorHeaps* heaps)
+                      uint32_t stride, uint32_t frame, const RayBuildOptions& options, DescriptorHeaps* heaps)
         {
             device = logical;
             create = reinterpret_cast<PFN_vkCreateAccelerationStructureKHR>(
@@ -242,7 +242,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (!create || !destroy || !getSizes || !getAddress || !build)
                 return fail(ErrorKind::Initialization, "Bistro acceleration structure functions unavailable");
 
-            if (!geometryData && compactBlas)
+            if (!options.clusters && options.compactBlas)
             {
                 writeSize = reinterpret_cast<PFN_vkCmdWriteAccelerationStructuresPropertiesKHR>(
                     vkGetDeviceProcAddr(device, "vkCmdWriteAccelerationStructuresPropertiesKHR"));
@@ -264,7 +264,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             temp = std::make_unique<Temporary>();
             temp->frame = frame;
-            if (!geometryData && enableOpacity)
+            if (!options.clusters && options.opacity)
             {
                 opacity = std::make_unique<OpacityMicromap>();
                 EX_TRY(opacity->init(device, gpu, memory, groups, materials, ranges));
@@ -272,13 +272,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::vector<Texture*> textures;
             for (const auto& group : groups)
                 textures.push_back(materials[group.material].albedo);
-            if (geometryData)
+            const auto flags = options.bottomFlags(sizeQuery != VK_NULL_HANDLE);
+            if (options.clusters)
             {
                 temp->clusters = std::make_unique<ClusterBuild>();
                 auto& plan = *temp->clusters;
-                plan.pack = packClusters;
-                EX_TRY(plan.init(device, gpu, memory, *geometryData, uint32_t(groups.size()), clas,
-                                 temp->positions));
+                plan.pack = options.packClusters;
+                EX_TRY(plan.init(device, gpu, memory, *options.clusters, uint32_t(groups.size()), flags,
+                                 clas, temp->positions));
                 EX_TRY(createStorage(bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.bottomSize,
                                      memory));
                 EX_TRY(plan.bindBottom(device, memory, bottom.storage.address()));
@@ -317,10 +318,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 }
                 EX_TRY(offsets.init(device, memory, starts.size() * sizeof(glm::uvec2),
                                     addressable | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, starts.data()));
+                temp->bottom.info.flags = flags;
                 EX_TRY(
                     allocate(temp->bottom, bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, memory));
             }
             EX_TRY(prepareTop(bottom.handle, gpu, memory));
+            scratchBytes = std::max(temp->bottom.scratchSize, temp->top.scratchSize);
             bytes = bottom.allocation + top.allocation + clusterBytes;
             std::printf("Bistro ray scene | %zu geometries | %s %.2f MiB | temporary %.2f MiB\n",
                         clusterCount ? groups.size() : ranges.size(),
@@ -341,6 +344,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             return table.init(device, base, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)}, sampler, textures,
                               capacity, top.handle);
+        }
+
+        // Never report a partial startup time when a timestamp was unavailable.
+        std::optional<double> setupMs() const
+        {
+            if (!buildMs || (opacity && !opacity->bakeMs) || (savedBytes && !compactMs))
+                return std::nullopt;
+            return *buildMs + (opacity ? *opacity->bakeMs : 0.) + (savedBytes ? *compactMs : 0.);
         }
 
         VkDeviceSize residentBytes() const
