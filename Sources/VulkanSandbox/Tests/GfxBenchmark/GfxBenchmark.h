@@ -703,6 +703,21 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
+            const auto remap = Bistro::environment("EUGENIX_BISTRO_VERTEX_REMAP");
+            if (remap == "exact")
+                model.remap = Bistro::VertexRemap::Exact;
+            else if (remap == "packed")
+            {
+                if (!compress)
+                    return fail(ErrorKind::Initialization,
+                                "Packed vertex remap requires EUGENIX_BISTRO_PACKING=vertices or full");
+                model.remap = Bistro::VertexRemap::Packed;
+            }
+            else if (!remap.empty() && remap != "off")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_VERTEX_REMAP must be off, exact or packed");
+            _vertexRemap = remap.empty() ? "off" : remap;
+
             EX_ASSIGN(_meshGroupSize, groupSize("EUGENIX_BISTRO_MESH_GROUP_SIZE"));
             EX_ASSIGN(_taskGroupSize, groupSize("EUGENIX_BISTRO_TASK_GROUP_SIZE"));
 
@@ -740,6 +755,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 : Bistro::MeshletOrder::Scan;
             const Bistro::CookOptions options{.optimization = model.optimization,
                                               .filter = model.filter,
+                                              .remap = model.remap,
                                               .lodError = _lodError,
                                               .meshletOrder = _meshletOrder,
                                               .meshletBuild = _meshletBuild,
@@ -794,6 +810,12 @@ namespace Eugenix::Vulkan::Tutorial
                         "%u primitives changed | %u empty\n",
                         _indexFilter.c_str(), _totalTriangles + _filtering.removed(), _totalTriangles,
                         _filtering.degenerate, _filtering.duplicates, _filtering.affected, _filtering.empty);
+            _remapping = model.remapping;
+            if (model.remap != Bistro::VertexRemap::Off)
+                std::printf("Bistro vertex remap %s | %u -> %u vertices | %u duplicates | %u unused | "
+                            "%u primitives changed\n",
+                            _vertexRemap.c_str(), _remapping.input, _remapping.output(), _remapping.duplicates,
+                            _remapping.unused, _remapping.affected);
             const auto lodBytes = (model.indices.size() - size_t(_totalTriangles) * 3) * sizeof(uint32_t);
             std::printf("Bistro LOD indices | %.2f MiB extra\n", Bistro::VideoMemory::mib(lodBytes));
             _traffic = model.stats;
@@ -1431,6 +1453,13 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_filtering.removed())
                     ImGui::Text("Removed %u degenerate / %u duplicate   %u primitives changed",
                                 _filtering.degenerate, _filtering.duplicates, _filtering.affected);
+                if (_remapping.input)
+                {
+                    ImGui::Text("Vertex remap %s   %u -> %u vertices", _vertexRemap.c_str(),
+                                _remapping.input, _remapping.output());
+                    ImGui::Text("Removed %u duplicate / %u unused   %u primitives changed",
+                                _remapping.duplicates, _remapping.unused, _remapping.affected);
+                }
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
                 if (const auto group = Bistro::lightingGroup(_shading))
                 {
@@ -2338,6 +2367,8 @@ namespace Eugenix::Vulkan::Tutorial
         Geometry::MeshOptimizationStats _traffic;
         std::string _indexFilter;
         Bistro::IndexFilterStats _filtering;
+        std::string _vertexRemap;
+        Bistro::VertexRemapStats _remapping;
         Bistro::GeometryCache _geometryCache;
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};

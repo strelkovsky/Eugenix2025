@@ -626,6 +626,20 @@ if(BUILD_TESTING)
         add_bistro_task_groups(BistroTaskDirect32 32 32 mask off)
         add_bistro_task_groups(BistroTaskDirect64 64 64 atomic reference)
 
+        add_test(NAME BistroRemapExact COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroRemapPacked COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set(remap_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_LOD=auto")
+        set_tests_properties(BistroRemapExact PROPERTIES
+            ENVIRONMENT "${remap_env};EUGENIX_BISTRO_VERTEX_REMAP=exact;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_MESHOPT=off;EUGENIX_BISTRO_INDEX_FILTER=off;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADOWS=pcf"
+            PASS_REGULAR_EXPRESSION "Bistro vertex remap exact [|] .*Bistro meshopt off .*600 frames.*Bistro submission direct")
+        set_tests_properties(BistroRemapPacked PROPERTIES
+            ENVIRONMENT "${remap_env};${filter_env};EUGENIX_BISTRO_VERTEX_REMAP=packed;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_MESHOPT=full;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_CLAS=on"
+            PASS_REGULAR_EXPRESSION "Bistro index filter position .*Bistro vertex remap packed [|] .*Bistro meshopt full .*600 frames.*Bistro submission meshshader.*Bistro shadows checkerboard.*Bistro CLAS on"
+            SKIP_REGULAR_EXPRESSION "Bistro (CLAS|ray queries|GPU indirect|meshshader|compute lighting) unavailable")
+        set_tests_properties(BistroRemapExact BistroRemapPacked PROPERTIES
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set(clamped_result "Bistro LOD error clamped [|] LOD1 / LOD2 [|] [1-9][0-9]* / [1-9][0-9]* primitives")

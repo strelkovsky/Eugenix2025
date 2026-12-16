@@ -208,6 +208,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             // Only new filtered keys carry the counters. Preserve unfiltered v1 payloads.
             if (m.filter != IndexFilter::Off && !io.value(m.filtering))
                 return false;
+            if (m.remap != VertexRemap::Off && !io.value(m.remapping))
+                return false;
             return io.value(scene.triangles) && io.value(scene.positionStep) && io.value(scene.maxError) &&
                    io.value(m.stats) && io.array(m.groups) && io.array(m.primitives) &&
                    io.template array<Codec::Vertex>(m.vertices) &&
@@ -225,6 +227,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto& mesh = scene.meshlets;
             const auto& ray = scene.clusters;
             const size_t vertices = options.packVertices ? scene.packed.size() : m.vertices.size();
+            const auto& stats = m.remapping;
+            if (options.remap != VertexRemap::Off &&
+                (vertices + stats.duplicates + stats.unused != stats.input ||
+                 stats.affected > m.primitives.size()))
+                return false;
             if (!vertices || m.groups.empty() || m.primitives.empty() || !scene.triangles ||
                 scene.triangles * 3ull > m.indices.size() || m.indices.size() % 3 ||
                 mesh.groups.size() != mesh.batchCount + m.primitives.size() ||
@@ -312,6 +319,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             CookedScene decoded;
             decoded.model.optimization = options.optimization;
             decoded.model.filter = options.filter;
+            decoded.model.remap = options.remap;
             if (!transfer(reader, decoded) || !reader.data.empty() || !valid(decoded, options))
                 return false;
             scene = std::move(decoded);
@@ -367,13 +375,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             "EUGENIX_BISTRO_GEOMETRY_CACHE must be off, on or rebuild");
             const auto start = steady_clock::now();
             Cache::Header key;
-            if (options.filter != IndexFilter::Off)
+            if (options.remap != VertexRemap::Off)
+                key.version = 3;
+            else if (options.filter != IndexFilter::Off)
                 key.version = 2;
             key.options = uint32_t(options.optimization) | (options.packVertices << 2) |
                           (options.packMeshlets << 3) | (options.meshShader << 4) |
                           (options.taskShader << 5) | (options.clusters << 6) |
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
-                          (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11);
+                          (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11) |
+                          (uint32_t(options.remap) << 14);
             // Keep the original 64/124 keys. Bit 13 selects the 64/96 shader and topology.
             if (options.maxTriangles == MeshletBuilder::niagaraTriangles)
                 key.options |= 1ull << 13;

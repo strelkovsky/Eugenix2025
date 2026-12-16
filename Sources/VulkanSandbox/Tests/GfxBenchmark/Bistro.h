@@ -3,6 +3,7 @@
 #include "../Tutorials/RasterLesson.h"
 #include "Dds.h"
 #include "IndexFilter.h"
+#include "VertexRemap.h"
 #include "Engine/Geometry/MeshBounds.h"
 #include "Engine/Geometry/MeshOptimizer.h"
 #include "Engine/Geometry/MeshLod.h"
@@ -64,6 +65,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Geometry::MeshOptimizationStats stats;
         IndexFilter filter = IndexFilter::Off;
         IndexFilterStats filtering;
+        VertexRemap remap = VertexRemap::Off;
+        VertexRemapStats remapping;
         std::optional<VertexCodec> grid; // Cooking only. The cache stores the final position step.
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
@@ -120,6 +123,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 model.vertices.resize(base);
                 continue;
             }
+
+            const auto unique = remapVertices(std::span(model.vertices).subspan(base),
+                                              std::span(model.indices).subspan(first), model.remap,
+                                              model.remapping, model.grid ? &*model.grid : nullptr);
+            if (!unique)
+                return fail(ErrorKind::Asset, unique.error());
+            model.vertices.resize(base + *unique);
 
             // A primitive owns its vertex range here. Optimize before converting to global indices
             // so reordering never crosses a culling or material boundary.
@@ -214,7 +224,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         MaterialMeshes groups(scene.mNumMaterials);
         EX_TRY(collectMeshes(scene, *scene.mRootNode, groups));
         // Freeze the grid before filtering so dropping a vertex cannot change quantization later.
-        const bool filterPacked = packVertices && model.filter == IndexFilter::Position;
+        const bool freezeGrid = packVertices && (model.filter == IndexFilter::Position ||
+                                                 model.remap == VertexRemap::Packed);
         vec3 maxAbs(0.f);
         size_t vertexCount = 0, indexCount = 0;
         for (const auto& group : groups)
@@ -223,7 +234,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 vertexCount += mesh->mNumVertices;
                 indexCount += 3ull * mesh->mNumFaces;
-                if (filterPacked)
+                if (freezeGrid)
                 {
                     for (unsigned i = 0; i < mesh->mNumVertices; ++i)
                     {
@@ -238,7 +249,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         if (!indexCount || vertexCount > UINT32_MAX || indexCount > UINT32_MAX)
             return fail(ErrorKind::Asset, "Invalid Bistro geometry size");
 
-        if (filterPacked)
+        if (freezeGrid)
             model.grid.emplace(maxAbs);
         model.vertices.reserve(vertexCount);
         model.indices.reserve(indexCount);

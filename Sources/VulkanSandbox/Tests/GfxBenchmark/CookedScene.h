@@ -49,6 +49,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Geometry::MeshOptimization optimization;
         IndexFilter filter;
+        VertexRemap remap;
         Geometry::LodErrorMode lodError;
         MeshletOrder meshletOrder;
         MeshletBuild meshletBuild;
@@ -96,8 +97,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             packed.reserve(model.vertices.size());
             for (auto& v : model.vertices)
             {
-                if (!std::isfinite(glm::dot(glm::abs(v.normal), vec3(1.f))) || !std::isfinite(v.uv.x) ||
-                    !std::isfinite(v.uv.y))
+                if (!validAttributes(v))
                     return fail(ErrorKind::Asset, "Non-finite Bistro vertex attribute");
                 const auto bits = codec.encode(v.position, v.normal, v.uv);
                 packed.push_back(bits);
@@ -127,6 +127,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             model.optimization = options.optimization;
             model.filter = options.filter;
+            model.remap = options.remap;
             EX_TRY(read(directory, model, options.packVertices, options.lodError));
             triangles = uint32_t(model.indices.size() / 3);
             EX_TRY(packLods(model));
