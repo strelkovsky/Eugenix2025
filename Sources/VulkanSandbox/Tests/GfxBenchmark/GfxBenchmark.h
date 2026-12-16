@@ -199,8 +199,6 @@ namespace Eugenix::Vulkan::Tutorial
             std::string name = "Bistro";
             if (!_testCones || _atomicTask)
                 name += std::string("_") + taskCompaction();
-            if (_taskGroupSize == 64)
-                name += "_t64";
             _taskSurface.program.task = name + ".task";
         }
 
@@ -211,12 +209,7 @@ namespace Eugenix::Vulkan::Tutorial
                 suffix += _triangleMode == 1 ? "_on" : "_stats";
             if (_maxTriangles == Bistro::MeshletBuilder::niagaraTriangles)
                 suffix += "_96";
-            if (_meshGroupSize == 64)
-                suffix += "_m64";
             _meshSurface.program.vertex = "Bistro" + suffix + ".mesh";
-            // The mesh stage consuming the payload must match its producer.
-            if (_taskGroupSize == 64)
-                suffix += "_t64";
             _taskSurface.program.vertex = "BistroTask" + suffix + ".mesh";
         }
 
@@ -298,11 +291,14 @@ namespace Eugenix::Vulkan::Tutorial
                 _taskGroupSize = 32;
             }
             _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize);
+            _meshSurface.program.meshGroupSize = _meshGroupSize;
             selectTriangleShaders();
             if (_canTask)
             {
                 _taskSurface.program.usesTextureTable = true;
                 _taskSurface.program.meshShader = true;
+                _taskSurface.program.meshGroupSize = _meshGroupSize;
+                _taskSurface.program.taskGroupSize = _taskGroupSize;
                 selectTaskShader();
                 std::printf("Bistro task shader | %u lanes | %u material cones | %u experimental cones\n",
                             _taskGroupSize, data.singleSidedCones, data.coneCount);

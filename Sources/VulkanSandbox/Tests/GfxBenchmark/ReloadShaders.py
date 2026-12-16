@@ -37,7 +37,8 @@ def interface(path):
 
     def normalize(obj):
         if isinstance(obj, dict):
-            return {k: normalize(v) for k, v in obj.items() if k != "name"}
+            # SPIRV-Cross's variable_id is internal to one binary. The stable SpecId is "id".
+            return {k: normalize(v) for k, v in obj.items() if k not in ("name", "variable_id")}
         if isinstance(obj, list):
             return [normalize(v) for v in obj]  # Member order is significant.
         if isinstance(obj, str) and obj in types:
@@ -52,8 +53,12 @@ def build(source, previous, target):
     manifest = previous / "Bistro.sources"
     if not manifest.is_file():
         raise RuntimeError("Missing Bistro.sources. Rebuild VulkanSandbox first.")
-    for path in previous.glob("Bistro*.spv"):
-        shutil.copyfile(path, target / path.name)
+    # Incremental builds can leave obsolete variants next to the active modules.
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        name = line.split()[1] + ".spv"
+        if not name.startswith("Bistro") or Path(name).name != name:
+            raise ValueError("Invalid shader name in Bistro.sources")
+        shutil.copyfile(previous / name, target / name)
     script = Path(__file__).resolve().parents[1] / "Original" / "CompileShaders.cmake"
     invoke(tool("cmake"), f"-DBISTRO_RELOAD={source.as_posix()}", f"-DBASELINE={manifest.as_posix()}",
            f"-DGLSLC={Path(tool('glslc')).as_posix()}", f"-DWORK={target.as_posix()}/expanded",

@@ -1,6 +1,8 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+layout(local_size_x = 32, local_size_x_id = 0) in;
 #ifdef TASK_SHADER
+layout(constant_id = 1) const uint taskGroupSize = 32u;
 #define BISTRO_TASK_PAYLOAD
 #endif
 #include "Bistro.glsl"
@@ -9,11 +11,6 @@
 #define MESHLET_TRIANGLES 124
 #endif
 
-#ifndef MESH_GROUP_SIZE
-#define MESH_GROUP_SIZE 32
-#endif
-
-layout(local_size_x = MESH_GROUP_SIZE) in;
 layout(triangles, max_vertices = 64, max_primitives = MESHLET_TRIANGLES) out;
 
 #ifdef PACKED_VERTICES

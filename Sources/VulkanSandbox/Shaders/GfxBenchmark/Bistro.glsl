@@ -1,9 +1,6 @@
 // The two stages must agree on the task payload even when their local sizes differ.
 #ifdef BISTRO_TASK_PAYLOAD
-#ifndef TASK_GROUP_SIZE
-#define TASK_GROUP_SIZE 32
-#endif
-struct Payload { uvec2 entries[TASK_GROUP_SIZE]; };
+struct Payload { uvec2 entries[taskGroupSize]; };
 taskPayloadSharedEXT Payload payload;
 #endif
 

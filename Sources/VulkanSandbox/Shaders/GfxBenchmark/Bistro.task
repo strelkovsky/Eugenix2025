@@ -1,9 +1,10 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+layout(local_size_x = 32, local_size_x_id = 0) in;
+const uint taskGroupSize = gl_WorkGroupSize.x;
 #define BISTRO_TASK_PAYLOAD
 #include "Bistro.glsl"
 
-layout(local_size_x = TASK_GROUP_SIZE) in;
 layout(std430, binding = 3) readonly buffer Geometry { uint words[]; };
 layout(std430, binding = 4) buffer TaskStream
 {
@@ -17,7 +18,7 @@ layout(std430, binding = 4) buffer TaskStream
 shared uint survivors;
 #elif !defined(TASK_DIRECT)
 // One word per 32 invocations, independent of the hardware subgroup size.
-shared uint masks[TASK_GROUP_SIZE / 32];
+shared uint masks[taskGroupSize / 32u];
 #endif
 
 #ifndef TASK_DIRECT
@@ -93,11 +94,9 @@ void main()
     // Compact in input order. The second word starts after all survivors of the first.
     uint mask = masks[word];
     uint total = bitCount(masks[0]);
-    uint offset = 0u;
-#if TASK_GROUP_SIZE == 64
-    offset = word == 0u ? 0u : total;
-    total += bitCount(masks[1]);
-#endif
+    uint offset = word == 0u ? 0u : total;
+    for (uint i = 1u; i < taskGroupSize / 32u; ++i)
+        total += bitCount(masks[i]);
     if ((mask & bit) != 0u)
         payload.entries[offset + bitCount(mask & (bit - 1u))] = entry;
 #endif

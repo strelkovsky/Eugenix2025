@@ -96,6 +96,9 @@ namespace Eugenix::Vulkan::Tutorial
         bool usesTextureTable{};
         bool meshShader{};
         std::string task;
+        // Part of the pipeline key, including when rebuilding a shader after F5.
+        uint32_t meshGroupSize{}, taskGroupSize{};
+
         VkPrimitiveTopology inputTopology() const
         {
             return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
@@ -350,9 +353,26 @@ namespace Eugenix::Vulkan::Tutorial
                 stages.push_back(stage);
                 return {};
             };
+            // ID 0 controls the local width of each stage. The mesh stage also needs
+            // the task width (ID 1) to declare the same payload as its producer.
+            constexpr VkSpecializationMapEntry widths[] = {
+                {0, 0, sizeof(uint32_t)},
+                {1, sizeof(uint32_t), sizeof(uint32_t)}
+            };
+            const uint32_t groups[] = {p.meshGroupSize, p.taskGroupSize};
+            const VkSpecializationInfo taskInfo{1, widths, sizeof(uint32_t), &groups[1]};
+            const uint32_t meshEntries = p.task.empty() || !p.taskGroupSize ? 1u : 2u;
+            const VkSpecializationInfo meshInfo{meshEntries, widths, meshEntries * sizeof(uint32_t), groups};
+
             if (!p.task.empty())
+            {
                 EX_TRY(add(VK_SHADER_STAGE_TASK_BIT_EXT, p.task));
+                if (p.taskGroupSize)
+                    stages.back().pSpecializationInfo = &taskInfo;
+            }
             EX_TRY(add(p.meshShader ? VK_SHADER_STAGE_MESH_BIT_EXT : VK_SHADER_STAGE_VERTEX_BIT, p.vertex));
+            if (p.meshShader && p.meshGroupSize)
+                stages.back().pSpecializationInfo = &meshInfo;
             if (!p.patch.empty())
             {
                 EX_TRY(add(VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, p.patch + ".tesc"));

@@ -299,7 +299,9 @@ if(BUILD_TESTING)
                 if(BISTRO_SPIRV_CROSS AND BISTRO_SPIRV_VAL)
                     add_test(NAME BistroShaderReload COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>")
-                    set_tests_properties(BistroShaderReload PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
+                    add_test(NAME BistroSpecialization COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>" --groups)
+                    set_tests_properties(BistroShaderReload BistroSpecialization PROPERTIES TIMEOUT 360 RUN_SERIAL TRUE
                         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
                 endif()
             endif()
