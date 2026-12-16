@@ -4,6 +4,7 @@
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "ShaderReload.h"
+#include "Viewpoint.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -638,6 +639,14 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             EX_TRY(_reload.init());
+            const auto view = Bistro::environment("EUGENIX_BISTRO_CAMERA");
+            if (view == "saved")
+            {
+                if (!_viewpoint.load())
+                    return fail(ErrorKind::Asset, "Bistro saved camera missing or invalid");
+            }
+            else if (!view.empty() && view != "tour")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CAMERA must be tour or saved");
             const auto heap = Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP");
             if (!heap.empty() && heap != "on" && heap != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DESCRIPTOR_HEAP must be on or off");
@@ -1078,7 +1087,13 @@ namespace Eugenix::Vulkan::Tutorial
             refreshMemory();
             _panelVisible = false;
             _pending.assign(frameCount(), std::nullopt);
-            _preview = 0;
+            if (_viewpoint.active)
+                _fixedCamera = _viewpoint.camera;
+            else
+            {
+                _fixedCamera.reset();
+                _preview = 0;
+            }
         }
 
         void refreshMemory()
@@ -1178,6 +1193,14 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.awaitingFirstFrame())
                 {
                     const auto& view = *_pending[_frameIndex];
+                    if (_fixedCamera)
+                    {
+                        const auto p = _fixedCamera->Position();
+                        std::printf("Bistro camera run | fixed | %.9g %.9g %.9g %.9g %.9g\n",
+                                    p.x, p.y, p.z, _fixedCamera->Yaw(), _fixedCamera->Pitch());
+                    }
+                    else
+                        std::puts("Bistro camera run | tour");
                     std::printf("Bistro frustum bounds | %s\n", frustumBoundsName());
                     std::printf("Bistro camera LOD bounds | %s\n", lodBoundsName());
                     std::printf("Bistro initial LOD | %s | %.9g px | %u / %u / %u %s | %u triangles\n",
@@ -1316,6 +1339,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     grid.width, grid.height);
                     }
                     _profiler.memory.print();
+                    std::fflush(stdout);
                     _panelVisible = true;
                 }
             }
@@ -1348,6 +1372,22 @@ namespace Eugenix::Vulkan::Tutorial
             return _byMaterial ? "Material groups" : "Primitives";
         }
 
+        void toggleCamera()
+        {
+            const float cursor = _preview * std::size(shots);
+            const auto& shot = shots[size_t(cursor)];
+            _viewpoint.toggle(mix(shot.from, shot.to, fract(cursor)), shot.focus);
+            resetHistory();
+        }
+
+        void restoreCamera()
+        {
+            if (_viewpoint.load())
+                resetHistory();
+            else
+                _panelVisible = true;
+        }
+
         void update(float dt) override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
@@ -1368,7 +1408,25 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
             }
-            if (_run.finished && !_paused)
+            if (!_run.finished)
+                return;
+
+            const auto& io = ImGui::GetIO();
+            if (!io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive())
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
+                    toggleCamera();
+                if (ImGui::IsKeyPressed(ImGuiKey_L, false))
+                    restoreCamera();
+                if (_viewpoint.active && ImGui::IsKeyPressed(ImGuiKey_P, false))
+                    _viewpoint.save();
+            }
+            if (_viewpoint.active)
+            {
+                const bool rotate = getMouseButtons()[GLFW_MOUSE_BUTTON_RIGHT];
+                _viewpoint.move(getKeys(), dt, rotate ? getXChange() : 0.f, rotate ? getYChange() : 0.f);
+            }
+            else if (!_paused)
                 _preview = fract(_preview + dt / 32.f);
         }
 
@@ -1490,6 +1548,30 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
                                     _run.percentile(99));
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
+                    ImGui::Text("Measured view   %s", _fixedCamera ? "Fixed" : "Tour");
+                    if (ImGui::Button(_viewpoint.active ? "F4   Return to tour" : "F4   Free camera"))
+                        toggleCamera();
+                    ImGui::SameLine();
+                    if (ImGui::Button("L   Load view"))
+                        restoreCamera();
+                    if (_viewpoint.active)
+                    {
+                        ImGui::SameLine();
+                        if (ImGui::Button("P   Save view"))
+                            _viewpoint.save();
+                        const auto eye = _viewpoint.camera.Position();
+                        ImGui::Text("Eye %.2f %.2f %.2f   Yaw %.1f   Pitch %.1f", eye.x, eye.y, eye.z,
+                                    _viewpoint.camera.Yaw(), _viewpoint.camera.Pitch());
+                        ImGui::TextDisabled("WASD move   Q/E down/up   Shift boost   RMB look");
+                    }
+                    else
+                    {
+                        ImGui::Checkbox("Pause camera", &_paused);
+                        if (ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f))
+                            resetHistory();
+                    }
+                    if (_viewpoint.status)
+                        ImGui::Text("Camera: %s", _viewpoint.status);
                     if (_submission != Submission::Direct &&
                         ImGui::Checkbox("GPU culling profiler", &_profileCulling))
                         restart();
@@ -1736,9 +1818,6 @@ namespace Eugenix::Vulkan::Tutorial
                         _byMaterial = !_byMaterial;
                         restart();
                     }
-                    ImGui::Checkbox("Pause camera", &_paused);
-                    if (ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f))
-                        resetHistory();
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
@@ -1893,7 +1972,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Checkbox("F6   Watch GLSL", &_reload.watch);
                 _profiler.draw(_run);
                 ImGui::Separator();
-                if (ImGui::Button("F2   Run benchmark"))
+                if (ImGui::Button(_viewpoint.active ? "F2   Benchmark this view" : "F2   Run benchmark"))
                     restart();
                 ImGui::SameLine();
                 ImGui::TextDisabled("F1   Panel    F3   Stats");
@@ -1905,14 +1984,16 @@ namespace Eugenix::Vulkan::Tutorial
         Params camera(float cursor) const
         {
             const auto& shot = shots[size_t(cursor)];
-            const auto eye = mix(shot.from, shot.to, fract(cursor));
+            const auto* pose = _run.finished ? (_viewpoint.active ? &_viewpoint.camera : nullptr)
+                                             : (_fixedCamera ? &*_fixedCamera : nullptr);
+            const auto eye = pose ? pose->Position() : mix(shot.from, shot.to, fract(cursor));
             const vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
             const vec3 center(0, 4, 0);
             Params p{};
             mat4 toVulkan(1.f);
             toVulkan[2][2] = toVulkan[3][2] = .5f;
             p.vp = perspectiveNO(radians(verticalFov), float(width()) / height(), cameraNear, cameraFar) *
-                   lookAtRH(eye, shot.focus, vec3(0, 1, 0));
+                   (pose ? pose->View() : lookAtRH(eye, shot.focus, vec3(0, 1, 0)));
             p.inverseVP = inverse(toVulkan * p.vp);
             p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
                         lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
@@ -2621,7 +2702,9 @@ namespace Eugenix::Vulkan::Tutorial
             _lastCulling = _stats.queue.frustumCulling;
 
             // Start each shot in the original draw order. A cut has no useful temporal coherence.
-            const float cursor = (_run.finished ? _preview : _run.position()) * std::size(shots);
+            // A fixed view has no cuts at the tour's quarter points.
+            const float cursor = _run.finished ? _preview * std::size(shots)
+                                               : _fixedCamera ? 0.f : _run.position() * std::size(shots);
             if (_lastShot != size_t(cursor))
                 resetHistory();
             _lastShot = size_t(cursor);
@@ -2769,6 +2852,8 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};
         Bistro::Measurement _run;
+        Bistro::Viewpoint _viewpoint;
+        std::optional<Eugenix::Scene::Camera> _fixedCamera;
         Bistro::ShaderReload _reload;
         Bistro::GpuProfiler _profiler;
         double _nextMemoryUpdate{};
