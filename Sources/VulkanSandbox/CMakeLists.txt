@@ -270,7 +270,9 @@ if(BUILD_TESTING)
 
             add_test(NAME BistroHiZSphere COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/HiZBoundsChecks.py" "$<TARGET_FILE:VulkanSandbox>")
-            set_tests_properties(BistroHiZSphere PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
+            add_test(NAME BistroFrustumSymmetric COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/HiZBoundsChecks.py" "$<TARGET_FILE:VulkanSandbox>" --symmetric)
+            set_tests_properties(BistroHiZSphere BistroFrustumSymmetric PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
             add_test(NAME BistroCullingProfiler COMMAND Python3::Interpreter

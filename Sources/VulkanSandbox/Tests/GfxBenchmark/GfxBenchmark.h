@@ -81,15 +81,24 @@ namespace Eugenix::Vulkan::Tutorial
             return _sphereLod ? "sphere" : "aabb";
         }
 
+        int activeFrustumBounds() const
+        {
+            // The CPU queue and a frozen inspector use the captured six planes, not the live VP.
+            const bool frozen = _queueDebug.enabled && _queueDebug.freeze;
+            if (_frustumBounds == 2 && (_submission == Submission::Direct || frozen))
+                return 1;
+            return _frustumBounds;
+        }
+
         const char* frustumBoundsName() const
         {
-            return _sphereFrustum ? "sphere" : "aabb";
+            return frustumBoundsNames[activeFrustumBounds()];
         }
 
         // Preserve the queue sort origin when only the visibility test changes.
         void withFrustumBounds(const Bistro::Part& part, const auto& visit) const
         {
-            if (_sphereFrustum)
+            if (_frustumBounds != 0)
                 visit(part.sphere);
             else
                 visit(part.bounds);
@@ -787,9 +796,10 @@ namespace Eugenix::Vulkan::Tutorial
             _occlusionScope = scope == "primitive" ? 1 : scope == "hierarchical" ? 2 : 0;
 
             const auto frustum = Bistro::environment("EUGENIX_BISTRO_FRUSTUM_BOUNDS");
-            if (!frustum.empty() && frustum != "aabb" && frustum != "sphere")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb or sphere");
-            _sphereFrustum = frustum == "sphere";
+            if (!frustum.empty() && frustum != "aabb" && frustum != "sphere" && frustum != "symmetric")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb, sphere or symmetric");
+            _frustumBounds = frustum == "symmetric" ? 2 : frustum == "sphere" ? 1 : 0;
 
             const auto cullProfiler = Bistro::environment("EUGENIX_BISTRO_CULL_PROFILER");
             if (!cullProfiler.empty() && cullProfiler != "on" && cullProfiler != "off")
@@ -1905,8 +1915,11 @@ namespace Eugenix::Vulkan::Tutorial
                         _autoLod = !_autoLod;
                         restart();
                     }
-                    if (ImGui::Checkbox("Bounding sphere frustum", &_sphereFrustum))
+                    if (ImGui::Combo("Frustum bounds", &_frustumBounds, frustumBoundsNames,
+                                     IM_ARRAYSIZE(frustumBoundsNames)))
                         restart();
+                    if (activeFrustumBounds() != _frustumBounds)
+                        ImGui::TextDisabled("Using sphere planes for direct or frozen views");
                     ImGui::BeginDisabled(!_autoLod);
                     if (ImGui::Checkbox("Bounding sphere LOD", &_sphereLod))
                         restart();
@@ -2380,12 +2393,23 @@ namespace Eugenix::Vulkan::Tutorial
             slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
                                       ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
                                       : 0;
-            const uint32_t culling = !frustum.cull ? 0u : _sphereFrustum ? 2u : 1u;
+            const uint32_t culling = frustum.cull ? 1u + uint32_t(activeFrustumBounds()) : 0u;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
                             uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds),
                             uint32_t(_occlusionScope), uint32_t(_batchMaterials.size()), uint32_t(_primitives.size())};
+            if (culling == 3u)
+            {
+                // Undo the side-plane normalization once per camera. For each axis the two
+                // normals have equal lengths. Use the larger value to cover roundoff.
+                const auto rows = transpose(p.vp);
+                const auto scale = [&](int axis)
+                {
+                    return std::max(length(vec3(rows[3] + rows[axis])), length(vec3(rows[3] - rows[axis])));
+                };
+                _cull.params.sideScale = {scale(0), scale(1)};
+            }
 
             if (slot.temporal)
             {
@@ -2959,7 +2983,9 @@ namespace Eugenix::Vulkan::Tutorial
         bool _byMaterial{}, _autoLod{};
         bool _masterCulling = true, _frustumEnabled = true, _occlusionEnabled = true;
         float _lodPixels = 1.f;
-        bool _sphereLod{}, _sphereFrustum{};
+        bool _sphereLod{};
+        static constexpr const char* frustumBoundsNames[] = {"aabb", "sphere", "symmetric"};
+        int _frustumBounds{};
         bool _profileCulling = true;
         bool _profileShadows = true;
         Render::RenderQueue _queue;

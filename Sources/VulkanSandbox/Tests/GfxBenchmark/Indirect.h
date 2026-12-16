@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Math::Frustum::Planes planes{};
         vec4 eyeFocal{};
         float pixelBudget{};
-        uint32_t culling{}, byMaterial{}, historyValid{}; // Culling: 0 off, 1 box, 2 sphere.
+        uint32_t culling{}, byMaterial{}, historyValid{}; // Culling: 0 off, 1 box, 2 sphere, 3 symmetric sphere.
         alignas(16) mat4 vp{1};
         alignas(16) ivec2 viewport{};
         int32_t hizMode{};
@@ -72,6 +72,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         alignas(8) vec2 clipRange{};
         uint32_t hizBounds{}; // 0 box, 1 sphere, 2 hybrid.
         uint32_t occlusionScope{}, parentBase{}, parentCount{};
+        alignas(8) vec2 sideScale{};
     };
 
     struct alignas(16) CullGroup
@@ -94,7 +95,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     static_assert(offsetof(CullCamera, sphereLod) == 204);
     static_assert(offsetof(CullCamera, clipRange) == 208 && offsetof(CullCamera, hizBounds) == 216);
     static_assert(offsetof(CullCamera, occlusionScope) == 220 && offsetof(CullCamera, parentBase) == 224 &&
-                  offsetof(CullCamera, parentCount) == 228);
+                  offsetof(CullCamera, parentCount) == 228 && offsetof(CullCamera, sideScale) == 232);
     static_assert(sizeof(CullGroup) == 64 && offsetof(CullGroup, sphere) == 48);
     static_assert(sizeof(CullPrimitive) == 80 && offsetof(CullPrimitive, sphere) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);

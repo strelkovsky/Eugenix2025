@@ -37,7 +37,9 @@ def run(submission, budget, lod="auto", shape=bounds, frustum="aabb", culling="p
     match = re.search(r"Bistro initial LOD \| (\w+) \| ([\d.]+) px \| "
                       r"(\d+) / (\d+) / (\d+) primitives \| (\d+) triangles", log)
     expected = 0 if lod == "off" else (1 if budget is None else budget)
-    if (f"Bistro frustum bounds | {frustum}" not in log or
+    # The direct CPU queue keeps the six-plane sphere test.
+    active = "sphere" if submission == "direct" and frustum == "symmetric" else frustum
+    if (f"Bistro frustum bounds | {active}" not in log or
             f"Bistro camera LOD bounds | {shape}" not in log or
             not match or match[1] != submission or float(match[2]) != expected):
         raise RuntimeError(log)
@@ -57,6 +59,8 @@ if mode == "frustum":
         box = compare("aabb", "aabb")
         sphere = compare("sphere", "aabb")
         both = compare("sphere", "sphere")
+        if compare("symmetric", "aabb") != sphere or compare("symmetric", "sphere") != both:
+            raise RuntimeError(f"{culling}: symmetric frustum changed the initial visible geometry")
         if culling == "primitive" and sum(box[:3]) == sum(sphere[:3]):
             raise RuntimeError("Frustum shape did not affect primitive visibility")
         if sum(sphere[:3]) != sum(both[:3]) or sphere[3] == both[3]:

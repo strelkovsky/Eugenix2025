@@ -11,7 +11,7 @@ layout(std140, binding = 0) uniform Camera
     vec4 planes[6];
     vec4 eyeFocal;
     float pixelBudget;
-    uint culling; // 0 off, 1 box, 2 sphere.
+    uint culling; // 0 off, 1 box, 2 sphere, 3 symmetric sphere.
     uint byMaterial;
     uint historyValid;
     mat4 vp;
@@ -23,6 +23,7 @@ layout(std140, binding = 0) uniform Camera
     uint occlusionScope; // 0 meshlet, 1 parent primitive, 2 parent then meshlet.
     uint parentBase;
     uint parentCount;
+    vec2 sideScale;
 };
 
 struct Group
@@ -114,6 +115,16 @@ shared uvec2 ranges[64];
 // ExtractPlanes normalizes the six planes. A tangent sphere stays visible.
 bool visible(vec3 center, vec3 extents, vec4 sphere)
 {
+    if (culling == 3u)
+    {
+        // For Bistro's symmetric perspective, clip.w is positive view depth.
+        // Each absolute coordinate selects the nearer of the two opposite side planes.
+        vec4 clip = vp * vec4(sphere.xyz, 1.0);
+        vec2 limit = clip.w + sphere.w * sideScale;
+        return all(lessThanEqual(abs(clip.xy), limit)) &&
+               clip.w + sphere.w >= clipRange.x && clip.w - sphere.w <= clipRange.y;
+    }
+
     if (culling == 2u)
     {
         for (int i = 0; i < 6; ++i)

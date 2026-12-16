@@ -1,4 +1,4 @@
-"""Compare Hi-Z projections with the same frustum, camera LOD and draw order."""
+"""Compare Hi-Z or sphere frustum tests with camera LOD and draw order held fixed."""
 
 import os
 import re
@@ -6,9 +6,10 @@ import subprocess
 import sys
 
 
-def run(submission, shape):
+def run(submission, shape, frustum="aabb"):
     env = dict(os.environ, EUGENIX_BISTRO_SUBMISSION=submission, EUGENIX_BISTRO_HIZ_BOUNDS=shape,
-               EUGENIX_BISTRO_CULLING="primitive", EUGENIX_BISTRO_FRUSTUM_BOUNDS="aabb",
+               EUGENIX_BISTRO_CULLING="primitive", EUGENIX_BISTRO_FRUSTUM_BOUNDS=frustum,
+               EUGENIX_BISTRO_FRUSTUM="on", EUGENIX_BISTRO_OCCLUSION="on",
                EUGENIX_BISTRO_LOD="auto", EUGENIX_BISTRO_LOD_BOUNDS="aabb",
                EUGENIX_BISTRO_LOD_PIXEL_BUDGET="1", EUGENIX_BISTRO_PYRAMID="mips",
                EUGENIX_BISTRO_HIZ_MIP="legacy", EUGENIX_BISTRO_GEOMETRY_CACHE="on",
@@ -23,7 +24,7 @@ def run(submission, shape):
         print(f"{submission} unavailable")
         sys.exit(77)
     if (f"Bistro Hi-Z bounds | {shape}" not in log or f"Bistro submission {submission} |" not in log or
-            "Bistro frustum bounds | aabb" not in log or "Bistro camera LOD bounds | aabb" not in log):
+            f"Bistro frustum bounds | {frustum}" not in log or "Bistro camera LOD bounds | aabb" not in log):
         raise RuntimeError(log)
 
     if submission == "hiz":
@@ -36,11 +37,18 @@ def run(submission, shape):
     drawn, hidden = int(visible[2]), int(skipped[1])
     if not drawn or not hidden:
         raise RuntimeError(log)
-    print(submission, shape, visible[1], "in frustum,", drawn, "drawn,", hidden, "skipped", flush=True)
+    print(submission, frustum, shape, visible[1], "in frustum,", drawn, "drawn,", hidden, "skipped", flush=True)
     return visible[1], drawn, hidden
 
 
 for mode in ("hiz", "meshlets"):
+    if "--symmetric" in sys.argv:
+        planes = run(mode, "sphere", "sphere")
+        paired = run(mode, "sphere", "symmetric")
+        if planes != paired:
+            raise RuntimeError(f"{mode}: symmetric frustum changed tour visibility: {planes} vs {paired}")
+        continue
+
     box = run(mode, "aabb")
     sphere = run(mode, "sphere")
     hybrid = run(mode, "hybrid")

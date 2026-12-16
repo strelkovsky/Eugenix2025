@@ -3135,7 +3135,7 @@ foreach ($offset in 3, 0, 1, 2, 3) {
 
 ## Этап 44 · Niagara — Bounding Sphere Frustum Culling
 
-В тесте 81 можно независимо выбирать форму границ для двух задач. `EUGENIX_BISTRO_FRUSTUM_BOUNDS=aabb|sphere` управляет отсечением по пирамиде видимости. `EUGENIX_BISTRO_LOD_BOUNDS=aabb|sphere` задаёт способ измерения расстояния при выборе LOD. По умолчанию оба используют AABB. Чтобы сравнить только отсечение, оставь `Bounding sphere LOD` выключенным и переключай `Bounding sphere frustum` в ImGui. F10 по-прежнему включает и отключает отсечение. Смена формы перезапускает замер и сбрасывает историю видимости без перезагрузки сцены.
+В тесте 81 можно независимо выбирать форму границ для двух задач. `EUGENIX_BISTRO_FRUSTUM_BOUNDS=aabb|sphere` управляет отсечением по пирамиде видимости. `EUGENIX_BISTRO_LOD_BOUNDS=aabb|sphere` задаёт способ измерения расстояния при выборе LOD. По умолчанию оба используют AABB. Чтобы сравнить только отсечение, оставь `Bounding sphere LOD` выключенным и выбирай `aabb` или `sphere` в списке **Frustum bounds** в ImGui. На этапе 59 появился третий вариант `symmetric` для GPU. F10 по-прежнему включает и отключает отсечение. Смена формы перезапускает замер и сбрасывает историю видимости без перезагрузки сцены.
 
 ### Проверка видимости
 
@@ -4219,3 +4219,86 @@ foreach ($lanes in "32", "64") {
 ```
 
 Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(PackingCodec|PayloadMask|PayloadAtomic|PayloadDirect|Specialization)$" --output-on-failure`.
+
+## Этап 59 · Niagara — Symmetric Sphere Frustum Culling
+
+В [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/drawcull.comp.glsl#L72-L78) симметрия камеры позволяет проверять боковые плоскости попарно. Такой же тест применяется [к мешлетам](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.task.glsl#L95-L100). В Bistro проверку выполняет общий [BistroCull.comp](../../Shaders/GfxBenchmark/BistroCull.comp) до формирования команд отрисовки.
+
+Выбери **Frustum bounds** в ImGui или задай `EUGENIX_BISTRO_FRUSTUM_BOUNDS` при запуске. Выбор LOD и проекция границ для Hi-Z остаются независимыми. Клавиша **C** переключает отсечение по пирамиде видимости, **O** управляет Hi-Z, **F10** отключает все проверки видимости.
+
+| Значение | Границы и проверка |
+| --- | --- |
+| `aabb` (по умолчанию) | Ограничивающий параллелепипед и шесть плоскостей |
+| `sphere` | Сфера и шесть нормализованных плоскостей |
+| `symmetric` | Сфера, две пары боковых плоскостей и проверка диапазона глубины на GPU |
+
+В режиме `direct` CPU использует шесть плоскостей. При заморозке пирамиды видимости в отладчике остаются захваченные плоскости, потому что матрица отображения продолжает двигаться вместе с камерой. В обоих случаях выбор `symmetric` сохраняется, а строка `Bistro frustum bounds` сообщает `sphere`.
+
+### Как работает проверка
+
+У симметричной перспективной камеры Bistro величина `clip.w` равна глубине центра сферы вдоль направления взгляда. Для левой и правой плоскостей достаточно меньшего из двух значений `w + x` и `w - x`. Оно равно `w - abs(x)`. Для вертикальной пары формула та же.
+
+В [GfxBenchmark.h](GfxBenchmark.h) длины нормалей до нормализации вычисляются один раз для камеры. Из каждой пары берём большую длину, чтобы учесть разницу из-за округления. Шейдер умножает радиус сферы на эти два коэффициента. Итоговая проверка без деления на `w` сохраняет касающиеся плоскости сферы.
+
+```glsl
+vec4 clip = vp * vec4(sphere.xyz, 1.0);
+vec2 limit = clip.w + sphere.w * sideScale;
+return all(lessThanEqual(abs(clip.xy), limit)) &&
+       clip.w + sphere.w >= clipRange.x && clip.w - sphere.w <= clipRange.y;
+```
+
+[Структура CullCamera](Indirect.h) использует под `sideScale` восемь свободных байт со смещения 232. Размер блока остался равен 240 байтам. Формат кэша геометрии не менялся.
+
+### Измерения
+
+RTX 3060, Release, 1920 × 1080, маршрут Bistro, два кадра в полёте, task shader с группами mesh/task 32/64, `packed`, `PACKING=full`, автоматический LOD, SPD, compute lighting и тени PCF. Для каждого варианта выполнено пять проездов по 600 измеряемых кадров после прогрева с чередованием порядка. Отсечение конусами и отдельных треугольников, захват кадров и запросы числа примитивов выключены.
+
+В столбце отсечения приведены медианы счётчика `Total cull` для двух проходов с Hi-Z и `Main cull` для одного прохода без Hi-Z. Они включают выбор LOD и формирование команд.
+
+| Hi-Z | Режим | Треугольников за кадр | Отсечение, мс | GPU за кадр, медиана, мс | Диапазон GPU, мс |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Вкл. | `sphere` | 579 462 | 0,0797 | 1,911 | 1,910–1,921 |
+| Вкл. | `symmetric` | 579 462 | 0,0802 | 1,912 | 1,908–1,913 |
+| Выкл. | `sphere` | 892 755 | 0,0455 | 1,921 | 1,918–1,933 |
+| Выкл. | `symmetric` | 892 755 | 0,0458 | 1,918 | 1,917–1,922 |
+
+В каждом из 20 проездов проверку по пирамиде видимости проходили в среднем 17 561,3 мешлета за кадр. За пределами оставалось 1 006 382 треугольника. Медианы времени отсечения двух вариантов различались максимум на 0,0005 мс. Разброс времени кадра больше наблюдаемой разницы, устойчивого ускорения на этом маршруте нет. **По умолчанию оставили AABB.** Здесь сравнивались только два алгоритма для сфер.
+
+### Проверки и запуск
+
+- [BistroFrustumSphere](LodPixelBudgetChecks.py) сравнивает первый кадр на CPU и GPU для примитивов и групп материалов при двух способах выбора LOD.
+- [BistroFrustumSymmetric](HiZBoundsChecks.py) сверяет счётчики видимой геометрии и отброшенных треугольников за весь проезд в режимах `hiz` и `meshlets`. В этом тесте границы для Hi-Z тоже сферические.
+- При сравнении изображений использованы 25 позиций камеры в трёх режимах. Сравнили task shader с историей видимости, тот же путь без Hi-Z и `hiz` с отдельным проходом глубины. Во всех 75 парах кадры `sphere` и `symmetric` совпали попиксельно. В проверочных запусках task shader аппаратные запросы совпали со счётчиками видимости на всех 600 кадрах каждого проезда.
+
+Из корня проекта после сборки Release выполни в PowerShell следующий блок.
+
+```powershell
+$exe = ".\Build\Vulkan\Release\VulkanSandbox.exe"
+$env:EUGENIX_BISTRO_SUBMISSION = "taskshader"
+$env:EUGENIX_BISTRO_TASK_PAYLOAD = "packed"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_TASK_GROUP_SIZE = "64"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_CONES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "pcf"
+$env:EUGENIX_BISTRO_CLAS = "off"
+$env:EUGENIX_BISTRO_CULL_PROFILER = "on"
+$env:EUGENIX_BISTRO_FRUSTUM = "on"
+foreach ($occlusion in "on", "off") {
+    $env:EUGENIX_BISTRO_OCCLUSION = $occlusion
+    foreach ($bounds in "sphere", "symmetric") {
+        $env:EUGENIX_BISTRO_FRUSTUM_BOUNDS = $bounds
+        & $exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
+
+Команда проверки из отдельного терминала с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(FrustumSphere|FrustumSymmetric|HiZSphere)$" --output-on-failure`.
