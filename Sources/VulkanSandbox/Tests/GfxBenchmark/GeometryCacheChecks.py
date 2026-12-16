@@ -10,9 +10,10 @@ import tempfile
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
         order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off",
-        generation="independent", weights="default"):
+        generation="independent", weights="default", bounds="aabb"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
+               EUGENIX_BISTRO_LOD_BOUNDS=bounds,
                EUGENIX_BISTRO_LOD_GENERATION=generation, EUGENIX_BISTRO_LOD_WEIGHTS=weights,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
@@ -27,7 +28,8 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
     if (app.returncode or f"Bistro geometry cache {expected} |" not in log or
             any(error in log for error in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]"))):
         raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
-    if (f"Bistro LOD weights {weights} |" not in log or
+    if (f"Bistro camera LOD bounds | {bounds}" not in log or
+            f"Bistro LOD weights {weights} |" not in log or
             f"Bistro LOD generation {generation} |" not in log or
             ("Bistro LOD build |" in log) != (expected != "hit")):
         raise RuntimeError(f"Incorrect LOD generation or timing for {generation} on {expected}")
@@ -49,6 +51,19 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
     original, = root.glob("*.cache")
     if not baseline or run(root, "hit") != baseline:
         raise RuntimeError("Cached geometry differs from the original import")
+
+    if run(root, "hit", bounds="sphere") != baseline:
+        raise RuntimeError("Changing camera LOD bounds changed the cooked geometry")
+
+    # Before v4 neither primitive records nor meshlet parents stored LOD spheres.
+    with original.open("r+b") as cache:
+        cache.seek(4)
+        if int.from_bytes(cache.read(4), "little") != 4:
+            raise RuntimeError("Unexpected geometry cache version")
+        cache.seek(4)
+        cache.write((3).to_bytes(4, "little"))
+    if run(root, "miss", bounds="sphere") != baseline or run(root, "hit") != baseline:
+        raise RuntimeError("Old cache layout was not rebuilt for both LOD bounds")
 
     # A same-size damaged payload must never reach GPU upload.
     with original.open("r+b") as cache:

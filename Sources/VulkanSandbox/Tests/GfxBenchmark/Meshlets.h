@@ -221,7 +221,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (const auto& part : primitives)
             {
                 const auto p = describePrimitive(part);
-                groups.push_back({p.centerError1, p.extentsError2, {p.count.y, p.count.z, 0, 0}});
+                groups.push_back({p.centerError1, p.extentsError2, {p.count.y, p.count.z, 0, 0}, p.lodSphere});
             }
             return {};
         }

@@ -52,6 +52,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Math::BoundingBox bounds;
         uint32_t primitiveStart{}, primitiveCount{1};
         Geometry::MeshLods lods{};
+        Math::BoundingSphere lodSphere{};
     };
 
     // Relative asset names only. Texture handles and upload destinations are resolved at runtime.

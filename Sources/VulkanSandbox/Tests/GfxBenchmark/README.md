@@ -3035,3 +3035,94 @@ foreach ($offset in 3, 0, 1, 2, 3) {
     }
 }
 ```
+
+## Этап 43 · Niagara — Bounding Sphere LOD Selection
+
+В тесте 81 расстояние до примитива можно считать двумя способами. По умолчанию остаётся **AABB при бюджете 1 пиксель**. Для сравнения включи `Bounding sphere LOD` в ImGui или задай `EUGENIX_BISTRO_LOD_BOUNDS=sphere` перед запуском. Значение `aabb` возвращает прежний режим. Переключатель перезапускает замер и сбрасывает историю видимости без перезагрузки сцены. При `EUGENIX_BISTRO_LOD=off` камера всегда использует LOD0, а переключатель и ползунок бюджета недоступны.
+
+### Как строится сфера
+
+В [Niagara](https://github.com/zeux/niagara/blob/master/src/scene.cpp#L187-L200) центр сферы равен среднему положению вершин, радиус равен расстоянию до самой далёкой вершины. В [CookedScene.h](CookedScene.h) для каждого примитива берём индексы LOD0. Каждый используемый индекс вершины учитываем один раз независимо от числа смежных треугольников. Вершины на швах с разными индексами учитываем по отдельности. При упаковке используем декодированные позиции, доступные GPU. [ComputeCentroidSphere](../../../Engine/Geometry/MeshBounds.h) накапливает сумму в `double` и рассчитывает радиус уже относительно округлённого центра `float`.
+
+[CPU](GfxBenchmark.h) и [compute-шейдер](../../Shaders/GfxBenchmark/BistroCull.comp) применяют [формулу Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/drawcull.comp.glsl#L98-L107) для расстояния и критерий этапа 42 для выбора самого грубого допустимого уровня.
+
+```text
+d = max(length(eye - center) - radius, 0)
+ошибка уровня × фокусное расстояние в пикселях ≤ бюджет в пикселях × d
+```
+
+При нулевом расстоянии остаётся LOD0. Для вытянутых объектов камера может войти в сферу задолго до приближения к поверхности. Вблизи углов AABB возможен и обратный эффект. Все мешлеты примитива выбирают уровень по одной родительской сфере. Отсечение по пирамиде видимости и Hi-Z, а также выбор LOD для лучей работают по прежним правилам.
+
+[Кэш геометрии](GeometryCache.h) перешёл на версию 4. При первом обращении запись старой версии перестраивается автоматически. Оба режима и все бюджеты делят одну запись, на тестовой конфигурации она выросла с 90,46 до 90,53 МиБ. В буферах GPU запись примитива выросла с 64 до 80 байт, запись группы с 48 до 64 байт. Размер записи отдельного мешлета не изменился.
+
+### Сравнение на Bistro
+
+GeForce RTX 3060, Release, 1920 × 1080, настройки этапа 42. Для каждой конфигурации захвачено 35 кадров с одним кадром в полёте. Эталон — LOD0 для камеры. Во всех пяти сериях трассировка использовала 2 364 816 треугольников при пороге 0,01. Число треугольников камеры усреднено по 600 кадрам с аппаратными запросами. Счётчики во всех сериях совпали с расчётом видимости на каждом кадре.
+
+| Режим камеры | Треугольников за кадр | MAE RGB из 255 | PSNR, дБ |
+|---|---:|---:|---:|
+| LOD0 | 691 868 | 0 | Эталон |
+| AABB, 1 px | 455 638 | 0,433 | 39,19 |
+| Сфера, 1 px | 468 384 | 0,387 | 39,67 |
+| AABB, 2 px | 399 836 | 0,922 | 35,34 |
+| Сфера, 2 px | 415 636 | 0,708 | 36,29 |
+
+Все 35 кадров каждой из трёх контрольных серий (AABB при 1 и 2 px, LOD0) побайтно совпали с этапом 42. При 1 px сфера увеличила число треугольников на 2,80% и снизила среднюю абсолютную ошибку цвета на 10,55%. При 2 px прирост составил 3,95%, а ошибка снизилась на 23,29%. Это результат для данного маршрута и набора моделей.
+
+### Время GPU
+
+Два кадра в полёте, захват и счётчики примитивов выключены. После одного прогрева на режим выполнено по четыре запуска в циклическом порядке с 600 измеренными кадрами на запуск. В таблице приведены медианы по запускам. Время G-Buffer включает ранний и поздний проходы.
+
+| Режим | G-Buffer, мс | GPU за кадр, мс | Диапазон средних, мс | p95, мс |
+|---|---:|---:|---:|---:|
+| AABB, 1 px | 0,8006 | 3,4910 | 3,488–3,521 | 3,9015 |
+| Сфера, 1 px | 0,8072 | 3,5125 | 3,492–3,526 | 3,9505 |
+| AABB, 2 px | 0,7876 | 3,4765 | 3,468–3,504 | 3,8715 |
+| Сфера, 2 px | 0,7920 | 3,4805 | 3,477–3,512 | 3,9440 |
+
+При 1 px разница медиан составила 0,0215 мс, при 2 px — 0,0040 мс. В обеих парах диапазоны пересекаются. Устойчивого выигрыша по времени GPU у сферы не видно. Для сравнения с предыдущими этапами оставляем AABB. Сферу стоит попробовать, если важнее сохранить детали при том же бюджете ошибки.
+
+### Проверка и воспроизведение
+
+`GeometryPrimitives` проверяет смещение центра относительно AABB, округление радиуса, одну вершину, пустой ввод и бесконечную координату. В Debug и Release [BistroLodSphere](LodPixelBudgetChecks.py) сравнивает счётчики CPU и MDI в первом ракурсе до временного отсечения. При отключённом LOD, затем при 0,5, 1 и 4 px получены одинаковые результаты на CPU и GPU — 1 943 843, 1 481 693, 1 300 015 и 1 054 969 треугольников соответственно. Во всех случаях в поле зрения остались 1 108 примитивов. [BistroGeometryCache](GeometryCacheChecks.py) проверяет повторное использование записи и перестроение при смене версии.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(GeometryPrimitives|MeshOptimizerGeometry|BistroLodPixelBudget|BistroLodSphere|BistroGeometryCache)$'
+
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "default"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_CLAS = "on"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_HIZ_MIP = "legacy"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "checkerboard"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+$modes = "aabb:1", "sphere:1", "aabb:2", "sphere:2"
+foreach ($offset in 3, 0, 1, 2, 3) {
+    for ($i = 0; $i -lt $modes.Count; ++$i) {
+        $mode = $modes[($offset + $i) % $modes.Count] -split ":"
+        $env:EUGENIX_BISTRO_LOD_BOUNDS = $mode[0]
+        $env:EUGENIX_BISTRO_LOD_PIXEL_BUDGET = $mode[1]
+        .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```

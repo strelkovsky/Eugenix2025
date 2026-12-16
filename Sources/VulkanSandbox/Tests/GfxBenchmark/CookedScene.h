@@ -140,6 +140,34 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
+        Result<> fitLodSpheres()
+        {
+            // Use each referenced LOD0 vertex once, regardless of triangle valence.
+            // Filtered meshes can retain unused vertices when fetch optimization is off.
+            std::vector<uint8_t> seen(model.vertices.size());
+            std::vector<uint32_t> ids;
+            for (auto& part : model.primitives)
+            {
+                ids.clear();
+                for (auto id : std::span(model.indices).subspan(part.first, part.count))
+                {
+                    if (!seen[id])
+                    {
+                        seen[id] = 1;
+                        ids.push_back(id);
+                    }
+                }
+                const auto sphere = Geometry::ComputeCentroidSphere(
+                    ids, [&](uint32_t id) { return model.vertices[id].position; });
+                if (!sphere)
+                    return fail(ErrorKind::Asset, "Invalid Bistro LOD sphere");
+                part.lodSphere = *sphere;
+                for (auto id : ids)
+                    seen[id] = 0;
+            }
+            return {};
+        }
+
         Result<> cook(const fs::path& directory, const CookOptions& options)
         {
             model.optimization = options.optimization;
@@ -153,6 +181,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (options.packVertices)
                 EX_TRY(quantize());
 
+            // Quantization replaces CPU positions with the actual GPU positions.
+            EX_TRY(fitLodSpheres());
             selectRayLevels(options.rayLod);
             std::span<const Material> coneMaterials;
             if (options.taskShader)

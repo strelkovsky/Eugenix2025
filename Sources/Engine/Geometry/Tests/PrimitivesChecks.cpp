@@ -152,11 +152,25 @@ namespace
                   "Combined bounds enclose both mesh parts");
         }
 
+        const std::array skewed{vec3(-3, 0, 0), vec3(-2, 0, 0), vec3(5, 0, 0)};
+        const auto centroid = ComputeCentroidSphere(skewed);
+        check(centroid && centroid->center == vec3(0) && centroid->radius == 5.f,
+              "LOD sphere must use the vertex mean instead of the box midpoint");
+        const auto single = ComputeCentroidSphere(std::array{vec3(-7, 3, 5)});
+        check(single && single->center == vec3(-7, 3, 5) && single->radius == 0.f,
+              "Single vertex LOD sphere");
+        check(!ComputeCentroidSphere(std::array<vec3, 0>{}) &&
+                  !ComputeCentroidSphere(std::array{vec3(0), vec3(std::numeric_limits<float>::infinity())}),
+              "Invalid LOD sphere accepted");
+
         const auto generated = CreateSphere(48, 32, 1);
         const auto sphere = generated ? generated->Bounds() : std::nullopt;
         check(sphere && near(sphere->sphere.radius, 1), "Sphere follows the vertices, not box corners");
 
         const auto next = std::nextafter(1.f, 2.f);
+        const auto rounded = ComputeCentroidSphere(std::array{vec3(1), vec3(next)});
+        check(rounded && double(rounded->radius) >= glm::length(glm::dvec3(next) - glm::dvec3(rounded->center)),
+              "Centroid rounding excluded a vertex");
         const auto narrow = ComputeBounds(std::array{vec3(1), vec3(next)});
         check(narrow && narrow->box.extents.x >= next - 1.f && narrow->sphere.radius > 0,
               "Rounded center still encloses adjacent floats");

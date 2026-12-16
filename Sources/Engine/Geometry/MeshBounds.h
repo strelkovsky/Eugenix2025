@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <functional>
 #include <limits>
 #include <optional>
@@ -35,7 +36,44 @@ namespace Eugenix::Geometry
             const auto size = glm::max(high - glm::dvec3(center), glm::dvec3(center) - low);
             return {center, {RoundExtent(size.x), RoundExtent(size.y), RoundExtent(size.z)}};
         }
+
+        template <class Vertices, class Position>
+        float RadiusFrom(const Vertices& vertices, Position& position, glm::vec3 center)
+        {
+            double radiusSquared = 0;
+            for (const auto& vertex : vertices)
+            {
+                const auto offset = glm::dvec3(std::invoke(position, vertex)) - glm::dvec3(center);
+                radiusSquared = std::max(radiusSquared, glm::dot(offset, offset));
+            }
+            return RoundExtent(std::sqrt(radiusSquared));
+        }
     } // namespace Detail
+
+    // Each input vertex contributes once. Fit around the stored float center, not the
+    // unrounded mean, so the sphere still encloses all positions after conversion.
+    template <std::ranges::forward_range Vertices, class Position = std::identity>
+    [[nodiscard]] std::optional<Math::BoundingSphere> ComputeCentroidSphere(const Vertices& vertices,
+                                                                          Position position = {})
+    {
+        glm::dvec3 sum(0.);
+        std::size_t count = 0;
+        for (const auto& vertex : vertices)
+        {
+            sum += glm::dvec3(std::invoke(position, vertex));
+            ++count;
+        }
+        if (!count)
+            return std::nullopt;
+
+        const glm::vec3 center(sum / double(count));
+        if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z))
+            return std::nullopt;
+        const float radius = Detail::RadiusFrom(vertices, position, center);
+        if (!std::isfinite(radius))
+            return std::nullopt;
+        return Math::BoundingSphere{center, radius};
+    }
 
     // Visit positions twice without copying the vertex stream. All positions must share one space.
     template <std::ranges::forward_range Vertices, class Position = std::identity>
@@ -55,14 +93,7 @@ namespace Eugenix::Geometry
         }
 
         const auto box = Detail::BoxFromLimits(low, high);
-        double radiusSquared = 0;
-        for (const auto& vertex : vertices)
-        {
-            const auto offset = glm::dvec3(std::invoke(position, vertex)) - glm::dvec3(box.center);
-            radiusSquared = std::max(radiusSquared, glm::dot(offset, offset));
-        }
-
-        const float radius = Detail::RoundExtent(std::sqrt(radiusSquared));
+        const float radius = Detail::RadiusFrom(vertices, position, box.center);
         if (!std::isfinite(radius))
             return std::nullopt;
         return MeshBounds{box, {box.center, radius}};

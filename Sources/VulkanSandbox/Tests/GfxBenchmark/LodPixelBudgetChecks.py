@@ -6,8 +6,12 @@ import subprocess
 import sys
 
 
-def run(submission, budget, lod="auto"):
+bounds = sys.argv[2] if len(sys.argv) > 2 else "aabb"
+
+
+def run(submission, budget, lod="auto", shape=bounds):
     env = dict(os.environ, EUGENIX_BISTRO_SUBMISSION=submission, EUGENIX_BISTRO_LOD=lod,
+               EUGENIX_BISTRO_LOD_BOUNDS=shape,
                EUGENIX_BISTRO_LOD_GENERATION="independent", EUGENIX_BISTRO_LOD_WEIGHTS="default",
                EUGENIX_BISTRO_LOD_ERROR_MODE="standard", EUGENIX_BISTRO_RT_LOD="off",
                EUGENIX_BISTRO_MESHOPT="full", EUGENIX_BISTRO_INDEX_FILTER="off",
@@ -32,7 +36,8 @@ def run(submission, budget, lod="auto"):
     match = re.search(r"Bistro initial LOD \| (\w+) \| ([\d.]+) px \| "
                       r"(\d+) / (\d+) / (\d+) primitives \| (\d+) triangles", log)
     expected = 0 if lod == "off" else (1 if budget is None else budget)
-    if not match or match[1] != submission or float(match[2]) != expected:
+    if (f"Bistro camera LOD bounds | {shape}" not in log or
+            not match or match[1] != submission or float(match[2]) != expected):
         raise RuntimeError(log)
     print(match[0], flush=True)
     return tuple(map(int, match.groups()[2:]))
@@ -49,5 +54,11 @@ for submission in ("direct", "mdi"):
             raise RuntimeError(f"Unexpected LOD transition from {before} to {after}")
     if submission == "direct":
         reference = views
+        if bounds == "sphere":
+            if run("direct", 4, "off", "aabb") != views[0]:
+                raise RuntimeError("The LOD distance changed LOD0 visibility")
+            box = run("direct", 1, shape="aabb")
+            if sum(box[:3]) != sum(views[2][:3]) or box[3] == views[2][3]:
+                raise RuntimeError("Sphere mode changed frustum visibility or did not affect LOD")
     elif views != reference:
         raise RuntimeError(f"CPU and GPU LOD counts differ: {reference} vs {views}")

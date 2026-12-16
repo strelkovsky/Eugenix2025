@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // algorithm, stored layouts, meshlet limits or packing conventions.
         struct Header
         {
-            uint32_t magic{0x4f525442}, version{1}, meshoptimizer{MESHOPTIMIZER_VERSION};
+            uint32_t magic{0x4f525442}, version{4}, meshoptimizer{MESHOPTIMIZER_VERSION};
             uint32_t assimp{aiGetVersionMajor() * 10000 + aiGetVersionMinor() * 100 + aiGetVersionPatch()};
             uint64_t options{}, source{}, checksum{};
         };
@@ -205,7 +205,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     a.doubleSided = (flags & 4) != 0;
                 }
             }
-            // Only new filtered keys carry the counters. Preserve unfiltered v1 payloads.
+            // Counters are present only when their respective preprocessing steps ran.
             if (m.filter != IndexFilter::Off && !io.value(m.filtering))
                 return false;
             if (m.remap != VertexRemap::Off && !io.value(m.remapping))
@@ -246,8 +246,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     size_t(group.first) + group.count > m.indices.size() ||
                     size_t(group.primitiveStart) + group.primitiveCount > m.primitives.size())
                     return false;
-            for (const auto& part : m.primitives)
+            for (size_t i = 0; i < m.primitives.size(); ++i)
             {
+                const auto& part = m.primitives[i];
+                const auto& sphere = part.lodSphere;
+                if (!std::isfinite(sphere.radius) || sphere.radius < 0.f ||
+                    !std::isfinite(sphere.center.x) || !std::isfinite(sphere.center.y) ||
+                    !std::isfinite(sphere.center.z) ||
+                    mesh.groups[mesh.batchCount + i].lodSphere != vec4(sphere.center, sphere.radius))
+                    return false;
                 if (part.material >= m.materials.size() || size_t(part.first) + part.count > m.indices.size())
                     return false;
                 for (const auto& lod : part.lods)
@@ -377,10 +384,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             "EUGENIX_BISTRO_GEOMETRY_CACHE must be off, on or rebuild");
             const auto start = steady_clock::now();
             Cache::Header key;
-            if (options.remap != VertexRemap::Off)
-                key.version = 3;
-            else if (options.filter != IndexFilter::Off)
-                key.version = 2;
             key.options = uint32_t(options.optimization) | (options.packVertices << 2) |
                           (options.packMeshlets << 3) | (options.meshShader << 4) |
                           (options.taskShader << 5) | (options.clusters << 6) |

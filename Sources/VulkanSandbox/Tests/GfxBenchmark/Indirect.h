@@ -68,24 +68,29 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         alignas(16) mat4 vp{1};
         alignas(16) ivec2 viewport{};
         int32_t hizMode{};
+        uint32_t sphereLod{};
     };
 
     struct alignas(16) CullGroup
     {
         vec4 center, extents;
         uvec4 range;
+        vec4 lodSphere{}; // Only parent entries use this field.
     };
 
     struct alignas(16) CullPrimitive
     {
         vec4 centerError1, extentsError2;
         uvec4 first, count; // first.w stores GPU visibility history across frame slots.
+        vec4 lodSphere;
     };
 
     static_assert(sizeof(CullCamera) == 208 && offsetof(CullCamera, vp) == 128);
     static_assert(offsetof(CullCamera, historyValid) == 124);
     static_assert(offsetof(CullCamera, viewport) == 192 && offsetof(CullCamera, hizMode) == 200);
-    static_assert(sizeof(CullGroup) == 48 && sizeof(CullPrimitive) == 64);
+    static_assert(offsetof(CullCamera, sphereLod) == 204);
+    static_assert(sizeof(CullGroup) == 64 && offsetof(CullGroup, lodSphere) == 48);
+    static_assert(sizeof(CullPrimitive) == 80 && offsetof(CullPrimitive, lodSphere) == 64);
     static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
     inline CullPrimitive describePrimitive(const Part& p)
@@ -94,7 +99,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {{p.bounds.center, a.error},
                 {p.bounds.extents, b.error},
                 {p.first, a.first, b.first, 0},
-                {p.count, a.count, b.count, 0}};
+                {p.count, a.count, b.count, 0},
+                {p.lodSphere.center, p.lodSphere.radius}};
     }
 
     // Owned buffers stay in Renderer::buffers. Each frame slot is reused only after its fence.

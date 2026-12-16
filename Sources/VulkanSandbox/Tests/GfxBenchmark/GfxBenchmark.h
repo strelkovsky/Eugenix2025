@@ -62,6 +62,22 @@ namespace Eugenix::Vulkan::Tutorial
             return _autoLod ? _lodPixels : 0.f;
         }
 
+        float lodDistance(const Bistro::Part& part, vec3 eye) const
+        {
+            if (_sphereLod)
+            {
+                const auto& sphere = part.lodSphere;
+                return std::max(glm::length(eye - sphere.center) - sphere.radius, 0.f);
+            }
+            const auto& box = part.bounds;
+            return glm::length(glm::max(glm::abs(eye - box.center) - box.extents, vec3(0)));
+        }
+
+        const char* lodBoundsName() const
+        {
+            return _sphereLod ? "sphere" : "aabb";
+        }
+
         struct Shot
         {
             vec3 from, to, focus;
@@ -692,6 +708,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!lod.empty() && lod != "auto" && lod != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
             _autoLod = lod != "off";
+            const auto bounds = Bistro::environment("EUGENIX_BISTRO_LOD_BOUNDS");
+            if (!bounds.empty() && bounds != "aabb" && bounds != "sphere")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD_BOUNDS must be aabb or sphere");
+            _sphereLod = bounds == "sphere";
+
             const auto pixels = Bistro::environment("EUGENIX_BISTRO_LOD_PIXEL_BUDGET");
             if (!pixels.empty())
             {
@@ -1088,6 +1109,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.awaitingFirstFrame())
                 {
                     const auto& view = *_pending[_frameIndex];
+                    std::printf("Bistro camera LOD bounds | %s\n", lodBoundsName());
                     std::printf("Bistro initial LOD | %s | %.9g px | %u / %u / %u %s | %u triangles\n",
                                 Bistro::submissionName(_submission), cameraPixelBudget(), view.levels[0],
                                 view.levels[1], view.levels[2], usesMeshlets() ? "meshlets" : "primitives",
@@ -1484,6 +1506,8 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     }
                     ImGui::BeginDisabled(!_autoLod);
+                    if (ImGui::Checkbox("Bounding sphere LOD", &_sphereLod))
+                        restart();
                     if (ImGui::SliderFloat("Camera LOD budget", &_lodPixels, minLodPixels, maxLodPixels,
                                            "%.3f px", ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp))
                         resetHistory();
@@ -1527,8 +1551,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
-                ImGui::Text("LOD generation   %s   |   camera %.3f px", lodGenerationName(),
-                            cameraPixelBudget());
+                ImGui::Text("LOD generation   %s   |   %s %.3f px", lodGenerationName(),
+                            lodBoundsName(), cameraPixelBudget());
                 ImGui::Text("LOD weights %s   normal %.1f   UV %.1f", _lodProfile.name,
                             _lodProfile.weights.normal, _lodProfile.weights.uv);
                 ImGui::Text("LOD error %s   LOD1 / LOD2   %u / %u primitives", lodErrorName(),
@@ -1792,10 +1816,8 @@ namespace Eugenix::Vulkan::Tutorial
                         unsigned level = 0;
                         if (_autoLod && primitive.lods.front().count)
                         {
-                            const auto& box = primitive.bounds;
-                            const auto delta = glm::max(glm::abs(vec3(p.eye) - box.center) - box.extents, vec3(0));
-                            level = Geometry::SelectLod(primitive.lods, glm::length(delta), focalPixels,
-                                                        cameraPixelBudget());
+                            level = Geometry::SelectLod(primitive.lods, lodDistance(primitive, vec3(p.eye)),
+                                                        focalPixels, cameraPixelBudget());
                         }
                         ++visibility.levels[level];
                         const auto range = level ? primitive.lods[level - 1]
@@ -1925,7 +1947,8 @@ namespace Eugenix::Vulkan::Tutorial
                                       : 0;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), uint32_t(frustum.cull), uint32_t(slot.byMaterial),
-                            uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode};
+                            uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
+                            uint32_t(_sphereLod)};
 
             if (slot.temporal)
             {
@@ -2460,6 +2483,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         float _lodPixels = 1.f;
+        bool _sphereLod{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
