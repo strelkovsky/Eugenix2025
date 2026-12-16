@@ -285,8 +285,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 {
                     const auto header = mesh.words[cluster.dataOffset];
                     const bool present = (header & hasCone) != 0;
-                    if (bool(header & snormCone) != (present && options.snormCones) ||
-                        (present && (!options.taskShader || cluster.dataOffset < coneWords(options.snormCones))))
+                    const auto flags = header & (hasCone | snormCone | sphereCone);
+                    if (flags != (present ? options.cones.flags() : 0u) ||
+                        (present && (!options.taskShader || cluster.dataOffset < options.cones.words())))
                         return false;
                     cones += present;
                 }
@@ -408,7 +409,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
                           (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11) |
                           (uint32_t(options.remap) << 14) | (uint32_t(options.lodGeneration) << 16) |
-                          (options.lodProfile.cacheKey << 17) | (options.snormCones << 19);
+                          (options.lodProfile.cacheKey << 17) | (options.cones.snorm << 19) |
+                          (options.cones.sphere << 20);
             // Keep the original 64/124 keys. Bit 13 selects the 64/96 shader and topology.
             if (options.maxTriangles == MeshletBuilder::niagaraTriangles)
                 key.options |= 1ull << 13;

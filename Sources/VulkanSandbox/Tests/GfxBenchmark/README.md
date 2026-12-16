@@ -518,7 +518,7 @@ Bistro проверяет поддержку `multiDrawIndirect`, возможн
 
 1. [Meshlets.h](Meshlets.h) рассчитывает конус по треугольникам каждого кластера с помощью [meshopt_computeMeshletBounds](https://github.com/zeux/meshoptimizer/blob/v1.3/src/meshoptimizer.h). По умолчанию перед заголовком кластера записаны семь чисел float для вершины, оси и порога пригодного конуса. На этапе 56 добавлен вариант `EUGENIX_BISTRO_CONE_FORMAT=snorm8` из четырёх 32-битных слов. Верхние биты заголовка хранят LOD и признаки материала и конуса.
 2. Выбор LOD, проверка границ камеры и Temporal Hi-Z остаются общими с Mesh Shaders. [BistroGather.comp](../../Shaders/GfxBenchmark/BistroGather.comp) делит число видимых кластеров на размер task-группы с округлением вверх. Каждый проход камеры выполняет одну косвенную команду.
-3. [Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) проверяет по одному кластеру на поток. Для односторонних поверхностей он сравнивает проекцию вектора от камеры к вершине конуса на ось с порогом, умноженным на длину этого вектора. Небольшой запас сохраняет пограничные случаи. Когда конус неприменим, кластер проходит дальше.
+3. [Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) проверяет по одному кластеру на поток. По умолчанию для односторонних поверхностей он сравнивает проекцию вектора от камеры к вершине конуса на ось с порогом, умноженным на длину этого вектора. Начиная с этапа 57 можно выбрать проверку по сфере мешлета через `EUGENIX_BISTRO_CONE_BOUNDS=sphere`. Небольшой запас сохраняет пограничные случаи. Когда конус неприменим, кластер проходит дальше.
 4. По умолчанию группа собирает одну 32-битную маску видимости. Другие размеры групп и способы заполнения списка описаны в этапах 37 и 38. Число установленных младших битов задаёт позицию записи в общем массиве из 32 пар «смещение, материал». Порядок сохраняется независимо от размера подгруппы. Как в [Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.task.glsl), `EmitMeshTasksEXT` запускает mesh-группы только для оставшихся кластеров.
 5. [Bistro.mesh](../../Shaders/GfxBenchmark/Bistro.mesh) получает пару из переданных данных. [Bistro.frag](../../Shaders/GfxBenchmark/Bistro.frag) проверяет `gl_FrontFacing` для односторонних поверхностей, включая кластеры со смешанной ориентацией. Та же проверка остаётся при отключённых конусах, поэтому сравнение изолирует пользу раннего отбрасывания.
 
@@ -4077,3 +4077,79 @@ foreach ($format in "float", "snorm8") {
 ```
 
 В отдельном терминале с исходным окружением запусти `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(PackingCodec|GeometryCache|ConeSnorm8|ConeSnorm8Atomic)$" --output-on-failure`. [PackingChecks.cpp](PackingChecks.cpp) проверяет оба формата на CPU. [GeometryCacheChecks.py](GeometryCacheChecks.py) проверяет раздельные записи кэша и повторную загрузку. Два теста на GPU проверяют счётчики видимости и аппаратные запросы при разных размерах групп и способах формирования списка.
+
+## Этап 57 · Niagara — Bounding Sphere Cone Culling
+
+В [task-шейдере Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/meshlet.task.glsl#L68-L94) для проверки ориентации мешлета используются центр ограничивающей сферы, её радиус и конус нормалей. В Bistro выбор `EUGENIX_BISTRO_CONE_BOUNDS` задаёт эту проверку при запуске. Он независим от границ для LOD, frustum culling и Hi-Z.
+
+| Режим | Какие данные читает task shader | С осью и порогом FP32 | С осью и порогом SNORM8 |
+| --- | --- | ---: | ---: |
+| `apex` (по умолчанию) | Вершина конуса | 28 Б | 16 Б |
+| `sphere` | Центр сферы и радиус | 32 Б | 20 Б |
+
+### Что меняется в тесте
+
+Для `sphere` вектор `d` направлен от камеры к центру сферы. По [формуле Niagara](https://github.com/zeux/niagara/blob/master/src/shaders/math.h#L36-L39) радиус повышает порог отсечения. Чем ближе камера, тем существеннее этот запас. Для `apex` вектор направлен к вершине конуса, а добавка к порогу равна нулю.
+
+```glsl
+float distanceToEye = length(delta);
+return distanceToEye > radius && dot(delta, axis) > cutoff * distanceToEye + radius + 1e-5;
+```
+
+[Bistro.task](../../Shaders/GfxBenchmark/Bistro.task) сохраняет мешлет, если камера внутри сферы или на её поверхности. Проверка нужна и для квантованной оси, длина которой может немного превышать единицу. Сохранили запас на границе и пропуск проверки при насыщении порога SNORM8.
+
+[Meshlets.h](Meshlets.h) получает сферу и конус одним вызовом `meshopt_computeMeshletBounds` по тем же позициям, которые увидит GPU. На стадии task в Bistro нет доступа к буферу границ из compute. Поэтому [Packing.h](Packing.h) записывает выбранные данные перед заголовком мешлета. Бит 23 заголовка означает сферу. Для 15 524 конусов радиус добавляет **62 096 байт** при любом формате оси. В ImGui и журнале экономия от SNORM8 считается относительно FP32 с тем же типом границ.
+
+В [ключе кэша](GeometryCache.h) бит 20 отличает `sphere` от `apex`. Для старых записей этот бит уже равен нулю. На устройствах без task shader обе настройки конуса исключаются из ключа.
+
+### Измерения
+
+Все 132 материала в этом экспорте Bistro двусторонние. При `materials` отсечение по конусам ничего не отбрасывает. Для замеров использован экспериментальный режим `single`. Стекло и листва сохраняют двусторонность.
+
+RTX 3060, Release, 1920 × 1080, маршрут Bistro, два кадра в полёте, mesh/task 32/64, `mask`, предел 124 треугольника, `PACKING=full`, автоматический LOD, SPD и compute lighting с тенями PCF. Для каждого сочетания выполнено пять проездов по 600 измеряемых кадров после прогрева. Порядок запуска менялся. Захват экрана, mesh queries и отсечение отдельных треугольников отключены.
+
+| Границы и формат | Мешлетов отсечено за кадр | Треугольников пропущено за кадр | Буфер, МиБ | Медиана GPU, мс | Диапазон GPU, мс |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `apex / float` | 56,0 | 2 522 | 24,58 | 1,827 | 1,820–1,835 |
+| `apex / snorm8` | 52,8 | 2 355 | 24,40 | 1,834 | 1,818–1,836 |
+| `sphere / float` | 34,7 | 1 486 | 24,64 | 1,830 | 1,817–1,833 |
+| `sphere / snorm8` | 32,8 | 1 381 | 24,46 | 1,822 | 1,820–1,834 |
+
+**Для Bistro оставили `apex / float` по умолчанию.** Сфера даёт более консервативную проверку на этом маршруте. При FP32 она отсекает на 1 036 треугольников за кадр меньше, при SNORM8 — на 974. Лучшая медиана получилась у `sphere / snorm8`, но её преимущество над исходным вариантом составляет всего 0,005 мс. Диапазоны времени всех четырёх вариантов перекрываются. Устойчивого выигрыша в скорости эти замеры не показывают.
+
+### Проверки и запуск
+
+При сравнении изображений отсечение отдельных треугольников было выключено. На 25 позициях камеры все четыре сочетания и дополнительный запуск `sphere / snorm8 / atomic` совпали с `reference` пиксель в пиксель. Ещё две серии сравнили с кадрами этапа 56 при обычных материалах и в режиме `apex / snorm8 / single`. Всего совпали 175 пар кадров.
+
+[Тест упаковки](PackingChecks.cpp) проверяет расположение слов и результат вычисления для глаза в центре, внутри сферы, на поверхности и по обе стороны треугольника. [Проверка кэша](GeometryCacheChecks.py) загружает все четыре варианта и сверяет повторную загрузку с исходной. Тесты `BistroConeSphere`, `BistroConeSphereSnorm8` и `BistroConeSphereAtomic` используют аппаратные запросы и сравнивают их со счётчиками видимости.
+
+Для сравнения из корня репозитория после сборки Release запусти в PowerShell следующий блок. Для обычных материалов замени `single` на `materials`.
+
+```powershell
+$exe = ".\Build\Vulkan\Release\VulkanSandbox.exe"
+$env:EUGENIX_BISTRO_SUBMISSION = "taskshader"
+$env:EUGENIX_BISTRO_CONES = "single"
+$env:EUGENIX_BISTRO_TASK_COMPACTION = "mask"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_TASK_GROUP_SIZE = "64"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "pcf"
+$env:EUGENIX_BISTRO_CLAS = "off"
+foreach ($bounds in "apex", "sphere") {
+    $env:EUGENIX_BISTRO_CONE_BOUNDS = $bounds
+    foreach ($format in "float", "snorm8") {
+        $env:EUGENIX_BISTRO_CONE_FORMAT = $format
+        & $exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```
+
+Команда проверки в отдельном терминале с исходным окружением — `ctest --test-dir Build/Vulkan -C Release -R "^Bistro(PackingCodec|GeometryCache|ConeSphere|ConeSphereSnorm8|ConeSphereAtomic)$" --output-on-failure`.

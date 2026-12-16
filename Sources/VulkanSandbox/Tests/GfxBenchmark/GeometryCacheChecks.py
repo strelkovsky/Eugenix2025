@@ -10,9 +10,9 @@ import tempfile
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
         order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off",
-        generation="independent", weights="default", bounds="aabb", frustum="aabb", cones="float"):
+        generation="independent", weights="default", bounds="aabb", frustum="aabb", cones="float", cone_bounds="apex"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
-               EUGENIX_BISTRO_CONE_FORMAT=cones,
+               EUGENIX_BISTRO_CONE_FORMAT=cones, EUGENIX_BISTRO_CONE_BOUNDS=cone_bounds,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
                EUGENIX_BISTRO_LOD_BOUNDS=bounds, EUGENIX_BISTRO_FRUSTUM_BOUNDS=frustum,
                EUGENIX_BISTRO_LOD_GENERATION=generation, EUGENIX_BISTRO_LOD_WEIGHTS=weights,
@@ -169,13 +169,17 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
         raise RuntimeError("A cooking variant changed the reference cache")
 
     if any(line.startswith("Bistro cone format float | 28 bytes/cone") for line in baseline):
-        entries = len(list(root.glob("*.cache")))
-        packed = run(root, "miss", cones="snorm8")
-        if (len(list(root.glob("*.cache"))) != entries + 1 or
-                not any(line.startswith("Bistro cone format snorm8 | 16 bytes/cone") for line in packed) or
-                meshlet_counts(packed) != meshlet_counts(baseline) or
-                run(root, "hit", cones="snorm8") != packed or run(root, "hit") != baseline):
-            raise RuntimeError("Packed cones shared or changed the float geometry cache")
+        for fmt, shape, size in (("snorm8", "apex", 16), ("float", "sphere", 32), ("snorm8", "sphere", 20)):
+            entries = len(list(root.glob("*.cache")))
+            variant = dict(cones=fmt, cone_bounds=shape)
+            cooked = run(root, "miss", **variant)
+            prefix = f"Bistro cone format {fmt} | {size} bytes/cone"
+            if (len(list(root.glob("*.cache"))) != entries + 1 or
+                    not any(line.startswith(prefix) and line.endswith(f"| bounds {shape}") for line in cooked) or
+                    meshlet_counts(cooked) != meshlet_counts(baseline) or run(root, "hit", **variant) != cooked):
+                raise RuntimeError(f"Incorrect cone cache entry for {fmt} / {shape}")
+        if run(root, "hit") != baseline:
+            raise RuntimeError("Cone variants changed the original float apex cache")
 
     # A file in place of the cache directory must not prevent rendering.
     run(original, "bypass")

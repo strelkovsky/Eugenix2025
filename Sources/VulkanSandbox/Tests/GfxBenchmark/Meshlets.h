@@ -102,14 +102,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         // The task shader reads optional cone data immediately before the counts word.
-        uint32_t packCone(const Material& material, const meshopt_Bounds& bounds, bool snorm)
+        uint32_t packCone(const Material& material, const meshopt_Bounds& bounds, ConeLayout layout)
         {
             if (material.foliage || material.glass)
                 return 0;
             uint32_t flags = 1u << 19; // Eligible for the explicit single-sided experiment.
             if (!material.doubleSided)
                 flags |= 1u << 18;
-            const auto cone = appendCone(words, bounds, snorm);
+            const auto cone = appendCone(words, bounds, layout);
             if (!cone)
                 return flags;
             ++coneCount;
@@ -119,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
-                       std::span<const Material> coneMaterials, bool snorm, bool compact, MeshletOrder order,
+                       std::span<const Material> coneMaterials, ConeLayout cones, bool compact, MeshletOrder order,
                        MeshletBuild mode, uint32_t maxTriangles, std::span<const uint8_t> rayLevels,
                        ClusterGeometry* rays = nullptr)
         {
@@ -175,7 +175,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             if (packGeometry)
                             {
                                 // Reserve for the largest representation including the optional cone.
-                                if (words.size() > UINT32_MAX - 8 - m.vertex_count - m.triangle_count)
+                                if (words.size() > UINT32_MAX - 1 - cones.words() - m.vertex_count - m.triangle_count)
                                     return fail(ErrorKind::Asset,
                                                 "Bistro meshlet data exceeds 32-bit offsets");
                                 uint32_t header = m.vertex_count | (m.triangle_count << 8) | (level << 16);
@@ -185,10 +185,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                         ids.data(), faces.data(), m.triangle_count,
                                         &vertices[low].position.x, builder.vertexCount,
                                         sizeof(Assets::MeshVertex));
-                                    header |= packCone(coneMaterials[group.material], cone, snorm);
+                                    header |= packCone(coneMaterials[group.material], cone, cones);
                                 }
                                 // The baseline always uses float cones and absolute vertex references.
-                                const auto prefix = (header & hasCone) ? coneWords(false) : 0u;
+                                const auto prefix = (header & hasCone) ? cones.floatWords() : 0u;
                                 unpackedWords += prefix + 1 + ids.size() + m.triangle_count;
                                 const auto offset = uint32_t(words.size());
                                 clusters.back().dataOffset = offset;

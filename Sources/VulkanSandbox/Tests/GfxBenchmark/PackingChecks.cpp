@@ -41,12 +41,16 @@ namespace
         return true;
     }
 
-    bool cones()
+    bool cones(bool sphere)
     {
+        const ConeLayout fp32{.sphere = sphere};
+        const ConeLayout snorm{.snorm = true, .sphere = sphere};
+        const auto originWords = sphere ? 4u : 3u;
+        const auto flags = hasCone | (sphere ? sphereCone : 0u);
         std::vector<uint32_t> words;
         meshopt_Bounds invalid{};
         invalid.cone_cutoff = 1.f;
-        if (appendCone(words, invalid, true) || appendCone(words, invalid, false) || !words.empty())
+        if (appendCone(words, invalid, snorm) || appendCone(words, invalid, fp32) || !words.empty())
             return false;
 
         // A tilted pair of faces, including negative axis components and non-zero apex coordinates.
@@ -56,27 +60,55 @@ namespace
             const float vertices[][3] = {{1, 2, 3}, {2, 2, 3 + .2f * i}, {2, 3, 4}, {1, 3, 3}};
             const auto b = meshopt_computeClusterBounds(indices, 6, vertices[0], 4, sizeof(vertices[0]));
             words.clear();
-            if (appendCone(words, b, false) != hasCone || words.size() != coneWords(false) ||
-                appendCone(words, b, true) != (hasCone | snormCone) ||
-                words.size() != coneWords(false) + coneWords(true))
+            if (appendCone(words, b, fp32) != flags || words.size() != originWords + 4 ||
+                appendCone(words, b, snorm) != (flags | snormCone) ||
+                words.size() != fp32.words() + snorm.words() || words.size() != 2 * originWords + 5)
+                return false;
+            if (sphere && (std::bit_cast<float>(words[3]) != b.radius || words[3] != words[fp32.words() + 3]))
                 return false;
             const auto packed = glm::unpackSnorm4x8(words.back());
             float margin = 0.f;
             for (int j = 0; j < 3; ++j)
             {
-                if (words[j] != words[coneWords(false) + j] ||
-                    std::bit_cast<float>(words[j]) != b.cone_apex[j] ||
-                    std::bit_cast<float>(words[3 + j]) != b.cone_axis[j] ||
+                if (words[j] != words[fp32.words() + j] ||
+                    std::bit_cast<float>(words[j]) != (sphere ? b.center[j] : b.cone_apex[j]) ||
+                    std::bit_cast<float>(words[originWords + j]) != b.cone_axis[j] ||
                     std::abs(packed[j] - b.cone_axis_s8[j] / 127.f) > 1e-6f)
                     return false;
                 margin += std::abs(packed[j] - b.cone_axis[j]);
             }
-            if (std::bit_cast<float>(words[6]) != b.cone_cutoff ||
+            if (std::bit_cast<float>(words[originWords + 3]) != b.cone_cutoff ||
                 std::abs(packed.w - b.cone_cutoff_s8 / 127.f) > 1e-6f ||
                 (packed.w < 1.f && packed.w + 1e-6f < b.cone_cutoff + margin))
                 return false;
         }
         return true;
+    }
+
+    bool sphereCulling(bool snorm)
+    {
+        constexpr unsigned int indices[] = {0, 1, 2};
+        constexpr float vertices[][3] = {{0, 0, 0}, {2, 0, 0}, {0, 2, 0}};
+        const auto bounds = meshopt_computeClusterBounds(indices, 3, vertices[0], 3, sizeof(vertices[0]));
+        std::vector<uint32_t> words;
+        const ConeLayout layout{.snorm = snorm, .sphere = true};
+        if (appendCone(words, bounds, layout) != layout.flags() || words.size() != layout.words())
+            return false;
+
+        // Mirror the task shader on a +Z face. Keep the whole sphere, even on the back side.
+        const auto value = [&](size_t i) { return std::bit_cast<float>(words[i]); };
+        const glm::vec3 center(value(0), value(1), value(2));
+        const float radius = value(3);
+        const auto cone = snorm ? glm::unpackSnorm4x8(words[4]) : glm::vec4(value(4), value(5), value(6), value(7));
+        const auto reject = [&](glm::vec3 eye)
+        {
+            const auto delta = center - eye;
+            const auto distance = glm::length(delta);
+            return distance > radius && glm::dot(delta, glm::vec3(cone)) > cone.w * distance + radius + 1e-5f;
+        };
+        const glm::vec3 step(0, 0, radius);
+        return !reject(center) && !reject(center - .5f * step) && !reject(center - step) &&
+               !reject(center + 2.f * step) && reject(center - 2.f * step);
     }
 
     bool references()
@@ -179,7 +211,8 @@ namespace
 
 int main()
 {
-    const bool v = vertices(), r = references(), t = triangles(), c = cones();
+    const bool v = vertices(), r = references(), t = triangles();
+    const bool c = cones(false) && cones(true) && sphereCulling(false) && sphereCulling(true);
     const bool p = payload(false, false) && payload(true, false) && payload(true, true);
     std::printf("Bistro packing checks | vertices %d | references %d | triangles %d | payload %d | cones %d\n",
                 v, r, t, p, c);

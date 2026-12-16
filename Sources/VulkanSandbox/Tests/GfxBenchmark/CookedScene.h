@@ -72,7 +72,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         MeshletBuild meshletBuild;
         uint32_t maxTriangles;
         RayLodPolicy rayLod;
-        bool packVertices, packMeshlets, snormCones, meshShader, taskShader, clusters;
+        ConeLayout cones;
+        bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
 
     // Everything here precedes GPU allocation. Neither texture formats nor the active
@@ -189,7 +190,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (options.taskShader)
                 coneMaterials = model.materials;
             EX_TRY(meshlets.build(model.vertices, model.indices, model.primitives, model.groups,
-                                  options.meshShader, coneMaterials, options.snormCones, options.packMeshlets,
+                                  options.meshShader, coneMaterials, options.cones, options.packMeshlets,
                                   options.meshletOrder, options.meshletBuild, options.maxTriangles, rayLevels,
                                   options.clusters ? &clusters : nullptr));
             if (options.packVertices)

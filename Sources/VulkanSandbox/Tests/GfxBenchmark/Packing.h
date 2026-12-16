@@ -77,29 +77,47 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     inline constexpr uint32_t hasCone = 1u << 20;
     inline constexpr uint32_t shortReferences = 1u << 21;
     inline constexpr uint32_t snormCone = 1u << 22;
+    inline constexpr uint32_t sphereCone = 1u << 23;
 
-    inline constexpr uint32_t coneWords(bool snorm) { return snorm ? 4u : 7u; }
+    struct ConeLayout
+    {
+        bool snorm{}, sphere{};
 
-    inline uint32_t appendCone(std::vector<uint32_t>& words, const meshopt_Bounds& bounds, bool snorm)
+        constexpr uint32_t flags() const
+        {
+            return hasCone | (snorm ? snormCone : 0u) | (sphere ? sphereCone : 0u);
+        }
+
+        constexpr uint32_t floatWords() const { return sphere ? 8u : 7u; }
+        constexpr uint32_t words() const { return floatWords() - (snorm ? 3u : 0u); }
+    };
+
+    inline uint32_t appendCone(std::vector<uint32_t>& words, const meshopt_Bounds& bounds, ConeLayout layout)
     {
         if (!(bounds.cone_cutoff >= 0.f && bounds.cone_cutoff < 1.f))
             return 0;
 
-        for (float v : bounds.cone_apex)
+        // Use the sphere computed from the same positions as the cone, including vertex quantization.
+        const auto& origin = layout.sphere ? bounds.center : bounds.cone_apex;
+        for (float v : origin)
             words.push_back(std::bit_cast<uint32_t>(v));
-        if (snorm)
+        if (layout.sphere)
+            words.push_back(std::bit_cast<uint32_t>(bounds.radius));
+        if (layout.snorm)
         {
             // meshoptimizer rounds the cutoff up to cover the quantization error in the axis.
             const auto byte = [](signed char v) { return uint32_t(uint8_t(v)); };
             const auto& axis = bounds.cone_axis_s8;
             words.push_back(byte(axis[0]) | (byte(axis[1]) << 8) | (byte(axis[2]) << 16) |
                             (byte(bounds.cone_cutoff_s8) << 24));
-            return hasCone | snormCone;
         }
-        for (float v : bounds.cone_axis)
-            words.push_back(std::bit_cast<uint32_t>(v));
-        words.push_back(std::bit_cast<uint32_t>(bounds.cone_cutoff));
-        return hasCone;
+        else
+        {
+            for (float v : bounds.cone_axis)
+                words.push_back(std::bit_cast<uint32_t>(v));
+            words.push_back(std::bit_cast<uint32_t>(bounds.cone_cutoff));
+        }
+        return layout.flags();
     }
 
     inline bool appendReferences(std::vector<uint32_t>& words, std::span<const uint32_t> ids, uint32_t low,
