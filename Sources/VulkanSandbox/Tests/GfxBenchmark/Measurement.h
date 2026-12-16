@@ -310,6 +310,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::optional<std::array<uint64_t, 2>> generated; // Early or single, then late.
         std::array<uint32_t, 4> primitives{}; // Kept, outside viewport, no sample center, back-facing.
         uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
+        uint32_t parentHidden{}, parentSaved{}; // Subset of hidden and saved, counted in meshlets and triangles.
         std::array<uint32_t, 3> levels{};
     };
 
@@ -319,8 +320,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t original{}, triangles{};
         std::array<uint32_t, 3> levels{};
         uint32_t drawCount{}, hidden{}, saved{}, candidates{};
+        uint32_t parentHidden{}, parentSaved{};
     };
-    static_assert(sizeof(GroupSummary) == 36);
+    static_assert(sizeof(GroupSummary) == 44);
 
     constexpr Visibility resolveIndirect(RenderStats& frame, std::span<const GroupSummary> summaries,
                                          bool byMaterial, size_t partCount, bool compact,
@@ -335,7 +337,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto& group = summaries[batch];
             if (batchMaterials.empty())
                 materials += group.original != 0;
-            else if ((group.triangles || group.hidden || (!early.empty() && early[batch].triangles)) &&
+            else if ((group.triangles || group.hidden || group.parentHidden ||
+                      (!early.empty() && early[batch].triangles)) &&
                      lastMaterial != batchMaterials[batch])
             {
                 lastMaterial = batchMaterials[batch];
@@ -345,8 +348,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             camera.visibleTriangles += group.original;
             camera.triangles += group.triangles;
             camera.indirectCommands += group.drawCount;
-            camera.hidden += group.hidden;
-            camera.saved += group.saved;
+            camera.hidden += group.hidden + group.parentHidden;
+            camera.saved += group.saved + group.parentSaved;
+            camera.parentHidden += group.parentHidden;
+            camera.parentSaved += group.parentSaved;
             for (size_t i = 0; i < camera.levels.size(); ++i)
                 camera.levels[i] += group.levels[i];
         }
@@ -472,6 +477,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         MeshQueryStats meshQueries;
         std::array<double, 4> primitives{};
         double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{}, outsideTriangles{};
+        double parentHidden{}, parentSaved{};
         bool culling{}, occlusion{}, temporal{};
         unsigned queries{};
         Shading shading{};
@@ -519,6 +525,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 primitives[i] += camera.primitives[i];
             hidden += camera.hidden;
             saved += camera.saved;
+            parentHidden += camera.parentHidden;
+            parentSaved += camera.parentSaved;
             depthTriangles += camera.depthTriangles;
             earlyTriangles += camera.earlyTriangles;
             candidates += camera.candidates;
@@ -547,6 +555,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 count /= samples;
             hidden /= samples;
             saved /= samples;
+            parentHidden /= samples;
+            parentSaved /= samples;
             depthTriangles /= samples;
             earlyTriangles /= samples;
             candidates /= samples;

@@ -757,6 +757,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!occlusion.empty() && occlusion != "on" && occlusion != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_OCCLUSION must be on or off");
             _occlusionEnabled = occlusion != "off";
+            const auto scope = Bistro::environment("EUGENIX_BISTRO_OCCLUSION_SCOPE");
+            if (!scope.empty() && scope != "meshlet" && scope != "primitive" && scope != "hierarchical")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_OCCLUSION_SCOPE must be meshlet, primitive or hierarchical");
+            _occlusionScope = scope == "primitive" ? 1 : scope == "hierarchical" ? 2 : 0;
 
             const auto frustum = Bistro::environment("EUGENIX_BISTRO_FRUSTUM_BOUNDS");
             if (!frustum.empty() && frustum != "aabb" && frustum != "sphere")
@@ -1302,6 +1307,11 @@ namespace Eugenix::Vulkan::Tutorial
                                     useSpd() ? 1u : _pyramid->levels);
                         std::printf("Bistro Hi-Z mip %s\n", hizModes[_hizMode]);
                         std::printf("Bistro Hi-Z bounds | %s\n", hizBoundsNames[_hizBounds]);
+                        if (usesMeshlets())
+                            std::printf("Bistro occlusion scope %s | parent %.1f meshlets %.0f triangles | "
+                                        "fine %.1f meshlets %.0f triangles\n",
+                                        occlusionScopes[_occlusionScope], _run.parentHidden, _run.parentSaved,
+                                        _run.hidden - _run.parentHidden, _run.saved - _run.parentSaved);
                     }
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
@@ -1412,7 +1422,10 @@ namespace Eugenix::Vulkan::Tutorial
                     _frustumEnabled = !_frustumEnabled;
                 if (occlusion)
                     _occlusionEnabled = !_occlusionEnabled;
-                if (frustum || occlusion)
+                const bool scope = usesMeshlets() && _occlusionEnabled && ImGui::IsKeyPressed(ImGuiKey_K, false);
+                if (scope)
+                    _occlusionScope = (_occlusionScope + 1) % IM_ARRAYSIZE(occlusionScopes);
+                if (frustum || occlusion || scope)
                     restart();
             }
             // Niagara's number-row shortcuts select 1, 2, ... 512 pixels.
@@ -1603,6 +1616,14 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::Checkbox("O   Hi-Z occlusion", &_occlusionEnabled))
                             restart();
                     }
+                    if (usesMeshlets())
+                    {
+                        ImGui::BeginDisabled(!_occlusionEnabled);
+                        if (ImGui::Combo("K   Hi-Z scope", &_occlusionScope, occlusionScopes,
+                                         IM_ARRAYSIZE(occlusionScopes)))
+                            restart();
+                        ImGui::EndDisabled();
+                    }
                     ImGui::EndDisabled();
                     if (_submission != Submission::Direct &&
                         ImGui::Checkbox("GPU culling profiler", &_profileCulling))
@@ -1657,6 +1678,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("LOD saved %.1f%%", _run.lodReduction(_totalTriangles));
                     if (_run.occlusion)
                         ImGui::Text("Hi-Z   %.1f hidden   |   %.0f tris skipped", _run.hidden, _run.saved);
+                    if (_run.occlusion && clusters)
+                    {
+                        ImGui::Text("By parent   %.1f meshlets   %.0f tris", _run.parentHidden, _run.parentSaved);
+                        ImGui::Text("By meshlet  %.1f meshlets   %.0f tris", _run.hidden - _run.parentHidden,
+                                    _run.saved - _run.parentSaved);
+                    }
                     if (_run.temporal)
                         ImGui::Text("Early %.0f tris   |   Late %.0f tris", _run.earlyTriangles,
                                     _run.sceneTriangles - _run.earlyTriangles);
@@ -2303,7 +2330,8 @@ namespace Eugenix::Vulkan::Tutorial
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
-                            uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds)};
+                            uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds),
+                            uint32_t(_occlusionScope), uint32_t(_batchMaterials.size()), uint32_t(_primitives.size())};
 
             if (slot.temporal)
             {
@@ -2328,6 +2356,14 @@ namespace Eugenix::Vulkan::Tutorial
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                     VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                if (slot.meshlets && _occlusionScope != 0)
+                {
+                    // One depth test per parent, shared by every batch. The dispatch barrier
+                    // publishes the results to the late pass, included in its cull timing.
+                    bindings = {.vertices = _meshletGroups, .textures = {useSpd() ? _atlas : _pyramid}};
+                    _cull.shader = useSpd() ? "BistroParentsSpd.comp" : "BistroParents.comp";
+                    EX_TRY(run(_cull, std::min(65535u, (_cull.params.parentCount + 63) / 64)));
+                }
                 if (slot.meshShader)
                     _cull.shader = useSpd() ? "BistroMesh_spd.comp" : "BistroMesh_late.comp";
                 else if (slot.meshlets)
@@ -2812,7 +2848,8 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
         static constexpr const char* hizModes[] = {"legacy", "coarse", "adaptive"};
         static constexpr const char* hizBoundsNames[] = {"aabb", "sphere", "hybrid"};
-        int _hizMode{}, _hizBounds{};
+        static constexpr const char* occlusionScopes[] = {"meshlet", "primitive", "hierarchical"};
+        int _hizMode{}, _hizBounds{}, _occlusionScope{};
         int _triangleMode{};
         float _pixelPad{};
         bool _canCountTriangles{};

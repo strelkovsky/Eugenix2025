@@ -366,6 +366,13 @@ namespace
         run.sceneTriangles = camera.triangles;
         run.visibleTriangles = camera.visibleTriangles;
         run.saved = camera.saved;
+        // The parent and meshlet tests reject disjoint sets after the frustum test.
+        constexpr GroupSummary layered[] = {{240, 0, {}, 0, 1, 40, 4, 2, 120}};
+        RenderStats stats;
+        auto hidden = resolveIndirect(stats, layered, false, 0, true, {}, std::span(materials).first(1));
+        if (hidden.hidden != 3 || hidden.saved != 160 || hidden.parentHidden != 2 ||
+            hidden.parentSaved != 120 || stats.queue.culled != 1 || stats.queue.ordered.materials != 1)
+            return false;
         constexpr GroupSummary meshEarly[] = {{0, 100, {2, 0, 0}, 2}, {}};
         RenderStats single, temporal;
         auto full = resolveIndirect(single, meshEarly, false, 0, true, {}, materials, true);

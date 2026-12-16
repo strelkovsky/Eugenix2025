@@ -20,6 +20,9 @@ layout(std140, binding = 0) uniform Camera
     uint sphereLod;
     vec2 clipRange;
     uint hizBounds; // 0 box, 1 sphere, 2 hybrid.
+    uint occlusionScope; // 0 meshlet, 1 parent primitive, 2 parent then meshlet.
+    uint parentBase;
+    uint parentCount;
 };
 
 struct Group
@@ -73,9 +76,15 @@ struct Summary
     uint hidden;
     uint saved;
     uint candidates;
+    uint parentHidden;
+    uint parentSaved;
 };
 
-layout(std430, binding = 1) readonly buffer Groups { Group groups[]; };
+layout(std430, binding = 1)
+#ifndef PARENT_OCCLUSION
+readonly
+#endif
+buffer Groups { Group groups[]; };
 // One lane owns each primitive. Only the late dispatch updates history for the next frame.
 #ifndef TEMPORAL_LATE
 readonly
@@ -91,6 +100,10 @@ shared uint levels[3];
 #ifdef HIZ
 shared uint hidden;
 shared uint saved;
+#ifdef MESHLETS
+shared uint parentHidden;
+shared uint parentSaved;
+#endif
 layout(binding = 5) uniform sampler2D pyramid;
 #endif
 
@@ -271,6 +284,19 @@ bool occluded(vec3 center, vec3 extents, vec4 sphere)
 }
 #endif
 
+#ifdef PARENT_OCCLUSION
+// One lane per parent, independent of how many meshlet batches reference it.
+// Only the tail of the group table is mutable. Its first two range words are LOD counts.
+void main()
+{
+    for (uint id = gl_GlobalInvocationID.x; id < parentCount; id += gl_NumWorkGroups.x * gl_WorkGroupSize.x)
+    {
+        uint index = parentBase + id;
+        Group parent = groups[index];
+        groups[index].range.w = uint(occluded(parent.center.xyz, parent.extents.xyz, parent.sphere));
+    }
+}
+#else
 #ifdef MESHLETS
 // The CPU uploads a plain LOD index. Only the late pass updates its high bit.
 const uint visibleBit = 0x80000000u;
@@ -353,7 +379,14 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 #endif
 #endif
 #ifdef HIZ
+#ifdef MESHLETS
+    bool parentBlocked = occlusionScope != 0u && parent.range.w != 0u;
+    bool blocked = parentBlocked;
+    if (!blocked && occlusionScope != 1u)
+        blocked = occluded(center, extents, sphere);
+#else
     bool blocked = occluded(center, extents, sphere);
+#endif
 #ifdef TEMPORAL_LATE
     setHistory(index, !blocked);
     if (early)
@@ -361,8 +394,19 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 #endif
     if (blocked)
     {
-        atomicAdd(hidden, 1);
-        atomicAdd(saved, count / 3);
+        // An early draw only updates history. Count geometry saved in this frame once.
+#ifdef MESHLETS
+        if (parentBlocked)
+        {
+            atomicAdd(parentHidden, 1);
+            atomicAdd(parentSaved, count / 3);
+        }
+        else
+#endif
+        {
+            atomicAdd(hidden, 1);
+            atomicAdd(saved, count / 3);
+        }
         return Command(0, 0, 0, 0, 0);
     }
 #endif
@@ -385,6 +429,9 @@ void main()
         original = triangles = candidates = 0;
 #ifdef HIZ
         hidden = saved = 0;
+#ifdef MESHLETS
+        parentHidden = parentSaved = 0;
+#endif
 #endif
         levels[0] = levels[1] = levels[2] = 0;
     }
@@ -459,6 +506,13 @@ void main()
         summaries[material].hidden = 0;
         summaries[material].saved = 0;
 #endif
+#if defined(HIZ) && defined(MESHLETS)
+        summaries[material].parentHidden = parentHidden;
+        summaries[material].parentSaved = parentSaved;
+#else
+        summaries[material].parentHidden = 0;
+        summaries[material].parentSaved = 0;
+#endif
         summaries[material].candidates = candidates;
         summaries[material].drawCount = drawCount;
         summaries[material].original = original;
@@ -467,3 +521,4 @@ void main()
             summaries[material].levels[i] = levels[i];
     }
 }
+#endif // PARENT_OCCLUSION
