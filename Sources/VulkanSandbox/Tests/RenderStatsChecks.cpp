@@ -296,6 +296,34 @@ namespace
                run.rejectedPercent(1600) == 50 && run.lodReduction(1600) == 75;
     }
 
+    constexpr bool checkMeshQueries()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        MeshQueryStats stats;
+        Visibility camera;
+        camera.triangles = 100;
+        camera.earlyTriangles = 70;
+        stats.add(camera, true);
+        if (stats.frames || stats.average(stats.first) != 0.)
+            return false;
+
+        camera.generated = std::array<uint64_t, 2>{70, 30};
+        stats.add(camera, true);
+        camera.generated = std::array<uint64_t, 2>{100, 0};
+        stats.add(camera, false);
+        if (stats.differences || stats.frames != 2 || stats.average(stats.first) != 85 ||
+            stats.average(stats.late) != 15)
+            return false;
+
+        // A correct total can hide a pass mix-up. Never truncate the hardware result to 32 bits.
+        camera.generated = std::array<uint64_t, 2>{30, 70};
+        stats.add(camera, true);
+        camera.generated = std::array<uint64_t, 2>{(1ull << 32) + 100, 0};
+        stats.add(camera, false);
+        return stats.differences == 2 && stats.frames == 4 && stats.first == (1ull << 32) + 300;
+    }
+
+    static_assert(checkMeshQueries());
     static_assert(checkMeshletCounters());
     static_assert(checkTemporalCounters());
     static_assert(checkOcclusionCounters());

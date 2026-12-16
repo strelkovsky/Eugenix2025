@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <optional>
 #include <span>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
@@ -141,6 +142,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t triangles{}, draws{}, visibleTriangles{}, indirectCommands{};
         uint32_t coneRejected{}, coneTriangles{};
         bool primitiveMismatch{};
+        std::optional<std::array<uint64_t, 2>> generated; // Early or single, then late.
         std::array<uint32_t, 4> primitives{}; // Kept, outside viewport, no sample center, back-facing.
         uint32_t hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         std::array<uint32_t, 3> levels{};
@@ -265,6 +267,31 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     }
 
+    struct MeshQueryStats
+    {
+        uint64_t first{}, late{};
+        unsigned frames{}, differences{};
+
+        constexpr void add(const Visibility& camera, bool temporal)
+        {
+            if (!camera.generated)
+                return;
+            const auto [a, b] = *camera.generated;
+            first += a;
+            late += b;
+            ++frames;
+            // Visibility includes all mesh outputs after cone tests, before gl_CullPrimitiveEXT.
+            const auto expected = temporal ? camera.earlyTriangles : camera.triangles;
+            if (a != expected || b != camera.triangles - expected)
+                ++differences;
+        }
+
+        constexpr double average(uint64_t total) const
+        {
+            return frames ? double(total) / frames : 0.;
+        }
+    };
+
     class Measurement
     {
       public:
@@ -277,6 +304,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::array<double, 3> levels{};
         double coneRejected{}, coneTriangles{};
         unsigned primitiveMismatches{};
+        MeshQueryStats meshQueries;
         std::array<double, 4> primitives{};
         double hidden{}, saved{}, depthTriangles{}, earlyTriangles{}, candidates{};
         bool culling{}, temporal{};
@@ -315,6 +343,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             coneRejected += camera.coneRejected;
             coneTriangles += camera.coneTriangles;
             primitiveMismatches += camera.primitiveMismatch;
+            meshQueries.add(camera, temporal);
             for (size_t i = 0; i < primitives.size(); ++i)
                 primitives[i] += camera.primitives[i];
             hidden += camera.hidden;

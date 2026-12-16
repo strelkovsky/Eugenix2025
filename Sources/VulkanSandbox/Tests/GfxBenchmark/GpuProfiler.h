@@ -60,6 +60,53 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     };
 
+    // Two independent queries per frame slot. A single-pass draw uses only the first.
+    struct MeshPrimitiveQueries
+    {
+        VkQueryPool pool{};
+        bool enabled{};
+
+        void init(VkDevice device, uint32_t frames)
+        {
+            VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            info.queryType = VK_QUERY_TYPE_MESH_PRIMITIVES_GENERATED_EXT;
+            info.queryCount = frames * 2;
+            VkQueryPool handle{};
+            const auto result = vkCreateQueryPool(device, &info, nullptr, &handle);
+            if (result == VK_SUCCESS)
+                pool = handle;
+            else
+                std::printf("Bistro mesh queries unavailable | vkCreateQueryPool (%d)\n", int(result));
+        }
+
+        void destroy(VkDevice device)
+        {
+            vkDestroyQueryPool(device, pool, nullptr);
+            pool = {};
+        }
+
+        uint32_t reset(VkCommandBuffer cmd, uint32_t frame, bool temporal) const
+        {
+            if (!pool || !enabled)
+                return 0;
+            const uint32_t count = temporal ? 2 : 1;
+            vkCmdResetQueryPool(cmd, pool, frame * 2, count);
+            return count;
+        }
+
+        // onFrameComplete has already waited on this slot's fence. Never wait on the next frame.
+        void read(VkDevice device, uint32_t frame, uint32_t count, Visibility& camera) const
+        {
+            std::array<uint64_t, 2> values{};
+            const auto result = vkGetQueryPoolResults(device, pool, frame * 2, count, sizeof(values),
+                                                      values.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
+            if (result == VK_SUCCESS)
+                camera.generated = values;
+            else
+                std::printf("Bistro mesh query read failed (%d)\n", int(result));
+        }
+    };
+
     class GpuProfiler
     {
       public:

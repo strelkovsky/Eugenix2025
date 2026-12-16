@@ -37,6 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.descriptorIndexing = true;
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
             _config.vulkan.taskShader = Bistro::environment("EUGENIX_BISTRO_TASK_SHADER") != "off";
+            _config.vulkan.meshShaderQueries = true;
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 2; // Optional OMM bake, then AS build
             // OMM needs one tile dispatch per material and one bake per contiguous ray range.
             maxDraws = 1200 + (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
@@ -173,6 +174,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_drawMesh)
                 return {};
 
+            if (_config.vulkan.meshShaderQueries)
+                _meshQueries.init(_device, frameCount());
             EX_ASSIGN(_meshData, geometryBuffer(data.words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             _meshletSavings = (data.unpackedWords - data.words.size()) * sizeof(uint32_t);
             std::printf("Bistro meshlet packing %s | %u / %zu short refs | %.2f -> %.2f MiB\n",
@@ -245,6 +248,13 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_HIZ_MIP must be legacy, coarse or adaptive");
             _hizMode = mip == "adaptive" ? 2 : mip == "coarse" ? 1 : 0;
+
+            const auto queries = Bistro::environment("EUGENIX_BISTRO_MESH_QUERIES");
+            if (!queries.empty() && queries != "off" && queries != "on")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESH_QUERIES must be off or on");
+            _meshQueries.enabled = queries == "on";
+            if (_meshQueries.enabled && !_config.vulkan.meshShaderQueries)
+                std::puts("Bistro mesh queries unavailable, using visibility counters");
 
             const auto triangles = Bistro::environment("EUGENIX_BISTRO_TRIANGLES");
             if (!triangles.empty() && triangles != "off" && triangles != "on" && triangles != "stats")
@@ -826,6 +836,8 @@ namespace Eugenix::Vulkan::Tutorial
                         Bistro::resolveDepth(frame, camera, slot.earlyResults.first(batches));
                     if (auto& pending = _pending[_frameIndex])
                     {
+                        if (slot.meshQueryCount)
+                            _meshQueries.read(_device, _frameIndex, slot.meshQueryCount, camera);
                         camera.draws = pending->draws;
                         *pending = camera;
                     }
@@ -930,6 +942,16 @@ namespace Eugenix::Vulkan::Tutorial
                             _run.levels[0] + _run.levels[1] + _run.levels[2]);
                     if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
                     {
+                        if (_meshQueries.enabled && _meshQueries.pool)
+                        {
+                            const auto& q = _run.meshQueries;
+                            std::printf("Bistro mesh queries on | %u samples | %.0f generated | %.0f %s | "
+                                        "%.0f late | %u frames differ from visibility\n",
+                                        q.frames, q.average(q.first + q.late), q.average(q.first),
+                                        _run.temporal ? "early" : "single", q.average(q.late), q.differences);
+                        }
+                        else
+                            std::puts("Bistro mesh queries off");
                         std::printf("Bistro triangle culling %s\n", triangleModes[_triangleMode]);
                         if (_triangleMode == 2)
                         {
@@ -1172,6 +1194,20 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
                     {
+                        if (_meshQueries.pool &&
+                            ImGui::Checkbox("Mesh primitive queries", &_meshQueries.enabled))
+                            restart();
+                        if (_meshQueries.enabled && _meshQueries.pool && _run.finished)
+                        {
+                            const auto& q = _run.meshQueries;
+                            ImGui::Text("GPU generated %.0f   |   %u / %u frames",
+                                        q.average(q.first + q.late), q.frames, _run.samples);
+                            if (_run.temporal)
+                                ImGui::Text("Early %.0f   |   Late %.0f", q.average(q.first),
+                                            q.average(q.late));
+                            if (q.differences)
+                                ImGui::Text("Differs from visibility in %u frames", q.differences);
+                        }
                         if (ImGui::Combo("Triangle culling", &_triangleMode, triangleModes,
                                          _canCountTriangles ? 3 : 2))
                         {
@@ -1596,6 +1632,9 @@ namespace Eugenix::Vulkan::Tutorial
             slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
             slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && frustum.cull;
+            slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
+                                      ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
+                                      : 0;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             _autoLod ? pixelBudget : 0.f, uint32_t(frustum.cull), uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode};
@@ -1700,7 +1739,14 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(bindDraw());
                 const auto commands = slot.gathered->handle();
                 if (slot.meshShader)
+                {
+                    const uint32_t query = _frameIndex * 2 + (stream == Stream::Late);
+                    if (slot.meshQueryCount)
+                        vkCmdBeginQuery(cmd, _meshQueries.pool, query, 0);
                     _drawMesh(cmd, commands, 0, 1, sizeof(VkDrawMeshTasksIndirectCommandEXT));
+                    if (slot.meshQueryCount)
+                        vkCmdEndQuery(cmd, _meshQueries.pool, query);
+                }
                 else
                     vkCmdDrawIndexedIndirectCount(cmd, commands, 0, commands, VkDeviceSize(capacity) * stride,
                                                   capacity, stride);
@@ -1815,6 +1861,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void releaseSample() override
         {
+            _meshQueries.destroy(_device);
             _rays.reset();
         }
 
@@ -2082,6 +2129,7 @@ namespace Eugenix::Vulkan::Tutorial
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};
         Buffer *_meshletGroups{}, *_meshlets{}, *_meshData{};
+        Bistro::MeshPrimitiveQueries _meshQueries;
         PFN_vkCmdDrawMeshTasksIndirectEXT _drawMesh{};
         uint32_t _meshletCount{};
         std::vector<uint32_t> _batchMaterials;

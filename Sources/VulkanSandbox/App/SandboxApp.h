@@ -103,6 +103,7 @@ namespace Eugenix::Vulkan
 		bool descriptorIndexing{};
 		bool meshShader{};
 		bool taskShader{};
+		bool meshShaderQueries{};
 		bool memoryBudget{};
 		bool rayQuery{};
 		bool opacityMicromap{};
@@ -533,6 +534,7 @@ namespace Eugenix::Vulkan
 				config.meshShader = config.meshShader && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);
 				config.taskShader = config.meshShader && config.taskShader;
+				config.meshShaderQueries = config.meshShader && config.meshShaderQueries;
 				config.rayQuery = config.rayQuery && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME) &&
 					extensionSupported2(extensions, VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
@@ -747,12 +749,14 @@ namespace Eugenix::Vulkan
 				available.pNext = &mesh;
 				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
 				config.meshShader = mesh.meshShader == VK_TRUE;
+				config.meshShaderQueries = config.meshShader && config.meshShaderQueries && mesh.meshShaderQueries;
 				config.taskShader = config.taskShader && config.meshShader && mesh.taskShader &&
 					available.features.vertexPipelineStoresAndAtomics;
 				if (config.meshShader)
 				{
 					mesh = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_FEATURES_EXT };
 					mesh.meshShader = VK_TRUE;
+					mesh.meshShaderQueries = config.meshShaderQueries;
 					if (config.taskShader)
 					{
 						mesh.taskShader = VK_TRUE;

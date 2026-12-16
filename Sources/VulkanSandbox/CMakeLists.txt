@@ -365,10 +365,26 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroMeshQueries COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        add_test(NAME BistroTaskQueries COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set(mesh_query_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_MESH_QUERIES=on;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_PYRAMID=spd")
+        set(mesh_query_result "Bistro mesh queries on [|] 600 samples [|] [1-9][0-9]* generated [|] [1-9][0-9]* early [|] [1-9][0-9]* late")
+        set_tests_properties(BistroMeshQueries PROPERTIES
+            ENVIRONMENT "${mesh_query_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_TASK_SHADER=off;EUGENIX_BISTRO_TRIANGLES=off"
+            PASS_REGULAR_EXPRESSION "${mesh_query_result} [|] 0 frames differ from visibility.*Bistro submission meshshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|mesh queries) unavailable")
+        set_tests_properties(BistroTaskQueries PROPERTIES
+            ENVIRONMENT "${mesh_query_env};EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
+            PASS_REGULAR_EXPRESSION "${mesh_query_result}.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|taskshader|mesh queries|triangle counters) unavailable")
+        set_tests_properties(BistroMeshQueries BistroTaskQueries PROPERTIES
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroMeshShaderFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroMeshShaderFallback PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_MESH_SHADER=off"
-            PASS_REGULAR_EXPRESSION "Bistro meshshader unavailable, using meshlets.*Bistro submission meshlets [|] 2[.]0 camera calls"
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_MESH_QUERIES=on"
+            PASS_REGULAR_EXPRESSION "Bistro mesh queries unavailable.*Bistro meshshader unavailable, using meshlets.*Bistro submission meshlets [|] 2[.]0 camera calls"
             SKIP_REGULAR_EXPRESSION "Bistro GPU indirect unavailable;Bistro meshshader unavailable, using (temporal|bindless|compact|mdi)"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)

@@ -106,6 +106,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::span<const GroupSummary> earlyResults;
         Buffer* meshCounters{};
         std::span<const MeshCounters> meshResults;
+        uint32_t meshQueryCount{};
         bool triangleStats{};
         bool taskShader{};
         bool pending{}, byMaterial{}, compact{}, hiz{}, temporal{}, meshlets{}, meshShader{};
