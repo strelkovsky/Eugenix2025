@@ -13,9 +13,14 @@ layout(std430, binding = 4) buffer TaskStream
     uvec2 visible[];
 };
 
+#ifdef TASK_ATOMIC
+shared uint survivors;
+#elif !defined(TASK_DIRECT)
 // One word per 32 invocations, independent of the hardware subgroup size.
 shared uint masks[TASK_GROUP_SIZE / 32];
+#endif
 
+#ifndef TASK_DIRECT
 bool backFacing(uint start)
 {
     // meshopt_computeMeshletBounds stores a perspective cone just before the counts.
@@ -25,20 +30,29 @@ bool backFacing(uint start)
     vec3 delta = apex - eye.xyz;
     return dot(delta, axis) > cutoff * length(delta) + 1e-5;
 }
+#endif
 
 void main()
 {
     uint lane = gl_LocalInvocationID.x;
+#ifdef TASK_ATOMIC
+    if (lane == 0u)
+        survivors = 0u;
+    barrier();
+#elif !defined(TASK_DIRECT)
     uint word = lane / 32u;
     uint bit = 1u << (lane & 31u);
     if ((lane & 31u) == 0u)
         masks[word] = 0u;
     barrier();
+#endif
 
     uint group = gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x;
-    uint index = group * gl_WorkGroupSize.x + lane;
+    uint first = group * gl_WorkGroupSize.x;
+    uint index = first + lane;
     uvec2 entry;
-    if (index < header.w)
+    bool keep = index < header.w;
+    if (keep)
     {
         entry = visible[index];
         uint counts = words[entry.x];
@@ -46,15 +60,34 @@ void main()
                            (material.y != 0 && (counts & (1u << 19)) != 0);
         if (singleSided)
             entry.y |= 0x80000000u;
+#ifndef TASK_DIRECT
         if (singleSided && material.x != 0 && (counts & (1u << 20)) != 0 && backFacing(entry.x))
         {
             uint pass = uint(material.z);
             atomicAdd(rejected[pass][(counts >> 16) & 3u], 1u);
             atomicAdd(rejected[pass].w, (counts >> 8) & 255u);
+            keep = false;
         }
-        else
-            atomicOr(masks[word], bit);
+#endif
     }
+
+#ifdef TASK_DIRECT
+    // Only the last group can be partial. Padded groups in a 2D dispatch emit nothing.
+    if (keep)
+        payload.entries[lane] = entry;
+    uint total = min(gl_WorkGroupSize.x, header.w - min(first, header.w));
+#elif defined(TASK_ATOMIC)
+    // Each survivor gets a unique slot. Its position need not follow the input order.
+    if (keep)
+    {
+        uint slot = atomicAdd(survivors, 1u);
+        payload.entries[slot] = entry;
+    }
+    barrier();
+    uint total = survivors;
+#else
+    if (keep)
+        atomicOr(masks[word], bit);
     barrier();
 
     // Compact in input order. The second word starts after all survivors of the first.
@@ -67,5 +100,6 @@ void main()
 #endif
     if ((mask & bit) != 0u)
         payload.entries[offset + bitCount(mask & (bit - 1u))] = entry;
+#endif
     EmitMeshTasksEXT(total, 1, 1);
 }

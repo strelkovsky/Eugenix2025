@@ -599,19 +599,32 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "${group_errors}"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
-        function(add_bistro_task_groups name mesh_size task_size)
+        function(add_bistro_task_groups name mesh_size task_size compaction cones)
+            set(env "${group_env};EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_TRIANGLES=stats")
+            list(APPEND env "EUGENIX_BISTRO_MESH_GROUP_SIZE=${mesh_size}" "EUGENIX_BISTRO_TASK_GROUP_SIZE=${task_size}"
+                            "EUGENIX_BISTRO_TASK_COMPACTION=${compaction}" "EUGENIX_BISTRO_CONES=${cones}")
+            set(lanes "Bistro task shader [|] ${task_size} lanes.*Bistro mesh shader [|] VK_EXT_mesh_shader [|] ${mesh_size} lanes")
+            if(cones STREQUAL "single")
+                set(compact "Bistro task compaction ${compaction}.*Bistro cones single [|] [1-9][0-9]*[.][0-9]+ rejected")
+            else()
+                set(compact "Bistro task compaction direct.*Bistro cones ${cones} [|] 0[.]0 rejected [|] 0 triangles skipped")
+            endif()
             add_test(NAME ${name} COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
             set_tests_properties(${name} PROPERTIES
-                ENVIRONMENT "${group_env};EUGENIX_BISTRO_MESH_GROUP_SIZE=${mesh_size};EUGENIX_BISTRO_TASK_GROUP_SIZE=${task_size};EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
-                PASS_REGULAR_EXPRESSION "${group_size_check}.*Bistro task shader [|] ${task_size} lanes.*Bistro mesh shader [|] VK_EXT_mesh_shader [|] ${mesh_size} lanes.*${group_checks}.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
+                ENVIRONMENT "${env}"
+                PASS_REGULAR_EXPRESSION "${group_size_check}.*${lanes}.*Bistro meshlet order level1.*${compact}.*${mesh_query_result} [|] 0 frames differ from visibility.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
                 SKIP_REGULAR_EXPRESSION "${group_skip};Bistro (taskshader|triangle counters|task group size 64) unavailable"
                 FAIL_REGULAR_EXPRESSION "${group_errors}"
                 TIMEOUT 180 RUN_SERIAL TRUE)
         endfunction()
-        add_bistro_task_groups(BistroMeshlet96 32 32)
-        add_bistro_task_groups(BistroGroupsM32T64 32 64)
-        add_bistro_task_groups(BistroGroupsM64T32 64 32)
-        add_bistro_task_groups(BistroGroupsM64T64 64 64)
+        add_bistro_task_groups(BistroMeshlet96 32 32 mask single)
+        add_bistro_task_groups(BistroGroupsM32T64 32 64 mask single)
+        add_bistro_task_groups(BistroGroupsM64T32 64 32 mask single)
+        add_bistro_task_groups(BistroGroupsM64T64 64 64 mask single)
+        add_bistro_task_groups(BistroTaskAtomic32 32 32 atomic single)
+        add_bistro_task_groups(BistroTaskAtomic64 32 64 atomic single)
+        add_bistro_task_groups(BistroTaskDirect32 32 32 mask off)
+        add_bistro_task_groups(BistroTaskDirect64 64 64 atomic reference)
 
         add_test(NAME BistroClampedLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         add_test(NAME BistroClampedLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)

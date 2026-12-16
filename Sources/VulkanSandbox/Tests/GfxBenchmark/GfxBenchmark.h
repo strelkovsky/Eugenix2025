@@ -147,6 +147,23 @@ namespace Eugenix::Vulkan::Tutorial
             return fail(ErrorKind::Initialization, std::string(key) + " must be 32 or 64");
         }
 
+        const char* taskCompaction() const
+        {
+            if (!_testCones)
+                return "direct";
+            return _atomicTask ? "atomic" : "mask";
+        }
+
+        void selectTaskShader()
+        {
+            std::string name = "Bistro";
+            if (!_testCones || _atomicTask)
+                name += std::string("_") + taskCompaction();
+            if (_taskGroupSize == 64)
+                name += "_t64";
+            _taskSurface.program.task = name + ".task";
+        }
+
         void selectTriangleShaders()
         {
             std::string suffix = _packing == "off" ? "" : "_" + _packing;
@@ -222,6 +239,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto tasks = (count + lanes - 1) / lanes;
                 const auto taskRows = (tasks + 65534) / 65535;
                 const auto payload = lanes * sizeof(glm::uvec2);
+                // ImGui can switch paths. The mask variant needs the most shared memory.
                 const auto masks = (lanes / 32) * sizeof(uint32_t);
                 // Triangle culling can be enabled later in ImGui.
                 const auto projected = data.maxVertices * sizeof(vec4);
@@ -245,7 +263,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _taskSurface.program.usesTextureTable = true;
                 _taskSurface.program.meshShader = true;
-                _taskSurface.program.task = _taskGroupSize == 64 ? "Bistro_t64.task" : "Bistro.task";
+                selectTaskShader();
                 std::printf("Bistro task shader | %u lanes | %u material cones | %u experimental cones\n",
                             _taskGroupSize, data.singleSidedCones, data.coneCount);
             }
@@ -300,6 +318,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!triangles.empty() && triangles != "off" && triangles != "on" && triangles != "stats")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TRIANGLES must be off, on or stats");
             _triangleMode = triangles == "stats" ? 2 : triangles == "on" ? 1 : 0;
+
+            const auto compaction = Bistro::environment("EUGENIX_BISTRO_TASK_COMPACTION");
+            if (!compaction.empty() && compaction != "mask" && compaction != "atomic")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TASK_COMPACTION must be mask or atomic");
+            _atomicTask = compaction == "atomic";
 
             const auto cones = Bistro::environment("EUGENIX_BISTRO_CONES");
             if (!cones.empty() && cones != "materials" && cones != "off" && cones != "single" &&
@@ -1046,10 +1069,13 @@ namespace Eugenix::Vulkan::Tutorial
                     else if (_submission == Submission::Temporal || usesMeshlets())
                         std::puts("Bistro temporal off | single pass");
                     if (_submission == Submission::TaskShader)
+                    {
+                        std::printf("Bistro task compaction %s\n", taskCompaction());
                         std::printf(
                             "Bistro cones %s | %.1f rejected | %.0f triangles skipped | %.1f emitted\n",
                             coneMode(), _run.coneRejected, _run.coneTriangles,
                             _run.levels[0] + _run.levels[1] + _run.levels[2]);
+                    }
                     if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
                     {
                         if (_meshQueries.enabled && _meshQueries.pool)
@@ -1303,7 +1329,17 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("Cones %s | %.1f rejected | %.0f tris", coneMode(), _run.coneRejected,
                                     _run.coneTriangles);
                         if (ImGui::Checkbox("Cone culling", &_testCones))
+                        {
+                            selectTaskShader();
                             restart();
+                        }
+                        if (!_testCones)
+                            ImGui::TextDisabled("Direct task payload");
+                        else if (ImGui::Checkbox("Atomic task compaction", &_atomicTask))
+                        {
+                            selectTaskShader();
+                            restart();
+                        }
                         if (ImGui::Checkbox("Force single-sided (experiment)", &_forceSingle))
                             restart();
                     }
@@ -2263,7 +2299,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _pixelPad{};
         bool _canCountTriangles{};
         uint32_t _meshGroupSize = 32, _taskGroupSize = 32;
-        bool _canTask{}, _testCones{}, _forceSingle{};
+        bool _canTask{}, _testCones{}, _forceSingle{}, _atomicTask{};
         bool _canCompact{}, _canHiZ{}, _historyValid{};
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};
