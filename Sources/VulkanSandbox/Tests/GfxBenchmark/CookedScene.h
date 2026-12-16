@@ -51,6 +51,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         IndexFilter filter;
         VertexRemap remap;
         Geometry::LodErrorMode lodError;
+        Geometry::LodGeneration lodGeneration;
         MeshletOrder meshletOrder;
         MeshletBuild meshletBuild;
         uint32_t maxTriangles;
@@ -128,6 +129,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             model.optimization = options.optimization;
             model.filter = options.filter;
             model.remap = options.remap;
+            model.lodGeneration = options.lodGeneration;
             EX_TRY(read(directory, model, options.packVertices, options.lodError));
             triangles = uint32_t(model.indices.size() / 3);
             EX_TRY(packLods(model));

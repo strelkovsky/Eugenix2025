@@ -8,6 +8,7 @@
 #include "Engine/Geometry/MeshOptimizer.h"
 #include "Engine/Geometry/MeshLod.h"
 #include <assimp/config.h>
+#include <chrono>
 #include <cstdlib>
 #include <execution>
 
@@ -67,6 +68,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         IndexFilterStats filtering;
         VertexRemap remap = VertexRemap::Off;
         VertexRemapStats remapping;
+        Geometry::LodGeneration lodGeneration = Geometry::LodGeneration::Independent;
+        double lodGenerationMs{}; // Fresh imports only, never persisted in the geometry cache.
         std::optional<VertexCodec> grid; // Cooking only. The cache stores the final position step.
         std::vector<Assets::MeshVertex> vertices;
         std::vector<uint32_t> indices;
@@ -141,6 +144,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             model.vertices.resize(base + *used);
 
             Geometry::MeshLods lods{};
+            const auto start = std::chrono::steady_clock::now();
             const auto generated = Geometry::GenerateLods(
                 std::span<const Assets::MeshVertex>(model.vertices).subspan(base),
                 std::span(model.indices).subspan(first),
@@ -152,7 +156,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     for (auto index : indices)
                         dst.push_back(index + base);
                 },
-                lodError);
+                lodError, model.lodGeneration);
+            model.lodGenerationMs +=
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             if (!generated)
                 return fail(ErrorKind::Asset, generated.error());
 

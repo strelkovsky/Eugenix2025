@@ -121,6 +121,50 @@ int main()
                 tiled->indices.size() / 3, standard, clamped);
     check(clamped < standard, "Clamping did not reduce the high-variance UV grid");
 
+    // A curved surface gives a nonzero first-step error. Replay the second step
+    // starting at LOD1 to check both ancestry and accumulation in scene units.
+    auto curved = CreatePlane(8, 8, 32, 32);
+    if (!curved)
+        return 1;
+    for (auto& vertex : curved->vertices)
+        vertex.position.y = .03f * glm::dot(vertex.position, vertex.position);
+    const auto curvedVertices = std::span<const Vertex>(curved->vertices);
+    const auto originalIndices = curved->indices;
+    for (bool optimize : {false, true})
+    {
+        std::array<std::vector<uint32_t>, 2> levels;
+        std::array<float, 2> errors{};
+        const auto mode = optimize ? LodErrorMode::Clamped : LodErrorMode::Standard;
+        const auto chain = GenerateLods(
+            curvedVertices, curved->indices, optimize,
+            [&](size_t i, std::span<const uint32_t> ids, float error)
+            {
+                const auto input = i ? levels[i - 1].size() : originalIndices.size();
+                check(!ids.empty() && ids.size() % 3 == 0 && ids.size() * 100 < input * 85 &&
+                          ids.size() <= input * 3 / 5 && ids.size() + 6 >= input * 3 / 5,
+                      "Unexpected progressive LOD target");
+                checkGrid(ids, 32);
+                levels[i].assign(ids.begin(), ids.end());
+                errors[i] = error;
+            },
+            mode, LodGeneration::Progressive);
+        check(chain && curved->indices == originalIndices && errors[0] > 0 && std::isfinite(errors[1]) &&
+                  errors[1] >= 1.5f * errors[0],
+              "Progressive LOD changed LOD0 or lost accumulated error");
+
+        bool matched = false;
+        const auto replay = GenerateLods(
+            curvedVertices, levels[0], optimize,
+            [&](size_t i, std::span<const uint32_t> ids, float error)
+            {
+                if (!i)
+                    matched = std::ranges::equal(ids, levels[1]) &&
+                              errors[1] == std::max(errors[0] * 1.5f, error);
+            },
+            mode, LodGeneration::Progressive);
+        check(replay && matched, "LOD2 differs from simplifying LOD1");
+    }
+
     MeshLods lods{{{123, 300, .01f}, {423, 150, .04f}}};
     check(SelectLod(lods, 0, 1000, 1) == 0 && SelectLod(lods, 9, 1000, 1) == 0 &&
               SelectLod(lods, 11, 1000, 1) == 1 && SelectLod(lods, 41, 1000, 1) == 2,

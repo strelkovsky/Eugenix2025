@@ -654,6 +654,21 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroProgressiveLod COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroProgressiveLodRay COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set(progressive_env "EUGENIX_BISTRO_LOD_GENERATION=progressive;EUGENIX_BISTRO_LOD=auto;EUGENIX_BISTRO_TEXTURES=full")
+        set(progressive_result "Bistro LOD generation progressive [|] LOD0 [1-9][0-9]* triangles")
+        set_tests_properties(BistroProgressiveLod PROPERTIES
+            ENVIRONMENT "${progressive_env};VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_PACKING=off;EUGENIX_BISTRO_LOD_ERROR_MODE=standard;EUGENIX_BISTRO_SHADOWS=pcf;EUGENIX_BISTRO_MESHOPT=off;EUGENIX_BISTRO_VERTEX_REMAP=off"
+            PASS_REGULAR_EXPRESSION "${progressive_result}.*Bistro LOD error standard [|] LOD1 / LOD2 [|] [1-9][0-9]* / [1-9][0-9]* primitives.*600 frames.*Bistro LOD auto .*Bistro submission direct")
+        set_tests_properties(BistroProgressiveLodRay PROPERTIES
+            ENVIRONMENT "${clas_env};${filter_env};${progressive_env};EUGENIX_BISTRO_LOD_ERROR_MODE=clamped;EUGENIX_BISTRO_CLAS=on;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_SHADOWS=checkerboard;EUGENIX_BISTRO_PACKING=full;EUGENIX_BISTRO_VERTEX_REMAP=packed;EUGENIX_BISTRO_MESHLET_BUILD=hybrid;EUGENIX_BISTRO_MESHLET_TRIANGLES=96;EUGENIX_BISTRO_PYRAMID=spd"
+            PASS_REGULAR_EXPRESSION "${ray_lod_result}.*${progressive_result}.*${clamped_result}.*Bistro vertex remap packed.*${clas_built}.*600 frames.*Bistro LOD auto .*Bistro submission meshshader.*Bistro shadows checkerboard.*Bistro CLAS on"
+            SKIP_REGULAR_EXPRESSION "Bistro (CLAS|ray queries|GPU indirect|meshshader|compute lighting) unavailable")
+        set_tests_properties(BistroProgressiveLod BistroProgressiveLodRay PROPERTIES
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro CLAS initialization failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroComputeLighting COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroComputeLighting PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_SHADING=compute;EUGENIX_BISTRO_TEXTURES=rgba;EUGENIX_BISTRO_PACKING=off"

@@ -685,6 +685,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOD must be auto or off");
             _autoLod = lod != "off";
 
+            const auto generation = Bistro::environment("EUGENIX_BISTRO_LOD_GENERATION");
+            if (generation.empty() || generation == "independent")
+                _lodGeneration = Geometry::LodGeneration::Independent;
+            else if (generation == "progressive")
+                _lodGeneration = Geometry::LodGeneration::Progressive;
+            else
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_LOD_GENERATION must be independent or progressive");
+
             const auto errorMode = Bistro::environment("EUGENIX_BISTRO_LOD_ERROR_MODE");
             if (errorMode.empty() || errorMode == "standard")
                 _lodError = Geometry::LodErrorMode::Standard;
@@ -757,6 +766,7 @@ namespace Eugenix::Vulkan::Tutorial
                                               .filter = model.filter,
                                               .remap = model.remap,
                                               .lodError = _lodError,
+                                              .lodGeneration = _lodGeneration,
                                               .meshletOrder = _meshletOrder,
                                               .meshletBuild = _meshletBuild,
                                               .maxTriangles = _maxTriangles,
@@ -803,6 +813,9 @@ namespace Eugenix::Vulkan::Tutorial
                     lodTriangles[i] += part.lods[i].count / 3;
                 }
             }
+            std::printf("Bistro LOD generation %s | LOD0 %u triangles\n", lodGenerationName(), _totalTriangles);
+            if (model.lodGenerationMs > 0.)
+                std::printf("Bistro LOD build | %.3f ms\n", model.lodGenerationMs);
             std::printf("Bistro LOD error %s | LOD1 / LOD2 | %u / %u primitives | %u / %u triangles\n",
                         lodErrorName(), _lodPrimitives[0], _lodPrimitives[1], lodTriangles[0], lodTriangles[1]);
             _filtering = model.filtering;
@@ -1172,6 +1185,11 @@ namespace Eugenix::Vulkan::Tutorial
             return _meshletOrder == Bistro::MeshletOrder::Level1 ? "level1" : "scan";
         }
 
+        const char* lodGenerationName() const
+        {
+            return _lodGeneration == Geometry::LodGeneration::Progressive ? "progressive" : "independent";
+        }
+
         const char* lodErrorName() const
         {
             return _lodError == Geometry::LodErrorMode::Clamped ? "clamped" : "standard";
@@ -1446,6 +1464,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_geometryCache.bytes)
                     ImGui::Text("Geometry cache   %.2f MiB", Bistro::VideoMemory::mib(_geometryCache.bytes));
                 ImGui::Text("Meshoptimizer   %s   |   LOD   %s", _optimization, _autoLod ? "auto" : "off");
+                ImGui::Text("LOD generation   %s", lodGenerationName());
                 ImGui::Text("LOD error %s   LOD1 / LOD2   %u / %u primitives", lodErrorName(),
                             _lodPrimitives[0], _lodPrimitives[1]);
                 ImGui::Text("Index filter %s   %u -> %u triangles", _indexFilter.c_str(),
@@ -2362,6 +2381,7 @@ namespace Eugenix::Vulkan::Tutorial
         vec3 _positionStep{1.f};
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";
+        Geometry::LodGeneration _lodGeneration = Geometry::LodGeneration::Independent;
         Geometry::LodErrorMode _lodError = Geometry::LodErrorMode::Standard;
         std::array<uint32_t, 2> _lodPrimitives{};
         Geometry::MeshOptimizationStats _traffic;

@@ -9,9 +9,11 @@ import tempfile
 
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
-        order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off"):
+        order="scan", build="scan", rt_lod="off", budget="0.003", triangles="124", remap="off",
+        generation="independent"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
+               EUGENIX_BISTRO_LOD_GENERATION=generation,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
                EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
                EUGENIX_BISTRO_MESHLET_TRIANGLES=triangles, EUGENIX_BISTRO_VERTEX_REMAP=remap,
@@ -25,8 +27,11 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
     if (app.returncode or f"Bistro geometry cache {expected} |" not in log or
             any(error in log for error in ("ERROR VALIDATION", "VUID-", "SYNC-HAZARD", "[Error]"))):
         raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
+    if (f"Bistro LOD generation {generation} |" not in log or
+            ("Bistro LOD build |" in log) != (expected != "hit")):
+        raise RuntimeError(f"Incorrect LOD generation or timing for {generation} on {expected}")
     return [line for line in log.splitlines() if line.startswith(
-        ("Bistro |", "Bistro LOD error ", "Bistro index filter ", "Bistro vertex remap ",
+        ("Bistro |", "Bistro LOD generation ", "Bistro LOD error ", "Bistro index filter ", "Bistro vertex remap ",
          "Bistro meshopt ", "Bistro meshlets |",
          "Bistro meshlet build ", "Bistro LOD0 vertex references ", "Bistro meshlet order ",
          "Bistro meshlet size ", "Bistro hybrid meshlets ", "Bistro packing ", "Bistro LOD indices"))]
@@ -109,13 +114,25 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
             run(root, "hit", triangles="96", **options) != small or
             run(root, "hit", triangles="124", **options) != adaptive):
         raise RuntimeError("Meshlet triangle limits shared or lost a cache entry")
+    variants = {}
     for remap in ("exact", "packed"):
         entries = len(list(root.glob("*.cache")))
-        remapped = run(root, "miss", triangles="96", remap=remap, **options)
+        variants[remap] = run(root, "miss", triangles="96", remap=remap, **options)
         if (len(list(root.glob("*.cache"))) != entries + 1 or
-                not any(line.startswith(f"Bistro vertex remap {remap} |") for line in remapped) or
-                run(root, "hit", triangles="96", remap=remap, **options) != remapped):
+                not any(line.startswith(f"Bistro vertex remap {remap} |") for line in variants[remap]) or
+                run(root, "hit", triangles="96", remap=remap, **options) != variants[remap]):
             raise RuntimeError(f"Incorrect cache entry for {remap} vertex remap")
+    entries = len(list(root.glob("*.cache")))
+    progressive = dict(**options, triangles="96", remap="packed", generation="progressive")
+    chain = run(root, "miss", **progressive)
+    # Hybrid can repartition LOD0 when the selected ray level changes. Compare
+    # the original triangle counts, not the number of meshlets covering them.
+    original_counts = next(line for line in variants["packed"] if line.startswith("Bistro |"))
+    if (len(list(root.glob("*.cache"))) != entries + 1 or original_counts not in chain or
+            meshlet_counts(chain)[1:] == meshlet_counts(variants["packed"])[1:] or
+            run(root, "hit", **progressive) != chain or
+            run(root, "hit", triangles="96", remap="packed", **options) != variants["packed"]):
+        raise RuntimeError("Progressive LOD corrupted the cached independent chain")
     if run(root, "hit", triangles="96", **options) != small:
         raise RuntimeError("Vertex remapping changed the original hybrid cache")
     if run(root, "hit", rt_lod="auto", budget="0.01") != baseline:
