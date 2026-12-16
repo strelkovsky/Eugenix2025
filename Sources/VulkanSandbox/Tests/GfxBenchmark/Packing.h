@@ -1,6 +1,7 @@
 #pragma once
 
 #include <glm/glm.hpp>
+#include <meshoptimizer.h>
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -112,5 +113,24 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 word |= uint32_t(indices[i + j]) << (8 * j);
             words.push_back(word);
         }
+    }
+
+    enum class MeshletOrder
+    {
+        Scan,
+        Level1
+    };
+
+    // The two spans are disposable slices of the builder's scratch arrays.
+    inline bool appendMeshletPayload(std::vector<uint32_t>& words, std::span<uint32_t> ids,
+                                     std::span<unsigned char> indices, uint32_t low, bool compact,
+                                     MeshletOrder order)
+    {
+        if (order == MeshletOrder::Level1)
+            meshopt_optimizeMeshletLevel(ids.data(), ids.size(), indices.data(), indices.size() / 3, 1);
+
+        const bool narrow = appendReferences(words, ids, low, compact);
+        appendTriangles(words, indices, compact);
+        return narrow;
     }
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

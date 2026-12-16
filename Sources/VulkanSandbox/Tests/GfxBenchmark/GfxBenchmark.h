@@ -640,9 +640,22 @@ namespace Eugenix::Vulkan::Tutorial
             const bool compress = _packing == "vertices" || _packing == "full";
             _packMeshlets = _packing == "meshlets" || _packing == "full";
 
-            const Bistro::CookOptions options{model.optimization, model.filter, _lodError, compress,
-                                              _packMeshlets, _config.vulkan.meshShader,
-                                              _config.vulkan.taskShader, _config.vulkan.clusterAcceleration};
+            const auto order = Bistro::environment("EUGENIX_BISTRO_MESHLET_ORDER");
+            if (!order.empty() && order != "scan" && order != "level1")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_ORDER must be scan or level1");
+            // An indexed-only device has no mesh shader payload. Reuse its original cache key.
+            _meshletOrder = order == "level1" && _config.vulkan.meshShader
+                                ? Bistro::MeshletOrder::Level1
+                                : Bistro::MeshletOrder::Scan;
+            const Bistro::CookOptions options{.optimization = model.optimization,
+                                              .filter = model.filter,
+                                              .lodError = _lodError,
+                                              .meshletOrder = _meshletOrder,
+                                              .packVertices = compress,
+                                              .packMeshlets = _packMeshlets,
+                                              .meshShader = _config.vulkan.meshShader,
+                                              .taskShader = _config.vulkan.taskShader,
+                                              .clusters = _config.vulkan.clusterAcceleration};
             EX_TRY(_geometryCache.prepare(directory, options, cooked));
             if (_config.vulkan.rayQuery)
                 EX_TRY(_rayLod.prepare(cooked));
@@ -693,6 +706,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _clas = false;
                 std::puts("Bistro CLAS unavailable, using standard shadows");
             }
+            if (_meshData)
+                std::printf("Bistro meshlet order %s | %u meshlets | %zu words\n", meshletOrderName(),
+                            _meshletCount, cooked.meshlets.words.size());
+            else if (order == "level1")
+                std::puts("Bistro meshlet order unavailable, using indexed geometry");
             if (_packMeshlets && !_meshData)
                 std::puts("Bistro meshlet packing unavailable, using indexed geometry");
             EX_ASSIGN(_probe, texture({768, 768}, hdr, 6));
@@ -1007,6 +1025,11 @@ namespace Eugenix::Vulkan::Tutorial
         const std::vector<Bistro::Part>& cameraParts() const
         {
             return _byMaterial && !usesMeshlets() ? _groups : _primitives;
+        }
+
+        const char* meshletOrderName() const
+        {
+            return _meshletOrder == Bistro::MeshletOrder::Level1 ? "level1" : "scan";
         }
 
         const char* lodErrorName() const
@@ -1337,6 +1360,8 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("BC7 %u sRGB / %u linear | BC5 %u | RGBA %u", _bc7Srgb, _bc7Linear, _bc5, _rgba);
                 if (_fallbackCount)
                     ImGui::TextDisabled("RGBA fallback for %u maps", _fallbackCount);
+                if (_meshData)
+                    ImGui::Text("Mesh shader payload order   %s", meshletOrderName());
                 if (_packMeshlets && !_meshData)
                     ImGui::TextDisabled("Meshlet storage unavailable");
                 if (usesPyramid())
@@ -2150,6 +2175,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _bc5{}, _bc7Srgb{}, _bc7Linear{}, _rgba{}, _fallbackCount{};
         std::string _packing;
         bool _packMeshlets{};
+        Bistro::MeshletOrder _meshletOrder{};
         vec3 _positionStep{1.f};
         VkDeviceSize _vertexSavings{}, _meshletSavings{};
         const char* _optimization = "full";

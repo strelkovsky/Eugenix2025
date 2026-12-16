@@ -9,6 +9,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Geometry::MeshOptimization optimization;
         IndexFilter filter;
         Geometry::LodErrorMode lodError;
+        MeshletOrder meshletOrder;
         bool packVertices, packMeshlets, meshShader, taskShader, clusters;
     };
 
@@ -80,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 coneMaterials = model.materials;
             EX_TRY(meshlets.build(model.vertices, model.indices, model.primitives, model.groups,
                                   options.meshShader, coneMaterials, options.packMeshlets,
-                                  options.clusters ? &clusters : nullptr));
+                                  options.meshletOrder, options.clusters ? &clusters : nullptr));
             if (options.packVertices)
                 std::vector<Assets::MeshVertex>().swap(model.vertices);
             return {};

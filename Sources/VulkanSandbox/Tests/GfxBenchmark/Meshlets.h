@@ -65,7 +65,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
-                       std::span<const Material> coneMaterials, bool compact, ClusterGeometry* rays = nullptr)
+                       std::span<const Material> coneMaterials, bool compact, MeshletOrder order,
+                       ClusterGeometry* rays = nullptr)
         {
             // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
             // a vertex lookup table for one primitive, even when the global buffer is large.
@@ -154,13 +155,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 const auto offset = uint32_t(words.size());
                                 clusters.back().dataOffset = offset;
                                 words.push_back(header);
-                                if (appendReferences(words, ids, low, compact))
+                                // Keep indexed draws, ray primitive IDs and cone construction in scan order.
+                                // Only the raster payload can reorder triangles and rotate their corners.
+                                auto faces = std::span(triangles).subspan(m.triangle_offset, length);
+                                if (appendMeshletPayload(words, ids, faces, low, compact, order))
                                 {
                                     words[offset] |= shortReferences;
                                     ++shortCount;
                                 }
-                                appendTriangles(
-                                    words, std::span(triangles).subspan(m.triangle_offset, length), compact);
                             }
                             consumed += length;
                         }

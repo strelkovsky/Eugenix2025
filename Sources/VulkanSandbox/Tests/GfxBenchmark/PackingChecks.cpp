@@ -84,11 +84,66 @@ namespace
         }
         return true;
     }
+
+    // Rotate corners cyclically to compare triangle multisets without losing winding or duplicates.
+    using Face = std::array<uint32_t, 3>;
+
+    Face oriented(uint32_t a, uint32_t b, uint32_t c)
+    {
+        return std::min({Face{a, b, c}, Face{b, c, a}, Face{c, a, b}});
+    }
+
+    bool payload(bool compact, bool wide)
+    {
+        constexpr uint32_t low = 19000;
+        const std::array<uint32_t, 7> vertices{30, 2, 7, 26, 13, 9, wide ? 90000u : 41u};
+        constexpr std::array<unsigned char, 21> faces{
+            0, 1, 2, 4, 5, 6, 2, 1, 3, 5, 4, 3, 2, 3, 4, 0, 1, 2, 6, 1, 0};
+        std::vector<Face> expected;
+        for (size_t i = 0; i < faces.size(); i += 3)
+            expected.push_back(oriented(low + vertices[faces[i]], low + vertices[faces[i + 1]],
+                                        low + vertices[faces[i + 2]]));
+        std::ranges::sort(expected);
+
+        for (auto order : {MeshletOrder::Scan, MeshletOrder::Level1})
+        {
+            auto ids = vertices;
+            auto indices = faces;
+            std::vector<uint32_t> words;
+            const bool narrow = appendMeshletPayload(words, ids, indices, low, compact, order);
+            const size_t start = narrow ? 1 + (ids.size() + 1) / 2 : ids.size();
+            const size_t stride = compact ? 4 : 3;
+            if (narrow != (compact && !wide) || words.size() != start + (indices.size() + stride - 1) / stride)
+                return false;
+            const bool changed = ids != vertices || indices != faces;
+            if (changed != (order == MeshletOrder::Level1))
+                return false;
+
+            std::array<uint32_t, faces.size()> decoded{};
+            for (size_t i = 0; i < decoded.size(); ++i)
+            {
+                const auto local = (words[start + i / stride] >> (8 * (i % stride))) & 255u;
+                if (local >= ids.size())
+                    return false;
+                decoded[i] = narrow ? words[0] + ((words[1 + local / 2] >> (16 * (local % 2))) & 65535u)
+                                    : words[local];
+            }
+            std::vector<Face> actual;
+            for (size_t i = 0; i < decoded.size(); i += 3)
+                actual.push_back(oriented(decoded[i], decoded[i + 1], decoded[i + 2]));
+            std::ranges::sort(actual);
+            if (actual != expected)
+                return false;
+        }
+        return true;
+    }
 } // namespace
 
 int main()
 {
     const bool v = vertices(), r = references(), t = triangles();
-    std::printf("Bistro packing checks | vertices %d | references %d | triangles %d\n", v, r, t);
-    return v && r && t ? 0 : 1;
+    const bool p = payload(false, false) && payload(true, false) && payload(true, true);
+    std::printf("Bistro packing checks | vertices %d | references %d | triangles %d | payload %d\n",
+                v, r, t, p);
+    return v && r && t && p ? 0 : 1;
 }

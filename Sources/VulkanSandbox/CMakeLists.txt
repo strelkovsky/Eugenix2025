@@ -225,6 +225,7 @@ if(BUILD_TESTING)
 
     add_executable(BistroPackingChecks Tests/GfxBenchmark/PackingChecks.cpp)
     target_compile_features(BistroPackingChecks PRIVATE cxx_std_23)
+    target_link_libraries(BistroPackingChecks PRIVATE meshoptimizer)
     target_include_directories(BistroPackingChecks PRIVATE ${deps}/glm)
     add_test(NAME BistroPackingCodec COMMAND BistroPackingChecks)
 
@@ -381,10 +382,18 @@ if(BUILD_TESTING)
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
+        add_test(NAME BistroMeshletOrder COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroMeshletOrder PROPERTIES
+            ENVIRONMENT "${mesh_query_env};EUGENIX_BISTRO_MESHLET_ORDER=level1;EUGENIX_BISTRO_SUBMISSION=taskshader;EUGENIX_BISTRO_CONES=single;EUGENIX_BISTRO_TRIANGLES=stats"
+            PASS_REGULAR_EXPRESSION "Bistro meshlet order level1 [|] [1-9][0-9]* meshlets [|] [1-9][0-9]* words.*${mesh_query_result}.*Bistro primitives .*[|] 0 mismatched frames.*Bistro submission taskshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|taskshader|mesh queries|triangle counters) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh query read failed"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
         add_test(NAME BistroMeshShaderFallback COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroMeshShaderFallback PROPERTIES
-            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_MESH_QUERIES=on"
-            PASS_REGULAR_EXPRESSION "Bistro mesh queries unavailable.*Bistro meshshader unavailable, using meshlets.*Bistro submission meshlets [|] 2[.]0 camera calls"
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_MESH_SHADER=off;EUGENIX_BISTRO_MESH_QUERIES=on;EUGENIX_BISTRO_MESHLET_ORDER=level1"
+            PASS_REGULAR_EXPRESSION "Bistro mesh queries unavailable.*Bistro meshshader unavailable, using meshlets.*Bistro meshlet order unavailable.*Bistro submission meshlets [|] 2[.]0 camera calls"
             SKIP_REGULAR_EXPRESSION "Bistro GPU indirect unavailable;Bistro meshshader unavailable, using (temporal|bindless|compact|mdi)"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;Bistro mesh shader [|]"
             TIMEOUT 180 RUN_SERIAL TRUE)
