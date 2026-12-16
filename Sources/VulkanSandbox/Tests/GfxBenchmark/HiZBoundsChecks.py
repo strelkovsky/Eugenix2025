@@ -1,4 +1,4 @@
-"""Compare the two Hi-Z projections with the same frustum, camera LOD and draw order."""
+"""Compare Hi-Z projections with the same frustum, camera LOD and draw order."""
 
 import os
 import re
@@ -43,8 +43,13 @@ def run(submission, shape):
 for mode in ("hiz", "meshlets"):
     box = run(mode, "aabb")
     sphere = run(mode, "sphere")
+    hybrid = run(mode, "hybrid")
     # Drawn and skipped counts are independently rounded averages over 600 frames.
-    if box[0] != sphere[0] or abs(sum(box[1:]) - sum(sphere[1:])) > 1:
-        raise RuntimeError(f"{mode}: changing Hi-Z altered the input geometry")
-    if box[2] == sphere[2]:
-        raise RuntimeError(f"{mode}: projection did not change occlusion on the Bistro tour")
+    for view in (sphere, hybrid):
+        if box[0] != view[0] or abs(sum(box[1:]) - sum(view[1:])) > 1:
+            raise RuntimeError(f"{mode}: changing Hi-Z altered the input geometry")
+    if len({box[2], sphere[2], hybrid[2]}) != 3:
+        raise RuntimeError(f"{mode}: duplicate occlusion results on the Bistro tour")
+    # The separate depth prepass is fixed. Temporal visibility can change the next frame's occluders.
+    if mode == "hiz" and hybrid[2] < max(box[2], sphere[2]):
+        raise RuntimeError("Hybrid bounds lost occlusion against the same depth pyramid")

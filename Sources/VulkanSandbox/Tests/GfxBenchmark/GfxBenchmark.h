@@ -735,9 +735,10 @@ namespace Eugenix::Vulkan::Tutorial
             _sphereFrustum = frustum == "sphere";
 
             const auto hiz = Bistro::environment("EUGENIX_BISTRO_HIZ_BOUNDS");
-            if (!hiz.empty() && hiz != "aabb" && hiz != "sphere")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_HIZ_BOUNDS must be aabb or sphere");
-            _sphereHiz = hiz == "sphere";
+            if (!hiz.empty() && hiz != "aabb" && hiz != "sphere" && hiz != "hybrid")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_HIZ_BOUNDS must be aabb, sphere or hybrid");
+            _hizBounds = hiz == "hybrid" ? 2 : hiz == "sphere" ? 1 : 0;
 
             const auto pixels = Bistro::environment("EUGENIX_BISTRO_LOD_PIXEL_BUDGET");
             if (!pixels.empty())
@@ -1227,7 +1228,7 @@ namespace Eugenix::Vulkan::Tutorial
                         std::printf("Bistro pyramid %s | dispatches %u\n", useSpd() ? "spd" : "mips",
                                     useSpd() ? 1u : _pyramid->levels);
                         std::printf("Bistro Hi-Z mip %s\n", hizModes[_hizMode]);
-                        std::printf("Bistro Hi-Z bounds | %s\n", _sphereHiz ? "sphere" : "aabb");
+                        std::printf("Bistro Hi-Z bounds | %s\n", hizBoundsNames[_hizBounds]);
                     }
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
@@ -1530,7 +1531,8 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         if (ImGui::Combo("Hi-Z mip", &_hizMode, hizModes, IM_ARRAYSIZE(hizModes)))
                             restart();
-                        if (ImGui::Checkbox("Bounding sphere Hi-Z", &_sphereHiz))
+                        if (ImGui::Combo("Hi-Z bounds", &_hizBounds, hizBoundsNames,
+                                         IM_ARRAYSIZE(hizBoundsNames)))
                             restart();
                     }
                     if (ImGui::Button(_autoLod ? "Benchmark LOD 0" : "Benchmark automatic LOD"))
@@ -1991,7 +1993,7 @@ namespace Eugenix::Vulkan::Tutorial
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
                             uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
-                            uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_sphereHiz)};
+                            uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds)};
 
             if (slot.temporal)
             {
@@ -2474,7 +2476,8 @@ namespace Eugenix::Vulkan::Tutorial
         Submission _submission = Submission::Direct;
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
         static constexpr const char* hizModes[] = {"legacy", "coarse", "adaptive"};
-        int _hizMode{};
+        static constexpr const char* hizBoundsNames[] = {"aabb", "sphere", "hybrid"};
+        int _hizMode{}, _hizBounds{};
         int _triangleMode{};
         float _pixelPad{};
         bool _canCountTriangles{};
@@ -2526,7 +2529,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::RayLod _rayLod;
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         float _lodPixels = 1.f;
-        bool _sphereLod{}, _sphereFrustum{}, _sphereHiz{};
+        bool _sphereLod{}, _sphereFrustum{};
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};

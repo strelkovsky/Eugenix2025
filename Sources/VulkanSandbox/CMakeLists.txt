@@ -354,6 +354,7 @@ if(BUILD_TESTING)
         add_test(NAME BistroHiZMipCoarse COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         add_test(NAME BistroHiZMipAdaptive COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         add_test(NAME BistroHiZMipAdaptiveSpd COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        add_test(NAME BistroHiZHybrid COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set(hiz_mip_env "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_TEXTURES=full;EUGENIX_BISTRO_CULLING=primitive;EUGENIX_BISTRO_LOD=auto")
         set_tests_properties(BistroHiZMipCoarse PROPERTIES
             ENVIRONMENT "${hiz_mip_env};EUGENIX_BISTRO_SUBMISSION=hiz;EUGENIX_BISTRO_PYRAMID=mips;EUGENIX_BISTRO_HIZ_MIP=coarse"
@@ -365,9 +366,13 @@ if(BUILD_TESTING)
             ENVIRONMENT "${hiz_mip_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_HIZ_MIP=adaptive"
             PASS_REGULAR_EXPRESSION "Bistro temporal on .* [1-9][0-9]* triangles skipped.*Bistro pyramid spd [|] dispatches 1.*Bistro Hi-Z mip adaptive.*Bistro submission meshshader"
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|spd) unavailable")
+        set_tests_properties(BistroHiZHybrid PROPERTIES
+            ENVIRONMENT "${hiz_mip_env};EUGENIX_BISTRO_SUBMISSION=meshshader;EUGENIX_BISTRO_PYRAMID=spd;EUGENIX_BISTRO_HIZ_MIP=adaptive;EUGENIX_BISTRO_HIZ_BOUNDS=hybrid"
+            PASS_REGULAR_EXPRESSION "Bistro temporal on .* [1-9][0-9]* triangles skipped.*Bistro pyramid spd .*Bistro Hi-Z mip adaptive.*Bistro Hi-Z bounds [|] hybrid.*Bistro submission meshshader"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|meshshader|spd) unavailable")
         set_tests_properties(BistroHiZMipCoarse BistroHiZMipAdaptive PROPERTIES
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|hiz) unavailable")
-        set_tests_properties(BistroHiZMipCoarse BistroHiZMipAdaptive BistroHiZMipAdaptiveSpd PROPERTIES
+        set_tests_properties(BistroHiZMipCoarse BistroHiZMipAdaptive BistroHiZMipAdaptiveSpd BistroHiZHybrid PROPERTIES
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)
 
