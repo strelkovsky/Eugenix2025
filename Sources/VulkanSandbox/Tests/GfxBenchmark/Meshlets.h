@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Indirect.h"
+#include "MeshletBuilder.h"
 #include "Packing.h"
 #include <meshoptimizer.h>
 #include <bit>
@@ -33,7 +34,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
     struct MeshletData
     {
-        static constexpr uint32_t maxVertices = 64, maxTriangles = 124, batchSize = 128;
+        static constexpr uint32_t maxVertices = MeshletBuilder::maxVertices;
+        static constexpr uint32_t maxTriangles = MeshletBuilder::maxTriangles, batchSize = 128;
         std::vector<Meshlet> clusters;
         std::vector<uint32_t> words;
         std::vector<CullGroup> groups;
@@ -63,16 +65,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return flags | (1u << 20);
         }
 
-        Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<const uint32_t> indices,
+        Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
                        std::span<const Material> coneMaterials, bool compact, MeshletOrder order,
-                       ClusterGeometry* rays = nullptr)
+                       MeshletBuild mode, ClusterGeometry* rays = nullptr)
         {
-            // Scan preserves triangle order. Rebase the temporary input so meshoptimizer only needs
-            // a vertex lookup table for one primitive, even when the global buffer is large.
-            std::vector<meshopt_Meshlet> descriptors;
-            std::vector<uint32_t> local, remap;
-            std::vector<unsigned char> triangles;
+            MeshletBuilder builder;
             for (uint32_t material = 0; material < materials.size(); ++material)
             {
                 const auto& group = materials[material];
@@ -89,38 +87,22 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         if (count % 3 || size_t(first) + count > indices.size())
                             return fail(ErrorKind::Asset, "Invalid Bistro meshlet index range");
 
-                        const auto source = indices.subspan(first, count);
-                        const auto [low, high] = std::ranges::minmax(source);
-                        if (high >= vertices.size())
-                            return fail(ErrorKind::Asset, "Invalid Bistro meshlet vertex");
+                        const auto split = builder.split(vertices, indices.subspan(first, count), mode);
+                        if (!split)
+                            return fail(ErrorKind::Asset, split.error());
 
-                        local.resize(count);
-                        std::ranges::transform(source, local.begin(), [low](uint32_t v) { return v - low; });
-                        remap.resize(count);
-                        triangles.resize(count);
-                        descriptors.resize(meshopt_buildMeshletsBound(count, maxVertices, maxTriangles));
-                        const auto size = meshopt_buildMeshletsScan(
-                            descriptors.data(), remap.data(), triangles.data(), local.data(), count,
-                            high - low + 1, maxVertices, maxTriangles);
+                        const auto low = builder.base;
                         uint32_t consumed = 0;
-                        for (const auto& m : std::span(descriptors).first(size))
+                        for (const auto& m : builder.descriptors)
                         {
-                            const auto ids = std::span(remap).subspan(m.vertex_offset, m.vertex_count);
+                            const auto ids = std::span(builder.remap).subspan(m.vertex_offset, m.vertex_count);
+                            const auto length = 3 * m.triangle_count;
+                            auto faces = std::span(builder.triangles).subspan(m.triangle_offset, length);
                             const auto bounds = Geometry::ComputeBounds(
                                 ids, [&](uint32_t v) { return vertices[low + v].position; });
                             if (!bounds)
                                 return fail(ErrorKind::Asset, "Invalid Bistro meshlet bounds");
 
-                            // Validate that the original index range is exactly the meshlet, including
-                            // winding.
-                            const auto length = 3 * m.triangle_count;
-                            for (uint32_t k = 0; k < length; ++k)
-                            {
-                                const auto vertex = triangles[m.triangle_offset + k];
-                                if (vertex >= ids.size() || consumed + k >= count ||
-                                    ids[vertex] != local[consumed + k])
-                                    return fail(ErrorKind::Asset, "Bistro meshlet changed index order");
-                            }
                             clusters.push_back({bounds->box.center, first + consumed, bounds->box.extents,
                                                 length, i, level});
                             if (rays && level == 0)
@@ -131,8 +113,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                     {first + consumed, material, m.vertex_count, m.triangle_count});
                                 for (uint32_t id : ids)
                                     rays->remap.push_back(low + id);
-                                const auto* begin = triangles.data() + m.triangle_offset;
-                                rays->indices.insert(rays->indices.end(), begin, begin + length);
+                                rays->indices.insert(rays->indices.end(), faces.begin(), faces.end());
                             }
                             if (packGeometry)
                             {
@@ -145,8 +126,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 if (!coneMaterials.empty())
                                 {
                                     const auto cone = meshopt_computeMeshletBounds(
-                                        ids.data(), triangles.data() + m.triangle_offset, m.triangle_count,
-                                        &vertices[low].position.x, high - low + 1,
+                                        ids.data(), faces.data(), m.triangle_count,
+                                        &vertices[low].position.x, builder.vertexCount,
                                         sizeof(Assets::MeshVertex));
                                     header |= packCone(coneMaterials[group.material], cone);
                                 }
@@ -155,9 +136,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 const auto offset = uint32_t(words.size());
                                 clusters.back().dataOffset = offset;
                                 words.push_back(header);
-                                // Keep indexed draws, ray primitive IDs and cone construction in scan order.
-                                // Only the raster payload can reorder triangles and rotate their corners.
-                                auto faces = std::span(triangles).subspan(m.triangle_offset, length);
+                                // Further local reordering only affects the mesh shader payload.
                                 if (appendMeshletPayload(words, ids, faces, low, compact, order))
                                 {
                                     words[offset] |= shortReferences;
@@ -166,9 +145,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             }
                             consumed += length;
                         }
-                        if (consumed != count)
-                            return fail(ErrorKind::Asset, "Incomplete Bistro meshlet coverage");
-                        levels[level] += uint32_t(size);
+                        levels[level] += uint32_t(builder.descriptors.size());
                     }
                 }
                 // Independent bounded batches prevent a large material from serializing all its work.

@@ -266,7 +266,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     range.vertexCount > MeshletData::maxVertices || !range.triangleCount ||
                     range.triangleCount > MeshletData::maxTriangles)
                     return false;
-                indexBase += 3 * range.triangleCount;
+                const size_t end = indexBase + 3 * range.triangleCount;
+                if (end > ray.indices.size() || end > m.indices.size() ||
+                    vertexBase + range.vertexCount > ray.remap.size())
+                    return false;
+                for (; indexBase < end; ++indexBase)
+                {
+                    const auto local = ray.indices[indexBase];
+                    if (local >= range.vertexCount || ray.remap[vertexBase + local] != m.indices[indexBase])
+                        return false;
+                }
                 vertexBase += range.vertexCount;
             }
             if (indexBase != ray.indices.size() || vertexBase != ray.remap.size())
@@ -362,7 +371,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                           (options.packMeshlets << 3) | (options.meshShader << 4) |
                           (options.taskShader << 5) | (options.clusters << 6) |
                           (uint32_t(options.filter) << 7) | (uint32_t(options.lodError) << 9) |
-                          (uint32_t(options.meshletOrder) << 10);
+                          (uint32_t(options.meshletOrder) << 10) | (uint32_t(options.meshletBuild) << 11);
             const bool enabled = mode == "on" || mode == "rebuild";
             const bool available = enabled && Cache::fingerprint(directory, key.source);
             fs::path path;

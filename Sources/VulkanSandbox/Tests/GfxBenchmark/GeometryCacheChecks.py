@@ -8,11 +8,11 @@ import tempfile
 
 
 def run(folder, expected, mode="on", packing="full", filtering="off", lod_error="standard",
-        order="scan"):
+        order="scan", build="scan"):
     env = dict(os.environ, EUGENIX_BISTRO_GEOMETRY_CACHE=mode,
                EUGENIX_BISTRO_GEOMETRY_DIR=str(folder), EUGENIX_BISTRO_PACKING=packing,
                EUGENIX_BISTRO_INDEX_FILTER=filtering, EUGENIX_BISTRO_LOD_ERROR_MODE=lod_error,
-               EUGENIX_BISTRO_MESHLET_ORDER=order,
+               EUGENIX_BISTRO_MESHLET_ORDER=order, EUGENIX_BISTRO_MESHLET_BUILD=build,
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_MESHOPT="full",
                EUGENIX_BISTRO_SUBMISSION="meshshader", EUGENIX_BISTRO_SHADOWS="pcf")
     app = subprocess.run([sys.argv[1], "81", "--frames", "4"], env=env, timeout=90,
@@ -24,7 +24,7 @@ def run(folder, expected, mode="on", packing="full", filtering="off", lod_error=
         raise RuntimeError(f"Bistro cache expected {expected}, exit {app.returncode}")
     return [line for line in log.splitlines() if line.startswith(
         ("Bistro |", "Bistro LOD error ", "Bistro index filter ", "Bistro meshopt ", "Bistro meshlets |",
-         "Bistro meshlet order ", "Bistro packing ", "Bistro LOD indices"))]
+         "Bistro meshlet build ", "Bistro meshlet order ", "Bistro packing ", "Bistro LOD indices"))]
 
 
 with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
@@ -65,6 +65,12 @@ with tempfile.TemporaryDirectory(prefix="BistroCache-", dir=Path.cwd()) as temp:
                               for line in baseline] or
                 run(root, "hit", order="level1") != optimized):
             raise RuntimeError("Meshlet reordering changed the layout or reused another cache entry")
+    entries = len(list(root.glob("*.cache")))
+    spatial = run(root, "miss", build="spatial")
+    if (len(list(root.glob("*.cache"))) != entries + 1 or
+            not any(line.startswith("Bistro meshlet build spatial |") for line in spatial) or
+            run(root, "hit", build="spatial") != spatial):
+        raise RuntimeError("Spatial clusters lost their cache entry or changed during round trip")
     if run(root, "hit") != baseline:
         raise RuntimeError("A cooking variant changed the reference cache")
 

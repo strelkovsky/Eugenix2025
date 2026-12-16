@@ -142,7 +142,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 const auto& range = data.ranges[i];
                 auto& item = (*entries)[i];
                 item = {};
-                // Scan meshlets preserve source order, so this is also the UV index base for ray hits.
+                // Both builders store triangles in the order used for UV lookup in the cooked index buffer.
                 item.clusterID = range.first;
                 item.baseGeometryIndexAndGeometryFlags.geometryIndex = range.group;
                 item.triangleCount = range.triangleCount;

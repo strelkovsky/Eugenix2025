@@ -1,0 +1,96 @@
+#pragma once
+
+#include "Engine/Assets/Assimp.h"
+#include <meshoptimizer.h>
+#include <algorithm>
+#include <cstdint>
+#include <expected>
+#include <span>
+#include <vector>
+
+namespace Eugenix::Vulkan::Tutorial::Bistro
+{
+    enum class MeshletBuild : uint32_t
+    {
+        Scan,
+        Spatial
+    };
+
+    // Reuse scratch storage across primitives. Each call owns exactly one LOD index range.
+    struct MeshletBuilder
+    {
+        static constexpr uint32_t maxVertices = 64, maxTriangles = 124;
+        static constexpr uint32_t minTriangles = maxTriangles / 4;
+        static constexpr float fillWeight = .5f;
+
+        std::vector<meshopt_Meshlet> descriptors;
+        std::vector<uint32_t> remap;
+        std::vector<unsigned char> triangles;
+        uint32_t base{}, vertexCount{};
+
+        [[nodiscard]] std::expected<void, const char*> split(
+            std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices, MeshletBuild mode)
+        {
+            if (indices.empty() || indices.size() % 3 || indices.size() > UINT32_MAX)
+                return std::unexpected("Invalid Bistro meshlet index count");
+
+            // Rebase the temporary input to bound the vertex lookup table by this primitive.
+            const auto [low, high] = std::ranges::minmax(indices);
+            if (high >= vertices.size() || high == UINT32_MAX)
+                return std::unexpected("Invalid Bistro meshlet vertex");
+            base = low;
+            vertexCount = high - low + 1;
+            const size_t count = indices.size();
+            local.resize(count);
+            std::ranges::transform(indices, local.begin(), [low](uint32_t v) { return v - low; });
+            remap.resize(count);
+            triangles.resize(count);
+
+            // The spatial bound uses the minimum split target, even on a short final cluster.
+            const bool spatial = mode == MeshletBuild::Spatial;
+            const auto bound = meshopt_buildMeshletsBound(count, maxVertices,
+                                                          spatial ? minTriangles : maxTriangles);
+            descriptors.resize(bound);
+            size_t size;
+            if (spatial)
+                size = meshopt_buildMeshletsSpatial(
+                    descriptors.data(), remap.data(), triangles.data(), local.data(), count,
+                    &vertices[base].position.x, vertexCount, sizeof(Assets::MeshVertex),
+                    maxVertices, minTriangles, maxTriangles, fillWeight);
+            else
+                size = meshopt_buildMeshletsScan(descriptors.data(), remap.data(), triangles.data(),
+                                                 local.data(), count, vertexCount, maxVertices, maxTriangles);
+            descriptors.resize(size);
+
+            // Indexed draws, CLAS hit UVs and the OMM bake must agree on every triangle and corner.
+            // Expand spatial clusters back into the same range before any raster-only reordering.
+            size_t cursor = 0;
+            for (const auto& m : descriptors)
+            {
+                const size_t length = 3 * m.triangle_count;
+                if (!m.vertex_count || !m.triangle_count || m.vertex_count > maxVertices ||
+                    m.triangle_count > maxTriangles || cursor + length > count ||
+                    size_t(m.vertex_offset) + m.vertex_count > count || m.triangle_offset + length > count)
+                    return std::unexpected("Invalid Bistro meshlet descriptor");
+                for (size_t i = 0; i < length; ++i)
+                {
+                    const auto id = triangles[m.triangle_offset + i];
+                    if (id >= m.vertex_count || remap[m.vertex_offset + id] >= vertexCount)
+                        return std::unexpected("Invalid Bistro meshlet reference");
+                    const auto vertex = remap[m.vertex_offset + id];
+                    if (spatial)
+                        indices[cursor] = base + vertex;
+                    else if (vertex != local[cursor])
+                        return std::unexpected("Bistro meshlet changed index order");
+                    ++cursor;
+                }
+            }
+            if (cursor != count)
+                return std::unexpected("Incomplete Bistro meshlet coverage");
+            return {};
+        }
+
+      private:
+        std::vector<uint32_t> local;
+    };
+} // namespace Eugenix::Vulkan::Tutorial::Bistro
