@@ -59,6 +59,47 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return (size.width == 1 && size.height == 1) || !(frame & 1) ? 1.f : -1.f;
     }
 
+    // Saved with the submitted slot. A mode switch may happen before its fence signals.
+    struct CullLayout
+    {
+        bool enabled{}, gather{}, depth{}, temporal{};
+
+        constexpr bool operator==(const CullLayout&) const = default;
+
+        constexpr unsigned checkpoints() const
+        {
+            // Depth-only occluders have no gather. Temporal streams both gather.
+            const unsigned stream = 1u + gather;
+            return enabled ? stream + (temporal ? stream : unsigned(depth)) : 0u;
+        }
+    };
+
+    struct StreamTimings
+    {
+        double cull{}, gather{}, draw{};
+
+        constexpr double add(std::span<const double> intervals, size_t& source, bool gathered)
+        {
+            const double c = intervals[source++];
+            const double g = gathered ? intervals[source++] : 0.;
+            const double d = intervals[source++];
+            cull += c;
+            gather += g;
+            draw += d;
+            return c + g + d;
+        }
+
+        constexpr StreamTimings operator+(const StreamTimings& other) const
+        {
+            return {cull + other.cull, gather + other.gather, draw + other.draw};
+        }
+
+        constexpr StreamTimings mean(unsigned frames) const
+        {
+            return frames ? StreamTimings{cull / frames, gather / frames, draw / frames} : StreamTimings{};
+        }
+    };
+
     struct PassTimings
     {
         static constexpr std::array names = {"Depth prepass", "Hi-Z build", "Geometry + lighting",
@@ -70,12 +111,30 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned denoise = 5;
         static constexpr unsigned lighting = 6;
         static constexpr unsigned startupCount = 3;
-        static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1;
+        static constexpr unsigned maxCullCheckpoints = 4;
+        static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 + maxCullCheckpoints;
         static constexpr size_t common = names.size() - 4;
 
         std::array<double, names.size()> sums{};
         unsigned frames{};
         bool deferred{}, rays{}, filtered{}, checkerboard{};
+        CullLayout layout{};
+        StreamTimings first, main;
+
+        // Only the two geometry intervals are subdivided. Keep their original totals
+        // in sums[] so frame time, percentages and old log parsers remain comparable.
+        constexpr void addGeometry(std::span<const double> intervals, size_t& source)
+        {
+            if (layout.enabled && (layout.temporal || layout.depth))
+                sums[0] += first.add(intervals, source, layout.temporal && layout.gather);
+            else
+                sums[0] += intervals[source++];
+            sums[1] += intervals[source++]; // Hi-Z build
+            if (layout.enabled)
+                sums[2] += main.add(intervals, source, layout.gather);
+            else
+                sums[2] += intervals[source++];
+        }
 
         constexpr bool active(size_t index) const
         {
@@ -83,10 +142,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (index != denoise || filtered) && (index != lighting || deferred);
         }
 
-        constexpr void add(std::span<const double> intervals)
+        constexpr void add(std::span<const double> intervals, CullLayout profile = {})
         {
+            if (intervals.size() < profile.checkpoints() || (frames && profile != layout))
+                return;
             // Each successive mode adds one interval, though fill runs before the filter.
-            const size_t n = intervals.size();
+            const size_t n = intervals.size() - profile.checkpoints();
             if (n < common || n > names.size() ||
                 (frames && n != common + deferred + rays + filtered + checkerboard))
                 return;
@@ -94,8 +155,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             rays = n >= common + 2;
             filtered = n >= common + 3;
             checkerboard = n == names.size();
+            layout = profile;
             size_t source = 0;
-            for (size_t i = 0; i < names.size(); ++i)
+            addGeometry(intervals, source);
+            for (size_t i = shadows; i < names.size(); ++i)
                 if (active(i))
                     sums[i] += intervals[source++];
             ++frames;
@@ -121,6 +184,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return names[index];
         }
 
+        // Both the panel and the log show the same non-overlapping intervals.
+        void streams(const auto& emit) const
+        {
+            if (!frames || !layout.enabled)
+                return;
+            if (layout.temporal || layout.depth)
+                emit(layout.temporal ? "Early" : "Depth", first.mean(frames), layout.temporal && layout.gather);
+            emit(layout.temporal ? "Late" : "Main", main.mean(frames), layout.gather);
+            if (layout.temporal || layout.depth)
+                emit("Total", (first + main).mean(frames), layout.gather);
+        }
+
         void print(bool temporal, Shading shading) const
         {
             if (!frames)
@@ -133,6 +208,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (active(i))
                     std::printf(" | %s %.4f ms", label(i, temporal, shading), average(i));
             std::puts("");
+            if (layout.enabled)
+            {
+                std::printf("Bistro GPU culling (%u frames)", frames);
+                streams([](const char* name, StreamTimings times, bool gathered)
+                {
+                    std::printf(" | %s cull %.4f ms", name, times.cull);
+                    if (gathered)
+                        std::printf(" | %s gather %.4f ms", name, times.gather);
+                    std::printf(" | %s draw %.4f ms", name, times.draw);
+                });
+                std::puts("");
+            }
         }
     };
 
@@ -325,7 +412,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         void complete(const RenderStats& frame, VkExtent2D extent, std::span<const double> intervals,
-                      Visibility camera)
+                      Visibility camera, CullLayout profile)
         {
             if (finished)
                 return;
@@ -336,7 +423,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
             if (frame.gpuMs)
             {
-                passes.add(intervals);
+                passes.add(intervals, profile);
                 times[queries++] = *frame.gpuMs;
                 gpu += *frame.gpuMs;
             }

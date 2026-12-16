@@ -119,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             _showLive = false;
         }
 
-        void sample(std::span<const double> intervals, size_t expected)
+        void sample(std::span<const double> intervals, size_t expected, CullLayout profile)
         {
             // The startup counts of forward and deferred can also occur in steady-state ray modes.
             if (intervals.size() == expected + PassTimings::startupCount)
@@ -132,7 +132,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return;
             }
 
-            _current.add(intervals);
+            if (intervals.size() != expected)
+                return;
+            if (_current.frames && _current.layout != profile)
+                _current = {};
+            _current.add(intervals, profile);
             const auto now = glfwGetTime();
             if (now >= _nextUpdate)
             {
@@ -154,6 +158,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto& timings = run.finished && !_showLive ? run.passes : _live;
             if (timings.frames)
             {
+                if (timings.layout.enabled)
+                    drawCulling(timings);
                 const double sum = std::accumulate(timings.sums.begin(), timings.sums.end(), 0.);
                 ImGui::Text("Mean %.3f ms   /   %u frames", sum / timings.frames, timings.frames);
                 if (ImGui::BeginTable("Pass timings", 4, ImGuiTableFlags_SizingFixedFit))
@@ -165,7 +171,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             continue;
                         const auto fraction = sum > 0 ? float(timings.sums[i] / sum) : 0.f;
                         ImGui::TableNextColumn();
-                        ImGui::TextUnformatted(timings.label(i, run.temporal, run.shading));
+                        ImGui::TextUnformatted(timings.label(i, timings.layout.temporal, run.shading));
                         ImGui::TableNextColumn();
                         ImGui::Text("%.3f ms", timings.average(i));
                         ImGui::TableNextColumn();
@@ -189,6 +195,33 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
       private:
+        static void drawCulling(const PassTimings& timings)
+        {
+            ImGui::TextUnformatted("GPU culling (ms, included in geometry passes)");
+            if (!ImGui::BeginTable("Culling timings", 4, ImGuiTableFlags_SizingFixedFit))
+                return;
+            ImGui::TableSetupColumn("Stream");
+            ImGui::TableSetupColumn("Cull");
+            ImGui::TableSetupColumn("Gather");
+            ImGui::TableSetupColumn("Draw");
+            ImGui::TableHeadersRow();
+            timings.streams([](const char* name, StreamTimings times, bool gathered)
+            {
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(name);
+                ImGui::TableNextColumn();
+                ImGui::Text("%.4f", times.cull);
+                ImGui::TableNextColumn();
+                if (gathered)
+                    ImGui::Text("%.4f", times.gather);
+                else
+                    ImGui::TextDisabled("-");
+                ImGui::TableNextColumn();
+                ImGui::Text("%.4f", times.draw);
+            });
+            ImGui::EndTable();
+        }
+
         std::optional<std::array<double, PassTimings::startupCount>> _startup;
         PassTimings _current, _live;
         double _nextUpdate{};

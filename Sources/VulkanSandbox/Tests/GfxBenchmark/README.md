@@ -3433,3 +3433,103 @@ foreach ($offset in -1, 0, 1, 2, 3) {
     }
 }
 ```
+
+## Этап 47 · Niagara — GPU Culling Profiler
+
+В тесте 81 можно узнать, сколько времени GPU тратит на подготовку команд и сколько остаётся на отрисовку. Настройка **GPU culling profiler** включена по умолчанию для непрямой отрисовки. В ImGui она доступна после замера. Для контрольного запуска задай `EUGENIX_BISTRO_CULL_PROFILER=off`. Переключение в панели начинает новый замер и сбрасывает историю видимости без перезагрузки сцены.
+
+### Как читать показатели
+
+[Профилировщик](GpuProfiler.h) показывает разбивку в миллисекундах за кадр. После замера доступны средние за 600 кадров и режим `Live`. В консоли к прежней строке `Bistro GPU passes` добавляется `Bistro GPU culling`. Разбивка уже учтена в суммарных временах проходов. При расчёте времени кадра складывать две строки нельзя.
+
+| Показатель | Какие команды входят в интервал |
+|---|---|
+| Cull | Compute-проход видимости, выбор LOD и генерация локальных команд. При наличии Hi-Z сюда входит чтение пирамиды. Для глубины сюда входит отбор окклюдеров. |
+| Gather | Сборка общего потока непрямых команд из локальных списков. Прочерк означает, что отдельного запуска этого шейдера нет. |
+| Draw | Оставшаяся часть прохода до следующей границы профилировщика. Включает непрямые вызовы, работу графического конвейера, переходы ресурсов и при необходимости копирование счётчиков. Проверки внутри task- и mesh-шейдеров тоже попадают сюда. |
+| Hi-Z build | Отдельный показатель в основной таблице. Построение пирамиды не входит в Cull, Gather и Draw. |
+
+| Режим | Строки разбивки | Дополнительные метки за кадр |
+|---|---|---:|
+| Direct | Отсечение на CPU, разбивки GPU нет | 0 |
+| MDI, Compact | Main без Gather | 1 |
+| Bindless | Main | 2 |
+| Hi-Z с отдельным проходом глубины | Depth без Gather, Main, Total | 3 |
+| Temporal, Meshlets, Mesh Shader, Task Shader | Early, Late, Total | 4 |
+
+При отключении отсечения через F10 двухпроходные режимы переходят на один поток Main. В нём остаётся подготовка команд. Для строк Early и Late действует равенство `Cull + Gather + Draw = время соответствующего прохода геометрии`. Строка Total суммирует оба потока по столбцам.
+
+### Реализация
+
+[GfxBenchmark.h](GfxBenchmark.h) ставит метки после отбора окклюдеров, отсечения и сборки команд. Конец отрисовки уже отмечался на этапе 1. [Схема измерений](Indirect.h) сохраняется вместе с отправленным кадром. Это позволяет разобрать результат после сигнала fence того же слота, даже если настройки успели измениться.
+
+[PassTimings](Measurement.h) объединяет интервалы обратно в исходные проходы и отдельно накапливает детали. При чтении времени OMM, построения и компактизации ускоряющих структур учитывается фактическое число дополнительных меток. Используется существующий [пул timestamp queries](../../Render/Vulkan/GpuTimestamps.h), без дополнительного ожидания на CPU. При отсутствии поддержки временных меток остаётся `GPU timestamps N/A`.
+
+Это разность соседних временных меток в командном буфере. На неё влияют барьеры и перекрытие работы GPU. Для оценки времени всего кадра полезен контрольный прогон без дополнительных меток.
+
+### Результаты на Bistro
+
+GeForce RTX 3060, Release, 1920 × 1080, два кадра в полёте. Mesh-шейдеры, гибридные мешлеты 64/96, SPD, `legacy`, compute-освещение и шахматные тени. Для отсечения по пирамиде видимости и выбора LOD использован AABB, бюджет камеры 1 px. Захват и аппаратные запросы числа примитивов выключены. После прогрева каждой конфигурации сделано по четыре запуска в циклическом порядке с 600 измеренными кадрами на запуск.
+
+В таблице приведены медианы по запускам. Каждый столбец рассчитан отдельно. Cull, Gather и Draw суммируют ранний и поздний проходы внутри каждого запуска.
+
+| Границы Hi-Z | Cull, мс | Gather, мс | Draw, мс | G-Buffer, мс | Кадр GPU, мс | Диапазон средних GPU, мс |
+|---|---:|---:|---:|---:|---:|---:|
+| AABB | 0,0862 | 0,0183 | 0,6968 | 0,8015 | 3,481 | 3,475–3,483 |
+| Сфера | 0,0869 | 0,0184 | 0,7100 | 0,8152 | 3,495 | 3,490–3,500 |
+| Hybrid | 0,0862 | 0,0183 | 0,6958 | 0,8004 | 3,479 | 3,447–3,483 |
+| AABB, разбивка выключена | — | — | — | 0,7991 | 3,478 | 3,475–3,480 |
+
+Для AABB раннее отсечение заняло 0,0401 мс, позднее 0,0459 мс. Вместе с Gather подготовка команд составила около 13% времени двух проходов G-Buffer и 3% времени кадра. В одном из запусков AABB отдельно измеренное построение Hi-Z заняло 0,0402 мс.
+
+Разница медиан кадра с дополнительными метками и без них составила 0,003 мс при пересекающихся диапазонах. Это оценка для данного маршрута и GPU. У AABB и Hybrid медианы Cull практически одинаковы. У сферы основная часть разницы относительно AABB пришлась на Draw (+0,0132 мс), что согласуется с большим числом отрисованных треугольников на этапе 46. Для сравнения следующих оптимизаций оставляем AABB и `legacy`.
+
+### Проверка и воспроизведение
+
+[RenderStatsChecks.cpp](../RenderStatsChecks.cpp) проверяет разбор интервалов при разных режимах, отсутствие данных, смену схемы и смещения проходов теней. [BistroCullingProfiler](CullingProfilerChecks.py) сверяет суммы с основными проходами и временем кадра с учётом округления вывода. Проверены Direct, MDI, Bindless, Hi-Z и Temporal. Для Temporal также выполнен контрольный запуск без разбивки.
+
+В отдельном тесте с PCF все 35 контрольных кадров побайтно совпали при включении и отключении разбивки, а также с AABB этапа 46. В обоих запусках аппаратные запросы показали 455 638 треугольников за кадр и 0 расхождений с расчётом видимости за 600 кадров. В ImGui последовательность включено → выключено → включено дала три замера при одной загрузке геометрии.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^BistroCullingProfiler$'
+
+$env:EUGENIX_BISTRO_HIZ_MIP = "legacy"
+$env:EUGENIX_BISTRO_FRUSTUM_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_BOUNDS = "aabb"
+$env:EUGENIX_BISTRO_LOD_PIXEL_BUDGET = "1"
+$env:EUGENIX_BISTRO_LOD = "auto"
+$env:EUGENIX_BISTRO_LOD_GENERATION = "independent"
+$env:EUGENIX_BISTRO_LOD_ERROR_MODE = "standard"
+$env:EUGENIX_BISTRO_LOD_WEIGHTS = "default"
+$env:EUGENIX_BISTRO_RT_LOD = "auto"
+$env:EUGENIX_BISTRO_RT_LOD_ERROR = "0.01"
+$env:EUGENIX_BISTRO_INDEX_FILTER = "off"
+$env:EUGENIX_BISTRO_VERTEX_REMAP = "off"
+$env:EUGENIX_BISTRO_MESHOPT = "full"
+$env:EUGENIX_BISTRO_PACKING = "full"
+$env:EUGENIX_BISTRO_TEXTURES = "full"
+$env:EUGENIX_BISTRO_MESHLET_BUILD = "hybrid"
+$env:EUGENIX_BISTRO_MESHLET_TRIANGLES = "96"
+$env:EUGENIX_BISTRO_MESHLET_ORDER = "scan"
+$env:EUGENIX_BISTRO_SUBMISSION = "meshshader"
+$env:EUGENIX_BISTRO_MESH_GROUP_SIZE = "32"
+$env:EUGENIX_BISTRO_MESH_QUERIES = "off"
+$env:EUGENIX_BISTRO_TRIANGLES = "off"
+$env:EUGENIX_BISTRO_DESCRIPTOR_HEAP = "on"
+$env:EUGENIX_BISTRO_CLAS = "on"
+$env:EUGENIX_BISTRO_OMM = "off"
+$env:EUGENIX_BISTRO_PYRAMID = "spd"
+$env:EUGENIX_BISTRO_SHADING = "compute"
+$env:EUGENIX_BISTRO_SHADOWS = "checkerboard"
+$env:EUGENIX_BISTRO_GEOMETRY_CACHE = "on"
+
+$modes = "aabb:on", "sphere:on", "hybrid:on", "aabb:off"
+foreach ($offset in 3, 0, 1, 2, 3) {
+    for ($i = 0; $i -lt $modes.Count; ++$i) {
+        $mode = $modes[($offset + $i) % $modes.Count] -split ":"
+        $env:EUGENIX_BISTRO_HIZ_BOUNDS = $mode[0]
+        $env:EUGENIX_BISTRO_CULL_PROFILER = $mode[1]
+        .\Build\Vulkan\Release\VulkanSandbox.exe 81 --frames-in-flight 2 --frames 664
+    }
+}
+```

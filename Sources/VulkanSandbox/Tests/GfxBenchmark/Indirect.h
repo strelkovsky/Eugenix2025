@@ -116,6 +116,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Buffer* meshCounters{};
         std::span<const MeshCounters> meshResults;
         uint32_t meshQueryCount{};
+        CullLayout profile{};
         bool triangleStats{};
         bool taskShader{};
         bool pending{}, byMaterial{}, compact{}, hiz{}, temporal{}, meshlets{}, meshShader{};

@@ -734,6 +734,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb or sphere");
             _sphereFrustum = frustum == "sphere";
 
+            const auto cullProfiler = Bistro::environment("EUGENIX_BISTRO_CULL_PROFILER");
+            if (!cullProfiler.empty() && cullProfiler != "on" && cullProfiler != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CULL_PROFILER must be on or off");
+            _profileCulling = cullProfiler != "off";
+
             const auto hiz = Bistro::environment("EUGENIX_BISTRO_HIZ_BOUNDS");
             if (!hiz.empty() && hiz != "aabb" && hiz != "sphere" && hiz != "hybrid")
                 return fail(ErrorKind::Initialization,
@@ -1058,12 +1063,14 @@ namespace Eugenix::Vulkan::Tutorial
                 heaps->invalidate();
             if (completed == Completion::Compact)
                 _profiler.memory.lighting -= _rays->savedBytes;
+            Bistro::CullLayout profile{};
             // Complete the same slot that was submitted, even if the UI has since changed the mode.
             if (!_indirectFrames.empty())
             {
                 auto& slot = _indirectFrames[_frameIndex];
                 if (slot.pending)
                 {
+                    profile = slot.profile;
                     const auto parts = slot.byMaterial ? _groups.size() : _primitives.size();
                     const auto batches = slot.meshlets ? _batchMaterials.size() : _groups.size();
                     std::span<const Bistro::GroupSummary> early;
@@ -1095,7 +1102,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
             const auto passes = Bistro::PassTimings::common + usesGBuffer() + _rayEnabled + softShadows() +
-                                checkerboardShadows();
+                                checkerboardShadows() + profile.checkpoints();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
             if (completed != Completion::None)
@@ -1106,7 +1113,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (startup || intervals.size() == passes + extra)
                 {
                     const auto first = startup ? Bistro::PassTimings::startupCount : 0;
-                    auto index = first + Bistro::PassTimings::shadows;
+                    auto index = first + Bistro::PassTimings::shadows + profile.checkpoints();
                     if (bake)
                     {
                         _rays->opacity->bakeMs = intervals[index++];
@@ -1126,10 +1133,10 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
                 if (startup)
-                    _profiler.sample(intervals, passes + extra);
+                    _profiler.sample(intervals, passes + extra, profile);
             }
             else
-                _profiler.sample(intervals, passes);
+                _profiler.sample(intervals, passes, profile);
             if (_pending[_frameIndex])
             {
                 // Report the same starting view for short comparisons, outside the timed interval.
@@ -1143,7 +1150,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 view.levels[1], view.levels[2], usesMeshlets() ? "meshlets" : "primitives",
                                 view.triangles);
                 }
-                _run.complete(frame, extent, intervals, *_pending[_frameIndex]);
+                _run.complete(frame, extent, intervals, *_pending[_frameIndex], profile);
                 _pending[_frameIndex].reset();
                 if (_run.finished)
                 {
@@ -1343,6 +1350,9 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
                                     _run.percentile(99));
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
+                    if (_submission != Submission::Direct &&
+                        ImGui::Checkbox("GPU culling profiler", &_profileCulling))
+                        restart();
                     const bool clusters = usesMeshlets();
                     if (clusters)
                         ImGui::Text("Meshlets   %.1f / %.1f in frustum", _run.visibleParts, _run.candidates);
@@ -1887,6 +1897,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
                         .auxiliary = slot.earlyCounters};
             EX_TRY(run(_occluders, uint32_t(_groups.size())));
+            if (slot.profile.enabled)
+                EX_TRY(gpuCheckpoint(cmd)); // Depth commands, before the occluder draw.
 
             begin({}, _depth);
             bindings = {.vertices = _gpuMaterials};
@@ -1986,6 +1998,7 @@ namespace Eugenix::Vulkan::Tutorial
             slot.compact = usesBindless() || _submission == Submission::Compact;
             slot.hiz = _submission == Submission::HiZ && frustum.cull;
             slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && frustum.cull;
+            slot.profile = {_profileCulling, usesBindless(), slot.hiz, slot.temporal};
             slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
                                       ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
                                       : 0;
@@ -2067,6 +2080,8 @@ namespace Eugenix::Vulkan::Tutorial
                 bindings.textures[0] = useSpd() ? _atlas : _pyramid;
             // Renderer::dispatch publishes compute writes to subsequent indirect reads.
             EX_TRY(run(_cull, batches));
+            if (slot.profile.enabled)
+                EX_TRY(gpuCheckpoint(cmd)); // Visibility, LOD and local command generation.
             if (bindless)
             {
                 _gather.shader = slot.taskShader   ? "BistroTaskGather.comp"
@@ -2075,6 +2090,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
                 bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
                 EX_TRY(run(_gather, batches));
+                if (slot.profile.enabled)
+                    EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
             }
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -2530,6 +2547,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _byMaterial{}, _lastCulling{}, _autoLod{};
         float _lodPixels = 1.f;
         bool _sphereLod{}, _sphereFrustum{};
+        bool _profileCulling = true;
         Render::RenderQueue _queue;
         Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};

@@ -140,6 +140,49 @@ namespace
                deferred.average(5) == 0 && deferred.average(6) == 4 && deferred.average(11) == 9;
     }
 
+    constexpr bool checkCullingTimings()
+    {
+        using namespace Eugenix::Vulkan::Tutorial::Bistro;
+        constexpr CullLayout mdi{true}, bindless{true, true}, depth{true, true, true};
+        constexpr CullLayout temporal{true, true, false, true};
+        static_assert(temporal.checkpoints() == PassTimings::maxCullCheckpoints);
+        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+        constexpr auto full = std::size(values);
+        PassTimings passes;
+        passes.add(values, temporal);
+        passes.add({}, temporal);
+        passes.add(values, temporal);
+        passes.add(std::span(values).first(full - 1), depth); // Same shading, different layout.
+        const auto total = (passes.first + passes.main).mean(passes.frames);
+        if (passes.frames != 2 || total.cull != 6 || total.gather != 8 || total.draw != 10 ||
+            passes.average(0) != 6 || passes.average(1) != 4 || passes.average(2) != 18 ||
+            passes.average(PassTimings::shadows) != 8 || passes.average(11) != 16)
+            return false;
+
+        for (auto layout : {mdi, bindless, depth, temporal, CullLayout{false, true, false, true}})
+        {
+            PassTimings forward;
+            const size_t count = PassTimings::common + layout.checkpoints();
+            forward.add(std::span(values).first(count), layout);
+            double sum = 0;
+            for (double ms : forward.sums)
+                sum += ms;
+            if (forward.frames != 1 || forward.deferred || sum != double(count * (count + 1)) / 2)
+                return false;
+            if (layout == depth && (forward.first.cull != 1 || forward.first.gather != 0 ||
+                                    forward.first.draw != 2 || forward.average(1) != 3 ||
+                                    forward.main.cull != 4 || forward.main.gather != 5 || forward.main.draw != 6))
+                return false;
+            if (layout == mdi && (forward.main.cull != 3 || forward.main.gather != 0 || forward.main.draw != 4))
+                return false;
+            if (layout == bindless && forward.main.gather != 4)
+                return false;
+            if (!layout.enabled && forward.main.draw != 0)
+                return false;
+        }
+        return true;
+    }
+
     constexpr bool checkShadowGrid()
     {
         using namespace Eugenix::Vulkan::Tutorial::Bistro;
@@ -330,6 +373,7 @@ namespace
     static_assert(checkIndirectCounters());
     static_assert(checkBistroReduction());
     static_assert(checkPassTimings());
+    static_assert(checkCullingTimings());
     static_assert(checkShadowGrid());
     static_assert(checkLightingGrid());
     static_assert(checkLocalMemory());
