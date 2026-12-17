@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting) и [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -31,6 +31,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | Клавиша | Действие |
 | --- | --- |
 | F1 | Показать или скрыть панель Bistro |
+| T | Включить или выключить SSR при активном IBL и повторить замер |
+| V | Показать или скрыть маску вклада SSR |
 | R | Переключить общую карту, локальные пробы и коррекцию параллакса |
 | I | Сравнить PBR с IBL и без него на том же маршруте |
 | B | Переключить PBR и Legacy, обновить отражения и запустить замер |
@@ -4689,7 +4691,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off
 }
 ```
 
@@ -4762,6 +4764,55 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off
 }
 ```
+
+## Качество изображения · Этап 4 — Screen Space Reflections
+
+У входа в кафе посмотри на отражение синего скутера, фонарей и красных маркиз в брусчатке. Локальная проба видит улицу из фиксированной точки. SSR находит отражённый объект в текущем кадре и уточняет положение его отражения при движении камеры.
+
+**T** включает или выключает SSR и повторяет замер. **V** показывает вес экранного отражения. Белый означает полное замещение зеркальной составляющей пробы, чёрный сохраняет её целиком. Серый показывает смешивание. При переключении **V** во время замера отсчёт начинается заново. После замера в панели **F1** можно изменить дальность луча от 2 до 60 единиц сцены. По умолчанию она равна 36.
+
+```powershell
+$env:EUGENIX_BISTRO_PROFILE = "performance"
+$env:EUGENIX_BISTRO_LIGHTING = "pbr"
+$env:EUGENIX_BISTRO_IBL = "on"
+$env:EUGENIX_BISTRO_PROBES = "corrected"
+$env:EUGENIX_BISTRO_SSR = "on"    # on, off, mask
+Build/Vulkan/Release/VulkanSandbox.exe 81
+```
+
+По умолчанию SSR работает вместе с PBR и IBL во всех трёх режимах проб. В Legacy, без IBL или если недоступна хотя бы одна из требуемых возможностей (compute, пирамида глубины R32F) проходы пропускаются. В строке `Bistro SSR` указан фактический режим.
+
+### Как формируется отражение
+
+1. **SSR depth** строит пирамиду ближайшей глубины по итоговому буферу камеры. Для отсечения геометрии нужна самая дальняя глубина до поздней отрисовки. Оба прохода используют [BistroReduce.comp](../../Shaders/GfxBenchmark/BistroReduce.comp) с разными операциями и могут занимать одну и ту же память по очереди. Атлас SPD остаётся отдельным.
+2. **SSR trace + resolve** запускает [BistroSSR.comp](../../Shaders/GfxBenchmark/BistroSSR.comp) в полном разрешении группами 8 × 8. Направление отражения задаёт нормаль материала. Луч проходит по ячейкам пирамиды за 80 шагов или меньше и уточняет пересечение на исходной глубине. Проверка толщины в единицах сцены и ориентации поверхности отсеивает ложные попадания.
+3. Шейдер берёт цвет попадания из освещённого HDR-кадра до атмосферы и bloom. Фильтр из пяти выборок смягчает отражение с ростом шероховатости. Вес SSR падает у границ экрана, на дальних и сомнительных попаданиях, а также при шероховатости от 0,26 до 0,54. Более матовые поверхности пропускают трассировку.
+4. [BistroReflections.glsl](../../Shaders/GfxBenchmark/BistroReflections.glsl) задаёт общие для освещения и SSR расчёты отражения проб и отклика материала. К исходному HDR добавляется взвешенная разность экранного отражения и пробы с тем же откликом BRDF и интенсивностью IBL. Прямой свет и диффузное освещение сохраняются. Результат записывается в отдельный RGBA16F, альфа хранит вес SSR.
+
+Deferred и Compute Lighting используют готовый G-Buffer. В Forward при активном SSR фрагментный шейдер выводит HDR и три RGBA8 за один проход. На RTX 3060 при 1920 × 1080 для этого G-Buffer требуется дополнительно 25,31 МиБ. В профиле `performance` с Deferred разница между чистыми запусками с SSR и без него составила 20,3 МиБ на HDR и пирамиду. При переключении **T** выделенные буферы сохраняются до изменения размера окна.
+
+### Ограничения
+
+В буфере глубины видна только ближайшая поверхность. Скрытые объекты, небо и области за границей экрана остаются на пробах. На тонких силуэтах и при движении камеры переход между источниками иногда заметен. Временного накопления пока нет. Для сравнения подходов см. [McGuire и Mara, Efficient GPU Screen-Space Ray Tracing](https://jcgt.org/published/0003/04/04/) и [FidelityFX SSSR](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/stochastic-screen-space-reflections/).
+
+### Проверка и измерения
+
+`BistroLighting` проверяет переключение **T**, состояние SSR при смене моделей освещения и повторное использование карт. [PerformanceTuning.py](PerformanceTuning.py) записывает в CSV режим `ssr` и время обоих активных проходов. Для повторения прежних замеров с IBL укажи `--ssr off`.
+
+```powershell
+foreach ($mode in "off", "on") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --warmup 1 --runs 6
+}
+```
+
+Для контрольного сравнения использовалась RTX 3060, Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF, пробы с коррекцией. В отличие от двух отдельных запусков скрипта выше, здесь режимы чередовались в одном процессе. После прогрева каждого режима три раза повторялась последовательность `on → off → off → on`. В таблице приведены медианы шести проездов по 600 кадров для каждого режима.
+
+| Режим | SSR depth, мс | SSR trace + resolve, мс | Кадр GPU, мс | p95, мс |
+| --- | ---: | ---: | ---: | ---: |
+| Только пробы | — | — | 1,958 | 2,261 |
+| Пробы и SSR | 0,097 | 1,054 | 3,039 | 3,468 |
+
+На этом маршруте время кадра выросло на 1,081 мс (55 %). Два прохода SSR заняли суммарно около 1,15 мс. Разница с общим приростом связана с изменением времени остальных проходов. Для сравнения стоимости самих проб и освещения отключай SSR.

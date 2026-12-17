@@ -504,6 +504,14 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro compute lighting unavailable at requested size, using %s\n",
                             Bistro::shadingName(_shading));
             }
+            // SSR can use the depth hierarchy even with direct draw submission.
+            VkFormatProperties format{};
+            vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
+            _canDepthPyramid = compute && (format.optimalTilingFeatures & required) == required;
+            if (_ssr && !_canDepthPyramid)
+                std::puts("Bistro SSR unavailable, using environment lighting");
+
             if (!_config.vulkan.features.multiDrawIndirect || !compute ||
                 _groups.size() > props.limits.maxComputeWorkGroupCount[0] ||
                 _primitives.size() > props.limits.maxStorageBufferRange / sizeof(Bistro::CullPrimitive))
@@ -520,10 +528,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _config.vulkan.features.drawIndirectFirstInstance && _primitives.size() <= _maxIndirectCount)
                 EX_TRY(prepareTextureTable());
 
-            VkFormatProperties format{};
-            vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
-            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
-            _canHiZ = textureTable.size && (format.optimalTilingFeatures & required) == required;
+            _canHiZ = textureTable.size && _canDepthPyramid;
 
             const auto& limits = props.limits;
             if (_canHiZ && limits.maxComputeWorkGroupInvocations >= 256 &&
@@ -874,6 +879,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IBL must be on or off");
             _ibl = ibl != "off";
 
+            const auto ssr = Bistro::environment("EUGENIX_BISTRO_SSR");
+            if (!ssr.empty() && ssr != "on" && ssr != "off" && ssr != "mask")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SSR must be on, off or mask");
+            _ssr = ssr != "off";
+            _ssrMask = ssr == "mask";
+
             const auto probes = Bistro::environment("EUGENIX_BISTRO_PROBES");
             if (!probes.empty() && probes != "global" && probes != "local" && probes != "corrected")
                 return fail(ErrorKind::Initialization,
@@ -1153,7 +1164,7 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
-            _pyramid = _atlas = nullptr;
+            _pyramid = _atlas = _ssrColor = nullptr;
             _canSpd = _spdScratch && extent.width <= 4096 && extent.height <= 4096;
             if (_requestSpd && !_canSpd)
                 std::puts("Bistro spd unavailable, using mips");
@@ -1179,10 +1190,25 @@ namespace Eugenix::Vulkan::Tutorial
             return _shading != Shading::Forward;
         }
 
+        bool useSSR() const
+        {
+            return _ssr && useIBL() && _canDepthPyramid;
+        }
+
+        bool needsSurfaceData() const
+        {
+            return usesGBuffer() || useSSR();
+        }
+
         Result<> prepareGBuffer()
         {
             // Like the optional Hi-Z targets, these live until the next resize.
-            if (!usesGBuffer() || _gbuffer.front())
+            if (useSSR() && !_ssrColor)
+            {
+                EX_ASSIGN(_ssrColor, texture(extent));
+                _profiler.memory.targets += _ssrColor->allocationBytes();
+            }
+            if (!needsSurfaceData() || _gbuffer.front())
                 return {};
             for (auto& target : _gbuffer)
             {
@@ -1239,10 +1265,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         void restart()
         {
-            _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" : "Bistro.frag";
-            _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" : "BistroBindless.frag";
+            _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" :
+                                        useSSR() ? "BistroForwardSSR.frag" : "Bistro.frag";
+            _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" :
+                                         useSSR() ? "BistroBindlessForwardSSR.frag" : "BistroBindless.frag";
             _meshSurface.program.fragment = _bindless.program.fragment;
-            _taskSurface.program.fragment = usesGBuffer() ? "BistroTaskGBuffer.frag" : "BistroTask.frag";
+            _taskSurface.program.fragment = usesGBuffer() ? "BistroTaskGBuffer.frag" :
+                                            useSSR() ? "BistroTaskForwardSSR.frag" : "BistroTask.frag";
             _inspect = 0;
             _run = {};
             _run.shading = _shading;
@@ -1316,7 +1345,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
-            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows};
+            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows, useSSR()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1477,10 +1506,12 @@ namespace Eugenix::Vulkan::Tutorial
                                 _iblBuilds, _lutBuilds, useIBL() ? _iblIntensity : 0.f);
                     std::printf("Bistro probes %s | local captures %u\n", probeModes[activeProbeMode()],
                                 _localCaptures);
+                    std::printf("Bistro SSR %s | distance %.1f\n",
+                                useSSR() ? (_ssrMask ? "mask" : "on") : "off", _ssrDistance);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
-                                Bistro::shadingName(_shading), usesGBuffer() ? 12u : 0u,
+                                Bistro::shadingName(_shading), needsSurfaceData() ? 12u : 0u,
                                 Bistro::VideoMemory::mib(_profiler.memory.gbuffer));
                     if (const auto group = Bistro::lightingGroup(_shading))
                     {
@@ -1617,6 +1648,18 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _probeMode = (_probeMode + 1) % int(std::size(probeModes));
                 changeIBL();
+            }
+            if (shortcuts && useIBL() && _canDepthPyramid && ImGui::IsKeyPressed(ImGuiKey_T, false))
+            {
+                _ssr = !_ssr;
+                _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_V, false))
+            {
+                _ssrMask = !_ssrMask;
+                if (!_run.finished)
+                    restart();
             }
             if (shortcuts && _stats.queue.frustumCulling)
             {
@@ -2154,6 +2197,17 @@ namespace Eugenix::Vulkan::Tutorial
                             if (ImGui::Combo("Reflection probes (R)", &_probeMode, probeModes,
                                              int(std::size(probeModes))))
                                 changeIBL();
+                            if (_canDepthPyramid && ImGui::Checkbox("Screen space reflections (T)", &_ssr))
+                            {
+                                _ssrMask = false;
+                                restart();
+                            }
+                            if (useSSR())
+                            {
+                                ImGui::Checkbox("SSR confidence (V)", &_ssrMask);
+                                ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
+                                                   ImGuiSliderFlags_AlwaysClamp);
+                            }
                             ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
                                                ImGuiSliderFlags_AlwaysClamp);
                         }
@@ -2210,7 +2264,8 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Compute lighting %ux%u | %ux%u groups", group, group, grid.width, grid.height);
                 }
                 else
-                    ImGui::Text("Shading   %s", usesGBuffer() ? "Deferred / 12 B per pixel" : "Forward");
+                    ImGui::Text("Shading   %s%s", usesGBuffer() ? "Deferred" : "Forward",
+                                needsSurfaceData() ? " / 12 B per pixel for G-Buffer" : "");
                 ImGui::Text("Sun shadows   %s", shadowMode());
                 if (_rayEnabled && _rays)
                 {
@@ -2516,6 +2571,8 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0, 0, 0, 0);
             if (usesGBuffer())
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
+            else if (useSSR())
+                begin({_gbuffer[0], _gbuffer[1], _gbuffer[2], _hdr}, _depth, load);
             else
                 begin({_hdr}, _depth, load);
             if (!usesGBuffer())
@@ -2620,9 +2677,9 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         // Allocate on first use during warmup, and retain both targets when switching in the panel.
-        Result<> preparePyramid()
+        Result<> preparePyramid(bool spd)
         {
-            auto& target = useSpd() ? _atlas : _pyramid;
+            auto& target = spd ? _atlas : _pyramid;
             if (target)
                 return {};
 
@@ -2630,18 +2687,21 @@ namespace Eugenix::Vulkan::Tutorial
             const auto levels = std::bit_width(std::max(half.width, half.height));
             const VkExtent2D atlas{half.width + (half.width + 1) / 2, half.height + levels};
             target = &images.emplace_back();
-            EX_TRY(target->init(_device, _deviceMemoryProperties, useSpd() ? atlas : half, VK_FORMAT_R32_SFLOAT,
-                                1, VK_SAMPLE_COUNT_1_BIT, useSpd() ? 1u : levels,
+            EX_TRY(target->init(_device, _deviceMemoryProperties, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
+                                1, VK_SAMPLE_COUNT_1_BIT, spd ? 1u : levels,
                                 BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
             return {};
         }
 
-        Result<> buildPyramid()
+        Result<> buildPyramid(bool reflections = false)
         {
-            EX_TRY(preparePyramid());
-            if (useSpd())
+            // Culling reads maximum depth before the late draws. SSR can now reuse
+            // the mip allocation for minimum depth from the complete camera image.
+            const bool spd = !reflections && useSpd();
+            EX_TRY(preparePyramid(spd));
+            if (spd)
             {
                 _atlas->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 Inputs inputs{.vertices = _spdScratch, .textures = {_depth}, .output = _atlas};
@@ -2662,7 +2722,8 @@ namespace Eugenix::Vulkan::Tutorial
                     inputs.inputMip = level - 1;
                 inputs.output = _pyramid;
                 inputs.outputLevel = level;
-                EX_TRY(dispatch("BistroReduce.comp", inputs, {}, (size.width + 7) / 8,
+                EX_TRY(dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp",
+                                inputs, {}, (size.width + 7) / 8,
                                 (size.height + 7) / 8));
                 size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
             }
@@ -2961,12 +3022,12 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
-            if (usesGBuffer())
+            if (needsSurfaceData())
             {
                 for (auto* target : _gbuffer)
                     sample(target);
             }
-            else
+            if (!usesGBuffer())
                 sample(_hdr);
             sample(_depth);
             return {};
@@ -3183,6 +3244,24 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> reflectScreen(Params p)
+        {
+            EX_TRY(buildPyramid(true));
+            EX_TRY(gpuCheckpoint(cmd));
+            // Binding 11 is a 2D depth pyramid in this kernel. The local and global
+            // specular maps retain their usual slots in the four-image table.
+            _ssrColor->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _hdr}, .output = _ssrColor};
+            bindEnvironment();
+            bindings.cube = _pyramid;
+            p.settings = vec4(_ssrDistance, cameraNear, 0, 0);
+            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            EX_TRY(run(Kernel<Params>{"BistroSSR.comp", p}, grid.width, grid.height));
+            sample(_ssrColor);
+            EX_TRY(gpuCheckpoint(cmd));
+            return {};
+        }
+
         Result<> present() override
         {
             EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}));
@@ -3235,13 +3314,16 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            if (useSSR())
+                EX_TRY(reflectScreen(p));
+            auto* sceneColor = useSSR() ? _ssrColor : _hdr;
             EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
             EX_TRY(gpuCheckpoint(cmd)); // SSAO and scattering share the same fragment shader.
-            auto source = _hdr;
+            auto source = sceneColor;
             for (auto level : _bloom)
             {
                 auto down = p;
-                down.settings.w = source == _hdr ? 1.f : 0.f;
+                down.settings.w = source == sceneColor ? 1.f : 0.f;
                 EX_TRY(screenPass(_down, down, level, {source}));
                 source = level;
             }
@@ -3261,7 +3343,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
-                auto* input = debugAlbedo ? _gbuffer[0] : _hdr;
+                else if (useSSR() && _ssrMask)
+                    post.settings.w = 3.f;
+                auto* input = debugAlbedo ? _gbuffer[0] : sceneColor;
                 EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
             }
             EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
@@ -3301,7 +3385,9 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
         Kernel<uvec4> _gather{"BistroGather.comp"};
         Kernel<Bistro::CullCamera> _occluders{"BistroOccluders.comp"};
-        Texture *_pyramid{}, *_atlas{};
+        Texture *_pyramid{}, *_atlas{}, *_ssrColor{};
+        bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
+        float _ssrDistance = 36.f;
         Buffer* _spdScratch{};
         bool _canSpd{}, _requestSpd{};
 

@@ -15,6 +15,8 @@ def toggle(data, wait, press):
         keys = ("B", "B")
     else:
         keys = ("R", "R", "R", "I", "I", "B", "B", 2)
+    if "Bistro SSR on |" in data:
+        keys += ("T", "T")
     for count, key in enumerate(keys, 2):
         press(key)
         wait(" | 600 frames ", count)
@@ -40,11 +42,21 @@ def main():
         probes = [("corrected", "2"), ("global", "2"), ("local", "2"), ("corrected", "2"),
                   ("global", "2"), ("corrected", "2"), ("global", "2"), ("corrected", "4"),
                   ("corrected", "4")]
+    reflections = re.findall(r"Bistro SSR (on|off|mask) ", log)
+    available = "Bistro SSR unavailable" not in log and "Bistro IBL unavailable" not in log
+    states = [state if available else "off" for state, _, _ in history]
+    if available:
+        expected += ["pbr"] * 2
+        history += [history[-1]] * 2
+        probes += [probes[-1]] * 2
+        states += ["off", "on"]
+    if reflections != states:
+        raise RuntimeError(f"Expected SSR {states}, got {reflections}")
     if ([mode for mode, _ in modes] != expected or bakes != history or captures != probes or
             len({levels for _, levels in modes}) != 1 or modes[0][1] not in ("1", "10") or
             len(counts) != len(expected) or len(set(counts)) != 1 or int(counts[0]) == 0):
         raise RuntimeError(f"Unexpected lighting tours {modes}, IBL {bakes}, probes {captures}, counts {counts}")
-    print(modes, bakes, captures, counts)
+    print(modes, bakes, captures, counts, reflections)
 
 
 if __name__ == "__main__":

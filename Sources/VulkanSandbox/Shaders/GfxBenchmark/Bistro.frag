@@ -38,9 +38,14 @@ void main()
 #else
 #ifdef GBUFFER
 #include "BistroGBuffer.glsl"
-#else
+#endif
+#if !defined(GBUFFER) || defined(FORWARD_SSR)
 #include "BistroLighting.glsl"
+#ifdef FORWARD_SSR
+layout(location = 3) out vec4 radiance;
+#else
 layout(location = 0) out vec4 radiance;
+#endif
 #endif
 
 // Cotangent frame from world-space derivatives, including mirrored UVs.
@@ -80,7 +85,8 @@ void main()
         // Keep valid normals for the shadow passes. Composite reads the debug albedo directly.
         vec3 normal = dot(geometric, geometric) > 0.0 ? normalize(geometric) : vec3(0, 1, 0);
         storeSurface(world, vec2(1, 0), normal, normal, vec3(0), vec2(0));
-#else
+#endif
+#if !defined(GBUFFER) || defined(FORWARD_SSR)
         radiance = vec4(world, 1);
 #endif
         return;
@@ -112,7 +118,8 @@ void main()
 
 #ifdef GBUFFER
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy);
-#else
+#endif
+#if !defined(GBUFFER) || defined(FORWARD_SSR)
     radiance = shadeBistro(world, v, visibility(world, g), n, base.rgb, rm, emissive, flags.xy);
 #endif
 }

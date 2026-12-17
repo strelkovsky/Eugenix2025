@@ -1,0 +1,151 @@
+#version 460
+#include "Bistro.glsl"
+#include "BistroGBuffer.glsl"
+#include "BistroReflections.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 9) uniform sampler2D sceneColor;
+layout(binding = 11) uniform sampler2D minDepth;
+layout(binding = 12, rgba16f) uniform writeonly image2D resolved;
+
+// vp uses OpenGL clip depth. inverseVP and all depth textures use Vulkan [0,1].
+vec3 projectPixel(vec4 clip, vec2 size)
+{
+    vec3 ndc = clip.xyz / clip.w;
+    return (ndc * .5 + .5) * vec3(size, 1);
+}
+
+// Traverse a projected segment in pixel coordinates. Level zero is the final
+// depth buffer. Higher levels contain minimum depth for conservative skipping.
+float traceReflection(vec3 origin, vec3 ray, out vec2 hitUV, out float footprint)
+{
+    vec4 start = vp * vec4(origin, 1);
+    vec4 direction = vp * vec4(ray, 0);
+    float lengthLimit = settings.x;
+    if (direction.w < 0.0)
+        lengthLimit = min(lengthLimit, (start.w - settings.y) / -direction.w);
+    if (lengthLimit <= .05 || start.w <= settings.y)
+        return 0.0;
+
+    ivec2 extent = textureSize(depthMap, 0);
+    vec2 size = vec2(extent);
+    vec3 a = projectPixel(start, size);
+    vec3 delta = projectPixel(start + direction * lengthLimit, size) - a;
+    float span = max(abs(delta.x), abs(delta.y));
+    if (span < 2.0)
+        return 0.0;
+
+    vec3 stepRay = delta / span;
+    vec2 speed = abs(stepRay.xy);
+    vec2 inverseSpeed = 1.0 / max(speed, vec2(1e-7));
+    int maxLevel = min(7, textureQueryLevels(minDepth));
+    int level = 1;
+    float t = 1.5;
+    for (int iteration = 0; iteration < 80 && t < span; ++iteration)
+    {
+        vec3 p = a + stepRay * t;
+        if (any(lessThan(p, vec3(0))) || any(greaterThanEqual(p, vec3(size, 1))))
+            break;
+
+        // Odd mip extents fold the trailing row or column into the last cell.
+        int width = 1 << level;
+        ivec2 cells = level == 0 ? extent : textureSize(minDepth, level - 1);
+        ivec2 cell = min(ivec2(p.xy) / width, cells - 1);
+        vec2 lo = vec2(cell * width);
+        vec2 hi = mix(lo + float(width), size, equal(cell + 1, cells));
+        vec2 edge = mix(p.xy - lo, hi - p.xy, greaterThan(stepRay.xy, vec2(0)));
+        vec2 exitDistance = mix(vec2(1e20), edge * inverseSpeed, greaterThan(speed, vec2(1e-7)));
+        float dt = min(min(exitDistance.x, exitDistance.y), span - t);
+        float endZ = p.z + dt * stepRay.z;
+        float z = level == 0 ? texelFetch(depthMap, cell, 0).r : texelFetch(minDepth, cell, level - 1).r;
+        if (max(p.z, endZ) >= z && z < 1.0)
+        {
+            if (level > 0)
+            {
+                --level;
+                continue;
+            }
+
+            // Test thickness in world units instead of using a device-depth tolerance.
+            float hitT = t;
+            if (p.z < z && stepRay.z > 0.0)
+                hitT += min(dt, (z - p.z) / stepRay.z);
+            vec3 q = a + stepRay * hitT;
+            hitUV = q.xy / size;
+            vec3 surface = worldPosition(hitUV, z);
+            float gap = distance(worldPosition(hitUV, q.z), surface);
+            float travel = distance(surface, origin);
+            float thickness = .08 + .012 * min(travel, 20.0);
+            if (gap > thickness || travel > lengthLimit || travel < .05)
+                return 0.0;
+
+            uvec2 high = uvec2(round(texelFetch(surfaceNormals, cell, 0).zw * 255.0));
+            vec3 normal = geometricNormal(high);
+            vec2 border = min(hitUV, 1.0 - hitUV);
+            footprint = hitT;
+            return smoothstep(.0, .065, min(border.x, border.y)) *
+                   smoothstep(.0, .2, dot(normal, -ray)) *
+                   smoothstep(.05, .24, travel) *
+                   (1.0 - smoothstep(.6, 1.0, travel / lengthLimit)) *
+                   (1.0 - smoothstep(.25, 1.0, gap / thickness));
+        }
+        t += dt + .002;
+        level = min(level + 1, maxLevel);
+    }
+    return 0.0;
+}
+
+// A small deterministic cone filter softens rough reflections without temporal history.
+vec3 filteredHit(vec2 uv, float radius)
+{
+    vec2 texel = radius / vec2(textureSize(sceneColor, 0));
+    vec3 color = textureLod(sceneColor, uv, 0.0).rgb * .4;
+    color += .15 * textureLod(sceneColor, uv + vec2(texel.x, 0), 0.0).rgb;
+    color += .15 * textureLod(sceneColor, uv - vec2(texel.x, 0), 0.0).rgb;
+    color += .15 * textureLod(sceneColor, uv + vec2(0, texel.y), 0.0).rgb;
+    color += .15 * textureLod(sceneColor, uv - vec2(0, texel.y), 0.0).rgb;
+    return color;
+}
+
+vec4 resolveReflection(ivec2 pixel)
+{
+    vec3 color = texelFetch(sceneColor, pixel, 0).rgb;
+    float z = texelFetch(depthMap, pixel, 0).r;
+    float rough = max(.1, texelFetch(baseRoughness, pixel, 0).a);
+    if (z >= 1.0 || rough >= .54)
+        return vec4(color, 0);
+
+    vec3 base, n, g, emissive;
+    vec2 rm, flags;
+    loadSurface(pixel, base, rm, n, g, emissive, flags);
+    vec2 uv = (vec2(pixel) + .5) / vec2(textureSize(depthMap, 0));
+    vec3 world = worldPosition(uv, z);
+    vec3 v = normalize(eye.xyz - world);
+    vec3 r = reflect(-v, n);
+    float nv = dot(n, v);
+    if (nv <= 0.0 || dot(g, r) <= .015)
+        return vec4(color, 0);
+
+    vec2 hitUV;
+    float footprint;
+    float weight = traceReflection(world + g * .035, r, hitUV, footprint);
+    if (weight <= 0.0)
+        return vec4(color, 0);
+
+    weight *= 1.0 - smoothstep(.26, .54, rough);
+    vec3 hit = filteredHit(hitUV, min(5.0, rough * rough * footprint * .25));
+    vec3 f0 = materialF0(base, rm.y, flags.y);
+    vec3 response = specularResponse(f0, clamp(nv, .001, 1.0), rough);
+    // The shaded HDR input already contains the probes. Replace only their
+    // specular contribution, preserving direct lighting and diffuse irradiance.
+    vec3 probe = streetReflection(world, r, rough * float(textureQueryLevels(iblMaps[1]) - 1));
+    color += weight * response * positionStep.w * (hit - probe);
+    return vec4(max(color, vec3(0)), weight);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(pixel, imageSize(resolved))))
+        imageStore(resolved, pixel, resolveReflection(pixel));
+}

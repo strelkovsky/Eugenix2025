@@ -11,14 +11,25 @@ void main()
     if (any(greaterThanEqual(cell, size)))
         return;
 
-    // Standard LESS depth. A single uncovered sample must keep the entire cell open.
+    // Occlusion needs the farthest sample, SSR needs the nearest visible surface.
     // Later mip extents round down, so the final cell may need a third row or column.
     ivec2 inputSize = textureSize(sourceDepth, 0);
     ivec2 first = cell * 2;
     ivec2 end = mix(first + 2, inputSize, equal(cell, size - 1));
-    float farthest = 0.0;
+#ifdef SSR_DEPTH
+    float depth = 1.0;
+#else
+    float depth = 0.0;
+#endif
     for (int y = first.y; y < end.y; ++y)
         for (int x = first.x; x < end.x; ++x)
-            farthest = max(farthest, texelFetch(sourceDepth, ivec2(x, y), 0).r);
-    imageStore(destination, cell, vec4(farthest));
+        {
+            float z = texelFetch(sourceDepth, ivec2(x, y), 0).r;
+#ifdef SSR_DEPTH
+            depth = min(depth, z);
+#else
+            depth = max(depth, z);
+#endif
+        }
+    imageStore(destination, cell, vec4(depth));
 }

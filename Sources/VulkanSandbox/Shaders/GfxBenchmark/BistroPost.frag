@@ -20,7 +20,8 @@ void main()
     // Keep diagnostic colors independent of exposure, bloom, lighting and sky.
     if (settings.w != 0.0)
     {
-        vec3 value = texelFetch(source, ivec2(gl_FragCoord.xy), 0).rgb;
+        vec4 sampleValue = texelFetch(source, ivec2(gl_FragCoord.xy), 0);
+        vec3 value = settings.w == 3.0 ? vec3(sampleValue.a) : sampleValue.rgb;
         color = vec4(settings.w == 2.0 ? value * value : value, 1);
         return;
     }
