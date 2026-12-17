@@ -15,7 +15,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t first;
         vec3 extents;
         uint32_t count;
-        uint32_t parent, level; // GPU uses the high bit of level for temporal visibility.
+        uint32_t parent, level; // Inline history uses the high bit of level. Packed history ignores it.
         float radius;
         uint32_t dataOffset{};
     };
@@ -39,6 +39,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         static constexpr uint32_t maxVertices = MeshletBuilder::maxVertices;
         static constexpr uint32_t batchSize = 128;
+        // BistroCull.comp reuses the unused sphere of each batch as four visibility words.
+        static_assert(batchSize == 8 * sizeof(CullGroup::sphere));
         std::vector<Meshlet> clusters;
         std::vector<uint32_t> words;
         std::vector<CullGroup> groups;

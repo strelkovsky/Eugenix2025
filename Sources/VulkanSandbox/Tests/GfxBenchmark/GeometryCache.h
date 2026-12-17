@@ -268,7 +268,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (size_t i = 0; i < mesh.batchCount; ++i)
             {
                 const auto& range = mesh.groups[i].range;
-                if (size_t(range.x) + range.y > mesh.clusters.size() || range.z >= m.groups.size())
+                if (!range.y || range.y > MeshletData::batchSize ||
+                    size_t(range.x) + range.y > mesh.clusters.size() || range.z >= m.groups.size())
                     return false;
             }
             uint32_t cones = 0;

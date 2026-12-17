@@ -304,6 +304,14 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroOcclusionScope BistroOcclusionScopeIndexed PROPERTIES
                     TIMEOUT 360 RUN_SERIAL TRUE ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
+                add_test(NAME BistroMeshletHistory COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MeshletHistoryChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                add_test(NAME BistroMeshletHistoryIndexed COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MeshletHistoryChecks.py" "$<TARGET_FILE:VulkanSandbox>"
+                    --submission meshlets --pyramid mips --scope meshlet)
+                set_tests_properties(BistroMeshletHistory BistroMeshletHistoryIndexed PROPERTIES
+                    TIMEOUT 240 RUN_SERIAL TRUE ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
+
                 add_test(NAME BistroMeshletView COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MeshletViewChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 set_tests_properties(BistroMeshletView PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE

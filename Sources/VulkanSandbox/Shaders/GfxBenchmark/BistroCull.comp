@@ -31,7 +31,12 @@ struct Group
     vec4 center;
     vec4 extents;
     uvec4 range;
+#ifdef PACKED_HISTORY
+    // Batch records have no sphere. Parent records still contain four floats here.
+    uvec4 sphereOrHistory;
+#else
     vec4 sphere;
+#endif
 };
 
 #ifdef MESHLETS
@@ -82,12 +87,12 @@ struct Summary
 };
 
 layout(std430, binding = 1)
-#ifndef PARENT_OCCLUSION
+#if !defined(PARENT_OCCLUSION) && !(defined(PACKED_HISTORY) && defined(TEMPORAL_LATE))
 readonly
 #endif
 buffer Groups { Group groups[]; };
-// One lane owns each primitive. Only the late dispatch updates history for the next frame.
-#ifndef TEMPORAL_LATE
+// Packed history leaves all meshlet records read-only, including in the late pass.
+#if !defined(TEMPORAL_LATE) || defined(PACKED_HISTORY)
 readonly
 #endif
 layout(std430, binding = 2) buffer Primitives { Primitive primitives[]; };
@@ -297,7 +302,7 @@ bool occluded(vec3 center, vec3 extents, vec4 sphere)
 
 #ifdef PARENT_OCCLUSION
 // One lane per parent, independent of how many meshlet batches reference it.
-// Only the tail of the group table is mutable. Its first two range words are LOD counts.
+// This pass only updates the tail of the group table. Its first two range words are LOD counts.
 void main()
 {
     for (uint id = gl_GlobalInvocationID.x; id < parentCount; id += gl_NumWorkGroups.x * gl_WorkGroupSize.x)
@@ -309,11 +314,17 @@ void main()
 }
 #else
 #ifdef MESHLETS
-// The CPU uploads a plain LOD index. Only the late pass updates its high bit.
+// Ignore the inline bit even after switching to packed history at runtime.
 const uint visibleBit = 0x80000000u;
 #endif
 
+#ifdef PACKED_HISTORY
+// One workgroup owns a batch of up to 128 meshlets, processed in two 64-lane tiles.
+shared uvec4 previousHistory;
 #ifdef TEMPORAL_LATE
+shared uint nextHistory[4];
+#endif
+#elif defined(TEMPORAL_LATE)
 void setHistory(uint index, bool keep)
 {
 #ifdef MESHLETS
@@ -331,9 +342,18 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 #ifdef MESHLETS
     // Each batch references LOD metadata for the parent primitives after the group table.
     Group parent = groups[p.parent];
-    uint level = selectLod(parent.center, parent.extents, parent.sphere, parent.range.x, parent.range.y);
-    bool selected = level == (p.levelHistory & ~visibleBit);
+#ifdef PACKED_HISTORY
+    vec4 parentSphere = uintBitsToFloat(parent.sphereOrHistory);
+    uint local = index - groups[gl_WorkGroupID.x].range.x;
+    uint word = local >> 5;
+    uint bit = 1u << (local & 31u);
+    bool wasVisible = (previousHistory[word] & bit) != 0u;
+#else
+    vec4 parentSphere = parent.sphere;
     bool wasVisible = (p.levelHistory & visibleBit) != 0u;
+#endif
+    uint level = selectLod(parent.center, parent.extents, parentSphere, parent.range.x, parent.range.y);
+    bool selected = level == (p.levelHistory & ~visibleBit);
     vec4 sphere = vec4(p.center, p.radius);
     vec3 center = p.center;
     vec3 extents = p.extents;
@@ -359,7 +379,7 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
 #endif
     if (!selected || !keepGroup || (culling != 0 && !testGroup && !visible(center, extents, sphere)))
     {
-#ifdef TEMPORAL_LATE
+#if defined(TEMPORAL_LATE) && !defined(PACKED_HISTORY)
         setHistory(index, false);
 #endif
         return Command(0, 0, 0, 0, 0);
@@ -399,7 +419,13 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
     bool blocked = occluded(center, extents, sphere);
 #endif
 #ifdef TEMPORAL_LATE
+#ifdef PACKED_HISTORY
+    // Rebuild from zero so rejected meshlets and unused tail bits stay clear.
+    if (!blocked)
+        atomicOr(nextHistory[word], bit);
+#else
     setHistory(index, !blocked);
+#endif
     if (early)
         return Command(0, 0, 0, 0, 0);
 #endif
@@ -434,9 +460,16 @@ void main()
 {
     uint material = gl_WorkGroupID.x;
     uint lane = gl_LocalInvocationID.x;
-    Group group = groups[material];
+    uvec4 range = groups[material].range;
     if (lane == 0)
     {
+#ifdef PACKED_HISTORY
+        previousHistory = groups[material].sphereOrHistory;
+#ifdef TEMPORAL_LATE
+        for (uint i = 0; i < 4; ++i)
+            nextHistory[i] = 0;
+#endif
+#endif
         original = triangles = candidates = 0;
 #ifdef HIZ
         hidden = saved = 0;
@@ -448,8 +481,14 @@ void main()
     }
     barrier();
 
+#ifdef MESHLETS
+    const bool testGroup = false;
+    const bool keepGroup = true;
+#else
+    Group group = groups[material];
     bool testGroup = byMaterial != 0;
     bool keepGroup = culling == 0 || !testGroup || visible(group.center.xyz, group.extents.xyz, group.sphere);
+#endif
     uint drawCount = 0;
 #ifdef COMPACT_DRAWS
     // Cull in parallel. One lane consumes each tile in primitive order, keeping the last
@@ -457,12 +496,12 @@ void main()
 #ifndef MESH_SHADER
     uvec2 pending = uvec2(0);
 #endif
-    for (uint base = 0; base < group.range.y; base += gl_WorkGroupSize.x)
+    for (uint base = 0; base < range.y; base += gl_WorkGroupSize.x)
     {
-        uint size = min(gl_WorkGroupSize.x, group.range.y - base);
+        uint size = min(gl_WorkGroupSize.x, range.y - base);
         if (lane < size)
         {
-            Command draw = makeDraw(group.range.x + base + lane, keepGroup, testGroup);
+            Command draw = makeDraw(range.x + base + lane, keepGroup, testGroup);
             ranges[lane] = uvec2(draw.firstIndex, draw.indexCount);
         }
         barrier();
@@ -475,7 +514,7 @@ void main()
                     continue;
 #ifdef MESH_SHADER
                 // Each visible meshlet maps to one workgroup. Never merge adjacent ranges.
-                commands[group.range.x + drawCount++] = Command(next.y, 1, next.x, 0, 0);
+                commands[range.x + drawCount++] = Command(next.y, 1, next.x, 0, 0);
 #else
                 if (pending.y != 0 && pending.x + pending.y == next.x)
                 {
@@ -483,7 +522,7 @@ void main()
                     continue;
                 }
                 if (pending.y != 0)
-                    commands[group.range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
+                    commands[range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
                 pending = next;
 #endif
             }
@@ -494,19 +533,23 @@ void main()
     {
 #ifndef MESH_SHADER
         if (pending.y != 0)
-            commands[group.range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
+            commands[range.x + drawCount++] = Command(pending.y, 1, pending.x, 0, 0);
+#endif
+#if defined(PACKED_HISTORY) && defined(TEMPORAL_LATE)
+        // The final tile barrier publishes all shared ORs. Only lane zero accesses this SSBO mask.
+        groups[material].sphereOrHistory = uvec4(nextHistory[0], nextHistory[1], nextHistory[2], nextHistory[3]);
 #endif
         // The extra slot per material keeps the count on the device, including zero for empty groups.
         commands[primitives.length() + material].indexCount = drawCount;
     }
 #else
-    for (uint j = lane; j < group.range.y; j += gl_WorkGroupSize.x)
+    for (uint j = lane; j < range.y; j += gl_WorkGroupSize.x)
     {
-        uint index = group.range.x + j;
+        uint index = range.x + j;
         commands[index] = makeDraw(index, keepGroup, testGroup);
     }
     barrier();
-    drawCount = group.range.y;
+    drawCount = range.y;
 #endif
     if (lane == 0)
     {

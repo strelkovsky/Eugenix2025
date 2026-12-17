@@ -820,6 +820,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!occlusion.empty() && occlusion != "on" && occlusion != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_OCCLUSION must be on or off");
             _occlusionEnabled = occlusion != "off";
+            const auto history = Bistro::environment("EUGENIX_BISTRO_MESHLET_HISTORY");
+            if (!history.empty() && history != "inline" && history != "packed")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_HISTORY must be inline or packed");
+            _packedHistory = history == "packed";
+
             const auto scope = Bistro::environment("EUGENIX_BISTRO_OCCLUSION_SCOPE");
             if (!scope.empty() && scope != "meshlet" && scope != "primitive" && scope != "hierarchical")
                 return fail(ErrorKind::Initialization,
@@ -1319,6 +1324,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 _run.culling ? "on" : "off", _run.occlusion ? "on" : "off");
                     if (usesMeshlets())
                     {
+                        if (_run.temporal)
+                            std::printf("Bistro meshlet history %s | %zu bytes written per late pass\n",
+                                        _packedHistory ? "packed" : "inline", historyWriteBytes());
                         std::printf("Bistro meshlet culling %s | %.1f / %.1f in frustum | %.0f selected | "
                                     "%.0f outside | %.0f rendered triangles\n",
                                     _run.culling ? "on" : "off", _run.visibleParts, _run.candidates,
@@ -1505,10 +1513,14 @@ namespace Eugenix::Vulkan::Tutorial
                     _frustumEnabled = !_frustumEnabled;
                 if (occlusion)
                     _occlusionEnabled = !_occlusionEnabled;
-                const bool scope = usesMeshlets() && _occlusionEnabled && ImGui::IsKeyPressed(ImGuiKey_K, false);
+                const bool temporalMeshlets = usesMeshlets() && _occlusionEnabled;
+                const bool scope = temporalMeshlets && ImGui::IsKeyPressed(ImGuiKey_K, false);
                 if (scope)
                     _occlusionScope = (_occlusionScope + 1) % IM_ARRAYSIZE(occlusionScopes);
-                if (frustum || occlusion || scope)
+                const bool history = temporalMeshlets && ImGui::IsKeyPressed(ImGuiKey_H, false);
+                if (history)
+                    _packedHistory = !_packedHistory;
+                if (frustum || occlusion || scope || history)
                     restart();
             }
             // Niagara's number-row shortcuts select 1, 2, ... 512 pixels.
@@ -1717,6 +1729,9 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::Combo("K   Hi-Z scope", &_occlusionScope, occlusionScopes,
                                          IM_ARRAYSIZE(occlusionScopes)))
                             restart();
+                        if (ImGui::Checkbox("H   Packed meshlet history", &_packedHistory))
+                            restart();
+                        ImGui::TextDisabled("History writes per late pass   %.1f KiB", historyWriteBytes() / 1024.);
                         ImGui::EndDisabled();
                     }
                     ImGui::EndDisabled();
@@ -2441,6 +2456,37 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        size_t historyWriteBytes() const
+        {
+            return _packedHistory ? _batchMaterials.size() * sizeof(Bistro::CullGroup::sphere)
+                                  : _meshletCount * sizeof(uint32_t);
+        }
+
+        struct TemporalShaders
+        {
+            const char *early, *late, *spd;
+        };
+
+        const TemporalShaders& temporalShaders() const
+        {
+            static constexpr TemporalShaders primitives{
+                "BistroEarly.comp", "BistroLate.comp", "BistroLateSpd.comp"};
+            static constexpr TemporalShaders indexed{
+                "BistroMeshlets_early.comp", "BistroMeshlets_late.comp", "BistroMeshlets_spd.comp"};
+            static constexpr TemporalShaders mesh{
+                "BistroMesh_early.comp", "BistroMesh_late.comp", "BistroMesh_spd.comp"};
+            static constexpr TemporalShaders indexedPacked{
+                "BistroMeshlets_early_packed.comp", "BistroMeshlets_late_packed.comp", "BistroMeshlets_spd_packed.comp"};
+            static constexpr TemporalShaders meshPacked{
+                "BistroMesh_early_packed.comp", "BistroMesh_late_packed.comp", "BistroMesh_spd_packed.comp"};
+
+            if (!usesMeshlets())
+                return primitives;
+            if (usesMeshShader())
+                return _packedHistory ? meshPacked : mesh;
+            return _packedHistory ? indexedPacked : indexed;
+        }
+
         Result<> drawIndirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
             auto& slot = _indirectFrames[_frameIndex];
@@ -2490,9 +2536,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             if (slot.temporal)
             {
-                _cull.shader = slot.meshShader ? "BistroMesh_early.comp"
-                               : slot.meshlets ? "BistroMeshlets_early.comp"
-                                               : "BistroEarly.comp";
+                const auto& shaders = temporalShaders();
+                _cull.shader = shaders.early;
                 EX_TRY(drawStream(p, slot, visibility, Stream::Early));
                 end();
                 sample(_depth);
@@ -2519,12 +2564,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _cull.shader = useSpd() ? "BistroParentsSpd.comp" : "BistroParents.comp";
                     EX_TRY(run(_cull, std::min(65535u, (_cull.params.parentCount + 63) / 64)));
                 }
-                if (slot.meshShader)
-                    _cull.shader = useSpd() ? "BistroMesh_spd.comp" : "BistroMesh_late.comp";
-                else if (slot.meshlets)
-                    _cull.shader = useSpd() ? "BistroMeshlets_spd.comp" : "BistroMeshlets_late.comp";
-                else
-                    _cull.shader = useSpd() ? "BistroLateSpd.comp" : "BistroLate.comp";
+                _cull.shader = useSpd() ? shaders.spd : shaders.late;
                 EX_TRY(drawStream(p, slot, visibility, Stream::Late));
             }
             else
@@ -3020,7 +3060,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _meshGroupSize = 32, _taskGroupSize = 32;
         bool _canTask{}, _testCones{}, _forceSingle{}, _atomicTask{};
         bool _packedPayload{}, _canSwitchPayload{};
-        bool _canCompact{}, _canHiZ{}, _historyValid{};
+        bool _canCompact{}, _canHiZ{}, _historyValid{}, _packedHistory{};
         size_t _lastShot{};
         uint32_t _maxIndirectCount{};
         Buffer *_meshletGroups{}, *_meshlets{}, *_meshData{};
