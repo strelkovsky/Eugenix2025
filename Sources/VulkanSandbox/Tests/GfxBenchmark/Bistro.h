@@ -12,10 +12,11 @@
 #include <chrono>
 #include <cstdlib>
 #include <execution>
+#include <string_view>
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
-    inline std::string environment(const char* key)
+    inline std::string readEnvironment(const char* key)
     {
         char* value{};
         size_t length{};
@@ -25,6 +26,35 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::string result(value);
         std::free(value);
         return result;
+    }
+
+    // Resolve the same defaults before device selection and during scene preparation.
+    // Explicit overrides win. Never modify the process environment or other samples.
+    inline std::string environment(const char* key)
+    {
+        auto value = readEnvironment(key);
+        if (!value.empty())
+            return value;
+
+        struct Setting
+        {
+            std::string_view name;
+            const char* value;
+        };
+        static constexpr Setting performance[] = {
+            {"EUGENIX_BISTRO_SUBMISSION", "bindless"},
+            {"EUGENIX_BISTRO_SHADING", "deferred"},
+            {"EUGENIX_BISTRO_TEXTURES", "full"},
+            {"EUGENIX_BISTRO_PACKING", "full"},
+            {"EUGENIX_BISTRO_GEOMETRY_CACHE", "on"},
+            {"EUGENIX_BISTRO_DESCRIPTOR_HEAP", "on"},
+            {"EUGENIX_BISTRO_CULL_PROFILER", "off"},
+            {"EUGENIX_BISTRO_PYRAMID", "spd"},
+        };
+        for (const auto& setting : performance)
+            if (setting.name == key && readEnvironment("EUGENIX_BISTRO_PROFILE") == "performance")
+                return setting.value;
+        return {};
     }
 
     inline fs::path directory()

@@ -701,6 +701,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto preset = Bistro::environment("EUGENIX_BISTRO_PROFILE");
+            if (!preset.empty() && preset != "default" && preset != "performance")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PROFILE must be default or performance");
+            _performanceProfile = preset == "performance";
+            std::printf("Bistro startup profile %s\n", _performanceProfile ? "performance" : "default");
+
             EX_TRY(_reload.init());
             const auto view = Bistro::environment("EUGENIX_BISTRO_CAMERA");
             if (view == "saved")
@@ -1673,6 +1679,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (ImGui::Begin("GfxBenchmark  /  Bistro", &_panelVisible, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::Text("%d x %d   |   %u frames in flight", width(), height(), frameCount());
+                if (_performanceProfile)
+                    ImGui::TextDisabled("Performance preset   |   %s / %s",
+                                        Bistro::submissionName(_submission), Bistro::shadingName(_shading));
                 if (!_reload.status.empty())
                 {
                     ImGui::PushTextWrapPos(420.f);
@@ -3048,6 +3057,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         DescriptorHeaps::Stats _heapStats{};
         Submission _submission = Submission::Direct;
+        bool _performanceProfile{};
         static constexpr const char* meshletViews[] = {"off", "id", "lod", "fill"};
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
         static constexpr const char* hizModes[] = {"legacy", "coarse", "adaptive"};

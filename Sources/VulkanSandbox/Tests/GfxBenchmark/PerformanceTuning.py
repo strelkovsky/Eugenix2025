@@ -1,0 +1,128 @@
+"""Measure the Bistro performance preset and explicit submission:shading overrides on Windows."""
+
+import argparse
+import csv
+import os
+from pathlib import Path
+import re
+import statistics
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from BistroWindowTest import run_window
+
+
+SUBMISSIONS = ("direct", "mdi", "compact", "bindless", "hiz", "temporal", "meshlets", "meshshader", "taskshader")
+LIGHTING = ("forward", "deferred", "compute", "compute16")
+
+
+def parse_case(value):
+    if value == "performance":
+        return value
+    mode, _, shading = value.partition(":")
+    if mode not in SUBMISSIONS or shading not in LIGHTING:
+        raise argparse.ArgumentTypeError("Expected performance or submission:shading, e.g. meshshader:compute")
+    return value
+
+
+def environment(case):
+    # Retain asset paths but isolate the comparison from previous experiments in this shell.
+    paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
+    env["EUGENIX_BISTRO_PROFILE"] = "performance"
+    if case != "performance":
+        env["EUGENIX_BISTRO_SUBMISSION"], env["EUGENIX_BISTRO_SHADING"] = case.split(":")
+    return env
+
+
+def extract(pattern, text):
+    match = re.search(pattern, text)
+    if not match:
+        raise RuntimeError(f"Missing benchmark result {pattern}\n{text[-2200:]}")
+    return match
+
+
+def parse_log(log, case, warmup, runs):
+    header, *tours = log.split("Bistro camera run | tour")
+    if "Bistro GPU passes: N/A" in log and " queries)" not in log:
+        print("GPU timestamps unavailable")
+        sys.exit(77)
+    if "Bistro startup profile performance" not in header or len(tours) != warmup + runs:
+        raise RuntimeError(f"Unexpected profile or tour count for {case}\n{log[-1800:]}")
+    gpu = extract(r"\[Info\] GPU: (.+)", header)[1]
+    maps = extract(r"Bistro textures full \| (.+?) \| 0 fallback \|", header)[1]
+    heap = "heaps" if "Bistro descriptor heaps on" in header else "sets"
+    if "Bistro packing full |" not in header:
+        raise RuntimeError(f"Unexpected packing for {case}")
+    rows = []
+    for index, tour in enumerate(tours, 1):
+        mode = extract(r"Bistro submission (\w+) \| ([\d.]+) camera calls", tour)
+        shading = extract(r"Bistro shading (\w+) \|", tour)[1]
+        actual = f"{mode[1]}:{shading}"
+        if case != "performance" and actual != case:
+            print(f"Skipping {case}, device selected {actual}", flush=True)
+            return []
+        required = ("Bistro camera LOD budget | 1 px", "Bistro LOD auto |", "Bistro shadows pcf |",
+                    "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
+        if not all(token in tour for token in required):
+            raise RuntimeError(f"Unexpected scene settings or missing timestamps for {case}\n{tour}")
+        frame = extract(r"Bistro 1920x1080 \| 600 frames [\d.]+ s \| ([\d.]+) FPS \| CPU record ([\d.]+) ms "
+                        r"\| [\d.]+ draws \| (\d+) triangles \| GPU ([\d.]+) ms p95 ([\d.]+) ms "
+                        r"p99 ([\d.]+) ms \(600 queries\)", tour)
+        vram = extract(r"Bistro VRAM .*?resources ([\d.]+) \|", tour)
+        passes = extract(r"Bistro GPU passes \(600 frames\)(.*)", tour)[1]
+        timings = re.findall(r"\| ([^|]+?) ([\d.]+) ms", passes)
+        if abs(sum(float(ms) for _, ms in timings) - float(frame[4])) > .00051 + .00005 * len(timings):
+            raise RuntimeError(f"Incomplete GPU pass timings for {case}")
+        rows.append(dict(case=case, actual=actual, tour=index, warmup=index <= warmup,
+                         gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
+                         fps=float(frame[1]), cpu_record_ms=float(frame[2]), camera_calls=float(mode[2]),
+                         triangles=int(frame[3]), resources_mib=float(vram[1]),
+                         descriptors=heap, textures=maps, device=gpu, **dict(timings)))
+    return rows
+
+
+def measure(case, args):
+    def repeat(data, wait, press):
+        for index in range(2, args.warmup + args.runs + 1):
+            press(2)
+            wait(" | 600 frames ", index)
+
+    with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
+        log = run_window(args.exe, Path(folder), environment(case), repeat)
+    return parse_log(log, case, args.warmup, args.runs)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exe")
+    parser.add_argument("--cases", nargs="+", type=parse_case, default=["direct:forward", "performance"])
+    parser.add_argument("--warmup", type=int, choices=range(0, 6), default=2)
+    parser.add_argument("--runs", type=int, choices=range(1, 16), default=5)
+    parser.add_argument("--csv", type=Path, help="New CSV file including warmup tours")
+    args = parser.parse_args()
+    if args.csv and args.csv.exists():
+        parser.error(f"{args.csv} already exists")
+    results = []
+    for case in args.cases:
+        print(f"Measuring {case}", flush=True)
+        rows = measure(case, args)
+        if not rows:
+            continue
+        samples = rows[args.warmup:]
+        metrics = ("gpu_ms", "p95_ms", "p99_ms", "fps", "cpu_record_ms", "camera_calls", "resources_mib")
+        print(case, rows[0]["actual"], "medians",
+              " ".join(f"{key}={statistics.median(r[key] for r in samples):.4f}" for key in metrics), flush=True)
+        results.extend(rows)
+    if not results:
+        sys.exit(77)
+    if args.csv:
+        with args.csv.open("x", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=dict.fromkeys(k for row in results for k in row))
+            writer.writeheader()
+            writer.writerows(results)
+
+
+if __name__ == "__main__":
+    main()

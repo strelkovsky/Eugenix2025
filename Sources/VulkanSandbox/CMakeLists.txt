@@ -304,6 +304,12 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroOcclusionScope BistroOcclusionScopeIndexed PROPERTIES
                     TIMEOUT 360 RUN_SERIAL TRUE ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
+                add_test(NAME BistroPerformanceTours COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PerformanceTuning.py" "$<TARGET_FILE:VulkanSandbox>"
+                    --cases direct:forward performance --warmup 1 --runs 2)
+                set_tests_properties(BistroPerformanceTours PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
+                    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
+
                 add_test(NAME BistroMeshletHistory COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MeshletHistoryChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 add_test(NAME BistroMeshletHistoryIndexed COMMAND Python3::Interpreter
@@ -369,6 +375,21 @@ if(BUILD_TESTING)
             PASS_REGULAR_EXPRESSION "Bistro descriptor sets [|] descriptor heaps unavailable.*600 frames.*Bistro submission direct")
         set_tests_properties(BistroDescriptorHeaps BistroDescriptorHeapsDirect BistroDescriptorHeapsUncached
             BistroDescriptorHeapsFallback PROPERTIES FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;[[]Error[]]" TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroPerformanceProfile COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
+        set_tests_properties(BistroPerformanceProfile PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_PROFILE=performance"
+            PASS_REGULAR_EXPRESSION "Bistro startup profile performance.*Bistro packing full [|] 16 bytes/vertex.*Bistro textures full.*Bistro camera LOD budget [|] 1 px.*Bistro submission bindless [|] 1[.]0 camera calls.*Bistro shading deferred.*Bistro shadows pcf"
+            SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|bindless) unavailable"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
+
+        add_test(NAME BistroPerformanceOverrides COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
+        set_tests_properties(BistroPerformanceOverrides PROPERTIES
+            ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_PROFILE=performance;EUGENIX_BISTRO_DESCRIPTOR_HEAP=off;EUGENIX_BISTRO_SUBMISSION=direct;EUGENIX_BISTRO_SHADING=forward;EUGENIX_BISTRO_PACKING=vertices"
+            PASS_REGULAR_EXPRESSION "Bistro startup profile performance.*Bistro descriptor sets.*Bistro packing vertices.*Bistro textures full.*Bistro submission direct.*Bistro shading forward"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
+            TIMEOUT 180 RUN_SERIAL TRUE)
 
         add_test(NAME BistroBenchmark COMMAND VulkanSandbox 81 --frames-in-flight 1 --frames 664)
         set_tests_properties(BistroBenchmark PROPERTIES
