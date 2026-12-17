@@ -32,10 +32,7 @@ vec3 diffuseAmbient(ivec2 pixel, vec3 v)
 }
 #endif
 
-vec3 film(vec3 x)
-{
-    return clamp(x * (2.51 * x + .03) / (x * (2.43 * x + .59) + .14), 0.0, 1.0);
-}
+#include "BistroToneMap.glsl"
 
 void main()
 {
@@ -92,9 +89,6 @@ void main()
         c = sky(ray);
     vec3 bloom = texture(nearGlow, uv).rgb + texture(midGlow, uv).rgb + texture(farGlow, uv).rgb;
     c += bloom * settings.y;
-    vec2 d = uv - .5;
-    c *= settings.x * (1.0 - .72 * dot(d, d));
-    vec3 rgb = film(max(c - .009, vec3(0)));
-    rgb = mix(vec3(dot(rgb, vec3(.2126, .7152, .0722))), rgb, 1.18);
-    color = vec4(max(rgb, vec3(0)), 1);
+    // TAA accumulates linear HDR before exposure, vignette and tone mapping.
+    color = vec4(material.x > 0.0 ? c : toneMap(c, uv, settings.x), 1);
 }

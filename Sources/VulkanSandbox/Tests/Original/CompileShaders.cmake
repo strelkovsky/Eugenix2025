@@ -122,6 +122,7 @@ file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
 file(READ "${bistro}/BistroIBL.glsl" iblHeader)
 file(READ "${bistro}/BistroReflections.glsl" reflectionHeader)
 file(READ "${bistro}/BistroAmbient.glsl" ambientHeader)
+file(READ "${bistro}/BistroToneMap.glsl" toneHeader)
 file(READ "${bistro}/BistroSSRFilter.glsl" ssrFilter)
 file(READ "${bistro}/BistroDeferred.glsl" deferredHeader)
 file(READ "${bistro}/BistroShadowHistory.glsl" shadowHistory)
@@ -129,7 +130,8 @@ file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
-                      BistroAir.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
+                      BistroAir.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag BistroTAA.frag BistroAA.frag
+                      BistroCull.comp BistroGather.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -142,6 +144,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroIBL.glsl\"" "${iblHeader}" source "${source}")
     string(REPLACE "#include \"BistroReflections.glsl\"" "${reflectionHeader}" source "${source}")
     string(REPLACE "#include \"BistroAmbient.glsl\"" "${ambientHeader}" source "${source}")
+    string(REPLACE "#include \"BistroToneMap.glsl\"" "${toneHeader}" source "${source}")
     string(REPLACE "#include \"BistroSSRFilter.glsl\"" "${ssrFilter}" source "${source}")
     string(REPLACE "#include \"BistroDeferred.glsl\"" "${deferredHeader}" source "${source}")
     string(REPLACE "#include \"BistroShadowHistory.glsl\"" "${shadowHistory}" source "${source}")

@@ -112,6 +112,17 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Checkerboard
     };
 
+    // Centred Halton (2,3) cycle in pixel units. Use the exact centre on a camera cut.
+    constexpr std::array<float, 2> taaJitter(unsigned frame)
+    {
+        if (!frame)
+            return {};
+        constexpr float x[] = { .5f, .25f, .75f, .125f, .625f, .375f, .875f, .0625f };
+        constexpr float y[] = { 3, 6, 1, 4, 7, 2, 5, 8 };
+        const auto i = (frame - 1) % std::size(x);
+        return {x[i] - .4453125f, y[i] / 9.f - .5f};
+    }
+
     struct PassLayout
     {
         CullLayout cull{};
@@ -120,6 +131,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool ssr{};
         bool temporalSSR{};
         bool gtao{}, temporalAO{};
+        bool taa{};
 
         constexpr bool splitFilter() const
         {
@@ -133,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             constexpr size_t common = 8; // Geometry, Hi-Z and five final passes.
             return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
-                   (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + gtao + (gtao && temporalAO);
+                   (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + gtao + (gtao && temporalAO) + taa;
         }
     };
 
@@ -145,17 +157,19 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                              "SSR temporal", "SSR spatial",
                                              "GTAO horizons", "GTAO temporal",
                                              "SSAO + atmosphere", "Bloom (4 levels)",
-                                             "Composite + tone map", "FXAA + debug", "ImGui + transition"};
+                                             "Composite + tone map", "TAA resolve",
+                                             "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
         static constexpr unsigned fill = 4;
         static constexpr unsigned denoise = 5;
         static constexpr unsigned lighting = 6;
         static constexpr unsigned ssrDepth = 7, ssrTrace = 8, ssrTemporal = 9, ssrSpatial = 10;
         static constexpr unsigned horizons = 11, aoTemporal = 12, atmosphere = 13;
+        static constexpr unsigned composite = 15, taaResolve = 16, presentation = 17;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
         static constexpr auto common = PassLayout{}.intervals();
-        static_assert(common + 10 == names.size());
+        static_assert(common + 11 == names.size());
         static constexpr unsigned maxShadowCheckpoints = 1;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
                                                 maxCullCheckpoints + maxShadowCheckpoints;
@@ -189,7 +203,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    ((index != ssrDepth && index != ssrTrace) || layout.ssr) &&
                    ((index != ssrTemporal && index != ssrSpatial) || (layout.ssr && layout.temporalSSR)) &&
                    (index != horizons || layout.gtao) &&
-                   (index != aoTemporal || (layout.gtao && layout.temporalAO));
+                   (index != aoTemporal || (layout.gtao && layout.temporalAO)) &&
+                   (index != taaResolve || layout.taa);
         }
 
         // Return this frame's shadow cost for percentiles, excluding lighting and AS setup.
@@ -261,6 +276,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             // The common timeline retains two timestamp intervals even on a single pass.
             if (index < 2 && !temporal && !layout.cull.depth)
                 return index == 0 ? "Depth skipped" : "Hi-Z skipped";
+            if (index == composite && layout.taa)
+                return "HDR composite";
+            if (index == presentation && layout.taa)
+                return "Tone map + debug";
             if (index == atmosphere && layout.gtao)
                 return "Atmosphere";
             if (index == lighting && lightingGroup(shading))

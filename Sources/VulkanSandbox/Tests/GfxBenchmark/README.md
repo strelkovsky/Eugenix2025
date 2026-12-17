@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -35,6 +35,7 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | V | Показать или скрыть маску вклада SSR |
 | G | В PBR переключить SSAO, GTAO и GTAO с временной фильтрацией и повторить замер |
 | J | Показать или скрыть маску видимости AO |
+| Y | Переключить TAA и FXAA и повторить замер |
 | N | Сравнить обычный SSR с временным накоплением и пространственным фильтром |
 | R | Переключить общую карту, локальные пробы и коррекцию параллакса |
 | I | Сравнить PBR с IBL и без него на том же маршруте |
@@ -633,7 +634,10 @@ try {
 | Atmosphere | Рассеяние света и чтение готовой маски в режимах GTAO |
 | Bloom | Четыре уровня пирамиды свечения |
 | Composite + tone map | Сведение HDR, атмосферы и bloom, тональная компрессия |
-| FXAA + debug | Сглаживание и отладочные линии при включённой визуализации |
+| FXAA + debug | Сглаживание и отладочные линии в режиме FXAA |
+| HDR composite | Сведение HDR, атмосферы и bloom перед TAA |
+| TAA resolve | Восстановление цвета и обновление истории |
+| Tone map + debug | Резкость при выводе TAA, тональная компрессия и отладочные линии |
 | ImGui + transition | Отрисовка панелей и перевод изображения в состояние для показа |
 
 [GpuTimestamps](../../Render/Vulkan/GpuTimestamps.h) записывает временные метки на границах проходов. Каждому слоту в работе принадлежит свой диапазон запросов. После сигнала fence процессор считывает только записанные метки без дополнительного ожидания. Разности соседних меток дают интервалы, сумма которых совпадает с временем полного кадра до округления. Интервалы включают синхронизацию, а блоки GPU могут работать параллельно. Проценты полезны для сравнения версий одного маршрута.
@@ -4645,7 +4649,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4697,7 +4701,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa
 }
 ```
 
@@ -4770,7 +4774,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa
 }
 ```
 
@@ -4811,7 +4815,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa
 }
 ```
 
@@ -4862,7 +4866,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa
 }
 ```
 
@@ -4917,7 +4921,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa
 }
 ```
 
@@ -4930,3 +4934,60 @@ foreach ($mode in "ssao", "gtao", "temporal") {
 | GTAO с историей | 0,345 | 0,081 | 0,188 | 0,196 | 3,710 | 4,160 |
 
 На этом маршруте переход с SSAO на GTAO с историей добавил 0,309 мс к кадру (9,1 %). Отдельно проход временной фильтрации занял 0,081 мс. Разница в памяти между чистыми запусками Deferred составила 4,7 МиБ для GTAO и 14,1 МиБ для GTAO с историей относительно SSAO. Первый режим хранит одну текстуру RGBA16F, второй дополнительно хранит два чередующихся кадра. Буферы выделяются по первому запросу и остаются до изменения размера окна.
+
+## Качество изображения · Этап 7 — Temporal Anti-Aliasing
+
+У входа в кафе сравни листву, балконные решётки и провода. На третьем участке маршрута посмотри на ножки стульев и блики на мокрой брусчатке. **Y** переключает TAA и FXAA с повторным замером. В панели **F1** после проезда можно изменить резкость TAA от 0 до 1. По умолчанию она равна 0,35.
+
+```powershell
+$env:EUGENIX_BISTRO_PROFILE = "performance"
+$env:EUGENIX_BISTRO_LIGHTING = "pbr"
+$env:EUGENIX_BISTRO_AA = "taa"    # taa или fxaa
+Build/Vulkan/Release/VulkanSandbox.exe 81
+```
+
+При запуске без явного выбора сглаживания PBR использует TAA, Legacy — FXAA. Оба варианта доступны с любой моделью освещения. Переключение **B** во время работы сохраняет выбранное сглаживание. В инспекторе G-Buffer, визуализациях мешлетов, масках SSR и AO используется FXAA без смещений камеры. После выхода из диагностики история TAA начинается заново.
+
+### Как формируется кадр
+
+1. [Камера](GfxBenchmark.h) смещает проекцию по центрированной последовательности Halton (2, 3) из восьми отсчётов. Первый кадр после сброса использует центр пикселя. Для отсечения используется стабильная проекция. Выбор LOD зависит от расстояния и фокусного расстояния в пикселях. В Hi-Z уже есть запас в один пиксель. Покрытие растеризованной глубины зависит от смещения, поэтому при смене сглаживания результат теста окклюзии может различаться.
+2. [BistroPost.frag](../../Shaders/GfxBenchmark/BistroPost.frag) собирает линейный HDR с освещением, отражениями, AO, атмосферой и bloom. В режиме TAA экспозиция и тональная компрессия применяются позже.
+3. [BistroTAA.frag](../../Shaders/GfxBenchmark/BistroTAA.frag) восстанавливает текущий цвет по выборкам 3 × 3 с учётом смещения пикселя. Для репроекции он компенсирует смещение в обратной матрице камеры и использует предыдущую стабильную матрицу. Для неба учитывается только вращение камеры.
+4. История содержит HDR-цвет и глубину в пространстве камеры. Шейдер проверяет глубину каждой из четырёх билинейных выборок. При неподвижной камере частичное покрытие края может меняться из-за смещения проекции. Для таких пикселей допускается вклад истории. При движении камеры несовместимые выборки отбрасываются.
+5. Смешивание выполняется в YCoCg со сжатием по яркости. Диапазон и дисперсия цветов окрестности ограничивают историю. При движении и сильном расхождении цветов её вес падает. Результат возвращается в линейный HDR. Две текстуры RGBA16F попеременно хранят кадры в полном разрешении.
+6. [BistroAA.frag](../../Shaders/GfxBenchmark/BistroAA.frag) применяет [тональную компрессию](../../Shaders/GfxBenchmark/BistroToneMap.glsl) и регулируемую резкость при выводе. Повышенная резкость, отладочные линии и ImGui не попадают в историю. В режиме FXAA по-прежнему сглаживается изображение после тональной компрессии.
+
+История сбрасывается при смене плана, перемотке, переходе к свободной камере, загрузке ракурса, изменении размера окна, перезагрузке шейдеров и повторном запуске замера. В логе `Bistro AA` указывает фактический режим и число кадров после сброса.
+
+### Проверка стабильности
+
+На RTX 3060 в 1920 × 1080 для кадров 385–400 измерен средний модуль изменения яркости между кадрами в уровнях из 255. Движение камеры компенсировалось проекцией на плоскость улицы с шагом 4 пикселя.
+
+| Участок | FXAA | TAA |
+| --- | ---: | ---: |
+| Брусчатка, (950, 910)–(1560, 1070), Y = 0 | 3,74 | 1,56 |
+| Тротуар у стульев, (100, 840)–(970, 965), Y = 0,25 | 2,66 | 2,02 |
+
+Это оценка на двух участках. Ножки стульев и другие выступающие объекты не лежат на плоскости тротуара. Смягчение мелких деталей тоже снижает измеренное изменение. На неподвижной камере в кадрах прогрева 44–59 среднее абсолютное изменение RGB по всему кадру составило 0,06 у FXAA и 0,26 у TAA. Субпиксельные смещения оставляют небольшое мерцание.
+
+Репроекция рассчитана на статичный Bistro. На быстро открывающихся поверхностях возможны короткие шлейфы. Для движущихся моделей нужны векторы движения объектов. TAA работает в исходном разрешении без масштабирования.
+
+### Измерения
+
+[PerformanceTuning.py](PerformanceTuning.py) принимает `--aa` и записывает режим и GPU-время в CSV. Для повторения прежних замеров используй `--aa fxaa`. `BistroLighting` проверяет переключение и сброс истории. `BistroMeshletView` проверяет совпадение геометрии при одинаковой растеризации и стабильность выбора LOD и отсечения по границам камеры при переходе к TAA.
+
+```powershell
+foreach ($mode in "fxaa", "taa") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6
+}
+```
+
+
+В контрольном замере на RTX 3060 использовались Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PCF, IBL, Temporal SSR и Temporal GTAO. Оба режима прогревались по одному проезду. Затем в одном процессе трижды повторялась последовательность TAA → FXAA → FXAA → TAA. В таблице приведены медианы по шести проездам из 600 кадров для каждого режима.
+
+| Режим | Сведение, мс | TAA resolve, мс | Вывод, мс | Кадр GPU, мс | p95, мс |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| FXAA | 0,199 | — | 0,105 | 3,718 | 4,168 |
+| TAA | 0,194 | 0,271 | 0,097 | 3,985 | 4,440 |
+
+В режиме FXAA тональная компрессия входит в сведение, в TAA она входит в вывод. Время полного кадра GPU выросло на 0,267 мс (+7,2 %). При раздельных запусках расход видеопамяти составил 1624,8 МиБ с FXAA и 1658,5 МиБ с TAA (+33,7 МиБ). Буферы истории создаются при первом включении TAA и сохраняются при переключении на FXAA до пересоздания ресурсов окна.

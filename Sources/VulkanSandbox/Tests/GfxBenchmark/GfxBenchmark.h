@@ -874,6 +874,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!lighting.empty() && lighting != "legacy" && lighting != "pbr")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LIGHTING must be legacy or pbr");
             _pbr = lighting != "legacy";
+            const auto aa = Bistro::environment("EUGENIX_BISTRO_AA");
+            if (!aa.empty() && aa != "fxaa" && aa != "taa")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
+            _taa = aa.empty() ? _pbr : aa == "taa";
 
             const auto ibl = Bistro::environment("EUGENIX_BISTRO_IBL");
             if (!ibl.empty() && ibl != "on" && ibl != "off")
@@ -1183,6 +1187,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ssrReceiver = nullptr;
             _aoRaw = nullptr;
             _aoHistory = {};
+            _taaHistory = {};
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
@@ -1220,6 +1225,13 @@ namespace Eugenix::Vulkan::Tutorial
         bool useTemporalSSR() const
         {
             return useSSR() && _temporalSSR;
+        }
+
+        bool useTAA() const
+        {
+            // Keep the original sampling grid and presentation for diagnostic views.
+            return _taa && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+                   !(_run.finished && usesGBuffer() && _inspect);
         }
 
         bool useGTAO() const
@@ -1310,6 +1322,7 @@ namespace Eugenix::Vulkan::Tutorial
             _shadowFrame = 0;
             _ssrFrame = 0;
             _aoFrame = 0;
+            _taaFrame = 0;
         }
 
         void restart()
@@ -1396,7 +1409,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
-                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO()};
+                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1563,6 +1576,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
+                                useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1708,6 +1723,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Y, false))
+            {
+                _taa = !_taa;
                 restart();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
@@ -2290,6 +2310,13 @@ namespace Eugenix::Vulkan::Tutorial
                                 _ssrFrame = 0;
                         }
                     }
+                    if (ImGui::Checkbox("Temporal AA (Y)", &_taa))
+                        restart();
+                    if (useTAA())
+                        ImGui::SliderFloat("TAA sharpening", &_taaSharpen, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                    else if (_taa)
+                        ImGui::TextDisabled("FXAA in diagnostic views");
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     if (_pbr && ImGui::Combo("Ambient occlusion (G)", &_aoMode, aoModes, IM_ARRAYSIZE(aoModes)))
@@ -2463,7 +2490,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Params camera(float cursor) const
+        Params camera(float cursor)
         {
             const auto& shot = shots[size_t(cursor)];
             const auto* pose = _run.finished ? (_viewpoint.active ? &_viewpoint.camera : nullptr)
@@ -2476,6 +2503,21 @@ namespace Eugenix::Vulkan::Tutorial
             toVulkan[2][2] = toVulkan[3][2] = .5f;
             p.vp = perspectiveNO(radians(verticalFov), float(width()) / height(), cameraNear, cameraFar) *
                    (pose ? pose->View() : lookAtRH(eye, shot.focus, vec3(0, 1, 0)));
+            // The unjittered frustum contains all pixel centres even after a subpixel shift.
+            // Hi-Z already expands projected bounds by one pixel. Keep its projection symmetric.
+            _stableVP = p.vp;
+            if (useTAA() && _taaFrame)
+            {
+                const auto shift = Bistro::taaJitter(_taaFrame);
+                _jitterUV = vec2(shift[0] / width(), shift[1] / height());
+                for (int i = 0; i < 4; ++i)
+                {
+                    p.vp[i].x += 2.f * _jitterUV.x * p.vp[i].w;
+                    p.vp[i].y += 2.f * _jitterUV.y * p.vp[i].w;
+                }
+            }
+            else
+                _jitterUV = vec2(0);
             p.inverseVP = inverse(toVulkan * p.vp);
             p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
                         lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
@@ -2684,7 +2726,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto& parts = cameraParts();
             _queue.Begin(vec3(p.eye), parts.size(), Render::QueueSubmission::Direct,
-                         {p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
+                         {_stableVP, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
             for (uint32_t i = 0; i < parts.size(); ++i)
             {
                 const auto& part = parts[i];
@@ -2861,7 +2903,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> drawIndirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
             auto& slot = _indirectFrames[_frameIndex];
-            const Render::QueueFrustum frustum(p.vp, Math::Frustum::NearNO, _stats.queue.frustumCulling,
+            const Render::QueueFrustum frustum(_stableVP, Math::Frustum::NearNO, _stats.queue.frustumCulling,
                                                &_queueDebug);
             if (frustum.debug)
             {
@@ -2890,14 +2932,14 @@ namespace Eugenix::Vulkan::Tutorial
             const uint32_t culling = frustum.cull ? 1u + uint32_t(activeFrustumBounds()) : 0u;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
-                            uint32_t(_historyValid), p.vp, ivec2(width(), height()), _hizMode,
+                            uint32_t(_historyValid), _stableVP, ivec2(width(), height()), _hizMode,
                             uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds),
                             uint32_t(_occlusionScope), uint32_t(_batchMaterials.size()), uint32_t(_primitives.size())};
             if (culling == 3u)
             {
                 // Undo the side-plane normalization once per camera. For each axis the two
                 // normals have equal lengths. Use the larger value to cover roundoff.
-                const auto rows = transpose(p.vp);
+                const auto rows = transpose(_stableVP);
                 const auto scale = [&](int axis)
                 {
                     return std::max(length(vec3(rows[3] + rows[axis])), length(vec3(rows[3] - rows[axis])));
@@ -3436,10 +3478,41 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        struct TemporalFrame
+        {
+            mat4 inverseVP, previousVP;
+            vec4 eye, jitter;
+        };
+
+        Result<> resolveTAA(const Params& p)
+        {
+            if (!_taaHistory.front())
+            {
+                for (auto& target : _taaHistory)
+                {
+                    EX_ASSIGN(target, texture(extent));
+                    _profiler.memory.targets += target->allocationBytes();
+                }
+            }
+            // Graphics submissions are ordered, regardless of the swapchain image or frame slot.
+            // A zero projection rejects history on the first frame and on cuts.
+            auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : color;
+            result = _taaHistory[_taaFrame & 1];
+            const TemporalFrame frame{p.inverseVP, _taaFrame ? _previousTaaVP : mat4(0.f),
+                                      p.eye, vec4(_jitterUV, 0, 0)};
+            EX_TRY(screenPass(_taaResolve, frame, result, {color, _depth, previous}));
+            _previousTaaVP = _stableVP;
+            ++_taaFrame;
+            return {};
+        }
+
         Result<> present() override
         {
-            EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}));
-            // Include the final FXAA bind, exclude warmup and preview frames.
+            Push display{};
+            if (useTAA())
+                display.params = vec4(_exposure, _taaSharpen, 0, 0);
+            EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}, display));
+            // Include the final presentation bind, exclude warmup and preview frames.
             if (heaps && _pending[_frameIndex] && _run.submitted > _run.warmup)
                 _heapStats.add(heaps->stats);
             return {};
@@ -3466,6 +3539,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (_lastShot != size_t(cursor))
                 resetHistory();
             _lastShot = size_t(cursor);
+            if (!useTAA())
+                _taaFrame = 0;
             const auto p = camera(cursor);
             // Capture the phase before denoiseShadows advances the history for the next frame.
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(extent, _shadowFrame) : 0.f;
@@ -3513,6 +3588,7 @@ namespace Eugenix::Vulkan::Tutorial
             else
             {
                 auto post = p;
+                post.material.x = useTAA() ? 1.f : 0.f; // Keep scene-linear HDR until temporal resolve.
                 // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
@@ -3525,7 +3601,12 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None));
             }
-            EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
+            EX_TRY(gpuCheckpoint(cmd)); // Composite, including tone mapping only on the FXAA path.
+            if (useTAA())
+            {
+                EX_TRY(resolveTAA(p));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
             {
                 _pending[_frameIndex] = visibility;
@@ -3566,6 +3647,14 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
+        bool _taa = true;
+        float _taaSharpen = .35f;
+        uint32_t _taaFrame{};
+        vec2 _jitterUV{};
+        mat4 _stableVP{1.f}, _previousTaaVP{1.f};
+        std::array<Texture*, 2> _taaHistory{};
+        Pass<TemporalFrame> _taaResolve{{"screen.vert", "BistroTAA.frag"}};
+
         int _aoMode = 2;
         bool _aoView{};
         float _aoRadius = 1.3f;

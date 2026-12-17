@@ -1,4 +1,12 @@
 #version 460
+#include "BistroToneMap.glsl"
+
+layout(push_constant) uniform Display
+{
+    mat4 model;
+    vec4 tint;
+    vec4 params; // Positive exposure selects HDR history, Y controls sharpening.
+};
 layout(binding = 5) uniform sampler2D source;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
@@ -14,6 +22,22 @@ void main()
     vec2 st = vec2(uv.x, 1.0 - uv.y);
     vec2 pixel = 1.0 / textureSize(source, 0);
     vec3 center = texture(source, st).rgb;
+    if (params.x > 0.0)
+    {
+        // Sharpen only for display. Never feed sharpened detail back into history.
+        vec3 rgb = toneMap(center, st, params.x);
+        if (params.y > 0.0)
+        {
+            vec3 a = toneMap(textureOffset(source, st, ivec2(1, 0)).rgb, st, params.x);
+            vec3 b = toneMap(textureOffset(source, st, ivec2(-1, 0)).rgb, st, params.x);
+            vec3 c = toneMap(textureOffset(source, st, ivec2(0, 1)).rgb, st, params.x);
+            vec3 d = toneMap(textureOffset(source, st, ivec2(0, -1)).rgb, st, params.x);
+            vec3 detail = rgb - .25 * (a + b + c + d);
+            rgb += params.y * clamp(detail, -.075, .075);
+        }
+        color = vec4(max(rgb, vec3(0)), 1);
+        return;
+    }
     float m = luminance(center);
     float a = luminance(textureOffset(source, st, ivec2(-1, -1)).rgb);
     float b = luminance(textureOffset(source, st, ivec2( 1, -1)).rgb);

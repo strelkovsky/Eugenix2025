@@ -17,7 +17,7 @@ def toggle(data, wait, press):
         keys = ("R", "R", "R", "I", "I", "B", "B", 2)
     if "Bistro SSR on |" in data:
         keys += ("T", "T", "N", "N")
-    keys += ("G", "G", "G")
+    keys += ("G", "G", "G", "Y", "Y")
     for count, key in enumerate(keys, 2):
         press(key)
         wait(" | 600 frames ", count)
@@ -55,16 +55,24 @@ def main():
     temporal = re.findall(r"Bistro temporal SSR (on|off) \| frames since cut (\d+)", log)
     expected_temporal = states[:-2] + ["off", "on"] if available else states.copy()
     ao = re.findall(r"Bistro AO (\w+) \| frames since cut (\d+)", log)
-    expected_ao = ["temporal" if m == "pbr" else "ssao" for m in expected] + ["ssao", "gtao", "temporal"]
+    expected_ao = ["temporal" if m == "pbr" else "ssao" for m in expected] + ["ssao", "gtao", "temporal", "temporal", "temporal"]
     if [mode for mode, _ in ao] != expected_ao:
         raise RuntimeError(f"Expected AO {expected_ao}, got {ao}")
     for mode, frames in ao:
         valid = 150 <= int(frames) <= 153 if mode == "temporal" else int(frames) == 0
         if not valid:
             raise RuntimeError(f"Unexpected AO history after the last camera cut: {ao}")
-    # Repeating the tour in the other AO modes must not rebake lighting or change geometry.
+    aa = re.findall(r"Bistro AA (\w+) \| frames since cut (\d+)", log)
+    expected_aa = ["taa"] * (len(expected_ao) - 2) + ["fxaa", "taa"]
+    if [mode for mode, _ in aa] != expected_aa:
+        raise RuntimeError(f"Expected AA {expected_aa}, got {aa}")
+    for mode, frames in aa:
+        valid = 150 <= int(frames) <= 153 if mode == "taa" else int(frames) == 0
+        if not valid:
+            raise RuntimeError(f"Unexpected TAA history after the last camera cut: {aa}")
+    # Repeating the tour with different AO and AA must not rebake lighting or change scene geometry.
     for values in (expected, history, probes, states, expected_temporal):
-        values.extend([values[-1]] * 3)
+        values.extend([values[-1]] * 5)
     if [mode for mode, _ in temporal] != expected_temporal:
         raise RuntimeError(f"Expected temporal SSR {expected_temporal}, got {temporal}")
     for mode, frames in temporal:
@@ -78,7 +86,7 @@ def main():
             len({levels for _, levels in modes}) != 1 or modes[0][1] not in ("1", "10") or
             len(counts) != len(expected) or len(set(counts)) != 1 or int(counts[0]) == 0):
         raise RuntimeError(f"Unexpected lighting tours {modes}, IBL {bakes}, probes {captures}, counts {counts}")
-    print(modes, bakes, captures, counts, reflections, ao)
+    print(modes, bakes, captures, counts, reflections, ao, aa)
 
 
 if __name__ == "__main__":
