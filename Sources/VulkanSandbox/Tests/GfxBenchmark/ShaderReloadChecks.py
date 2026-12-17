@@ -41,6 +41,7 @@ def exercise(exe, folder, groups):
     original = aa.read_text()
     env = dict(os.environ, EUGENIX_BISTRO_HOT_RELOAD="off", EUGENIX_BISTRO_SHADER_DIR=str(source),
                EUGENIX_BISTRO_SHADOWS="checkerboard", EUGENIX_BISTRO_SHADING="compute",
+               EUGENIX_BISTRO_LIGHTING="pbr", EUGENIX_BISTRO_IBL="on",
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on")
     if groups:
         env.update(EUGENIX_BISTRO_SUBMISSION="taskshader", EUGENIX_BISTRO_MESH_GROUP_SIZE="32",
@@ -57,6 +58,14 @@ def exercise(exe, folder, groups):
                 sys.exit(77)
             press(5)
             wait("applied 0 stages | 0 pipelines")
+            # Replacing the two integration kernels must also rebuild their cached outputs.
+            lut = source / "BistroBRDF.comp"
+            lut.write_text(lut.read_text().replace("1024u", "512u"))
+            probe = source / "BistroIBL.comp"
+            probe.write_text(probe.read_text().replace(".5 * log2", ".52 * log2"))
+            press(5)
+            wait("applied 2 stages | 2 pipelines")
+            wait("Bistro IBL on | convolutions 2 | LUT builds 2")
             # A good fragment edit must not leak through a bad compute shader.
             aa.write_text(original.replace(".045", ".047"))
             good = ray.read_text()
@@ -73,12 +82,12 @@ def exercise(exe, folder, groups):
             shadow.write_text(shadow.read_text().replace(".38", ".39"))
             press(5)
             wait("applied 4 stages | 4 pipelines")
-            wait(" | 600 frames ", 2)
+            wait("Bistro IBL on | convolutions 3 | LUT builds 2")
             press(6)
             wait("applied 0 stages | 0 pipelines", 2)
             ray.write_text(good.replace(".38", ".36"))
             wait("applied 4 stages | 1 pipeline")
-            wait(" | 600 frames ", 3)
+            wait(" | 600 frames ", 4)
 
     data = run_window(exe, folder, env, reload)
     if groups and ("Bistro task shader | 64 lanes" not in data or
@@ -88,7 +97,7 @@ def exercise(exe, folder, groups):
                    data.count("| 0 frames differ from visibility") != 3):
         raise RuntimeError(data[-4000:])
     if (data.count("previous shaders kept") != (1 if groups else 2) or
-            data.count("Bistro geometry cache") != 1 or data.count(" | 600 frames ") != 3):
+            data.count("Bistro geometry cache") != 1 or data.count(" | 600 frames ") != (3 if groups else 4)):
         raise RuntimeError(data[-4000:])
 
 

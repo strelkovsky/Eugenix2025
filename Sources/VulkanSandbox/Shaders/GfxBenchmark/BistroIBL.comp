@@ -1,0 +1,80 @@
+#version 460
+#include "BistroIBL.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0, std140) uniform Bake
+{
+    float roughness; // Negative for diffuse irradiance.
+    uint samples;
+};
+layout(binding = 11) uniform samplerCube street;
+layout(binding = 12, rgba16f) uniform writeonly imageCube filtered;
+
+// Same layer order and increasing T as Math::Cubemap::FaceDirection.
+vec3 texelDirection(ivec3 pixel, int size)
+{
+    vec2 st = (vec2(pixel.xy) + .5) * (2.0 / float(size)) - 1.0;
+    vec3 faces[] = vec3[](
+        vec3(1, -st.y, -st.x), vec3(-1, -st.y, st.x),
+        vec3(st.x, 1, st.y), vec3(st.x, -1, -st.y),
+        vec3(st.x, -st.y, 1), vec3(-st.x, -st.y, -1));
+    return normalize(faces[pixel.z]);
+}
+
+vec3 radiance(vec3 direction, float lod)
+{
+    vec4 probe = textureLod(street, direction, lod);
+    return probe.rgb + ambientSky(direction) * (1.0 - probe.a);
+}
+
+void main()
+{
+    ivec3 pixel = ivec3(gl_GlobalInvocationID);
+    int size = imageSize(filtered).x;
+    if (any(greaterThanEqual(pixel.xy, ivec2(size))))
+        return;
+
+    vec3 n = texelDirection(pixel, size);
+    float sourceSize = float(textureSize(street, 0).x);
+    if (roughness == 0.0)
+    {
+        imageStore(filtered, pixel, vec4(radiance(n, log2(sourceSize / float(size))), 1));
+        return;
+    }
+
+    vec3 axis = abs(n.z) < .999 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    vec3 tangent = normalize(cross(axis, n));
+    mat3 frame = mat3(tangent, cross(n, tangent), n);
+    float texelAngle = 4.0 * pi / (6.0 * sourceSize * sourceSize);
+    float alpha = roughness * roughness;
+    vec3 sum = vec3(0);
+    float weight = 0.0;
+    for (uint i = 0; i < samples; ++i)
+    {
+        vec2 xi = hammersley(i, samples);
+        vec3 l;
+        float pdf, w;
+        if (roughness < 0.0)
+        {
+            // Cosine sampling cancels NoL / pi, storing irradiance divided by pi.
+            l = hemisphereDirection(xi.x, sqrt(1.0 - xi.y));
+            pdf = l.z / pi;
+            w = 1.0;
+        }
+        else
+        {
+            // Split-sum prefilter assumes V = N. Hence NoH = VoH and pdf(L) = D / 4.
+            vec3 h = sampleGGX(xi, alpha * alpha);
+            l = 2.0 * h.z * h - vec3(0, 0, 1);
+            if (l.z <= 0.0)
+                continue;
+            pdf = .25 * distributionGGX(h.z, alpha * alpha);
+            w = l.z;
+        }
+        float sampleAngle = 1.0 / (float(samples) * max(pdf, 1e-8));
+        float lod = max(0.0, .5 * log2(sampleAngle / texelAngle));
+        sum += w * radiance(frame * l, lod);
+        weight += w;
+    }
+    imageStore(filtered, pixel, vec4(sum / max(weight, 1e-6), 1));
+}

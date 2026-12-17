@@ -1,0 +1,34 @@
+#version 460
+#include "BistroIBL.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 12, rgba16f) uniform writeonly image2D brdf;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(brdf);
+    if (any(greaterThanEqual(pixel, size)))
+        return;
+
+    vec2 uv = (vec2(pixel) + .5) / vec2(size);
+    float nv = uv.x;
+    float alpha = uv.y * uv.y;
+    vec3 v = vec3(sqrt(1.0 - nv * nv), 0, nv);
+    vec2 integral = vec2(0);
+    const uint samples = 1024u;
+    for (uint i = 0; i < samples; ++i)
+    {
+        vec3 h = sampleGGX(hammersley(i, samples), alpha * alpha);
+        float vh = clamp(dot(v, h), 0.0, 1.0);
+        float nl = 2.0 * vh * h.z - nv;
+        if (nl <= 0.0)
+            continue;
+
+        // Divide the BRDF times NoL by the reflected-direction PDF. D cancels.
+        float weight = 4.0 * nl * vh * visibilitySmith(nv, nl, alpha * alpha) / h.z;
+        float grazing = pow(1.0 - vh, 5.0);
+        integral += vec2(1.0 - grazing, grazing) * weight;
+    }
+    imageStore(brdf, pixel, vec4(integral / float(samples), 0, 1));
+}

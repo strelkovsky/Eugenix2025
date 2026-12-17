@@ -1,6 +1,8 @@
 layout(binding = 9) uniform sampler2D shadowMap;
 #ifndef CAPTURE_STREET
+layout(binding = 10) uniform sampler2D brdfLut;
 layout(binding = 11) uniform samplerCube street;
+layout(binding = 13) uniform samplerCube iblMaps[2]; // Diffuse E/pi, prefiltered specular.
 #endif
 
 float visibility(vec3 world, vec3 n)
@@ -68,9 +70,7 @@ vec4 shadeLegacy(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     return vec4(direct + indirect + 6.0 * emissive * vec3(1, .71, .40), 1.0);
 }
 
-// Height-correlated Smith visibility includes the 1 / (4 NoV NoL) denominator.
-// All inputs and the returned radiance are linear.
-const float pi = 3.14159265;
+#include "BistroIBL.glsl"
 
 vec3 directBRDF(vec3 n, vec3 v, vec3 l, float nv, float alpha2, vec3 f0, vec3 diffuse)
 {
@@ -82,11 +82,8 @@ vec3 directBRDF(vec3 n, vec3 v, vec3 l, float nv, float alpha2, vec3 f0, vec3 di
     h *= inversesqrt(max(dot(h, h), 1e-8));
     float nh = clamp(dot(n, h), 0.0, 1.0);
     float vh = clamp(dot(v, h), 0.0, 1.0);
-    float d = (1.0 - nh * nh) + nh * nh * alpha2;
-    float distribution = alpha2 / (pi * d * d);
-    float lambdaV = nl * sqrt(mix(nv * nv, 1.0, alpha2));
-    float lambdaL = nv * sqrt(mix(nl * nl, 1.0, alpha2));
-    float smith = .5 / max(lambdaV + lambdaL, 1e-6);
+    float distribution = distributionGGX(nh, alpha2);
+    float smith = visibilitySmith(nv, nl, alpha2);
     vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
     return nl * ((1.0 - fresnel) * diffuse / pi + fresnel * distribution * smith);
 }
@@ -102,10 +99,7 @@ vec3 environmentBRDF(vec3 f0, float rough, float nv)
 
 vec3 streetRadiance(vec3 r, float rough)
 {
-    // Sun is evaluated explicitly. Fill uncovered probe texels with a broad sky and ground bounce.
-    float height = clamp(r.y, 0.0, 1.0);
-    vec3 skyLight = mix(vec3(1.6, 1.75, 1.9), vec3(.08, .31, .76), sqrt(height));
-    vec3 environment = mix(vec3(.29, .20, .14), skyLight, smoothstep(-.25, .08, r.y));
+    vec3 environment = ambientSky(r);
 #ifndef CAPTURE_STREET
     // Approximate the specular footprint with a box-filtered mip chain. The probe is
     // cleared to transparent black, so its filtered RGB already includes coverage.
@@ -145,9 +139,26 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
 
-    vec3 ambient = mix(vec3(.25, .155, .095), vec3(.32, .51, .81), n.y * .5 + .5);
-    vec3 response = environmentBRDF(f0, rough, nv);
-    vec3 indirect = (1.0 - response) * diffuse * ambient;
-    indirect += response * streetRadiance(reflect(-v, n), rough);
+    vec3 r = reflect(-v, n);
+    vec3 ambient, reflection, response;
+#ifndef CAPTURE_STREET
+    if (positionStep.w > 0.0)
+    {
+        vec2 lut = textureLod(brdfLut, vec2(nv, rough), 0.0).rg;
+        response = clamp(f0 * lut.x + lut.y, 0.0, 1.0);
+        float intensity = positionStep.w;
+        ambient = intensity * textureLod(iblMaps[0], n, 0.0).rgb;
+        float lod = rough * float(textureQueryLevels(iblMaps[1]) - 1);
+        reflection = intensity * textureLod(iblMaps[1], r, lod).rgb;
+    }
+    else
+#endif
+    {
+        // Bootstrap the captured street with the original analytic PBR lighting.
+        ambient = mix(vec3(.25, .155, .095), vec3(.32, .51, .81), n.y * .5 + .5);
+        response = environmentBRDF(f0, rough, nv);
+        reflection = streetRadiance(r, rough);
+    }
+    vec3 indirect = (1.0 - response) * diffuse * ambient + response * reflection;
     return vec4(direct + indirect + 6.0 * emissive, 1.0);
 }

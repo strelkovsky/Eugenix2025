@@ -119,6 +119,7 @@ file(READ "${bistro}/Bistro.glsl" bistroHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
 file(READ "${bistro}/BistroGBuffer.glsl" gbufferHeader)
 file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
+file(READ "${bistro}/BistroIBL.glsl" iblHeader)
 file(READ "${bistro}/BistroDeferred.glsl" deferredHeader)
 file(READ "${bistro}/BistroShadowHistory.glsl" shadowHistory)
 file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
@@ -126,6 +127,7 @@ file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
                       BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
+                      BistroIBL.comp BistroBRDF.comp
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
                       BistroOpacityTiles.comp BistroOpacityBake.comp)
@@ -134,6 +136,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
     string(REPLACE "#include \"BistroGBuffer.glsl\"" "${gbufferHeader}" source "${source}")
     string(REPLACE "#include \"BistroLighting.glsl\"" "${lightingHeader}" source "${source}")
+    string(REPLACE "#include \"BistroIBL.glsl\"" "${iblHeader}" source "${source}")
     string(REPLACE "#include \"BistroDeferred.glsl\"" "${deferredHeader}" source "${source}")
     string(REPLACE "#include \"BistroShadowHistory.glsl\"" "${shadowHistory}" source "${source}")
     string(REPLACE "#include \"BistroShadowSampling.glsl\"" "${shadowSampling}" source "${source}")

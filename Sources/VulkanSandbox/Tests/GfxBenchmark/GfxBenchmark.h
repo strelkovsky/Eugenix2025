@@ -848,6 +848,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LIGHTING must be legacy or pbr");
             _pbr = lighting != "legacy";
 
+            const auto ibl = Bistro::environment("EUGENIX_BISTRO_IBL");
+            if (!ibl.empty() && ibl != "on" && ibl != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IBL must be on or off");
+            _ibl = ibl != "off";
+
             const auto cullProfiler = Bistro::environment("EUGENIX_BISTRO_CULL_PROFILER");
             if (!cullProfiler.empty() && cullProfiler != "on" && cullProfiler != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CULL_PROFILER must be on or off");
@@ -1091,6 +1096,20 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes();
+
+            if (_maxLightGroup)
+            {
+                EX_ASSIGN(_irradiance, texture({32, 32}, hdr, 6));
+                EX_ASSIGN(_prefilter, texture({256, 256}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, 7));
+                EX_ASSIGN(_brdfLut, texture({256, 256}, hdr));
+                _profiler.memory.lighting += _irradiance->allocationBytes() + _prefilter->allocationBytes() +
+                                             _brdfLut->allocationBytes();
+            }
+            else if (_ibl)
+            {
+                std::puts("Bistro IBL unavailable on graphics queue, using analytic lighting");
+                _ibl = false;
+            }
             return {};
         }
 
@@ -1422,6 +1441,8 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     std::printf("Bistro lighting model %s | %u probe levels\n", _pbr ? "pbr" : "legacy",
                                 _probe->levels);
+                    std::printf("Bistro IBL %s | convolutions %u | LUT builds %u | intensity %.2f\n", useIBL() ? "on" : "off",
+                                _iblBuilds, _lutBuilds, useIBL() ? _iblIntensity : 0.f);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1515,6 +1536,19 @@ namespace Eugenix::Vulkan::Tutorial
                 _panelVisible = true;
         }
 
+        bool useIBL() const
+        {
+            return _pbr && _ibl;
+        }
+
+        void changeIBL()
+        {
+            // Reuse the filtered probe when switching back to IBL on the same captured street.
+            if (useIBL() && !_iblReady)
+                _lightingReady = false;
+            restart();
+        }
+
         void changeLighting()
         {
             // The probe contains shaded surfaces. Rebuild it before starting a fresh tour.
@@ -1534,6 +1568,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _pbr = !_pbr;
                 changeLighting();
+            }
+            if (shortcuts && _pbr && _maxLightGroup && ImGui::IsKeyPressed(ImGuiKey_I, false))
+            {
+                _ibl = !_ibl;
+                changeIBL();
             }
             if (shortcuts && _stats.queue.frustumCulling)
             {
@@ -1668,7 +1707,10 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(waitForFrames());
             for (auto& [live, replacement] : pending.items)
                 std::swap(*live, replacement);
-            if (affected(_capture.program) || affected(_sunPass.program))
+            if (changed.contains("BistroBRDF.comp"))
+                _lutReady = false;
+            if (affected(_capture.program) || affected(_sunPass.program) || changed.contains("BistroIBL.comp") ||
+                changed.contains("BistroBRDF.comp"))
                 _lightingReady = false;
             for (const auto& name : changed)
             {
@@ -2059,6 +2101,14 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (ImGui::Checkbox("Physically based lighting (B)", &_pbr))
                         changeLighting();
+                    if (_pbr && _maxLightGroup)
+                    {
+                        if (ImGui::Checkbox("Image-based lighting (I)", &_ibl))
+                            changeIBL();
+                        if (_ibl)
+                            ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                    }
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
@@ -2241,7 +2291,8 @@ namespace Eugenix::Vulkan::Tutorial
             p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
                         lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
             p.eye = vec4(eye, 1);
-            p.positionStep = vec4(_positionStep, _pbr ? 1.f : 0.f);
+            // Zero for legacy, negative for analytic PBR, positive for IBL intensity.
+            p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
             p.settings = {_exposure, _glow, _haze, 0};
             return p;
@@ -2251,9 +2302,64 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto& m = _materials[material];
             pass.params.material = Bistro::materialFlags(m);
-            bindings.textures = {m.albedo, m.normal, m.properties ? m.properties : m.normal,
-                                 m.emission ? m.emission : m.albedo, _shadow};
+            // Binding 10 belongs to the lighting pass and survives material switches.
+            bindings.textures[0] = m.albedo;
+            bindings.textures[1] = m.normal;
+            bindings.textures[2] = m.properties ? m.properties : m.normal;
+            bindings.textures[3] = m.emission ? m.emission : m.albedo;
+            bindings.textures[4] = _shadow;
             return bindDraw();
+        }
+
+        Result<> bakeIBL()
+        {
+            // The BRDF integral depends only on the shader, not on the captured environment.
+            if (!_lutReady)
+            {
+                _brdfLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+                const auto size = _brdfLut->extent.width;
+                EX_TRY(dispatch("BistroBRDF.comp", {.output = _brdfLut}, {}, size / 8, size / 8));
+                sample(_brdfLut);
+                _lutReady = true;
+                ++_lutBuilds;
+            }
+
+            struct alignas(16) Bake
+            {
+                float roughness;
+                uint32_t samples;
+            };
+
+            _irradiance->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.cube = _probe, .output = _irradiance};
+            const auto groups = _irradiance->extent.width / 8;
+            EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {-1.f, 1024}}, groups, groups, 6));
+            sample(_irradiance);
+
+            _prefilter->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings.output = _prefilter;
+            for (uint32_t mip = 0; mip < _prefilter->levels; ++mip)
+            {
+                bindings.outputLevel = mip;
+                const auto count = ((_prefilter->extent.width >> mip) + 7) / 8;
+                const float roughness = float(mip) / float(_prefilter->levels - 1);
+                const uint32_t samples = mip <= 2 ? 128u : 512u;
+                EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {roughness, samples}}, count, count, 6));
+            }
+            sample(_prefilter);
+            bindings = {};
+            _iblReady = true;
+            ++_iblBuilds;
+            return {};
+        }
+
+        void bindEnvironment()
+        {
+            // Both branches of the uniform switch need valid descriptors. Binding 13
+            // has four entries in the shared layout, of which the shader reads two.
+            bindings.cube = _probe;
+            bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
+            bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe, _probe, _probe};
         }
 
         Result<> captureStreet(Params p)
@@ -2276,6 +2382,9 @@ namespace Eugenix::Vulkan::Tutorial
                 end();
             }
             _probe->finishColorImage(cmd);
+            _iblReady = false;
+            if (useIBL())
+                EX_TRY(bakeIBL());
             return {};
         }
 
@@ -2329,7 +2438,8 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
             else
                 begin({_hdr}, _depth, load);
-            bindings.cube = _probe;
+            if (!usesGBuffer())
+                bindEnvironment();
             auto& surface = _submission == Submission::TaskShader   ? _taskSurface
                             : _submission == Submission::MeshShader ? _meshSurface
                             : usesBindless()                      ? _bindless
@@ -2783,12 +2893,13 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Result<> screenPass(Pass<Params>& pass, const Params& p, Texture* target,
-                            std::array<Texture*, 6> inputs, Texture* cube = nullptr)
+                            std::array<Texture*, 6> inputs, bool environment = false)
         {
             begin({target});
             bindings = {};
             bindings.textures = inputs;
-            bindings.cube = cube;
+            if (environment)
+                bindEnvironment();
             select(_quad);
             use(pass);
             pass.params = p;
@@ -2979,13 +3090,14 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto inputs = lightingInputs(p);
             if (_shading == Shading::Deferred)
-                return screenPass(_lighting, p, _hdr, inputs, _probe);
+                return screenPass(_lighting, p, _hdr, inputs, true);
 
             const auto grid = Bistro::lightingGrid(extent, _shading);
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
             // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
             _hdr->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = inputs, .cube = _probe, .output = _hdr};
+            bindings = {.textures = inputs, .output = _hdr};
+            bindEnvironment();
             EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
             sample(_hdr);
             return {};
@@ -3189,7 +3301,11 @@ namespace Eugenix::Vulkan::Tutorial
         double _nextMemoryUpdate{};
         std::vector<std::optional<Bistro::Visibility>> _pending;
         bool _panelVisible{}, _paused{}, _lightingReady{};
-        bool _pbr = true;
+        bool _pbr = true, _ibl = true;
+        float _iblIntensity = 1.25f;
+        bool _iblReady{}, _lutReady{};
+        uint32_t _iblBuilds{}, _lutBuilds{};
+        Texture *_irradiance{}, *_prefilter{}, *_brdfLut{};
         float _preview{}, _exposure = 1.f, _glow = .085f, _haze = 1.f;
     };
 } // namespace Eugenix::Vulkan::Tutorial
