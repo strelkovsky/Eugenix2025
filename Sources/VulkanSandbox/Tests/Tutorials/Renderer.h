@@ -194,6 +194,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
         uint32_t maxDraws = 512;
+        VkDeviceSize uniformBytesPerDraw = 256;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
             nearestRepeatSampler{};
         Buffer* uniforms{};
@@ -213,7 +214,8 @@ namespace Eugenix::Vulkan::Tutorial
                 VkPhysicalDeviceProperties props{};
                 vkGetPhysicalDeviceProperties(_physicalDevice, &props);
                 // Keep the existing lesson budget, including the direct instancing stress tests.
-                const auto stride = std::max<VkDeviceSize>(props.limits.minUniformBufferOffsetAlignment, 256);
+                const auto alignment = props.limits.minUniformBufferOffsetAlignment;
+                const auto stride = (uniformBytesPerDraw + alignment - 1) / alignment * alignment;
                 const auto capacity = std::max<VkDeviceSize>(1024 * 1024, stride * maxDraws);
                 EX_TRY(buffer.init(_device, _deviceMemoryProperties, props.limits, capacity, heaps != nullptr));
             }

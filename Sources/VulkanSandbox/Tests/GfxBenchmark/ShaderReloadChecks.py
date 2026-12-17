@@ -41,7 +41,7 @@ def exercise(exe, folder, groups):
     original = aa.read_text()
     env = dict(os.environ, EUGENIX_BISTRO_HOT_RELOAD="off", EUGENIX_BISTRO_SHADER_DIR=str(source),
                EUGENIX_BISTRO_SHADOWS="checkerboard", EUGENIX_BISTRO_SHADING="compute",
-               EUGENIX_BISTRO_LIGHTING="pbr", EUGENIX_BISTRO_IBL="on",
+               EUGENIX_BISTRO_LIGHTING="pbr", EUGENIX_BISTRO_IBL="on", EUGENIX_BISTRO_PROBES="corrected",
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on")
     if groups:
         env.update(EUGENIX_BISTRO_SUBMISSION="taskshader", EUGENIX_BISTRO_MESH_GROUP_SIZE="32",
@@ -66,6 +66,7 @@ def exercise(exe, folder, groups):
             press(5)
             wait("applied 2 stages | 2 pipelines")
             wait("Bistro IBL on | convolutions 2 | LUT builds 2")
+            wait("Bistro probes corrected | local captures 4")
             # A good fragment edit must not leak through a bad compute shader.
             aa.write_text(original.replace(".045", ".047"))
             good = ray.read_text()
@@ -83,6 +84,7 @@ def exercise(exe, folder, groups):
             press(5)
             wait("applied 4 stages | 4 pipelines")
             wait("Bistro IBL on | convolutions 3 | LUT builds 2")
+            wait("Bistro probes corrected | local captures 6")
             press(6)
             wait("applied 0 stages | 0 pipelines", 2)
             ray.write_text(good.replace(".38", ".36"))

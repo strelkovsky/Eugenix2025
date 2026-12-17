@@ -45,17 +45,37 @@ namespace Eugenix::Vulkan::Tutorial
                 Bistro::environment("EUGENIX_BISTRO_NARROW_STORAGE") != "off";
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 2; // Optional OMM bake, then AS build
             // OMM needs one tile dispatch per material and one bake per contiguous ray range.
-            maxDraws = 1200 + (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
+            // Reserve all six material passes and the filtering dispatches per extra capture.
+            maxDraws = 1200 + localProbeCount * (6 * 132 + specularLevels) +
+                       (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
+            uniformBytesPerDraw = sizeof(Params);
         }
 
       private:
         using Shading = Bistro::Shading;
 
+        struct alignas(16) ReflectionProbe
+        {
+            vec4 center, lower, upper;
+        };
+
+        // Street-space X and Z follow the two facades. Center W controls the horizontal fade.
+        static constexpr uint32_t localProbeCount = 2;
+        static inline const std::array<ReflectionProbe, localProbeCount> localProbes = {{
+            {{-10.5f, 2.8f, -7.f, 4.f}, {-21.f, -.15f, -26.f, 0.f}, {-1.4f, 16.f, 6.8f, 0.f}},
+            {{5.5f, 2.9f, 10.4f, 4.f}, {-10.f, -.15f, -1.7f, 0.f}, {23.f, 16.f, 20.5f, 0.f}},
+        }};
+        static constexpr uint32_t specularLevels = 7;
+        static constexpr const char* probeModes[] = {"global", "local", "corrected"};
+
         struct alignas(16) Params
         {
             mat4 vp, inverseVP, lightVP;
             vec4 eye, sun, settings, material, positionStep;
+            vec4 probeFrame;
+            std::array<ReflectionProbe, localProbeCount> probes;
         };
+        static_assert(sizeof(Params) == 384);
         static constexpr float verticalFov = 60.f;
         static constexpr float cameraNear = .12f, cameraFar = 210.f;
         static constexpr float minLodPixels = .125f;
@@ -461,10 +481,11 @@ namespace Eugenix::Vulkan::Tutorial
                                                     *_city.indices, _city.layout.strides[0], props.limits,
                                                     heaps != nullptr);
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
-            // Reserve seven material passes (sun and probe), the camera and post-processing.
+            // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
+            constexpr size_t materialPasses = 1 + 6 * (1 + localProbeCount);
             const auto bakeDraws = _groups.size() + _rayLod.ranges.size();
             _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
-                      7 * _groups.size() + 256 + bakeDraws <= maxDraws;
+                      materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
             if (_omm && !_canOmm)
             {
                 _omm = false;
@@ -853,6 +874,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IBL must be on or off");
             _ibl = ibl != "off";
 
+            const auto probes = Bistro::environment("EUGENIX_BISTRO_PROBES");
+            if (!probes.empty() && probes != "global" && probes != "local" && probes != "corrected")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_PROBES must be global, local or corrected");
+            _probeMode = probes == "global" ? 0 : probes == "local" ? 1 : 2;
+
             const auto cullProfiler = Bistro::environment("EUGENIX_BISTRO_CULL_PROFILER");
             if (!cullProfiler.empty() && cullProfiler != "on" && cullProfiler != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CULL_PROFILER must be on or off");
@@ -1100,10 +1127,15 @@ namespace Eugenix::Vulkan::Tutorial
             if (_maxLightGroup)
             {
                 EX_ASSIGN(_irradiance, texture({32, 32}, hdr, 6));
-                EX_ASSIGN(_prefilter, texture({256, 256}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, 7));
+                EX_ASSIGN(_prefilter, texture({256, 256}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, specularLevels));
                 EX_ASSIGN(_brdfLut, texture({256, 256}, hdr));
                 _profiler.memory.lighting += _irradiance->allocationBytes() + _prefilter->allocationBytes() +
                                              _brdfLut->allocationBytes();
+                for (auto& map : _localMaps)
+                {
+                    EX_ASSIGN(map, texture(_prefilter->extent, hdr, 6, VK_SAMPLE_COUNT_1_BIT, specularLevels));
+                    _profiler.memory.lighting += map->allocationBytes();
+                }
             }
             else if (_ibl)
             {
@@ -1443,6 +1475,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _probe->levels);
                     std::printf("Bistro IBL %s | convolutions %u | LUT builds %u | intensity %.2f\n", useIBL() ? "on" : "off",
                                 _iblBuilds, _lutBuilds, useIBL() ? _iblIntensity : 0.f);
+                    std::printf("Bistro probes %s | local captures %u\n", probeModes[activeProbeMode()],
+                                _localCaptures);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1541,10 +1575,15 @@ namespace Eugenix::Vulkan::Tutorial
             return _pbr && _ibl;
         }
 
+        int activeProbeMode() const
+        {
+            return useIBL() ? _probeMode : 0;
+        }
+
         void changeIBL()
         {
             // Reuse the filtered probe when switching back to IBL on the same captured street.
-            if (useIBL() && !_iblReady)
+            if ((useIBL() && !_iblReady) || (activeProbeMode() && !_localReady))
                 _lightingReady = false;
             restart();
         }
@@ -1572,6 +1611,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (shortcuts && _pbr && _maxLightGroup && ImGui::IsKeyPressed(ImGuiKey_I, false))
             {
                 _ibl = !_ibl;
+                changeIBL();
+            }
+            if (shortcuts && useIBL() && ImGui::IsKeyPressed(ImGuiKey_R, false))
+            {
+                _probeMode = (_probeMode + 1) % int(std::size(probeModes));
                 changeIBL();
             }
             if (shortcuts && _stats.queue.frustumCulling)
@@ -2106,8 +2150,13 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::Checkbox("Image-based lighting (I)", &_ibl))
                             changeIBL();
                         if (_ibl)
+                        {
+                            if (ImGui::Combo("Reflection probes (R)", &_probeMode, probeModes,
+                                             int(std::size(probeModes))))
+                                changeIBL();
                             ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
                                                ImGuiSliderFlags_AlwaysClamp);
+                        }
                     }
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
@@ -2295,6 +2344,8 @@ namespace Eugenix::Vulkan::Tutorial
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
             p.settings = {_exposure, _glow, _haze, 0};
+            p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()), 0.f);
+            p.probes = localProbes;
             return p;
         }
 
@@ -2311,6 +2362,12 @@ namespace Eugenix::Vulkan::Tutorial
             return bindDraw();
         }
 
+        struct alignas(16) Bake
+        {
+            float roughness;
+            uint32_t samples;
+        };
+
         Result<> bakeIBL()
         {
             // The BRDF integral depends only on the shader, not on the captured environment.
@@ -2324,48 +2381,49 @@ namespace Eugenix::Vulkan::Tutorial
                 ++_lutBuilds;
             }
 
-            struct alignas(16) Bake
-            {
-                float roughness;
-                uint32_t samples;
-            };
-
             _irradiance->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings = {.cube = _probe, .output = _irradiance};
             const auto groups = _irradiance->extent.width / 8;
             EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {-1.f, 1024}}, groups, groups, 6));
             sample(_irradiance);
 
-            _prefilter->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings.output = _prefilter;
-            for (uint32_t mip = 0; mip < _prefilter->levels; ++mip)
-            {
-                bindings.outputLevel = mip;
-                const auto count = ((_prefilter->extent.width >> mip) + 7) / 8;
-                const float roughness = float(mip) / float(_prefilter->levels - 1);
-                const uint32_t samples = mip <= 2 ? 128u : 512u;
-                EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {roughness, samples}}, count, count, 6));
-            }
-            sample(_prefilter);
-            bindings = {};
+            EX_TRY(filterSpecular(_prefilter));
             _iblReady = true;
             ++_iblBuilds;
             return {};
         }
 
-        void bindEnvironment()
+        Result<> filterSpecular(Texture* target)
         {
-            // Both branches of the uniform switch need valid descriptors. Binding 13
-            // has four entries in the shared layout, of which the shader reads two.
-            bindings.cube = _probe;
-            bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
-            bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe, _probe, _probe};
+            target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.cube = _probe, .output = target};
+            for (uint32_t mip = 0; mip < target->levels; ++mip)
+            {
+                bindings.outputLevel = mip;
+                const auto count = ((target->extent.width >> mip) + 7) / 8;
+                const float roughness = float(mip) / float(target->levels - 1);
+                const uint32_t samples = mip <= 2 ? 128u : 512u;
+                EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {roughness, samples}}, count, count, 6));
+            }
+            sample(target);
+            bindings = {};
+            return {};
         }
 
-        Result<> captureStreet(Params p)
+        void bindEnvironment()
         {
-            // One static probe across the street. Capture a non-reflective variant to avoid recursion.
-            p.eye = vec4(-8, 3.8, 3, 1);
+            // Inactive branches still need valid cube views before the first local bake.
+            bindings.cube = _probe;
+            bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
+            bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe,
+                              _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe};
+        }
+
+        Result<> captureProbe(Params p, vec3 origin)
+        {
+            // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
+            bindings = {};
+            p.eye = vec4(origin, 1);
             const auto faces = Math::Cubemap::ViewProjectionsNO(vec3(p.eye), .1f, 210.f);
             use(_capture);
             clearColor(0, 0, 0, 0);
@@ -2382,6 +2440,28 @@ namespace Eugenix::Vulkan::Tutorial
                 end();
             }
             _probe->finishColorImage(cmd);
+            return {};
+        }
+
+        Result<> captureStreet(const Params& p)
+        {
+            // Reuse the full-resolution HDR and depth targets. Only filtered reflections
+            // survive each local capture. Leave the global street in the source cube.
+            _localReady = false;
+            if (activeProbeMode())
+            {
+                const float c = p.probeFrame.x, s = p.probeFrame.y;
+                for (size_t i = 0; i < localProbes.size(); ++i)
+                {
+                    const auto& a = localProbes[i].center;
+                    EX_TRY(captureProbe(p, {c * a.x - s * a.z, a.y, s * a.x + c * a.z}));
+                    EX_TRY(filterSpecular(_localMaps[i]));
+                    ++_localCaptures;
+                }
+                _localReady = true;
+            }
+
+            EX_TRY(captureProbe(p, {-8.f, 3.8f, 3.f}));
             _iblReady = false;
             if (useIBL())
                 EX_TRY(bakeIBL());
@@ -3303,7 +3383,10 @@ namespace Eugenix::Vulkan::Tutorial
         bool _panelVisible{}, _paused{}, _lightingReady{};
         bool _pbr = true, _ibl = true;
         float _iblIntensity = 1.25f;
-        bool _iblReady{}, _lutReady{};
+        int _probeMode = 2;
+        uint32_t _localCaptures{};
+        std::array<Texture*, localProbeCount> _localMaps{};
+        bool _iblReady{}, _lutReady{}, _localReady{};
         uint32_t _iblBuilds{}, _lutBuilds{};
         Texture *_irradiance{}, *_prefilter{}, *_brdfLut{};
         float _preview{}, _exposure = 1.f, _glow = .085f, _haze = 1.f;

@@ -5,6 +5,13 @@ struct Payload { uint entries[taskGroupSize * taskEntryWords]; };
 taskPayloadSharedEXT Payload payload;
 #endif
 
+struct ReflectionProbe
+{
+    vec4 center; // XYZ in street space, W is the horizontal blend distance.
+    vec4 lower;
+    vec4 upper;
+};
+
 layout(std140, binding = 0) uniform Frame
 {
     mat4 vp;
@@ -15,6 +22,8 @@ layout(std140, binding = 0) uniform Frame
     vec4 settings; // Exposure, bloom, haze, first downsample.
     vec4 material; // Foliage, glass, emissive map, roughness scale (zero without a map).
     vec4 positionStep; // XYZ position decoding, W is legacy (0), analytic PBR (<0) or IBL intensity (>0).
+    vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), unused.
+    ReflectionProbe probes[2];
 };
 
 bool usePBR()
