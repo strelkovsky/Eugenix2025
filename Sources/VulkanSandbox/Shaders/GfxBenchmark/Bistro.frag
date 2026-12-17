@@ -70,6 +70,22 @@ void main()
     vec4 flags = material;
 #endif
     vec4 base = texture(albedo, uv);
+#ifdef BINDLESS
+    // Only the mesh paths set settings.w. All vertices of the meshlet carry the same color.
+    if (settings.w != 0.0)
+    {
+        if (base.a < .38)
+            discard;
+#ifdef GBUFFER
+        // Keep valid normals for the shadow passes. Composite reads the debug albedo directly.
+        vec3 normal = dot(geometric, geometric) > 0.0 ? normalize(geometric) : vec3(0, 1, 0);
+        storeSurface(world, vec2(1, 0), normal, normal, vec3(0), vec2(0));
+#else
+        radiance = vec4(world, 1);
+#endif
+        return;
+    }
+#endif
     vec3 v = normalize(eye.xyz - world);
     vec3 g = normalize(geometric);
     g *= dot(g, v) < 0.0 ? -1.0 : 1.0;

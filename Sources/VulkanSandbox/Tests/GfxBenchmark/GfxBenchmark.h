@@ -400,6 +400,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TRIANGLES must be off, on or stats");
             _triangleMode = triangles == "stats" ? 2 : triangles == "on" ? 1 : 0;
 
+            const auto view = Bistro::environment("EUGENIX_BISTRO_MESHLET_VIEW");
+            if (!view.empty())
+            {
+                const auto it = std::ranges::find(meshletViews, view);
+                if (it == std::end(meshletViews))
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_VIEW must be off, id, lod or fill");
+                _meshletView = int(it - std::begin(meshletViews));
+            }
+
             const auto payload = Bistro::environment("EUGENIX_BISTRO_TASK_PAYLOAD");
             if (!payload.empty() && payload != "wide" && payload != "packed")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TASK_PAYLOAD must be wide or packed");
@@ -1038,6 +1047,11 @@ namespace Eugenix::Vulkan::Tutorial
             _materials = std::move(model.materials);
             _clusterGeometry = std::move(cooked.clusters);
             EX_TRY(prepareIndirect(cooked.meshlets));
+            if (_meshletView && !usesMeshShader())
+            {
+                std::puts("Bistro meshlet view requires meshshader or taskshader, using off");
+                _meshletView = 0;
+            }
             _canClas = _canClas && !_clusterGeometry.ranges.empty();
             if (_clas && !_canClas)
             {
@@ -1347,8 +1361,9 @@ namespace Eugenix::Vulkan::Tutorial
                             coneMode(), _run.coneRejected, _run.coneTriangles,
                             _run.levels[0] + _run.levels[1] + _run.levels[2]);
                     }
-                    if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
+                    if (usesMeshShader())
                     {
+                        std::printf("Bistro meshlet view %s\n", meshletViews[_meshletView]);
                         std::printf("Bistro meshlet fetch %s\n", _nativeFetch ? "native" : "words");
                         if (_meshQueries.enabled && _meshQueries.pool)
                         {
@@ -1515,6 +1530,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             if (shortcuts)
             {
+                if (usesMeshShader() && ImGui::IsKeyPressed(ImGuiKey_M, false))
+                    setMeshletView((_meshletView + 1) % IM_ARRAYSIZE(meshletViews));
                 if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
                     toggleCamera();
                 if (ImGui::IsKeyPressed(ImGuiKey_L, false))
@@ -1531,11 +1548,21 @@ namespace Eugenix::Vulkan::Tutorial
                 _preview = fract(_preview + dt / 32.f);
         }
 
+        void setMeshletView(int view)
+        {
+            _meshletView = view;
+            _inspect = 0;
+            std::printf("Bistro preview meshlet view %s\n", meshletViews[view]);
+            std::fflush(stdout);
+        }
+
         void benchmarkButton(Submission mode, const char* label)
         {
             if (_submission != mode && ImGui::Button(label))
             {
                 _submission = mode;
+                if (!usesMeshShader())
+                    _meshletView = 0;
                 restart();
             }
         }
@@ -1833,7 +1860,8 @@ namespace Eugenix::Vulkan::Tutorial
                             "Emission", "Foliage / glass", "Sun visibility", "Raw shadow rays",
                             "Reconstructed mask"};
                         const int count = IM_ARRAYSIZE(views) - !softShadows() - !checkerboardShadows();
-                        ImGui::Combo("G-Buffer", &_inspect, views, count);
+                        if (ImGui::Combo("G-Buffer", &_inspect, views, count))
+                            _meshletView = 0;
                     }
                     if (!_indirectFrames.empty())
                     {
@@ -1885,8 +1913,20 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::Checkbox("Force single-sided (experiment)", &_forceSingle))
                             restart();
                     }
-                    if (_submission == Submission::MeshShader || _submission == Submission::TaskShader)
+                    if (usesMeshShader())
                     {
+                        int view = _meshletView;
+                        if (ImGui::Combo("M   Meshlet view", &view, meshletViews, IM_ARRAYSIZE(meshletViews)))
+                            setMeshletView(view);
+                        if (_meshletView == 1)
+                            ImGui::TextDisabled("Color by meshlet header offset");
+                        if (_meshletView == 2)
+                            ImGui::TextDisabled("LOD 0 green | 1 orange | 2 purple");
+                        if (_meshletView == 3)
+                            ImGui::TextDisabled("Blue 0%% | Green 50%% | Red %u triangles", _maxTriangles);
+                        if (_meshletView)
+                            ImGui::TextDisabled("Turn off before timing the lit scene");
+
                         ImGui::BeginDisabled(!canFetchNative());
                         if (ImGui::Checkbox("Native 8/16-bit meshlet fetch", &_nativeFetch))
                         {
@@ -2206,10 +2246,14 @@ namespace Eugenix::Vulkan::Tutorial
             return _testCones ? "materials" : "off";
         }
 
+        bool usesMeshShader() const
+        {
+            return _submission == Submission::MeshShader || _submission == Submission::TaskShader;
+        }
+
         bool usesMeshlets() const
         {
-            return _submission == Submission::Meshlets || _submission == Submission::MeshShader ||
-                   _submission == Submission::TaskShader;
+            return _submission == Submission::Meshlets || usesMeshShader();
         }
 
         // The selected path still uses bindless materials when Hi-Z is switched off.
@@ -2244,13 +2288,13 @@ namespace Eugenix::Vulkan::Tutorial
             surface.params = p;
             // Bindless shading gets material flags from the table. The task stage uses these
             // spare uniforms for cone tests, the material override and the early/late counter index.
-            if (_submission == Submission::TaskShader || _submission == Submission::MeshShader)
+            if (usesMeshShader())
             {
                 surface.params.material = vec4(_testCones && _masterCulling, _forceSingle, load, 0);
                 // Exposure, bloom and haze are only read in separate post-processing passes.
                 constexpr float tolerance = 4.f * std::numeric_limits<float>::epsilon();
                 const float pad = _pixelPad + tolerance * float(std::max(width(), height()));
-                surface.params.settings = vec4(float(width()), float(height()), pad, 0);
+                surface.params.settings = vec4(float(width()), float(height()), pad, float(_meshletView));
             }
         }
 
@@ -2944,7 +2988,15 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(screenPass(_inspector, view, color, inputs));
             }
             else
-                EX_TRY(screenPass(_post, p, color, {_hdr, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
+            {
+                auto post = p;
+                // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
+                const bool debugAlbedo = _meshletView && usesGBuffer();
+                if (_meshletView)
+                    post.settings.w = debugAlbedo ? 2.f : 1.f;
+                auto* input = debugAlbedo ? _gbuffer[0] : _hdr;
+                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
+            }
             EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
             {
@@ -2956,12 +3008,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         DescriptorHeaps::Stats _heapStats{};
         Submission _submission = Submission::Direct;
+        static constexpr const char* meshletViews[] = {"off", "id", "lod", "fill"};
         static constexpr const char* triangleModes[] = {"off", "on", "stats"};
         static constexpr const char* hizModes[] = {"legacy", "coarse", "adaptive"};
         static constexpr const char* hizBoundsNames[] = {"aabb", "sphere", "hybrid"};
         static constexpr const char* occlusionScopes[] = {"meshlet", "primitive", "hierarchical"};
         int _hizMode{}, _hizBounds{}, _occlusionScope{};
-        int _triangleMode{};
+        int _triangleMode{}, _meshletView{};
         float _pixelPad{};
         bool _canCountTriangles{};
         uint32_t _meshGroupSize = 32, _taskGroupSize = 32;

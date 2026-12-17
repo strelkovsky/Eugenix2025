@@ -17,6 +17,14 @@ vec3 film(vec3 x)
 
 void main()
 {
+    // Keep diagnostic colors independent of exposure, bloom, lighting and sky.
+    if (settings.w != 0.0)
+    {
+        vec3 value = texelFetch(source, ivec2(gl_FragCoord.xy), 0).rgb;
+        color = vec4(settings.w == 2.0 ? value * value : value, 1);
+        return;
+    }
+
     float z = texture(depthMap, uv).r;
     vec3 ray = worldPosition(uv, z) - eye.xyz;
     float dist = length(ray);
