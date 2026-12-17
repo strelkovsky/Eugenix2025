@@ -121,6 +121,7 @@ file(READ "${bistro}/BistroGBuffer.glsl" gbufferHeader)
 file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
 file(READ "${bistro}/BistroIBL.glsl" iblHeader)
 file(READ "${bistro}/BistroReflections.glsl" reflectionHeader)
+file(READ "${bistro}/BistroAmbient.glsl" ambientHeader)
 file(READ "${bistro}/BistroSSRFilter.glsl" ssrFilter)
 file(READ "${bistro}/BistroDeferred.glsl" deferredHeader)
 file(READ "${bistro}/BistroShadowHistory.glsl" shadowHistory)
@@ -128,7 +129,7 @@ file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
-                      BistroAir.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
+                      BistroAir.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag BistroAA.frag BistroCull.comp BistroGather.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -140,6 +141,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroLighting.glsl\"" "${lightingHeader}" source "${source}")
     string(REPLACE "#include \"BistroIBL.glsl\"" "${iblHeader}" source "${source}")
     string(REPLACE "#include \"BistroReflections.glsl\"" "${reflectionHeader}" source "${source}")
+    string(REPLACE "#include \"BistroAmbient.glsl\"" "${ambientHeader}" source "${source}")
     string(REPLACE "#include \"BistroSSRFilter.glsl\"" "${ssrFilter}" source "${source}")
     string(REPLACE "#include \"BistroDeferred.glsl\"" "${deferredHeader}" source "${source}")
     string(REPLACE "#include \"BistroShadowHistory.glsl\"" "${shadowHistory}" source "${source}")
@@ -209,6 +211,9 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
                 endforeach()
             endforeach()
         endforeach()
+    elseif(name STREQUAL "BistroPost.frag")
+        string(REPLACE "#version 460" "#version 460\n#define GTAO_POST" post "${source}")
+        compile_stage("BistroPostGTAO.frag" "${post}")
     elseif(name STREQUAL "BistroReduce.comp")
         string(REPLACE "#version 460" "#version 460\n#define SSR_DEPTH" nearest "${source}")
         compile_stage("BistroSSRDepth.comp" "${nearest}")

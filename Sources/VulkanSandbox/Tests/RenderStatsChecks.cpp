@@ -140,7 +140,7 @@ namespace
                rays.average(5) == 0 && rays.average(6) == 5 && rays.average(last) == 10 &&
                passes.frames == 2 && sum == total && total == 10 && passes.average(1) == 2 &&
                passes.layout.mode == PassMode::Forward && passes.average(6) == 0 &&
-               passes.average(PassTimings::ssrSpatial + 1) == 1 &&
+               passes.average(PassTimings::atmosphere) == 1 &&
                deferred.layout.mode == PassMode::Deferred && deferred.frames == 1 && deferred.average(3) == 0 &&
                deferred.average(5) == 0 && deferred.average(6) == 4 && deferred.average(last) == 9;
     }
@@ -217,7 +217,7 @@ namespace
         constexpr PassLayout soft{{}, PassMode::Soft, true};
         constexpr PassLayout unsplit{{}, PassMode::Checkerboard};
         static_assert(soft.intervals() == unsplit.intervals());
-        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23};
         const auto frame = std::span(values).first(soft.intervals());
         PassTimings passes;
         if (passes.add(frame, soft) != 15 || passes.historyMs != 5 || passes.spatialMs != 6 ||
@@ -228,18 +228,19 @@ namespace
         if (passes.frames != 1 || passes.total() != 78 || passes.shadowTotal() != 15)
             return false;
 
-        constexpr PassLayout full{{true, true, false, true}, PassMode::Checkerboard, true, true, true};
+        constexpr PassLayout full{{true, true, false, true}, PassMode::Checkerboard, true, true, true, true, true};
         static_assert(full.intervals() + PassTimings::startupCount - 1 == PassTimings::checkpoints);
         PassTimings combined;
         combined.add(values, full);
         combined.add(values, full);
-        return combined.frames == 2 && combined.total() == 462 && combined.shadowTotal() == 76 &&
+        return combined.frames == 2 && combined.total() == 552 && combined.shadowTotal() == 76 &&
                combined.average(PassTimings::shadows) == 8 && combined.average(PassTimings::fill) == 9 &&
                combined.historyMs == 20 && combined.spatialMs == 22 &&
                combined.average(PassTimings::denoise) == 21 && combined.average(PassTimings::lighting) == 12 &&
                combined.average(PassTimings::ssrDepth) == 13 && combined.average(PassTimings::ssrTrace) == 14 &&
                combined.average(PassTimings::ssrTemporal) == 15 && combined.average(PassTimings::ssrSpatial) == 16 &&
-               combined.average(PassTimings::names.size() - 1) == 21 && PassTimings{}.shadowPercent() == 0;
+               combined.average(PassTimings::horizons) == 17 && combined.average(PassTimings::aoTemporal) == 18 &&
+               combined.average(PassTimings::names.size() - 1) == 23 && PassTimings{}.shadowPercent() == 0;
     }
 
     constexpr bool checkShadowGrid()

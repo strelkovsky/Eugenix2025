@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -33,6 +33,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | F1 | Показать или скрыть панель Bistro |
 | T | Включить или выключить SSR при активном IBL и повторить замер |
 | V | Показать или скрыть маску вклада SSR |
+| G | В PBR переключить SSAO, GTAO и GTAO с временной фильтрацией и повторить замер |
+| J | Показать или скрыть маску видимости AO |
 | N | Сравнить обычный SSR с временным накоплением и пространственным фильтром |
 | R | Переключить общую карту, локальные пробы и коррекцию параллакса |
 | I | Сравнить PBR с IBL и без него на том же маршруте |
@@ -625,7 +627,10 @@ try {
 | G-Buffer | Запись материала и нормалей в Deferred без временного отсечения |
 | Deferred lighting | Фрагментный расчёт освещения по G-Buffer и глубине, переход HDR к чтению |
 | Compute lighting | Вычислительный вариант того же прохода с переходами HDR к записи и чтению |
-| SSAO + atmosphere | Общий полноэкранный проход экранного затенения и рассеяния света |
+| SSAO + atmosphere | Исходный общий проход SSAO и рассеяния света |
+| GTAO horizons | Поиск горизонтов в половинном разрешении |
+| GTAO temporal | Репроекция и фильтрация истории в режиме temporal |
+| Atmosphere | Рассеяние света и чтение готовой маски в режимах GTAO |
 | Bloom | Четыре уровня пирамиды свечения |
 | Composite + tone map | Сведение HDR, атмосферы и bloom, тональная компрессия |
 | FXAA + debug | Сглаживание и отладочные линии при включённой визуализации |
@@ -649,7 +654,7 @@ try {
 
 При первом кадре строятся карта теней 4096 × 4096 с фильтрацией PCF и одна кубическая карта улицы 768 × 768 на грань. Освещение и геометрия статичны. Анимации glTF и встроенные камеры не используются. Отражения приблизительны вдали от точки захвата. Динамические объекты потребуют обновлять карты.
 
-В каждом кадре после HDR-прохода вычисляются экранное затенение SSAO и рассеяние света по карте теней в половинном разрешении. Затем идут пирамида bloom, тональная компрессия и сглаживание контрастных границ. [Шейдеры](../../Shaders/GfxBenchmark) собираются автоматически общим [скриптом](../Original/CompileShaders.cmake) из CMake и Visual Studio.
+После HDR-прохода в половинном разрешении вычисляются экранное затенение и рассеяние света по карте теней. Исходный SSAO выполняется вместе с рассеянием. GTAO использует отдельные проходы поиска горизонтов и временной фильтрации. Затем идут пирамида bloom, тональная компрессия и сглаживание контрастных границ. [Шейдеры](../../Shaders/GfxBenchmark) собираются автоматически общим [скриптом](../Original/CompileShaders.cmake) из CMake и Visual Studio.
 
 ## Контрольный прогон до добавления профайлера
 
@@ -4640,7 +4645,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4692,7 +4697,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao
 }
 ```
 
@@ -4765,7 +4770,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao
 }
 ```
 
@@ -4806,7 +4811,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao
 }
 ```
 
@@ -4857,7 +4862,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao
 }
 ```
 
@@ -4869,3 +4874,59 @@ foreach ($mode in "off", "on") {
 | Temporal SSR и фильтр | 0,182 | 0,234 | 3,407 | 3,866 |
 
 Время кадра увеличилось на 0,398 мс (13,2 %). Сами два фильтра суммарно занимают около 0,416 мс. Разрешение и количество трассируемых лучей остались прежними.
+
+## Качество изображения · Этап 6 — Ground Truth Ambient Occlusion
+
+У кафе посмотри на основание фонаря, ножки стульев, колёса скутера и стык бордюра с дорогой. **J** показывает видимость окружающего света. На белых участках рассеянный свет проходит полностью. Чем темнее участок, тем сильнее его перекрывает ближайшая геометрия.
+
+В PBR клавиша **G** циклически переключает режимы и повторяет замер. После проезда в панели **F1** можно выбрать режим и изменить радиус GTAO от 0,2 до 3 единиц сцены. Исходное значение равно 1,3. В Legacy сохраняется SSAO.
+
+| `EUGENIX_BISTRO_AO` | Режим |
+| --- | --- |
+| `ssao` | Воспроизводит предыдущие этапы. Маска умножается на итоговый HDR перед тональной компрессией. |
+| `gtao` | Оценка видимости по горизонтам без истории, с фиксированной схемой выборок. |
+| `temporal` | GTAO с чередованием выборок и временной фильтрацией. Включён по умолчанию для PBR. |
+
+```powershell
+$env:EUGENIX_BISTRO_PROFILE = "performance"
+$env:EUGENIX_BISTRO_LIGHTING = "pbr"
+$env:EUGENIX_BISTRO_AO = "temporal"
+$env:EUGENIX_BISTRO_AO_VIEW = "off"    # on показывает маску
+Build/Vulkan/Release/VulkanSandbox.exe 81
+```
+
+### Расчёт видимости
+
+[BistroGTAO.frag](../../Shaders/GfxBenchmark/BistroGTAO.frag) обрабатывает один пиксель на область примерно 2 × 2 пикселя кадра. Для каждой точки он восстанавливает положение из глубины, читает геометрическую нормаль и рассматривает три среза вокруг направления к камере. В каждом срезе шейдер ищет два горизонта, делая по пять шагов в каждую сторону. Ближние выборки расположены плотнее, вклад дальних плавно затухает. Радиус ограничен 128 пикселями полного разрешения. Видимость определяется аналитическим интегралом с косинусным весом между горизонтами по [работе Jimenez и соавторов](https://www.activision.com/cdn/research/Practical_Real_Time_Strategies_for_Accurate_Indirect_Occlusion_NEW%20VERSION_COLOR.pdf).
+
+В режиме с историей поиск горизонтов чередует восемь фаз вращения и смещения выборок. [BistroGTAOTemporal.frag](../../Shaders/GfxBenchmark/BistroGTAOTemporal.frag) проецирует текущую точку в предыдущий кадр. Из четырёх соседних отсчётов шейдер отбрасывает несовместимые по глубине и нормали. Он ограничивает результат диапазоном соседних поверхностей в окрестности 3 × 3 с допуском 0,02 и даёт истории вес до 87,5 %. При смене плана, перезапуске замера, перемотке, изменении радиуса или размера окна и перезагрузке шейдеров накопление начинается заново. История AO независима от SSR и теней.
+
+В режимах GTAO [BistroAir.frag](../../Shaders/GfxBenchmark/BistroAir.frag) берёт готовую маску. [BistroPost.frag](../../Shaders/GfxBenchmark/BistroPost.frag) восстанавливает её до полного разрешения с учётом разницы глубин. По данным G-Buffer и [общим функциям освещения](../../Shaders/GfxBenchmark/BistroAmbient.glsl) он вычисляет перекрытую часть рассеянного непрямого света и вычитает её из HDR. Прямой свет, эмиссия и зеркальные отражения сохраняются. Режимы работают с аналитическим PBR и IBL. В Forward при отключённом SSR для GTAO всё равно нужны три RGBA8 G-Buffer. При активном SSR они уже есть.
+
+### Стабильность и ограничения
+
+На кадрах 210, 360 и 510, сразу после трёх смен плана, маска с фильтром совпала с маской GTAO без истории побайтно. Для оценки колебаний использованы маски кадров 385–400 под столиками. На участке от (100, 840) до (970, 965) при 1920 × 1080 с шагом 4 пикселя движение камеры компенсировалось проекцией на плоскость Y = 0.
+
+Средний модуль изменения маски между кадрами снизился с 4,54 до 2,72 уровня из 255 при включении фильтра GTAO. Среднее затенение почти не изменилось (29,47 и 29,40). Для исходного SSAO колебания на том же участке составили 1,59 уровня. Радиус, контраст и способ применения маски у SSAO отличаются. Это локальная проверка стабильности на приближённой плоскости.
+
+Экранная глубина не содержит объекты за границей кадра и скрытые слои. На тонких объектах возможны пропуски и ореолы. Для движущихся моделей одной матрицы предыдущей камеры недостаточно. Потребуются векторы движения.
+
+### Измерения
+
+[PerformanceTuning.py](PerformanceTuning.py) записывает в CSV фактический режим `ao` и время активных проходов. Для повторения прежних замеров с PBR передай `--ao ssao`. Тест `BistroLighting` проверяет переключения режимов, сброс истории, число захватов проб и постоянство геометрии сцены.
+
+```powershell
+foreach ($mode in "ssao", "gtao", "temporal") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6
+}
+```
+
+Контрольный замер на RTX 3060, Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF, IBL и Temporal SSR. В одном процессе после прогрева каждого режима шесть раз повторялся цикл `temporal → ssao → gtao`. В таблице приведены медианы шести проездов по 600 кадров. Для SSAO столбец атмосферы включает и затенение. Для GTAO стоимость восстановления до полного разрешения входит в `Composite + tone map`.
+
+| Режим | Горизонты, мс | История, мс | Атмосфера, мс | Сведение, мс | Кадр GPU, мс | p95, мс |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| SSAO | — | — | 0,349 | 0,174 | 3,401 | 3,853 |
+| GTAO | 0,347 | — | 0,188 | 0,196 | 3,622 | 4,096 |
+| GTAO с историей | 0,345 | 0,081 | 0,188 | 0,196 | 3,710 | 4,160 |
+
+На этом маршруте переход с SSAO на GTAO с историей добавил 0,309 мс к кадру (9,1 %). Отдельно проход временной фильтрации занял 0,081 мс. Разница в памяти между чистыми запусками Deferred составила 4,7 МиБ для GTAO и 14,1 МиБ для GTAO с историей относительно SSAO. Первый режим хранит одну текстуру RGBA16F, второй дополнительно хранит два чередующихся кадра. Буферы выделяются по первому запросу и остаются до изменения размера окна.

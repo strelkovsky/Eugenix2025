@@ -34,12 +34,16 @@ void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags)
     emissionMetal = vec4(sqrt(emissive), float(bits) / 255.0);
 }
 #else
+#ifdef GTAO_POST
+layout(binding = 13) uniform sampler2D surfaces[4]; // Three G-buffer targets and the BRDF LUT.
+#else
 layout(binding = 5) uniform sampler2D baseRoughness;
 layout(binding = 6) uniform sampler2D surfaceNormals;
 #ifndef SSR_FILTER
 layout(binding = 7) uniform sampler2D emissionMetal;
 #endif
 layout(binding = 8) uniform sampler2D depthMap;
+#endif
 
 vec3 geometricNormal(uvec2 high)
 {
@@ -55,9 +59,15 @@ vec2 shadingOct(uvec4 b)
 void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g,
                  out vec3 emissive, out vec2 flags)
 {
+#ifdef GTAO_POST
+    vec4 a = texelFetch(surfaces[0], pixel, 0);
+    uvec4 b = uvec4(round(texelFetch(surfaces[1], pixel, 0) * 255.0));
+    vec4 c = texelFetch(surfaces[2], pixel, 0);
+#else
     vec4 a = texelFetch(baseRoughness, pixel, 0);
     uvec4 b = uvec4(round(texelFetch(surfaceNormals, pixel, 0) * 255.0));
     vec4 c = texelFetch(emissionMetal, pixel, 0);
+#endif
     uint bits = uint(round(c.a * 255.0));
     base = a.rgb * a.rgb;
     emissive = c.rgb * c.rgb;

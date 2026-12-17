@@ -1,19 +1,8 @@
-vec3 materialF0(vec3 base, float metal, float glass)
-{
-    // A thin window represents both faces of the pane.
-    float dielectric = mix(.04, .08 / 1.04, glass);
-    return mix(vec3(dielectric), base, metal);
-}
+#include "BistroAmbient.glsl"
 
 #ifndef CAPTURE_STREET
 layout(binding = 10) uniform sampler2D brdfLut;
 layout(binding = 13) uniform samplerCube iblMaps[4]; // Diffuse E/pi, global specular, two local specular maps.
-
-vec3 specularResponse(vec3 f0, float nv, float rough)
-{
-    vec2 lut = textureLod(brdfLut, vec2(nv, rough), 0.0).rg;
-    return clamp(f0 * lut.x + lut.y, 0.0, 1.0);
-}
 
 // The street frame is shared by the two oriented boxes. A point on a facade or on
 // the pavement should keep its local reflection even close to the ground plane.

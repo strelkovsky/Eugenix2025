@@ -66,6 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
             {{5.5f, 2.9f, 10.4f, 4.f}, {-10.f, -.15f, -1.7f, 0.f}, {23.f, 16.f, 20.5f, 0.f}},
         }};
         static constexpr uint32_t specularLevels = 7;
+        static constexpr const char* aoModes[] = {"ssao", "gtao", "temporal"};
         static constexpr const char* probeModes[] = {"global", "local", "corrected"};
 
         struct alignas(16) Params
@@ -879,6 +880,19 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IBL must be on or off");
             _ibl = ibl != "off";
 
+            const auto ao = Bistro::environment("EUGENIX_BISTRO_AO");
+            if (!ao.empty())
+            {
+                const auto it = std::ranges::find(aoModes, ao);
+                if (it == std::end(aoModes))
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AO must be ssao, gtao or temporal");
+                _aoMode = int(it - std::begin(aoModes));
+            }
+            const auto aoView = Bistro::environment("EUGENIX_BISTRO_AO_VIEW");
+            if (!aoView.empty() && aoView != "on" && aoView != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AO_VIEW must be on or off");
+            _aoView = aoView == "on";
+
             const auto ssr = Bistro::environment("EUGENIX_BISTRO_SSR");
             if (!ssr.empty() && ssr != "on" && ssr != "off" && ssr != "mask")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SSR must be on, off or mask");
@@ -1167,6 +1181,8 @@ namespace Eugenix::Vulkan::Tutorial
             _shadowHistory = {};
             _ssrHistory = {};
             _ssrReceiver = nullptr;
+            _aoRaw = nullptr;
+            _aoHistory = {};
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
@@ -1206,9 +1222,19 @@ namespace Eugenix::Vulkan::Tutorial
             return useSSR() && _temporalSSR;
         }
 
+        bool useGTAO() const
+        {
+            return _pbr && _aoMode != 0;
+        }
+
+        bool temporalGTAO() const
+        {
+            return useGTAO() && _aoMode == 2;
+        }
+
         bool needsSurfaceData() const
         {
-            return usesGBuffer() || useSSR();
+            return usesGBuffer() || useSSR() || useGTAO();
         }
 
         Result<> prepareGBuffer()
@@ -1283,17 +1309,19 @@ namespace Eugenix::Vulkan::Tutorial
             _historyValid = false;
             _shadowFrame = 0;
             _ssrFrame = 0;
+            _aoFrame = 0;
         }
 
         void restart()
         {
+            _post.program.fragment = useGTAO() ? "BistroPostGTAO.frag" : "BistroPost.frag";
             _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" :
-                                        useSSR() ? "BistroForwardSSR.frag" : "Bistro.frag";
+                                        needsSurfaceData() ? "BistroForwardSSR.frag" : "Bistro.frag";
             _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" :
-                                         useSSR() ? "BistroBindlessForwardSSR.frag" : "BistroBindless.frag";
+                                         needsSurfaceData() ? "BistroBindlessForwardSSR.frag" : "BistroBindless.frag";
             _meshSurface.program.fragment = _bindless.program.fragment;
             _taskSurface.program.fragment = usesGBuffer() ? "BistroTaskGBuffer.frag" :
-                                            useSSR() ? "BistroTaskForwardSSR.frag" : "BistroTask.frag";
+                                            needsSurfaceData() ? "BistroTaskForwardSSR.frag" : "BistroTask.frag";
             _inspect = 0;
             _run = {};
             _run.shading = _shading;
@@ -1368,7 +1396,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
-                                            useSSR(), useTemporalSSR()};
+                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1533,6 +1561,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useSSR() ? (_ssrMask ? "mask" : "on") : "off", _ssrDistance);
                     std::printf("Bistro temporal SSR %s | frames since cut %u\n",
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
+                    std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
+                                aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1680,6 +1710,18 @@ namespace Eugenix::Vulkan::Tutorial
                 _ssrMask = false;
                 restart();
             }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
+            {
+                _aoMode = (_aoMode + 1) % int(std::size(aoModes));
+                restart();
+            }
+            if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_J, false))
+            {
+                _aoView = !_aoView;
+                _ssrMask = false;
+                if (!_run.finished)
+                    restart();
+            }
             if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_N, false))
             {
                 _temporalSSR = !_temporalSSR;
@@ -1688,6 +1730,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_V, false))
             {
                 _ssrMask = !_ssrMask;
+                _aoView = false;
                 if (!_run.finished)
                     restart();
             }
@@ -2236,7 +2279,8 @@ namespace Eugenix::Vulkan::Tutorial
                             {
                                 if (ImGui::Checkbox("Temporal SSR + denoising (N)", &_temporalSSR))
                                     restart();
-                                ImGui::Checkbox("SSR confidence (V)", &_ssrMask);
+                                if (ImGui::Checkbox("SSR confidence (V)", &_ssrMask))
+                                    _aoView = false;
                                 if (ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                                     _ssrFrame = 0;
@@ -2248,6 +2292,13 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
+                    if (_pbr && ImGui::Combo("Ambient occlusion (G)", &_aoMode, aoModes, IM_ARRAYSIZE(aoModes)))
+                        restart();
+                    if (ImGui::Checkbox("AO visibility (J)", &_aoView))
+                        _ssrMask = false;
+                    if (useGTAO() && ImGui::SliderFloat("GTAO radius", &_aoRadius, .2f, 3.f, "%.2f",
+                                                       ImGuiSliderFlags_AlwaysClamp))
+                        _aoFrame = 0;
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
                 }
                 else
@@ -2605,7 +2656,7 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0, 0, 0, 0);
             if (usesGBuffer())
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
-            else if (useSSR())
+            else if (needsSurfaceData())
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2], _hdr}, _depth, load);
             else
                 begin({_hdr}, _depth, load);
@@ -3067,14 +3118,22 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> screenPass(Pass<Params>& pass, const Params& p, Texture* target,
-                            std::array<Texture*, 6> inputs, bool environment = false)
+        enum class ScreenMaps { None, Environment, Ambient };
+
+        template <class T>
+        Result<> screenPass(Pass<T>& pass, const T& p, Texture* target,
+                            std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None)
         {
             begin({target});
             bindings = {};
             bindings.textures = inputs;
-            if (environment)
+            if (maps == ScreenMaps::Environment)
                 bindEnvironment();
+            else if (maps == ScreenMaps::Ambient)
+            {
+                bindings.cube = useIBL() ? _irradiance : _probe;
+                bindings.table = {_gbuffer[0], _gbuffer[1], _gbuffer[2], useIBL() ? _brdfLut : _gbuffer[0]};
+            }
             select(_quad);
             use(pass);
             pass.params = p;
@@ -3266,7 +3325,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto inputs = lightingInputs(p);
             if (_shading == Shading::Deferred)
-                return screenPass(_lighting, p, _hdr, inputs, true);
+                return screenPass(_lighting, p, _hdr, inputs, ScreenMaps::Environment);
 
             const auto grid = Bistro::lightingGrid(extent, _shading);
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
@@ -3277,6 +3336,51 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
             sample(_hdr);
             return {};
+        }
+
+        Result<> drawAtmosphere(Params p)
+        {
+            Texture* visibility = _depth; // Valid fallback for the original SSAO branch.
+            if (useGTAO())
+            {
+                const auto size = _air->extent;
+                if (!_aoRaw)
+                {
+                    EX_ASSIGN(_aoRaw, texture(size));
+                    _profiler.memory.targets += _aoRaw->allocationBytes();
+                }
+                auto trace = p;
+                trace.settings = vec4(_aoRadius, .5f * float(height()) / std::tan(.5f * radians(verticalFov)),
+                                      float(_aoFrame % 8), 0);
+                EX_TRY(screenPass(_gtao, trace, _aoRaw, {nullptr, _gbuffer[1], nullptr, _depth}));
+                EX_TRY(gpuCheckpoint(cmd));
+                visibility = _aoRaw;
+
+                if (temporalGTAO())
+                {
+                    if (!_aoHistory.front())
+                    {
+                        for (auto& target : _aoHistory)
+                        {
+                            EX_ASSIGN(target, texture(size));
+                            _profiler.memory.targets += target->allocationBytes();
+                        }
+                    }
+                    // Ordered on the graphics queue. On a cut the zero matrix rejects all old samples.
+                    auto* current = _aoHistory[_aoFrame & 1];
+                    auto* previous = _aoFrame ? _aoHistory[(_aoFrame & 1) ^ 1] : _aoRaw;
+                    const Reprojection frame{p.inverseVP, _aoFrame ? _previousAOVP : mat4(0.f)};
+                    EX_TRY(screenPass(_gtaoTemporal, frame, current,
+                                      {nullptr, nullptr, nullptr, _depth, _aoRaw, previous}));
+                    EX_TRY(gpuCheckpoint(cmd));
+                    visibility = current;
+                    _previousAOVP = p.vp;
+                    ++_aoFrame;
+                }
+            }
+
+            p.settings.w = useGTAO() ? 1.f : 0.f;
+            return screenPass(_atmosphere, p, _air, {_depth, _shadow, visibility});
         }
 
         Result<> denoiseReflections(const Params& p)
@@ -3387,8 +3491,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (useSSR())
                 EX_TRY(reflectScreen(p));
             auto* sceneColor = useSSR() ? _ssrColor : _hdr;
-            EX_TRY(screenPass(_atmosphere, p, _air, {_depth, _shadow}));
-            EX_TRY(gpuCheckpoint(cmd)); // SSAO and scattering share the same fragment shader.
+            EX_TRY(drawAtmosphere(p));
+            EX_TRY(gpuCheckpoint(cmd));
             auto source = sceneColor;
             for (auto level : _bloom)
             {
@@ -3413,10 +3517,13 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
+                else if (_aoView)
+                    post.settings.w = 4.f;
                 else if (useSSR() && _ssrMask)
                     post.settings.w = 3.f;
                 auto* input = debugAlbedo ? _gbuffer[0] : sceneColor;
-                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]}));
+                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
+                                  useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None));
             }
             EX_TRY(gpuCheckpoint(cmd)); // Composite + tone map. Frame.inl splits FXAA and UI.
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
@@ -3459,6 +3566,16 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
+        int _aoMode = 2;
+        bool _aoView{};
+        float _aoRadius = 1.3f;
+        uint32_t _aoFrame{};
+        mat4 _previousAOVP{1.f};
+        Texture* _aoRaw{};
+        std::array<Texture*, 2> _aoHistory{};
+        Pass<Params> _gtao{{"screen.vert", "BistroGTAO.frag"}};
+        Pass<Reprojection> _gtaoTemporal{{"screen.vert", "BistroGTAOTemporal.frag"}};
+
         uint32_t _ssrFrame{};
         mat4 _previousSSRVP{1.f};
         std::array<Texture*, 2> _ssrHistory{};

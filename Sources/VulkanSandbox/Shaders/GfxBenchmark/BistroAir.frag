@@ -3,6 +3,7 @@
 
 layout(binding = 5) uniform sampler2D depthMap;
 layout(binding = 6) uniform sampler2D shadowMap;
+layout(binding = 7) uniform sampler2D occlusion;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 effects;
 
@@ -32,7 +33,8 @@ void main()
     vec3 ray = p - eye.xyz;
     float dist = length(ray);
     float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-    float ambient = ao(p, dist, noise);
+    float ambient = settings.w > 0.0 ? texelFetch(occlusion, ivec2(gl_FragCoord.xy), 0).r
+                                     : ao(p, dist, noise);
     float path = min(dist, 60.0);
     vec3 start = (lightVP * eye).xyz;
     vec3 stepSize = (lightVP * vec4(ray * (path / (dist * 24.0)), 0)).xyz;

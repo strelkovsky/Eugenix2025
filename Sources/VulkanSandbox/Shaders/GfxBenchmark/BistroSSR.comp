@@ -137,7 +137,7 @@ vec4 resolveReflection(ivec2 pixel)
     weight *= 1.0 - smoothstep(.26, .54, rough);
     vec3 hit = filteredHit(hitUV, min(5.0, rough * rough * footprint * .25));
     vec3 f0 = materialF0(base, rm.y, flags.y);
-    vec3 response = specularResponse(f0, clamp(nv, .001, 1.0), rough);
+    vec3 response = specularResponse(brdfLut, f0, clamp(nv, .001, 1.0), rough);
     // The shaded HDR input already contains the probes. Replace only their
     // specular contribution, preserving direct lighting and diffuse irradiance.
     vec3 probe = streetReflection(world, r, rough * float(textureQueryLevels(iblMaps[1]) - 1));

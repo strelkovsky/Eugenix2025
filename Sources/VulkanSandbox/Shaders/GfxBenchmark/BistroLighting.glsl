@@ -86,15 +86,6 @@ vec3 directBRDF(vec3 n, vec3 v, vec3 l, float nv, float alpha2, vec3 f0, vec3 di
     return nl * ((1.0 - fresnel) * diffuse / pi + fresnel * distribution * smith);
 }
 
-// Lazarov's analytic approximation of the split-sum BRDF integral.
-vec3 environmentBRDF(vec3 f0, float rough, float nv)
-{
-    vec4 r = rough * vec4(-1, -.0275, -.572, .022) + vec4(1, .0425, 1.04, -.04);
-    float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
-    vec2 scaleBias = vec2(-1.04, 1.04) * a + r.zw;
-    return clamp(f0 * scaleBias.x + scaleBias.y, 0.0, 1.0);
-}
-
 vec3 streetRadiance(vec3 r, float rough)
 {
     vec3 environment = ambientSky(r);
@@ -141,7 +132,7 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
 #ifndef CAPTURE_STREET
     if (positionStep.w > 0.0)
     {
-        response = specularResponse(f0, nv, rough);
+        response = specularResponse(brdfLut, f0, nv, rough);
         float intensity = positionStep.w;
         ambient = intensity * textureLod(iblMaps[0], n, 0.0).rgb;
         float lod = rough * float(textureQueryLevels(iblMaps[1]) - 1);
@@ -151,7 +142,7 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
 #endif
     {
         // Bootstrap the captured street with the original analytic PBR lighting.
-        ambient = mix(vec3(.25, .155, .095), vec3(.32, .51, .81), n.y * .5 + .5);
+        ambient = diffuseSky(n);
         response = environmentBRDF(f0, rough, nv);
         reflection = streetRadiance(r, rough);
     }

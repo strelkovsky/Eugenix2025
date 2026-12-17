@@ -26,7 +26,7 @@ def parse_case(value):
     return value
 
 
-def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None):
+def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -41,6 +41,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_SSR"] = ssr
     if temporal_ssr:
         env["EUGENIX_BISTRO_TEMPORAL_SSR"] = temporal_ssr
+    if ao:
+        env["EUGENIX_BISTRO_AO"] = ao
     if case != "performance":
         env["EUGENIX_BISTRO_SUBMISSION"], env["EUGENIX_BISTRO_SHADING"] = case.split(":")
     return env
@@ -53,7 +55,7 @@ def extract(pattern, text):
     return match
 
 
-def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr):
+def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -87,6 +89,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr)
         actual_temporal = extract(r"Bistro temporal SSR (on|off) ", tour)[1]
         if actual_temporal != temporal_ssr:
             raise RuntimeError(f"Expected temporal SSR {temporal_ssr}, got {actual_temporal}")
+        actual_ao = extract(r"Bistro AO (ssao|gtao|temporal) ", tour)[1]
+        if actual_ao != ao:
+            raise RuntimeError(f"Expected AO {ao}, got {actual_ao}")
         required = (f"Bistro lighting model {lighting} |", "Bistro camera LOD budget | 1 px", "Bistro LOD auto |",
                     "Bistro shadows pcf |", "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
         if not all(token in tour for token in required):
@@ -103,10 +108,15 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr)
         for name in ("SSR temporal", "SSR spatial"):
             if (name in dict(timings)) != (temporal_ssr == "on"):
                 raise RuntimeError(f"Unexpected {name} timing for temporal SSR {temporal_ssr}")
+        ao_passes = {"GTAO horizons": ao != "ssao", "GTAO temporal": ao == "temporal",
+                     "Atmosphere": ao != "ssao", "SSAO + atmosphere": ao == "ssao"}
+        for name, enabled in ao_passes.items():
+            if (name in dict(timings)) != enabled:
+                raise RuntimeError(f"Unexpected {name} timing for AO {ao}")
         if abs(sum(float(ms) for _, ms in timings) - float(frame[4])) > .00051 + .00005 * len(timings):
             raise RuntimeError(f"Incomplete GPU pass timings for {case}")
         rows.append(dict(case=case, actual=actual, lighting=lighting, ibl=actual_ibl, probes=actual_probes,
-                         ssr=actual_ssr, temporal_ssr=actual_temporal, tour=index, warmup=index <= warmup,
+                         ssr=actual_ssr, temporal_ssr=actual_temporal, ao=actual_ao, tour=index, warmup=index <= warmup,
                          gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
                          fps=float(frame[1]), cpu_record_ms=float(frame[2]), camera_calls=float(mode[2]),
                          triangles=int(frame[3]), resources_mib=float(vram[1]),
@@ -121,10 +131,10 @@ def measure(case, args):
             wait(" | 600 frames ", index)
 
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
-        env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr)
+        env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr, args.ao)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
-                     args.ssr, args.temporal_ssr)
+                     args.ssr, args.temporal_ssr, args.ao)
 
 
 def main():
@@ -137,6 +147,7 @@ def main():
     parser.add_argument("--probes", choices=("global", "local", "corrected"), help="Default corrected with IBL")
     parser.add_argument("--ssr", choices=("on", "off"), help="Default on with IBL")
     parser.add_argument("--temporal-ssr", choices=("on", "off"), help="Default on with SSR")
+    parser.add_argument("--ao", choices=("ssao", "gtao", "temporal"), help="Default temporal for PBR, SSAO for legacy")
     parser.add_argument("--warmup", type=int, choices=range(0, 6), default=2)
     parser.add_argument("--runs", type=int, choices=range(1, 16), default=5)
     parser.add_argument("--csv", type=Path, help="New CSV file including warmup tours")
@@ -153,12 +164,15 @@ def main():
     args.temporal_ssr = args.temporal_ssr or args.ssr
     if args.temporal_ssr == "on" and args.ssr == "off":
         parser.error("--temporal-ssr on requires --ssr on")
+    args.ao = args.ao or ("temporal" if args.lighting == "pbr" else "ssao")
+    if args.ao != "ssao" and args.lighting != "pbr":
+        parser.error("GTAO requires --lighting pbr")
     if args.csv and args.csv.exists():
         parser.error(f"{args.csv} already exists")
     results = []
     for case in args.cases:
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
-              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr})", flush=True)
+              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao})", flush=True)
         rows = measure(case, args)
         if not rows:
             continue
