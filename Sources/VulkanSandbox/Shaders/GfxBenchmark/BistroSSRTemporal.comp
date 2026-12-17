@@ -1,0 +1,88 @@
+#version 460
+#define SSR_FILTER
+#include "BistroGBuffer.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(std140, binding = 0) uniform Reprojection
+{
+    mat4 inverseVP;
+    mat4 previousVP;
+};
+layout(binding = 7) uniform sampler2D previousReceiver;
+layout(binding = 10) uniform sampler2D previous;
+layout(binding = 12, rgba16f) uniform writeonly image2D accumulated;
+#include "BistroSSRFilter.glsl"
+
+vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
+{
+    vec4 world;
+    vec4 center = receiverAt(pixel, world);
+    if (center.x == 0.0)
+        return vec4(0);
+
+    // Reproject the static receiver. The previous projection uses [-w,w] clip depth.
+    vec4 clip = previousVP * (world * center.x);
+    if (clip.w <= 0.0 || any(greaterThan(abs(clip.xyz), vec3(clip.w))))
+        return value;
+
+    vec3 n = octDecode(center.yz);
+    vec2 pos = (clip.xy / clip.w * .5 + .5) * vec2(size) - .5;
+    ivec2 base = ivec2(floor(pos));
+    vec2 f = fract(pos);
+    vec4 history = vec4(0);
+    float weight = 0.0;
+    // Reject disoccluded taps individually before bilinear reconstruction.
+    for (int y = 0; y < 2; ++y)
+    for (int x = 0; x < 2; ++x)
+    {
+        ivec2 at = base + ivec2(x, y);
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+            continue;
+        vec4 old = texelFetch(previousReceiver, at, 0);
+        float w = surfaceWeight(old, clip.w, n, center.w);
+        w *= (x == 0 ? 1.0 - f.x : f.x) * (y == 0 ? 1.0 - f.y : f.y);
+        history += w * texelFetch(previous, at, 0);
+        weight += w;
+    }
+    if (weight <= .12)
+        return value;
+    history /= weight;
+
+    // Clamp signed radiance and confidence to current local variance. When all rays
+    // miss, the bounds collapse to zero and the probe takes over immediately.
+    vec4 low = value, high = value;
+    vec4 sum = value, squares = value * value;
+    float count = 1.0;
+    for (int y = -1; y <= 1; ++y)
+    for (int x = -1; x <= 1; ++x)
+    {
+        if (x == 0 && y == 0)
+            continue;
+        ivec2 at = pixel + ivec2(x, y);
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+            continue;
+        vec4 tap = texelFetch(reflections, at, 0);
+        low = min(low, tap);
+        high = max(high, tap);
+        sum += tap;
+        squares += tap * tap;
+        count += 1.0;
+    }
+    vec4 mean = sum / count;
+    vec4 sigma = sqrt(max(squares / count - mean * mean, vec4(0)));
+    vec4 clipped = clamp(history, max(low, mean - 1.5 * sigma), min(high, mean + 1.5 * sigma));
+    float motion = length(pos - vec2(pixel));
+    float trust = mix(.86, .38, smoothstep(1.0, 22.0, motion)) * smoothstep(.12, .75, weight);
+    return mix(value, clipped, trust);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = imageSize(accumulated);
+    if (all(lessThan(pixel, size)))
+    {
+        vec4 value = texelFetch(reflections, pixel, 0);
+        imageStore(accumulated, pixel, reproject(pixel, size, value));
+    }
+}

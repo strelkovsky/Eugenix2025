@@ -16,7 +16,7 @@ def toggle(data, wait, press):
     else:
         keys = ("R", "R", "R", "I", "I", "B", "B", 2)
     if "Bistro SSR on |" in data:
-        keys += ("T", "T")
+        keys += ("T", "T", "N", "N")
     for count, key in enumerate(keys, 2):
         press(key)
         wait(" | 600 frames ", count)
@@ -27,7 +27,8 @@ def main():
         log = run_window(sys.argv[1], Path(folder), environment("performance"), toggle)
 
     modes = re.findall(r"Bistro lighting model (\w+) \| (\d+) probe levels", log)
-    counts = re.findall(r"600 frames .*? \| (\d+) triangles", log)
+    # Spatial SSR adds a full-screen triangle. Only scene geometry must stay identical.
+    counts = re.findall(r"Bistro culling .*? \| (\d+) scene triangles", log)
     bakes = re.findall(r"Bistro IBL (on|off) \| convolutions (\d+) \| LUT builds (\d+)", log)
     captures = re.findall(r"Bistro probes (\w+) \| local captures (\d+)", log)
     if "Bistro IBL unavailable" in log:
@@ -46,10 +47,19 @@ def main():
     available = "Bistro SSR unavailable" not in log and "Bistro IBL unavailable" not in log
     states = [state if available else "off" for state, _, _ in history]
     if available:
-        expected += ["pbr"] * 2
-        history += [history[-1]] * 2
-        probes += [probes[-1]] * 2
-        states += ["off", "on"]
+        expected += ["pbr"] * 4
+        history += [history[-1]] * 4
+        probes += [probes[-1]] * 4
+        states += ["off", "on", "on", "on"]
+    temporal = re.findall(r"Bistro temporal SSR (on|off) \| frames since cut (\d+)", log)
+    expected_temporal = states[:-2] + ["off", "on"] if available else states
+    if [mode for mode, _ in temporal] != expected_temporal:
+        raise RuntimeError(f"Expected temporal SSR {expected_temporal}, got {temporal}")
+    for mode, frames in temporal:
+        # The last shot occupies one quarter of the 600-frame tour, plus pending frames.
+        valid = 150 <= int(frames) <= 153 if mode == "on" else int(frames) == 0
+        if not valid:
+            raise RuntimeError(f"Unexpected SSR history after the last camera cut: {temporal}")
     if reflections != states:
         raise RuntimeError(f"Expected SSR {states}, got {reflections}")
     if ([mode for mode, _ in modes] != expected or bakes != history or captures != probes or

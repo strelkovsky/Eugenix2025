@@ -36,7 +36,9 @@ void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags)
 #else
 layout(binding = 5) uniform sampler2D baseRoughness;
 layout(binding = 6) uniform sampler2D surfaceNormals;
+#ifndef SSR_FILTER
 layout(binding = 7) uniform sampler2D emissionMetal;
+#endif
 layout(binding = 8) uniform sampler2D depthMap;
 
 vec3 geometricNormal(uvec2 high)
@@ -44,6 +46,12 @@ vec3 geometricNormal(uvec2 high)
     return octDecode(vec2(high >> 2) / 62.0);
 }
 
+vec2 shadingOct(uvec4 b)
+{
+    return vec2(b.xy | ((b.zw & 3u) << 8)) / 1022.0;
+}
+
+#ifndef SSR_FILTER
 void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g,
                  out vec3 emissive, out vec2 flags)
 {
@@ -55,7 +63,8 @@ void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g
     emissive = c.rgb * c.rgb;
     rm = vec2(a.a, float(bits & 63u) / 63.0);
     flags = vec2((bits >> 6) & 1u, bits >> 7);
-    n = octDecode(vec2(b.xy | ((b.zw & 3u) << 8)) / 1022.0);
+    n = octDecode(shadingOct(b));
     g = geometricNormal(b.zw);
 }
+#endif
 #endif

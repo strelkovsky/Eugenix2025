@@ -884,6 +884,10 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SSR must be on, off or mask");
             _ssr = ssr != "off";
             _ssrMask = ssr == "mask";
+            const auto temporalSSR = Bistro::environment("EUGENIX_BISTRO_TEMPORAL_SSR");
+            if (!temporalSSR.empty() && temporalSSR != "on" && temporalSSR != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TEMPORAL_SSR must be on or off");
+            _temporalSSR = temporalSSR != "off";
 
             const auto probes = Bistro::environment("EUGENIX_BISTRO_PROBES");
             if (!probes.empty() && probes != "global" && probes != "local" && probes != "corrected")
@@ -1161,6 +1165,8 @@ namespace Eugenix::Vulkan::Tutorial
             _gbuffer = {};
             _sunMask = _filteredMask = nullptr;
             _shadowHistory = {};
+            _ssrHistory = {};
+            _ssrReceiver = nullptr;
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
@@ -1195,6 +1201,11 @@ namespace Eugenix::Vulkan::Tutorial
             return _ssr && useIBL() && _canDepthPyramid;
         }
 
+        bool useTemporalSSR() const
+        {
+            return useSSR() && _temporalSSR;
+        }
+
         bool needsSurfaceData() const
         {
             return usesGBuffer() || useSSR();
@@ -1207,6 +1218,16 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 EX_ASSIGN(_ssrColor, texture(extent));
                 _profiler.memory.targets += _ssrColor->allocationBytes();
+            }
+            if (useTemporalSSR() && !_ssrReceiver)
+            {
+                for (auto& target : _ssrHistory)
+                {
+                    EX_ASSIGN(target, texture(extent));
+                    _profiler.memory.targets += target->allocationBytes();
+                }
+                EX_ASSIGN(_ssrReceiver, texture(extent));
+                _profiler.memory.targets += _ssrReceiver->allocationBytes();
             }
             if (!needsSurfaceData() || _gbuffer.front())
                 return {};
@@ -1261,6 +1282,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _historyValid = false;
             _shadowFrame = 0;
+            _ssrFrame = 0;
         }
 
         void restart()
@@ -1345,7 +1367,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
-            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows, useSSR()};
+            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
+                                            useSSR(), useTemporalSSR()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1508,6 +1531,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _localCaptures);
                     std::printf("Bistro SSR %s | distance %.1f\n",
                                 useSSR() ? (_ssrMask ? "mask" : "on") : "off", _ssrDistance);
+                    std::printf("Bistro temporal SSR %s | frames since cut %u\n",
+                                useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1653,6 +1678,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_N, false))
+            {
+                _temporalSSR = !_temporalSSR;
                 restart();
             }
             if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_V, false))
@@ -2204,12 +2234,16 @@ namespace Eugenix::Vulkan::Tutorial
                             }
                             if (useSSR())
                             {
+                                if (ImGui::Checkbox("Temporal SSR + denoising (N)", &_temporalSSR))
+                                    restart();
                                 ImGui::Checkbox("SSR confidence (V)", &_ssrMask);
-                                ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
-                                                   ImGuiSliderFlags_AlwaysClamp);
+                                if (ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
+                                                       ImGuiSliderFlags_AlwaysClamp))
+                                    _ssrFrame = 0;
                             }
-                            ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
-                                               ImGuiSliderFlags_AlwaysClamp);
+                            if (ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
+                                                   ImGuiSliderFlags_AlwaysClamp))
+                                _ssrFrame = 0;
                         }
                     }
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
@@ -3072,6 +3106,11 @@ namespace Eugenix::Vulkan::Tutorial
                    _shadowHistory[1]->allocationBytes();
         }
 
+        struct Reprojection
+        {
+            mat4 inverseVP, previousVP;
+        };
+
         Result<> denoiseShadows(const Params& p)
         {
             if (!_filteredMask)
@@ -3086,10 +3125,6 @@ namespace Eugenix::Vulkan::Tutorial
             auto* current = _shadowHistory[_shadowFrame & 1];
             auto* previous = _shadowFrame ? _shadowHistory[(_shadowFrame & 1) ^ 1] : _sunMask;
             const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
-            struct Reprojection
-            {
-                mat4 inverseVP, previousVP;
-            };
             const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
             current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings = {.textures = {nullptr, _gbuffer[1], nullptr, _depth, _sunMask, previous},
@@ -3244,6 +3279,39 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> denoiseReflections(const Params& p)
+        {
+            // Ordered on the graphics queue, independently of shadow history and frame slots.
+            // On a cut the zero matrix rejects history. Bind valid images even on frame zero.
+            auto* current = _ssrHistory[_ssrFrame & 1];
+            auto* previous = _ssrFrame ? _ssrHistory[(_ssrFrame & 1) ^ 1] : _ssrColor;
+            const Reprojection frame{p.inverseVP, _ssrFrame ? _previousSSRVP : mat4(0.f)};
+            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = {_gbuffer[0], _gbuffer[1], _ssrFrame ? _ssrReceiver : _ssrColor,
+                                     _depth, _ssrColor, previous},
+                        .output = current};
+            EX_TRY(run(Kernel<Reprojection>{"BistroSSRTemporal.comp", frame}, grid.width, grid.height));
+            sample(current);
+            EX_TRY(gpuCheckpoint(cmd));
+
+            // Keep the temporal result unblurred for the next frame. The raw trace is
+            // dead now, so reuse it for the final HDR and refresh the receiver metadata.
+            begin({_ssrColor, _ssrReceiver});
+            bindings = {.textures = {_gbuffer[0], _gbuffer[1], _hdr, _depth, current}};
+            select(_quad);
+            use(_ssrSpatial);
+            _ssrSpatial.params = p;
+            EX_TRY(vertices(3));
+            end();
+            sample(_ssrColor);
+            sample(_ssrReceiver);
+            _previousSSRVP = p.vp;
+            ++_ssrFrame;
+            EX_TRY(gpuCheckpoint(cmd));
+            return {};
+        }
+
         Result<> reflectScreen(Params p)
         {
             EX_TRY(buildPyramid(true));
@@ -3254,11 +3322,13 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.textures = {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _hdr}, .output = _ssrColor};
             bindEnvironment();
             bindings.cube = _pyramid;
-            p.settings = vec4(_ssrDistance, cameraNear, 0, 0);
+            p.settings = vec4(_ssrDistance, cameraNear, useTemporalSSR() ? 1.f : 0.f, 0);
             const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
             EX_TRY(run(Kernel<Params>{"BistroSSR.comp", p}, grid.width, grid.height));
             sample(_ssrColor);
             EX_TRY(gpuCheckpoint(cmd));
+            if (useTemporalSSR())
+                EX_TRY(denoiseReflections(p));
             return {};
         }
 
@@ -3388,6 +3458,12 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_pyramid{}, *_atlas{}, *_ssrColor{};
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
+        bool _temporalSSR = true;
+        uint32_t _ssrFrame{};
+        mat4 _previousSSRVP{1.f};
+        std::array<Texture*, 2> _ssrHistory{};
+        Texture* _ssrReceiver{};
+        Pass<Params> _ssrSpatial{{"screen.vert", "BistroSSRSpatial.frag"}};
         Buffer* _spdScratch{};
         bool _canSpd{}, _requestSpd{};
 
