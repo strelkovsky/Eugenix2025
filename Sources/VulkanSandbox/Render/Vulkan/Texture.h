@@ -189,10 +189,20 @@ namespace Eugenix::Vulkan
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
             copy.imageExtent = {extent.width, extent.height, 1};
             vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, 1, &copy);
-            if (levels > 1)
-                buildMipChain(cmd);
-            transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            finishColorImage(cmd);
             return {};
+        }
+
+        // Level zero of every layer must be ready. Only for blit-capable uncompressed color images.
+        void finishColorImage(VkCommandBuffer cmd)
+        {
+            if (levels > 1)
+            {
+                if (layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                buildMipChain(cmd);
+            }
+            transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
         bool panorama{}, repeat{}, nearest{};

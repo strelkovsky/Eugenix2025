@@ -13,9 +13,14 @@ layout(std140, binding = 0) uniform Frame
     vec4 eye;
     vec4 sun;
     vec4 settings; // Exposure, bloom, haze, first downsample.
-    vec4 material; // Foliage, glass, emissive map, packed material map.
-    vec4 positionStep;
+    vec4 material; // Foliage, glass, emissive map, roughness scale (zero without a map).
+    vec4 positionStep; // XYZ position decoding, W selects the lighting model.
 };
+
+bool usePBR()
+{
+    return positionStep.w != 0.0;
+}
 
 #ifdef BISTRO_TASK_PAYLOAD
 bool meshletSingleSided(uint counts)

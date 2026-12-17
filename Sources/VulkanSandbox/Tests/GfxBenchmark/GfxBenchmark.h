@@ -843,6 +843,11 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_FRUSTUM_BOUNDS must be aabb, sphere or symmetric");
             _frustumBounds = frustum == "symmetric" ? 2 : frustum == "sphere" ? 1 : 0;
 
+            const auto lighting = Bistro::environment("EUGENIX_BISTRO_LIGHTING");
+            if (!lighting.empty() && lighting != "legacy" && lighting != "pbr")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LIGHTING must be legacy or pbr");
+            _pbr = lighting != "legacy";
+
             const auto cullProfiler = Bistro::environment("EUGENIX_BISTRO_CULL_PROFILER");
             if (!cullProfiler.empty() && cullProfiler != "on" && cullProfiler != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CULL_PROFILER must be on or off");
@@ -1076,7 +1081,12 @@ namespace Eugenix::Vulkan::Tutorial
                 std::puts("Bistro meshlet order unavailable, using indexed geometry");
             if (_packMeshlets && !_meshData)
                 std::puts("Bistro meshlet packing unavailable, using indexed geometry");
-            EX_ASSIGN(_probe, texture({768, 768}, hdr, 6));
+            VkFormatProperties probeFormat{};
+            vkGetPhysicalDeviceFormatProperties(_physicalDevice, hdr, &probeFormat);
+            constexpr auto blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                  VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            const uint32_t levels = (probeFormat.optimalTilingFeatures & blit) == blit ? 10u : 1u;
+            EX_ASSIGN(_probe, texture({768, 768}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, levels));
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
             EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
             _profiler.memory.lighting =
@@ -1410,6 +1420,8 @@ namespace Eugenix::Vulkan::Tutorial
                                         occlusionScopes[_occlusionScope], _run.parentHidden, _run.parentSaved,
                                         _run.hidden - _run.parentHidden, _run.saved - _run.parentSaved);
                     }
+                    std::printf("Bistro lighting model %s | %u probe levels\n", _pbr ? "pbr" : "legacy",
+                                _probe->levels);
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1503,6 +1515,13 @@ namespace Eugenix::Vulkan::Tutorial
                 _panelVisible = true;
         }
 
+        void changeLighting()
+        {
+            // The probe contains shaded surfaces. Rebuild it before starting a fresh tour.
+            _lightingReady = false;
+            restart();
+        }
+
         void update(float dt) override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F1, false))
@@ -1511,6 +1530,11 @@ namespace Eugenix::Vulkan::Tutorial
                 restart();
             const auto& io = ImGui::GetIO();
             const bool shortcuts = !io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive();
+            if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_B, false))
+            {
+                _pbr = !_pbr;
+                changeLighting();
+            }
             if (shortcuts && _stats.queue.frustumCulling)
             {
                 const bool frustum = ImGui::IsKeyPressed(ImGuiKey_C, false);
@@ -2033,6 +2057,8 @@ namespace Eugenix::Vulkan::Tutorial
                         _byMaterial = !_byMaterial;
                         restart();
                     }
+                    if (ImGui::Checkbox("Physically based lighting (B)", &_pbr))
+                        changeLighting();
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
@@ -2215,7 +2241,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
                         lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
             p.eye = vec4(eye, 1);
-            p.positionStep = vec4(_positionStep, 0);
+            p.positionStep = vec4(_positionStep, _pbr ? 1.f : 0.f);
             p.sun = vec4(sun, 0);
             p.settings = {_exposure, _glow, _haze, 0};
             return p;
@@ -2249,7 +2275,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 end();
             }
-            sample(_probe);
+            _probe->finishColorImage(cmd);
             return {};
         }
 
@@ -3163,6 +3189,7 @@ namespace Eugenix::Vulkan::Tutorial
         double _nextMemoryUpdate{};
         std::vector<std::optional<Bistro::Visibility>> _pending;
         bool _panelVisible{}, _paused{}, _lightingReady{};
+        bool _pbr = true;
         float _preview{}, _exposure = 1.f, _glow = .085f, _haze = 1.f;
     };
 } // namespace Eugenix::Vulkan::Tutorial

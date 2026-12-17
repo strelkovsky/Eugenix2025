@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // flags.x bit 0 is foliage, bit 1 selects normal Z reconstruction per material.
         const bool bc5 = m.normal && m.normal->format == VK_FORMAT_BC5_UNORM_BLOCK;
         return vec4(float(m.foliage) + (bc5 ? 2.f : 0.f), m.glass, m.emission != nullptr,
-                    m.properties != nullptr);
+                    m.properties ? m.roughnessScale : 0.f);
     }
 
     // Match the std140 camera and std430 storage buffers in BistroCull.comp.

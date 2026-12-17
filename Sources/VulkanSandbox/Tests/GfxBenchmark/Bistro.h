@@ -75,6 +75,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         Texture *albedo{}, *normal{}, *properties{}, *emission{};
         bool foliage{}, glass{}, doubleSided{};
+        float roughnessScale = 1.f;
         bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
     };
 
@@ -333,6 +334,22 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
+    // The exported maps share a nearly universal roughness of 189/255. Keep their G/B
+    // detail, but give a few identifiable finishes distinct perceptual roughness.
+    inline float roughnessScale(std::string_view properties)
+    {
+        if (properties.contains("Pavement_Ground_Wet") || properties.contains("Pavement_Cobblestone_Wet"))
+            return .36f;
+        if (properties.contains("Wood_Polished") || properties.contains("Bistro_Main_Door"))
+            return .48f;
+        if (properties.contains("Black_Metal") || properties.contains("Streetlight_Metal") ||
+            properties.contains("MASTER_Metal_") || properties.contains("Bollards_"))
+            return .58f;
+        if (properties.contains("Wood_Painted") || properties.contains("Roofing_Shingle_Green"))
+            return .72f;
+        return 1.f;
+    }
+
     inline std::vector<Map> bindMaps(const fs::path& directory, Model& model)
     {
         std::vector<Map> maps;
@@ -343,6 +360,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             maps.push_back({directory / files.albedo, VK_FORMAT_BC7_SRGB_BLOCK, &target.albedo,
                             &target.opaqueAlbedo});
             maps.push_back({directory / files.normal, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
+            target.roughnessScale = roughnessScale(files.properties);
             if (!files.properties.empty())
                 maps.push_back({directory / files.properties, VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
             if (!files.emission.empty())

@@ -26,11 +26,13 @@ def parse_case(value):
     return value
 
 
-def environment(case):
+def environment(case, lighting=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
     env["EUGENIX_BISTRO_PROFILE"] = "performance"
+    if lighting:
+        env["EUGENIX_BISTRO_LIGHTING"] = lighting
     if case != "performance":
         env["EUGENIX_BISTRO_SUBMISSION"], env["EUGENIX_BISTRO_SHADING"] = case.split(":")
     return env
@@ -43,7 +45,7 @@ def extract(pattern, text):
     return match
 
 
-def parse_log(log, case, warmup, runs):
+def parse_log(log, case, warmup, runs, lighting):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -63,8 +65,8 @@ def parse_log(log, case, warmup, runs):
         if case != "performance" and actual != case:
             print(f"Skipping {case}, device selected {actual}", flush=True)
             return []
-        required = ("Bistro camera LOD budget | 1 px", "Bistro LOD auto |", "Bistro shadows pcf |",
-                    "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
+        required = (f"Bistro lighting model {lighting} |", "Bistro camera LOD budget | 1 px", "Bistro LOD auto |",
+                    "Bistro shadows pcf |", "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
         if not all(token in tour for token in required):
             raise RuntimeError(f"Unexpected scene settings or missing timestamps for {case}\n{tour}")
         frame = extract(r"Bistro 1920x1080 \| 600 frames [\d.]+ s \| ([\d.]+) FPS \| CPU record ([\d.]+) ms "
@@ -75,7 +77,7 @@ def parse_log(log, case, warmup, runs):
         timings = re.findall(r"\| ([^|]+?) ([\d.]+) ms", passes)
         if abs(sum(float(ms) for _, ms in timings) - float(frame[4])) > .00051 + .00005 * len(timings):
             raise RuntimeError(f"Incomplete GPU pass timings for {case}")
-        rows.append(dict(case=case, actual=actual, tour=index, warmup=index <= warmup,
+        rows.append(dict(case=case, actual=actual, lighting=lighting, tour=index, warmup=index <= warmup,
                          gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
                          fps=float(frame[1]), cpu_record_ms=float(frame[2]), camera_calls=float(mode[2]),
                          triangles=int(frame[3]), resources_mib=float(vram[1]),
@@ -90,14 +92,16 @@ def measure(case, args):
             wait(" | 600 frames ", index)
 
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
-        log = run_window(args.exe, Path(folder), environment(case), repeat)
-    return parse_log(log, case, args.warmup, args.runs)
+        log = run_window(args.exe, Path(folder), environment(case, args.lighting), repeat)
+    return parse_log(log, case, args.warmup, args.runs, args.lighting)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe")
     parser.add_argument("--cases", nargs="+", type=parse_case, default=["direct:forward", "performance"])
+    parser.add_argument("--lighting", choices=("legacy", "pbr"), default="legacy",
+                        help="Default to stage 64 lighting for historical comparisons")
     parser.add_argument("--warmup", type=int, choices=range(0, 6), default=2)
     parser.add_argument("--runs", type=int, choices=range(1, 16), default=5)
     parser.add_argument("--csv", type=Path, help="New CSV file including warmup tours")
@@ -106,7 +110,7 @@ def main():
         parser.error(f"{args.csv} already exists")
     results = []
     for case in args.cases:
-        print(f"Measuring {case}", flush=True)
+        print(f"Measuring {case} ({args.lighting})", flush=True)
         rows = measure(case, args)
         if not rows:
             continue

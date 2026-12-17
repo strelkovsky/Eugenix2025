@@ -93,7 +93,18 @@ void main()
     if (bc5)
         flags.x -= 2.0;
     vec3 n = mappedNormal(g, bc5);
-    vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, flags.w);
+    vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, float(flags.w > 0.0));
+    if (usePBR())
+    {
+        if (flags.w > 0.0)
+            rm.x *= flags.w;
+
+        // Widen subpixel highlights before the forward/G-buffer split.
+        vec3 dx = dFdx(n), dy = dFdy(n);
+        float variance = min(.12, .15 * (dot(dx, dx) + dot(dy, dy)));
+        float alpha = rm.x * rm.x;
+        rm.x = sqrt(sqrt(min(1.0, alpha * alpha + variance)));
+    }
     vec3 emissive = texture(emission, uv).rgb * flags.z;
 
     if (base.a < .38)

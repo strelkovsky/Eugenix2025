@@ -18,11 +18,12 @@ float visibility(vec3 world, vec3 n)
 }
 
 // Light centres at the front door and below the two awnings, in exported world units.
+const vec3 lamps[] = vec3[](
+    vec3(-2.95, 4.1, -3.58), vec3(-.85, 4.1, 1.25), vec3(-1.76, 4.5, -7.58),
+    vec3(-.01, 4.5, -11.65), vec3(2.75, 4.5, 3.45), vec3(7.2, 4.5, 5.21));
+
 vec3 lanterns(vec3 world, vec3 n)
 {
-    const vec3 lamps[] = vec3[](
-        vec3(-2.95, 4.1, -3.58), vec3(-.85, 4.1, 1.25), vec3(-1.76, 4.5, -7.58),
-        vec3(-.01, 4.5, -11.65), vec3(2.75, 4.5, 3.45), vec3(7.2, 4.5, 5.21));
     float irradiance = 0.0;
     for (int i = 0; i < lamps.length(); ++i)
     {
@@ -34,8 +35,7 @@ vec3 lanterns(vec3 world, vec3 n)
     return vec3(4.0, 1.57, .41) * irradiance;
 }
 
-// All camera paths and the street probe use the same material response.
-vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
+vec4 shadeLegacy(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
 {
     vec3 l = sun.xyz;
     vec3 h = normalize(l + v);
@@ -66,4 +66,88 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     indirect += reflected * (vec3(glass) + f0 * (1.0 - rough) * rm.y * .65);
 #endif
     return vec4(direct + indirect + 6.0 * emissive * vec3(1, .71, .40), 1.0);
+}
+
+// Height-correlated Smith visibility includes the 1 / (4 NoV NoL) denominator.
+// All inputs and the returned radiance are linear.
+const float pi = 3.14159265;
+
+vec3 directBRDF(vec3 n, vec3 v, vec3 l, float nv, float alpha2, vec3 f0, vec3 diffuse)
+{
+    float nl = dot(n, l);
+    if (nl <= 0.0)
+        return vec3(0);
+
+    vec3 h = v + l;
+    h *= inversesqrt(max(dot(h, h), 1e-8));
+    float nh = clamp(dot(n, h), 0.0, 1.0);
+    float vh = clamp(dot(v, h), 0.0, 1.0);
+    float d = (1.0 - nh * nh) + nh * nh * alpha2;
+    float distribution = alpha2 / (pi * d * d);
+    float lambdaV = nl * sqrt(mix(nv * nv, 1.0, alpha2));
+    float lambdaL = nv * sqrt(mix(nl * nl, 1.0, alpha2));
+    float smith = .5 / max(lambdaV + lambdaL, 1e-6);
+    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    return nl * ((1.0 - fresnel) * diffuse / pi + fresnel * distribution * smith);
+}
+
+// Lazarov's analytic approximation of the split-sum BRDF integral.
+vec3 environmentBRDF(vec3 f0, float rough, float nv)
+{
+    vec4 r = rough * vec4(-1, -.0275, -.572, .022) + vec4(1, .0425, 1.04, -.04);
+    float a = min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y;
+    vec2 scaleBias = vec2(-1.04, 1.04) * a + r.zw;
+    return clamp(f0 * scaleBias.x + scaleBias.y, 0.0, 1.0);
+}
+
+vec3 streetRadiance(vec3 r, float rough)
+{
+    // Sun is evaluated explicitly. Fill uncovered probe texels with a broad sky and ground bounce.
+    float height = clamp(r.y, 0.0, 1.0);
+    vec3 skyLight = mix(vec3(1.6, 1.75, 1.9), vec3(.08, .31, .76), sqrt(height));
+    vec3 environment = mix(vec3(.29, .20, .14), skyLight, smoothstep(-.25, .08, r.y));
+#ifndef CAPTURE_STREET
+    // Approximate the specular footprint with a box-filtered mip chain. The probe is
+    // cleared to transparent black, so its filtered RGB already includes coverage.
+    float lod = log2(1.0 + rough * rough * float(textureSize(street, 0).x) * .35);
+    vec4 probe = textureLod(street, r, lod);
+    environment = probe.rgb + environment * (1.0 - probe.a);
+#endif
+    return environment;
+}
+
+vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
+{
+    if (!usePBR())
+        return shadeLegacy(world, v, lit, n, base, rm, emissive, flags);
+
+    float nv = clamp(dot(n, v), .001, 1.0);
+    float rough = clamp(rm.x, .1, 1.0);
+    float alpha = rough * rough;
+    // A window represents both faces of a thin pane. Approximate their combined
+    // normal-incidence reflection as 2F / (1 + F) without adding a second lobe.
+    float dielectric = mix(.04, .08 / 1.04, flags.y);
+    vec3 f0 = mix(vec3(dielectric), base, rm.y);
+    vec3 diffuse = base * (1.0 - rm.y);
+
+    vec3 sunBRDF = directBRDF(n, v, sun.xyz, nv, alpha * alpha, f0, diffuse);
+    float transmission = max(0.0, -dot(n, sun.xyz)) * flags.x;
+    vec3 direct = vec3(8.7, 6.75, 4.65) * lit * (sunBRDF + transmission * diffuse / pi);
+    for (int i = 0; i < lamps.length(); ++i)
+    {
+        vec3 delta = lamps[i] - world;
+        float d2 = dot(delta, delta);
+        if (d2 >= 16.0)
+            continue;
+        vec3 l = delta * inversesqrt(max(d2, 1e-6));
+        float window = 1.0 - d2 / 16.0;
+        vec3 light = vec3(14.0, 5.9, 1.8) * (window * window / (.4 + d2));
+        direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
+    }
+
+    vec3 ambient = mix(vec3(.25, .155, .095), vec3(.32, .51, .81), n.y * .5 + .5);
+    vec3 response = environmentBRDF(f0, rough, nv);
+    vec3 indirect = (1.0 - response) * diffuse * ambient;
+    indirect += response * streetRadiance(reflect(-v, n), rough);
+    return vec4(direct + indirect + 6.0 * emissive, 1.0);
 }
