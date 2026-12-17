@@ -878,6 +878,14 @@ namespace Eugenix::Vulkan::Tutorial
             if (!aa.empty() && aa != "fxaa" && aa != "taa")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
             _taa = aa.empty() ? _pbr : aa == "taa";
+            const auto motionView = Bistro::environment("EUGENIX_BISTRO_MOTION_VIEW");
+            const auto motionTest = Bistro::environment("EUGENIX_BISTRO_MOTION_TEST");
+            if (!motionView.empty() && motionView != "on" && motionView != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MOTION_VIEW must be on or off");
+            if (!motionTest.empty() && motionTest != "on" && motionTest != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MOTION_TEST must be on or off");
+            _motionView = motionView == "on";
+            _motionTest = motionTest == "on";
 
             const auto ibl = Bistro::environment("EUGENIX_BISTRO_IBL");
             if (!ibl.empty() && ibl != "on" && ibl != "off")
@@ -1578,6 +1586,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro motion vectors %s | view %s | sphere %s\n", useTAA() ? "on" : "off",
+                                useTAA() && _motionView ? "on" : "off", useTAA() && _motionTest ? "on" : "off");
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1730,6 +1740,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _taa = !_taa;
                 restart();
             }
+            if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_U, false))
+                _motionView = !_motionView;
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
                 _aoMode = (_aoMode + 1) % int(std::size(aoModes));
@@ -2313,8 +2325,15 @@ namespace Eugenix::Vulkan::Tutorial
                     if (ImGui::Checkbox("Temporal AA (Y)", &_taa))
                         restart();
                     if (useTAA())
+                    {
                         ImGui::SliderFloat("TAA sharpening", &_taaSharpen, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Checkbox("Motion vectors (U)", &_motionView);
+                        if (_motionView)
+                            ImGui::TextDisabled("Black: still   Magenta: no history   Full at 12 px/frame");
+                        if (ImGui::Checkbox("Moving sphere test", &_motionTest))
+                            restart();
+                    }
                     else if (_taa)
                         ImGui::TextDisabled("FXAA in diagnostic views");
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
@@ -3478,14 +3497,73 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        struct TemporalFrame
+        struct MotionFrame
         {
-            mat4 inverseVP, previousVP;
-            vec4 eye, jitter;
+            mat4 reprojection;
+            vec4 planes;
         };
 
-        Result<> resolveTAA(const Params& p)
+        struct MotionTest
         {
+            vec4 current, previous, lens, jitter;
+        };
+
+        Result<> drawMotionTest(Texture* velocity)
+        {
+            // A rigid object moving independently of the camera. Use a fixed step so
+            // captures are repeatable even when GPU timings differ between runs.
+            const auto sphere = [](uint32_t frame)
+            {
+                const float a = float(frame % 180) * (two_pi<float>() / 180.f);
+                return vec4(1.25f * std::sin(a), .15f * std::sin(2 * a), 2.4f + .3f * std::cos(a), .26f);
+            };
+            const float focal = .5f * height() / std::tan(.5f * radians(verticalFov));
+            begin({color, velocity}, nullptr, true);
+            bindings = {.textures = {_depth}};
+            select(_quad);
+            use(_motionTestPass);
+            _motionTestPass.params = {sphere(_taaFrame), sphere(_taaFrame ? _taaFrame - 1 : 0),
+                                      vec4(focal, cameraNear, cameraFar, float(_taaFrame != 0)),
+                                      vec4(_jitterUV, 0, 0)};
+            EX_TRY(vertices(3));
+            end();
+            sample(color);
+            sample(velocity);
+            return {};
+        }
+
+        Result<> motionVectors(Texture* velocity)
+        {
+            // Convert (ndc.xy, 1, reciprocal view depth) to stable clip coordinates.
+            // Zero reciprocal depth gives a direction, removing camera translation for sky.
+            // Compose in double precision before narrowing to avoid cancellation at distance.
+            const double n = cameraNear, f = cameraFar;
+            dmat4 clip(1.0);
+            clip[2] = dvec4(0, 0, (f + n) / (f - n), 1);
+            clip[3] = dvec4(0, 0, -2.0 * n * f / (f - n), 0);
+            const bool stationary = _stableVP == _previousTaaVP;
+            MotionFrame frame{mat4(1.f), vec4(cameraNear, cameraFar, float(_taaFrame != 0), float(stationary))};
+            if (_taaFrame && !stationary)
+                frame.reprojection = mat4(dmat4(_previousTaaVP) * inverse(dmat4(_stableVP)) * clip);
+            EX_TRY(screenPass(_motion, frame, velocity, {_depth}));
+            if (_motionTest)
+                EX_TRY(drawMotionTest(velocity));
+            return {};
+        }
+
+        struct TemporalFrame
+        {
+            vec4 jitter;
+        };
+
+        Result<> resolveTAA()
+        {
+            // The composited scene is in color. Lighting, SSR and bloom have all
+            // consumed the original HDR, so reuse its RGBA16F storage for motion.
+            auto* velocity = _hdr;
+            EX_TRY(motionVectors(velocity));
+            EX_TRY(gpuCheckpoint(cmd));
+
             if (!_taaHistory.front())
             {
                 for (auto& target : _taaHistory)
@@ -3495,12 +3573,12 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
             // Graphics submissions are ordered, regardless of the swapchain image or frame slot.
-            // A zero projection rejects history on the first frame and on cuts.
             auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : color;
             result = _taaHistory[_taaFrame & 1];
-            const TemporalFrame frame{p.inverseVP, _taaFrame ? _previousTaaVP : mat4(0.f),
-                                      p.eye, vec4(_jitterUV, 0, 0)};
-            EX_TRY(screenPass(_taaResolve, frame, result, {color, _depth, previous}));
+            const TemporalFrame frame{vec4(_jitterUV, 0, 0)};
+            EX_TRY(screenPass(_taaResolve, frame, result, {color, velocity, previous}));
+            if (_motionView)
+                result = velocity;
             _previousTaaVP = _stableVP;
             ++_taaFrame;
             return {};
@@ -3510,7 +3588,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Push display{};
             if (useTAA())
-                display.params = vec4(_exposure, _taaSharpen, 0, 0);
+                display.params = vec4(_exposure, _taaSharpen, float(_motionView), 0);
             EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}, display));
             // Include the final presentation bind, exclude warmup and preview frames.
             if (heaps && _pending[_frameIndex] && _run.submitted > _run.warmup)
@@ -3604,7 +3682,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(gpuCheckpoint(cmd)); // Composite, including tone mapping only on the FXAA path.
             if (useTAA())
             {
-                EX_TRY(resolveTAA(p));
+                EX_TRY(resolveTAA());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
@@ -3653,6 +3731,9 @@ namespace Eugenix::Vulkan::Tutorial
         vec2 _jitterUV{};
         mat4 _stableVP{1.f}, _previousTaaVP{1.f};
         std::array<Texture*, 2> _taaHistory{};
+        bool _motionView{}, _motionTest{};
+        Pass<MotionFrame> _motion{{"screen.vert", "BistroMotion.frag"}};
+        Pass<MotionTest> _motionTestPass{{"screen.vert", "BistroMotionTest.frag"}};
         Pass<TemporalFrame> _taaResolve{{"screen.vert", "BistroTAA.frag"}};
 
         int _aoMode = 2;

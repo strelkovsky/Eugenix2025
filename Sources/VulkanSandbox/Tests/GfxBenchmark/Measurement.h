@@ -145,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             constexpr size_t common = 8; // Geometry, Hi-Z and five final passes.
             return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
-                   (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + gtao + (gtao && temporalAO) + taa;
+                   (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + gtao + (gtao && temporalAO) + 2 * taa;
         }
     };
 
@@ -157,7 +157,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                              "SSR temporal", "SSR spatial",
                                              "GTAO horizons", "GTAO temporal",
                                              "SSAO + atmosphere", "Bloom (4 levels)",
-                                             "Composite + tone map", "TAA resolve",
+                                             "Composite + tone map", "Motion vectors", "TAA resolve",
                                              "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
         static constexpr unsigned fill = 4;
@@ -165,11 +165,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned lighting = 6;
         static constexpr unsigned ssrDepth = 7, ssrTrace = 8, ssrTemporal = 9, ssrSpatial = 10;
         static constexpr unsigned horizons = 11, aoTemporal = 12, atmosphere = 13;
-        static constexpr unsigned composite = 15, taaResolve = 16, presentation = 17;
+        static constexpr unsigned composite = 15, motion = 16, taaResolve = 17, presentation = 18;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
         static constexpr auto common = PassLayout{}.intervals();
-        static_assert(common + 11 == names.size());
+        static_assert(common + 12 == names.size());
         static constexpr unsigned maxShadowCheckpoints = 1;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
                                                 maxCullCheckpoints + maxShadowCheckpoints;
@@ -204,7 +204,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    ((index != ssrTemporal && index != ssrSpatial) || (layout.ssr && layout.temporalSSR)) &&
                    (index != horizons || layout.gtao) &&
                    (index != aoTemporal || (layout.gtao && layout.temporalAO)) &&
-                   (index != taaResolve || layout.taa);
+                   ((index != motion && index != taaResolve) || layout.taa);
         }
 
         // Return this frame's shadow cost for percentiles, excluding lighting and AS setup.

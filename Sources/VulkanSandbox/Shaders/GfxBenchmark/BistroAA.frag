@@ -21,6 +21,17 @@ void main()
 {
     vec2 st = vec2(uv.x, 1.0 - uv.y);
     vec2 pixel = 1.0 / textureSize(source, 0);
+    if (params.z > 0.0)
+    {
+        // Direction of travel on screen (red right, green up), brightness = speed.
+        vec4 v = texelFetch(source, ivec2(st * textureSize(source, 0)), 0);
+        vec2 delta = -v.xy;
+        float speed = length(delta);
+        vec2 dir = delta / max(.001, speed);
+        vec3 hue = .5 + .5 * vec3(dir.x, dir.y, -dir.x);
+        color = vec4(v.w < 0.0 ? vec3(1, 0, 1) : hue * min(speed / 12.0, 1.0), 1);
+        return;
+    }
     vec3 center = texture(source, st).rgb;
     if (params.x > 0.0)
     {

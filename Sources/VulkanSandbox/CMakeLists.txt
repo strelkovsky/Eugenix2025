@@ -309,6 +309,14 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroLighting PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1")
 
+                get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
+                if(EXISTS "${sdkBin}/VkLayer_screenshot.json")
+                    add_test(NAME BistroMotion COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MotionChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    set_tests_properties(BistroMotion PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+                        ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+                endif()
+
                 add_test(NAME BistroPerformanceTours COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PerformanceTuning.py" "$<TARGET_FILE:VulkanSandbox>"
                     --cases direct:forward performance --warmup 1 --runs 2)

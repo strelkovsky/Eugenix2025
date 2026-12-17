@@ -239,7 +239,7 @@ namespace
         constexpr PassLayout soft{{}, PassMode::Soft, true};
         constexpr PassLayout unsplit{{}, PassMode::Checkerboard};
         static_assert(soft.intervals() == unsplit.intervals());
-        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24};
+        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25};
         const auto frame = std::span(values).first(soft.intervals());
         PassTimings passes;
         if (passes.add(frame, soft) != 15 || passes.historyMs != 5 || passes.spatialMs != 6 ||
@@ -255,15 +255,16 @@ namespace
         PassTimings combined;
         combined.add(values, full);
         combined.add(values, full);
-        return combined.frames == 2 && combined.total() == 600 && combined.shadowTotal() == 76 &&
+        return combined.frames == 2 && combined.total() == 650 && combined.shadowTotal() == 76 &&
                combined.average(PassTimings::shadows) == 8 && combined.average(PassTimings::fill) == 9 &&
                combined.historyMs == 20 && combined.spatialMs == 22 &&
                combined.average(PassTimings::denoise) == 21 && combined.average(PassTimings::lighting) == 12 &&
                combined.average(PassTimings::ssrDepth) == 13 && combined.average(PassTimings::ssrTrace) == 14 &&
                combined.average(PassTimings::ssrTemporal) == 15 && combined.average(PassTimings::ssrSpatial) == 16 &&
                combined.average(PassTimings::horizons) == 17 && combined.average(PassTimings::aoTemporal) == 18 &&
-               combined.average(PassTimings::taaResolve) == 22 && combined.average(PassTimings::presentation) == 23 &&
-               combined.average(PassTimings::names.size() - 1) == 24 && PassTimings{}.shadowPercent() == 0;
+               combined.average(PassTimings::motion) == 22 && combined.average(PassTimings::taaResolve) == 23 &&
+               combined.average(PassTimings::presentation) == 24 &&
+               combined.average(PassTimings::names.size() - 1) == 25 && PassTimings{}.shadowPercent() == 0;
     }
 
     constexpr bool checkShadowGrid()

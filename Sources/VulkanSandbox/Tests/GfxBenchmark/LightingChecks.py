@@ -64,6 +64,10 @@ def main():
             raise RuntimeError(f"Unexpected AO history after the last camera cut: {ao}")
     aa = re.findall(r"Bistro AA (\w+) \| frames since cut (\d+)", log)
     expected_aa = ["taa"] * (len(expected_ao) - 2) + ["fxaa", "taa"]
+    motion = re.findall(r"Bistro motion vectors (on|off) \| view (on|off) \| sphere (on|off)", log)
+    expected_motion = [("on" if mode == "taa" else "off", "off", "off") for mode in expected_aa]
+    if motion != expected_motion:
+        raise RuntimeError(f"Unexpected motion vector modes: {motion}")
     if [mode for mode, _ in aa] != expected_aa:
         raise RuntimeError(f"Expected AA {expected_aa}, got {aa}")
     for mode, frames in aa:

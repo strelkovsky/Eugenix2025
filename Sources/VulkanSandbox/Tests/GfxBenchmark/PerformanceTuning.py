@@ -118,7 +118,8 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         for name, enabled in ao_passes.items():
             if (name in dict(timings)) != enabled:
                 raise RuntimeError(f"Unexpected {name} timing for AO {ao}")
-        aa_passes = {"TAA resolve": aa == "taa", "HDR composite": aa == "taa", "Tone map + debug": aa == "taa",
+        aa_passes = {"Motion vectors": aa == "taa", "TAA resolve": aa == "taa",
+                     "HDR composite": aa == "taa", "Tone map + debug": aa == "taa",
                      "Composite + tone map": aa == "fxaa", "FXAA + debug": aa == "fxaa"}
         for name, enabled in aa_passes.items():
             if (name in dict(timings)) != enabled:
