@@ -883,6 +883,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            const auto sky = Bistro::environment("EUGENIX_BISTRO_SKY");
+            if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical or sunset");
+            _physicalSky = sky != "classic";
+            _sunset = sky == "sunset";
             const auto volume = Bistro::environment("EUGENIX_BISTRO_VOLUMETRICS");
             if (!volume.empty() && volume != "off" && volume != "on" &&
                 volume != "scatter" && volume != "transmittance")
@@ -1180,10 +1185,14 @@ namespace Eugenix::Vulkan::Tutorial
                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             const uint32_t levels = (probeFormat.optimalTilingFeatures & blit) == blit ? 10u : 1u;
             EX_ASSIGN(_probe, texture({768, 768}, hdr, 6, VK_SAMPLE_COUNT_1_BIT, levels));
+            EX_ASSIGN(_skyView, texture({256, 128}, hdr));
+            _sky.program.depthWrite = false;
+            _sky.program.compare = VK_COMPARE_OP_EQUAL;
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
             EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
             _profiler.memory.lighting =
-                _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes();
+                _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
+                _skyView->allocationBytes();
 
             if (_maxLightGroup)
             {
@@ -1271,6 +1280,17 @@ namespace Eugenix::Vulkan::Tutorial
             // The final composite does not need color until after SSR and bloom.
             // Reuse it for indirect light, local lights and PCF visibility.
             return useContacts() ? color : _hdr;
+        }
+
+        bool usePhysicalSky() const
+        {
+            return _pbr && _physicalSky;
+        }
+
+        bool drawSkyBackground() const
+        {
+            return usePhysicalSky() && !_meshletView && !_aoView && !showContacts() &&
+                   !(useSSR() && _ssrMask) && !volumeView();
         }
 
         bool useVolumetrics() const
@@ -1477,7 +1497,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
-                                            useVolumetrics()};
+                                            useVolumetrics(), drawSkyBackground()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1644,6 +1664,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro sky %s | LUT builds %u\n",
+                                usePhysicalSky() ? (_sunset ? "sunset" : "physical") : "classic", _skyBuilds);
                     std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
                                 useVolumetrics() ? volumeModes[volumeView()] : "off", _haze, _fogFalloff, _anisotropy);
                     std::printf("Bistro contacts %s | length %.2f | strength %.2f\n",
@@ -1782,6 +1804,17 @@ namespace Eugenix::Vulkan::Tutorial
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_B, false))
             {
                 _pbr = !_pbr;
+                changeLighting();
+            }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_Space, false))
+            {
+                if (io.KeyShift)
+                {
+                    _physicalSky = true;
+                    _sunset = !_sunset;
+                }
+                else
+                    _physicalSky = !_physicalSky;
                 changeLighting();
             }
             if (shortcuts && _pbr && _maxLightGroup && ImGui::IsKeyPressed(ImGuiKey_I, false))
@@ -1994,7 +2027,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::swap(*live, replacement);
             if (changed.contains("BistroBRDF.comp"))
                 _lutReady = false;
-            if (affected(_capture.program) || affected(_sunPass.program) || changed.contains("BistroIBL.comp") ||
+            if (affected(_skyBake.program))
+                _skySunY.reset();
+            if (affected(_skyBake.program) || affected(_sky.program) || affected(_capture.program) ||
+                affected(_sunPass.program) || changed.contains("BistroIBL.comp") ||
                 changed.contains("BistroBRDF.comp"))
                 _lightingReady = false;
             for (const auto& name : changed)
@@ -2457,6 +2493,10 @@ namespace Eugenix::Vulkan::Tutorial
                     if (useGTAO() && ImGui::SliderFloat("GTAO radius", &_aoRadius, .2f, 3.f, "%.2f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                         _aoFrame = 0;
+                    if (_pbr && ImGui::Checkbox("Physical sky (Space)", &_physicalSky))
+                        changeLighting();
+                    if (usePhysicalSky() && ImGui::Checkbox("Sunset (Shift+Space)", &_sunset))
+                        changeLighting();
                     if (_pbr && ImGui::Checkbox("Volumetric lighting (F)", &_volumetrics))
                     {
                         _volumeView = 0;
@@ -2645,7 +2685,9 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* pose = _run.finished ? (_viewpoint.active ? &_viewpoint.camera : nullptr)
                                              : (_fixedCamera ? &*_fixedCamera : nullptr);
             const auto eye = pose ? pose->Position() : mix(shot.from, shot.to, fract(cursor));
-            const vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
+            // Preserve the original daytime direction. The low sun looks down the third street.
+            const vec3 sun = usePhysicalSky() && _sunset ? normalize(vec3(.62f, .09f, .78f))
+                                                          : normalize(vec3(0.f, 1.25f, 1.f));
             const vec3 center(0, 4, 0);
             Params p{};
             mat4 toVulkan(1.f);
@@ -2675,7 +2717,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
             p.settings = {_exposure, _glow, _haze, 0};
-            p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()), 0.f);
+            p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()), float(usePhysicalSky()));
             p.probes = localProbes;
             return p;
         }
@@ -2750,26 +2792,56 @@ namespace Eugenix::Vulkan::Tutorial
                               _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe};
         }
 
+        Result<> bakeSky(Params p)
+        {
+            // The street-level atmosphere depends on solar elevation, not the camera or tour.
+            if (!usePhysicalSky() || _skySunY == p.sun.y)
+                return {};
+            p.settings.x = float(_skyView->extent.width);
+            p.settings.y = float(_skyView->extent.height);
+            EX_TRY(screenPass(_skyBake, p, _skyView, {}));
+            _skySunY = p.sun.y;
+            ++_skyBuilds;
+            return {};
+        }
+
+        Result<> drawSky(Params p, bool probe)
+        {
+            // Far-plane depth equality fills only uncovered pixels without changing depth or motion.
+            if (probe)
+                p.inverseVP = inverse(p.vp);
+            p.settings.w = float(probe);
+            bindings = {.textures = {_skyView}};
+            select(_quad);
+            use(_sky);
+            _sky.params = p;
+            return vertices(3);
+        }
+
         Result<> captureProbe(Params p, vec3 origin)
         {
             // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
             bindings = {};
             p.eye = vec4(origin, 1);
             const auto faces = Math::Cubemap::ViewProjectionsNO(vec3(p.eye), .1f, 210.f);
-            use(_capture);
             clearColor(0, 0, 0, 0);
             for (int face = 0; face < 6; ++face)
             {
                 begin({_probe}, _probeDepth, false, nullptr, face);
                 p.vp = faces[face];
+                select(_city);
+                use(_capture);
                 _capture.params = p;
                 for (const auto& part : _groups)
                 {
                     EX_TRY(bindMaterial(_capture, part.material));
                     drawIndexedBound(part.count, 1, part.first, 0);
                 }
+                if (usePhysicalSky())
+                    EX_TRY(drawSky(p, true));
                 end();
             }
+            select(_city);
             _probe->finishColorImage(cmd);
             return {};
         }
@@ -3272,6 +3344,7 @@ namespace Eugenix::Vulkan::Tutorial
                 end();
                 sample(_shadow);
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
+                EX_TRY(bakeSky(p));
                 EX_TRY(captureStreet(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
                 _lightingReady = true;
@@ -3802,6 +3875,16 @@ namespace Eugenix::Vulkan::Tutorial
             auto* sceneColor = useSSR() ? _ssrColor : _hdr;
             EX_TRY(drawAtmosphere(p));
             EX_TRY(gpuCheckpoint(cmd));
+            if (drawSkyBackground())
+            {
+                // Add the disc after SSR but before bloom, local fog and temporal resolve.
+                begin({sceneColor}, _depth, true);
+                EX_TRY(drawSky(p, false));
+                end();
+                sample(sceneColor);
+                sample(_depth);
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             auto source = sceneColor;
             for (auto level : _bloom)
             {
@@ -3884,6 +3967,9 @@ namespace Eugenix::Vulkan::Tutorial
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
         static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
+        bool _physicalSky = true, _sunset{};
+        std::optional<float> _skySunY;
+        uint32_t _skyBuilds{};
         bool _volumetrics = true;
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
@@ -3957,7 +4043,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _profileCulling = true;
         bool _profileShadows = true;
         Render::RenderQueue _queue;
-        Texture *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
+        Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
         std::array<Texture*, 4> _bloom{};
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
@@ -3984,6 +4070,8 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _depthOnly{{"BistroBindless.vert", "BistroDepth.frag"}};
         Pass<Params> _lighting{{"screen.vert", "BistroDeferred.frag"}};
         Pass<Params> _inspector{{"screen.vert", "BistroInspect.frag"}};
+        Pass<Params> _skyBake{{"screen.vert", "BistroSkyView.frag"}};
+        Pass<Params> _sky{{"BistroSky.vert", "BistroSky.frag"}};
         Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};

@@ -317,7 +317,10 @@ if(BUILD_TESTING)
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ContactChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroVolumetrics COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/VolumetricChecks.py" "$<TARGET_FILE:VulkanSandbox>")
-                    set_tests_properties(BistroMotion BistroContacts BistroVolumetrics PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+                    add_test(NAME BistroPhysicalSky COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PhysicalSkyChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    set_tests_properties(BistroMotion BistroContacts BistroVolumetrics BistroPhysicalSky
+                        PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
                         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
                 endif()
 

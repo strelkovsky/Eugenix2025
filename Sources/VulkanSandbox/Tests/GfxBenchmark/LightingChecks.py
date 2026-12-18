@@ -99,6 +99,10 @@ def main():
             len({levels for _, levels in modes}) != 1 or modes[0][1] not in ("1", "10") or
             len(counts) != len(expected) or len(set(counts)) != 1 or int(counts[0]) == 0):
         raise RuntimeError(f"Unexpected lighting tours {modes}, IBL {bakes}, probes {captures}, counts {counts}")
+    # Camera restarts, changing IBL mode and returning from Legacy reuse the same sky table.
+    skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
+    if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
+        raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
     print(modes, bakes, captures, counts, reflections, ao, aa)
 
 

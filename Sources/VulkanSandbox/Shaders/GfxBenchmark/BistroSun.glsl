@@ -18,5 +18,5 @@ vec3 sunlight(vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse, flo
 {
     vec3 sunBRDF = directBRDF(n, v, sun.xyz, nv, alpha2, f0, diffuse);
     float transmission = max(0.0, -dot(n, sun.xyz)) * foliage;
-    return sunColor * lit * (sunBRDF + transmission * diffuse / pi);
+    return solarIrradiance() * lit * (sunBRDF + transmission * diffuse / pi);
 }

@@ -1,0 +1,28 @@
+#version 460
+#include "Bistro.glsl"
+#include "BistroLights.glsl"
+
+layout(early_fragment_tests) in;
+layout(binding = 5) uniform sampler2D skyView;
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 color;
+
+void main()
+{
+    vec3 ray = normalize(worldPosition(uv, .5) - eye.xyz);
+    vec2 horizontal = ray.xz / max(length(ray.xz), 1e-6);
+    float cosine = clamp(dot(horizontal, normalize(sun.xz)), -1.0, 1.0);
+    vec2 st = vec2(acos(cosine) / 3.14159265, sqrt(max(ray.y, 0.0)));
+    vec2 size = vec2(textureSize(skyView, 0));
+    vec3 light = textureLod(skyView, (st * (size - 1.0) + .5) / size, 0.0).rgb;
+    light = mix(vec3(.29, .20, .14), light, smoothstep(-.25, 0.0, ray.y));
+
+    if (settings.w == 0.0)
+    {
+        // Angular radius 0.266 degrees. Limit disc radiance for Bistro's fixed exposure and bloom.
+        float distanceToSun = length(ray - sun.xyz);
+        float edge = max(fwidth(distanceToSun) * .5, 1e-5);
+        light += solarIrradiance() * 6.0 * (1.0 - smoothstep(.00465 - edge, .00465 + edge, distanceToSun));
+    }
+    color = vec4(light, 1);
+}

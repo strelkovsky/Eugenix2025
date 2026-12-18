@@ -82,17 +82,17 @@ void main()
     if (z < 1.0 && fx.r < 1.0)
         c = max(c - (1.0 - fx.r) * diffuseAmbient(ivec2(gl_FragCoord.xy), -ray), vec3(0));
 #else
-    vec3 c = texture(source, uv).rgb * fx.r;
+    vec3 c = texture(source, uv).rgb * (z >= 1.0 ? 1.0 : fx.r);
 #endif
+    if (z >= 1.0 && probeFrame.w == 0.0)
+        c = sky(ray);
     if (material.y > 0.0)
     {
-        if (z >= 1.0)
-            c = sky(ray);
         // Compute extinction at the actual pixel depth. Reusing the half-size
         // depth here would put the background fog in front of thin silhouettes.
         float transmittance = exp(-opticalDepth(ray, min(dist, fogRange)));
         vec3 ambient = vec3(.105, .13, .17);
-        vec3 sunlight = sunColor * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
+        vec3 sunlight = solarIrradiance() * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
         // A thin foreground wire may have no matching half-resolution tap.
         // Suppress lamp radiance from behind it when all bilateral weights are tiny.
         float local = fx.a * smoothstep(.001, .06, fx.z);
@@ -105,13 +105,11 @@ void main()
         }
         c = c * transmittance + scatter;
     }
-    else
+    else if (z < 1.0)
     {
         float glow = pow(max(dot(ray, sun.xyz), 0.0), 8.0);
         c = mix(c, vec3(.70, .83, 1.0), 1.0 - exp(-max(dist - 7.0, 0.0) * settings.z * .00145));
         c += vec3(1, .73, .37) * fx.g * (.0023 + .024 * glow) * settings.z;
-        if (z >= 1.0)
-            c = sky(ray);
     }
     vec3 bloom = texture(nearGlow, uv).rgb + texture(midGlow, uv).rgb + texture(farGlow, uv).rgb;
     c += bloom * settings.y;

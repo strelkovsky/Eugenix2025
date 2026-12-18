@@ -22,7 +22,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 settings; // Exposure, bloom, haze, first downsample.
     vec4 material; // Foliage, glass, emissive map, roughness scale (zero without a map).
     vec4 positionStep; // XYZ position decoding, W is legacy (0), analytic PBR (<0) or IBL intensity (>0).
-    vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), unused.
+    vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), physical sky.
     ReflectionProbe probes[2];
 };
 

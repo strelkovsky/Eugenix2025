@@ -58,13 +58,16 @@ def exercise(exe, folder, groups):
                 sys.exit(77)
             press(5)
             wait("applied 0 stages | 0 pipelines")
-            # Replacing the two integration kernels must also rebuild their cached outputs.
+            # Changing the integration shaders must rebuild the cached tables and street probes.
             lut = source / "BistroBRDF.comp"
             lut.write_text(lut.read_text().replace("1024u", "512u"))
             probe = source / "BistroIBL.comp"
             probe.write_text(probe.read_text().replace(".5 * log2", ".52 * log2"))
+            sky = source / "BistroSkyView.frag"
+            sky.write_text(sky.read_text().replace("const float g = .76", "const float g = .75"))
             press(5)
-            wait("applied 2 stages | 2 pipelines")
+            wait("applied 3 stages | 3 pipelines")
+            wait("Bistro sky physical | LUT builds 2")
             wait("Bistro IBL on | convolutions 2 | LUT builds 2")
             wait("Bistro probes corrected | local captures 4")
             # A good fragment edit must not leak through a bad compute shader.
