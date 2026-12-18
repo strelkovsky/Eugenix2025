@@ -1,0 +1,54 @@
+#version 460
+
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) buffer Meter
+{
+    float previousEV;
+    uint counts[];
+};
+layout(std430, binding = 2) writeonly buffer Exposure { vec4 metering; };
+layout(push_constant) uniform Settings
+{
+    mat4 model;
+    vec4 tint;
+    vec4 params; // Delta seconds, EV compensation, dark and bright adaptation rates.
+    ivec4 mode;  // Tile count and history availability.
+};
+shared uint bins[64];
+
+void main()
+{
+    uint lane = gl_LocalInvocationIndex;
+    uint count = 0;
+    for (int tile = 0; tile < mode.x; ++tile)
+        count += counts[64 * tile + lane];
+    bins[lane] = count;
+    barrier();
+    if (lane != 0)
+        return;
+
+    // Trim both tails, including partial boundary bins, before taking the geometric mean.
+    float samples = float(mode.x * 256);
+    float low = samples * .10;
+    float high = samples * .95;
+    float prefix = 0.0;
+    float sum = 0.0;
+    for (int i = 0; i < 64; ++i)
+    {
+        float next = prefix + float(bins[i]);
+        float weight = max(0.0, min(next, high) - max(prefix, low));
+        sum += weight * (-12.0 + (float(i) + .5) * .25);
+        prefix = next;
+    }
+    float logLuma = sum / (high - low);
+    // Partial adaptation keeps dusk darker than daylight on Bistro's film curve.
+    float target = clamp(.75 * (log2(.09) - logLuma) + params.y, -1.5, 2.5);
+    float ev = target;
+    if (mode.y != 0)
+    {
+        float rate = target > previousEV ? params.z : params.w;
+        ev = mix(previousEV, target, 1.0 - exp(-rate * params.x));
+    }
+    previousEV = ev;
+    metering = vec4(exp2(ev), ev, target, logLuma);
+}

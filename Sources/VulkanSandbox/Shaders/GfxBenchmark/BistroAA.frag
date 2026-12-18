@@ -5,8 +5,9 @@ layout(push_constant) uniform Display
 {
     mat4 model;
     vec4 tint;
-    vec4 params; // Positive exposure selects HDR history, Y controls sharpening.
+    vec4 params; // Positive exposure selects HDR history, Y controls sharpening, W selects auto exposure.
 };
+layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 layout(binding = 5) uniform sampler2D source;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
@@ -36,13 +37,14 @@ void main()
     if (params.x > 0.0)
     {
         // Sharpen only for display. Never feed sharpened detail back into history.
-        vec3 rgb = toneMap(center, st, params.x);
+        float exposure = params.w > 0.0 ? metering.x : params.x;
+        vec3 rgb = toneMap(center, st, exposure);
         if (params.y > 0.0)
         {
-            vec3 a = toneMap(textureOffset(source, st, ivec2(1, 0)).rgb, st, params.x);
-            vec3 b = toneMap(textureOffset(source, st, ivec2(-1, 0)).rgb, st, params.x);
-            vec3 c = toneMap(textureOffset(source, st, ivec2(0, 1)).rgb, st, params.x);
-            vec3 d = toneMap(textureOffset(source, st, ivec2(0, -1)).rgb, st, params.x);
+            vec3 a = toneMap(textureOffset(source, st, ivec2(1, 0)).rgb, st, exposure);
+            vec3 b = toneMap(textureOffset(source, st, ivec2(-1, 0)).rgb, st, exposure);
+            vec3 c = toneMap(textureOffset(source, st, ivec2(0, 1)).rgb, st, exposure);
+            vec3 d = toneMap(textureOffset(source, st, ivec2(0, -1)).rgb, st, exposure);
             vec3 detail = rgb - .25 * (a + b + c + d);
             rgb += params.y * clamp(detail, -.075, .075);
         }

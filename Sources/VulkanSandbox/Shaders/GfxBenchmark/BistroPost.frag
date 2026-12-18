@@ -3,6 +3,7 @@
 #include "BistroLights.glsl"
 #include "BistroFog.glsl"
 
+layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 layout(binding = 5) uniform sampler2D source;
 layout(binding = 6) uniform sampler2D depthMap;
 layout(binding = 7) uniform sampler2D air;
@@ -114,5 +115,6 @@ void main()
     vec3 bloom = texture(nearGlow, uv).rgb + texture(midGlow, uv).rgb + texture(farGlow, uv).rgb;
     c += bloom * settings.y;
     // TAA accumulates linear HDR before exposure, vignette and tone mapping.
-    color = vec4(material.x > 0.0 ? c : toneMap(c, uv, settings.x), 1);
+    float exposure = material.x < 0.0 ? metering.x : settings.x;
+    color = vec4(material.x > 0.0 ? c : toneMap(c, uv, exposure), 1);
 }

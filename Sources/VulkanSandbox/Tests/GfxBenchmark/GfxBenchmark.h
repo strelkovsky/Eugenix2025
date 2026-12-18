@@ -883,6 +883,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            const auto exposure = Bistro::environment("EUGENIX_BISTRO_EXPOSURE");
+            if (!exposure.empty() && exposure != "auto" && exposure != "manual" && exposure != "trace")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_EXPOSURE must be auto, manual or trace");
+            _autoExposure = exposure != "manual";
+            _traceExposure = exposure == "trace";
             const auto sky = Bistro::environment("EUGENIX_BISTRO_SKY");
             if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical or sunset");
@@ -1212,7 +1217,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::puts("Bistro IBL unavailable on graphics queue, using analytic lighting");
                 _ibl = false;
             }
-            return {};
+            return prepareExposure();
         }
 
         Result<> resizeSample() override
@@ -1314,11 +1319,21 @@ namespace Eugenix::Vulkan::Tutorial
             resetHistory();
         }
 
-        bool useTAA() const
+        bool sceneView() const
         {
             // Keep the original sampling grid and presentation for diagnostic views.
-            return _taa && !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+            return !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
                    !(_run.finished && usesGBuffer() && _inspect);
+        }
+
+        bool useTAA() const
+        {
+            return _taa && sceneView();
+        }
+
+        bool useAutoExposure() const
+        {
+            return _pbr && _histogram && _autoExposure && sceneView() && !(_taa && _motionView);
         }
 
         bool useGTAO() const
@@ -1431,6 +1446,10 @@ namespace Eugenix::Vulkan::Tutorial
             refreshMemory();
             _panelVisible = false;
             _pending.assign(frameCount(), std::nullopt);
+            _meterValid = false;
+            _meterReading.reset();
+            for (auto& slot : _exposureSlots)
+                slot.pending = false;
             if (_viewpoint.active)
                 _fixedCamera = _viewpoint.camera;
             else
@@ -1449,6 +1468,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
+            auto& meter = _exposureSlots[_frameIndex];
+            if (meter.pending)
+            {
+                // Only telemetry crosses to the host, after this frame slot's fence.
+                _meterReading = meter.result.front();
+                if (_traceExposure && _pending[_frameIndex])
+                    std::printf("Bistro meter %u | EV %.6f | target %.6f | logL %.6f\n", meter.frame,
+                                _meterReading->y, _meterReading->z, _meterReading->w);
+                meter.pending = false;
+            }
             using Completion = Bistro::RayScene::Completion;
             const auto completed = _rays ? _rays->complete(_frameIndex) : Completion::None;
             // Completed AS builds can release temporary storage buffers. Vulkan may recycle handles.
@@ -1497,7 +1526,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
-                                            useVolumetrics(), drawSkyBackground()};
+                                            useVolumetrics(), drawSkyBackground(), useAutoExposure()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1664,6 +1693,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro exposure %s | multiplier %.4f | EV compensation %.2f\n",
+                                useAutoExposure() ? "auto" : "manual",
+                                useAutoExposure() && _meterReading ? _meterReading->x : _exposure, _compensation);
                     std::printf("Bistro sky %s | LUT builds %u\n",
                                 usePhysicalSky() ? (_sunset ? "sunset" : "physical") : "classic", _skyBuilds);
                     std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
@@ -1805,6 +1837,12 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _pbr = !_pbr;
                 changeLighting();
+            }
+            _previewDelta = std::clamp(dt, 0.f, .25f);
+            if (shortcuts && _pbr && _histogram && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
+            {
+                _autoExposure = !_autoExposure;
+                restart();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_Space, false))
             {
@@ -2465,7 +2503,22 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     else if (_taa)
                         ImGui::TextDisabled("FXAA in diagnostic views");
-                    ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f);
+                    if (_pbr && _histogram && ImGui::Checkbox("Auto exposure (Backspace)", &_autoExposure))
+                        restart();
+                    if (useAutoExposure())
+                    {
+                        if (_meterReading)
+                            ImGui::Text("Exposure %.2fx   EV %+.2f   Target %+.2f", _meterReading->x,
+                                        _meterReading->y, _meterReading->z);
+                        ImGui::SliderFloat("Compensation (EV)", &_compensation, -2.f, 2.f, "%+.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Adapt to dark (1/s)", &_darkRate, .2f, 8.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Adapt to light (1/s)", &_brightRate, .2f, 8.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    else if (!_pbr || !_autoExposure || !_histogram)
+                        ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
                     if (_pbr && ImGui::Combo("Ambient occlusion (G)", &_aoMode, aoModes, IM_ARRAYSIZE(aoModes)))
                         restart();
@@ -3388,10 +3441,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         template <class T>
         Result<> screenPass(Pass<T>& pass, const T& p, Texture* target,
-                            std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None)
+                            std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None,
+                            Buffer* exposure = nullptr)
         {
             begin({target});
-            bindings = {};
+            bindings = {.instances = exposure};
             bindings.textures = inputs;
             if (maps == ScreenMaps::Environment)
                 bindEnvironment();
@@ -3618,7 +3672,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         vec4 fogParameters(float phase) const
         {
-            // The post pass uses X for its existing HDR output flag.
+            // The post pass reuses X to choose HDR output or automatic/manual tone mapping.
             return vec4(phase, float(useVolumetrics()), _fogFalloff, _anisotropy);
         }
 
@@ -3808,12 +3862,74 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        struct ExposureSlot
+        {
+            Buffer* buffer{};
+            std::span<vec4> result;
+            uint32_t frame{};
+            bool pending{};
+        };
+
+        static constexpr uint32_t meterWidth = 16, meterHeight = 9, meterBins = 64;
+
+        Result<> prepareExposure()
+        {
+            auto account = [&](Buffer& buffer)
+            {
+                VkMemoryRequirements requirements{};
+                vkGetBufferMemoryRequirements(_device, buffer.handle(), &requirements);
+                _profiler.memory.lighting += requirements.size;
+            };
+            // Both display shaders declare binding 2, including manual and diagnostic modes.
+            _exposureSlots.resize(frameCount());
+            const vec4 initial(1, 0, 0, 0);
+            for (auto& slot : _exposureSlots)
+            {
+                EX_ASSIGN(slot.buffer, storage(sizeof(vec4), &initial));
+                EX_ASSIGN(slot.result, slot.buffer->mapped<vec4>());
+                account(*slot.buffer);
+            }
+            if (!_maxLightGroup)
+            {
+                std::puts("Bistro auto exposure unavailable on graphics queue, using manual exposure");
+                return {};
+            }
+            // One persistent EV followed by per-tile counts. The ordered graphics queue owns history.
+            constexpr size_t bytes = sizeof(float) + meterWidth * meterHeight * meterBins * sizeof(uint32_t);
+            _histogram = &buffers.emplace_back();
+            EX_TRY(_histogram->init(_device, _deviceMemoryProperties, bytes,
+                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage(), nullptr,
+                                    BufferMemory::DeviceLocal));
+            account(*_histogram);
+            return {};
+        }
+
+        Result<> meterExposure(Texture* hdrColor)
+        {
+            auto& slot = _exposureSlots[_frameIndex];
+            // Exclude bloom and local fog. dispatch() orders the histogram, reduction and fragment reads.
+            EX_TRY(dispatch("BistroHistogram.comp", {.vertices = _histogram, .textures = {hdrColor}},
+                            {}, meterWidth, meterHeight));
+            // Tours advance by camera samples, independently of GPU speed. Keep adapting across cuts.
+            Push settings;
+            settings.params = vec4(_run.finished ? _previewDelta : 1.f / 60.f, _compensation, _darkRate, _brightRate);
+            settings.mode = ivec4(meterWidth * meterHeight, int(_meterValid), 0, 0);
+            EX_TRY(dispatch("BistroExposure.comp", {.vertices = _histogram, .instances = slot.buffer}, settings, 1));
+            barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            _meterValid = true;
+            slot.frame = _run.submitted;
+            slot.pending = true;
+            return {};
+        }
+
         Result<> present() override
         {
             Push display{};
             if (useTAA())
-                display.params = vec4(_exposure, _taaSharpen, float(_motionView), 0);
-            EX_TRY(fullscreen("BistroAA.frag", {.textures = {result}}, display));
+                display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
+            EX_TRY(fullscreen("BistroAA.frag", {.instances = _exposureSlots[_frameIndex].buffer,
+                                               .textures = {result}}, display));
             // Include the final presentation bind, exclude warmup and preview frames.
             if (heaps && _pending[_frameIndex] && _run.submitted > _run.warmup)
                 _heapStats.add(heaps->stats);
@@ -3885,6 +4001,13 @@ namespace Eugenix::Vulkan::Tutorial
                 sample(_depth);
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            if (useAutoExposure())
+            {
+                EX_TRY(meterExposure(sceneColor));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            else
+                _meterValid = false;
             auto source = sceneColor;
             for (auto level : _bloom)
             {
@@ -3905,7 +4028,8 @@ namespace Eugenix::Vulkan::Tutorial
             else
             {
                 auto post = p;
-                post.material = fogParameters(useTAA() ? 1.f : 0.f);
+                // Positive for linear HDR, negative for automatic FXAA, zero for manual FXAA.
+                post.material = fogParameters(useTAA() ? 1.f : useAutoExposure() ? -1.f : 0.f);
                 // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
@@ -3918,7 +4042,8 @@ namespace Eugenix::Vulkan::Tutorial
                     post.settings.w = float(4 + volumeView());
                 auto* input = debugAlbedo ? _gbuffer[0] : showContacts() ? _hdr : sceneColor;
                 EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
-                                  useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None));
+                                  useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
+                                  _exposureSlots[_frameIndex].buffer));
             }
             EX_TRY(gpuCheckpoint(cmd)); // Composite, including tone mapping only on the FXAA path.
             if (useTAA())
@@ -3967,6 +4092,11 @@ namespace Eugenix::Vulkan::Tutorial
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
         static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
+        std::vector<ExposureSlot> _exposureSlots;
+        Buffer* _histogram{};
+        std::optional<vec4> _meterReading;
+        bool _autoExposure = true, _traceExposure{}, _meterValid{};
+        float _previewDelta{}, _compensation{}, _darkRate = 1.5f, _brightRate = 4.f;
         bool _physicalSky = true, _sunset{};
         std::optional<float> _skySunY;
         uint32_t _skyBuilds{};
