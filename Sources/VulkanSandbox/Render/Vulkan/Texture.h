@@ -24,7 +24,8 @@ namespace Eugenix::Vulkan
         {
             VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
             info.image = image;
-            info.viewType = layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
+            info.viewType = depthSlices > 1 ? VK_IMAGE_VIEW_TYPE_3D :
+                            layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
             info.format = format;
             const bool full = mip == VK_REMAINING_MIP_LEVELS;
             info.subresourceRange = {aspect, full ? 0u : mip, full ? levels : 1u, 0, layers};
@@ -77,14 +78,8 @@ namespace Eugenix::Vulkan
             if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
                 ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
             ci.usage |= extraUsage;
-            EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
-            VkMemoryRequirements req;
-            vkGetImageMemoryRequirements(device, image, &req);
-            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
-            _allocationBytes = req.size;
-            EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
+            EX_TRY(createImage(properties, ci));
             auto viewInfo = viewDescription();
-            EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
             if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
             {
                 mipViews.resize(levels);
@@ -107,6 +102,33 @@ namespace Eugenix::Vulkan
                 }
             }
             return {};
+        }
+
+        // A storage volume is one image layer. Its depth belongs to the extent, including during upload.
+        static constexpr auto volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+
+        Result<> initVolume(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent3D size,
+                            VkFormat format = hdr)
+        {
+            if (this->device || image)
+                return fail(ErrorKind::InvalidState, "Texture already initialized");
+            if (!size.width || !size.height || size.depth < 2 || isBC5OrBC7(format) ||
+                format == depthFormat || format == VK_FORMAT_D32_SFLOAT)
+                return fail(ErrorKind::Unsupported, "Invalid storage volume");
+            this->device = device;
+            this->format = format;
+            extent = {size.width, size.height};
+            depthSlices = size.depth;
+
+            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+            ci.imageType = VK_IMAGE_TYPE_3D;
+            ci.format = format;
+            ci.extent = size;
+            ci.mipLevels = ci.arrayLayers = 1;
+            ci.samples = VK_SAMPLE_COUNT_1_BIT;
+            ci.usage = volumeUsage;
+            return createImage(properties, ci);
         }
 
         // The dedicated allocation includes all levels, layers and driver alignment.
@@ -187,7 +209,7 @@ namespace Eugenix::Vulkan
             transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
-            copy.imageExtent = {extent.width, extent.height, 1};
+            copy.imageExtent = {extent.width, extent.height, depthSlices};
             vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, 1, &copy);
             finishColorImage(cmd);
             return {};
@@ -217,6 +239,20 @@ namespace Eugenix::Vulkan
 
       private:
         BarrierMode mode = BarrierMode::Synchronization2;
+        uint32_t depthSlices = 1;
+
+        Result<> createImage(const VkPhysicalDeviceMemoryProperties& properties, const VkImageCreateInfo& ci)
+        {
+            EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
+            VkMemoryRequirements req;
+            vkGetImageMemoryRequirements(device, image, &req);
+            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+            _allocationBytes = req.size;
+            EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
+            auto viewInfo = viewDescription();
+            EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
+            return {};
+        }
 
         // The original samples do not request the synchronization2 device feature.
         void transitionCore(VkCommandBuffer cmd, VkImageLayout next)

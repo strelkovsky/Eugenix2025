@@ -10,7 +10,8 @@ from PerformanceTuning import environment
 
 
 def capture(exe, folder, mode):
-    env = environment("performance", lighting="pbr", sky="sunset", aa="fxaa", exposure="auto", bloom=mode)
+    env = environment("performance", lighting="pbr", sky="sunset", aa="fxaa",
+                      exposure="auto", bloom=mode, grade="off")
     capture_frames(exe, folder, env, (44,), 55)
     width, height, rgb = pixels(folder, 44)
     if (width, height) != (1920, 1080) or len(rgb) != 3 * width * height:

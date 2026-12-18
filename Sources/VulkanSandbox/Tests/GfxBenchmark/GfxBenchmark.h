@@ -5,6 +5,7 @@
 #include "GpuProfiler.h"
 #include "ShaderReload.h"
 #include "Viewpoint.h"
+#include "ColorGrading.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -883,6 +884,9 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            if (!_grade.configure(Bistro::environment("EUGENIX_BISTRO_GRADE")))
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_GRADE must be off, neutral, cinema, golden or noir");
             const auto bloom = Bistro::environment("EUGENIX_BISTRO_BLOOM");
             if (!bloom.empty() && bloom != "classic" && bloom != "advanced" && bloom != "lens")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BLOOM must be classic, advanced or lens");
@@ -1221,6 +1225,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::puts("Bistro IBL unavailable on graphics queue, using analytic lighting");
                 _ibl = false;
             }
+            EX_TRY(prepareGrading());
             return prepareExposure();
         }
 
@@ -1340,6 +1345,11 @@ namespace Eugenix::Vulkan::Tutorial
         bool useCameraEffects() const
         {
             return _pbr && sceneView() && !(_taa && _motionView);
+        }
+
+        bool useGrading() const
+        {
+            return _gradeLut && _grade.enabled && useCameraEffects();
         }
 
         bool useAutoExposure() const
@@ -1545,7 +1555,8 @@ namespace Eugenix::Vulkan::Tutorial
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
-                                            useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom()};
+                                            useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
+                                            useGrading()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1712,6 +1723,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro grade %s | LUT builds %u | intensity %.2f\n",
+                                useGrading() ? _grade.name() : "off", _grade.builds, _grade.strength);
                     std::printf("Bistro bloom %s | levels %zu | strength %.3f\n", bloomModes[int(activeBloom())],
                                 activeBloom() == Bloom::Classic ? classicLevels : _bloom.size(), _glow);
                     std::printf("Bistro exposure %s | multiplier %.4f | EV compensation %.2f\n",
@@ -1860,6 +1873,17 @@ namespace Eugenix::Vulkan::Tutorial
                 changeLighting();
             }
             _previewDelta = std::clamp(dt, 0.f, .25f);
+            if (shortcuts && _gradeLut && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Tab, false))
+            {
+                if (io.KeyShift)
+                {
+                    _grade.enabled = true;
+                    _grade.select((_grade.preset + 1) % IM_ARRAYSIZE(_grade.names));
+                }
+                else
+                    _grade.enabled = !_grade.enabled;
+                restart();
+            }
             if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
             {
                 _bloomMode = Bloom((size_t(_bloomMode) + 1) % std::size(bloomModes));
@@ -2089,6 +2113,8 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(waitForFrames());
             for (auto& [live, replacement] : pending.items)
                 std::swap(*live, replacement);
+            if (changed.contains("BistroGrade.comp"))
+                _grade.dirty = true;
             if (changed.contains("BistroBRDF.comp"))
                 _lutReady = false;
             if (affected(_skyBake.program))
@@ -2545,6 +2571,8 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     else if (!_pbr || !_autoExposure || !_histogram)
                         ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    if (useCameraEffects() && _gradeLut && _grade.controls())
+                        restart();
                     int bloom = int(_bloomMode);
                     if (useCameraEffects() &&
                         ImGui::Combo("Bloom mode (Enter)", &bloom, bloomModes, IM_ARRAYSIZE(bloomModes)))
@@ -4008,13 +4036,53 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> prepareGrading()
+        {
+            constexpr auto size = Bistro::ColorGrading::size;
+            VkImageFormatProperties image{};
+            VkFormatProperties format{};
+            vkGetPhysicalDeviceFormatProperties(_physicalDevice, hdr, &format);
+            if (!_maxLightGroup || !(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ||
+                vkGetPhysicalDeviceImageFormatProperties(_physicalDevice, hdr, VK_IMAGE_TYPE_3D,
+                                                         VK_IMAGE_TILING_OPTIMAL, Texture::volumeUsage, 0,
+                                                         &image) != VK_SUCCESS ||
+                image.maxExtent.width < size || image.maxExtent.height < size || image.maxExtent.depth < size)
+            {
+                std::puts("Bistro grading unavailable, using ungraded presentation");
+                return {};
+            }
+
+            _gradeLut = &images.emplace_back();
+            EX_TRY(_gradeLut->initVolume(_device, _deviceMemoryProperties, {size, size, size}));
+            _profiler.memory.lighting += _gradeLut->allocationBytes();
+            return {};
+        }
+
+        Result<> bakeGrading()
+        {
+            const auto& look = _grade.look;
+            Push values;
+            values.color = vec4(look.temperature, look.tint, look.contrast, look.saturation);
+            values.params = vec4(look.split, look.lift, 0, 0);
+            constexpr auto groups = (Bistro::ColorGrading::size + 3) / 4;
+            _gradeLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            EX_TRY(dispatch("BistroGrade.comp", {.output = _gradeLut}, values, groups, groups, groups));
+            sample(_gradeLut);
+            ++_grade.builds;
+            _grade.dirty = false;
+            return {};
+        }
+
         Result<> present() override
         {
             Push display{};
             if (useTAA())
                 display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
-            EX_TRY(fullscreen("BistroAA.frag", {.instances = _exposureSlots[_frameIndex].buffer,
-                                               .textures = {result}}, display));
+            const bool graded = useGrading();
+            display.color.w = _grade.strength;
+            Inputs inputs{.instances = _exposureSlots[_frameIndex].buffer,
+                          .textures = {result, nullptr, graded ? _gradeLut : nullptr}};
+            EX_TRY(fullscreen(graded ? "BistroGradedAA.frag" : "BistroAA.frag", inputs, display));
             // Include the final presentation bind, exclude warmup and preview frames.
             if (heaps && _pending[_frameIndex] && _run.submitted > _run.warmup)
                 _heapStats.add(heaps->stats);
@@ -4134,6 +4202,9 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(resolveTAA());
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            // The LUT is independent of the scene, exposure, temporal histories and viewport size.
+            if (useGrading() && _grade.dirty)
+                EX_TRY(bakeGrading());
             if (!_run.finished && _run.submitted < _run.warmup + _run.samples)
             {
                 _pending[_frameIndex] = visibility;
@@ -4175,6 +4246,8 @@ namespace Eugenix::Vulkan::Tutorial
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
         static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
+        Bistro::ColorGrading _grade;
+        Texture* _gradeLut{};
         std::vector<ExposureSlot> _exposureSlots;
         Buffer* _histogram{};
         std::optional<vec4> _meterReading;

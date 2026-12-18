@@ -140,6 +140,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool gtao{}, temporalAO{};
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
         Bloom bloom{};
+        bool grading{};
 
         constexpr bool splitFilter() const
         {
@@ -296,6 +297,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return "Advanced bloom";
             if (index == composite && layout.taa)
                 return "HDR composite";
+            if (index == presentation && layout.grading)
+                return layout.taa ? "Tone map + LUT" : "FXAA + LUT";
             if (index == presentation && layout.taa)
                 return "Tone map + debug";
             if (index == atmosphere && layout.volumetrics)

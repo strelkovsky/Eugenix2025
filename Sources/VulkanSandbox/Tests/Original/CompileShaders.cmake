@@ -134,7 +134,7 @@ file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
                       BistroSkyView.frag BistroSky.vert BistroSky.frag
-                      BistroHistogram.comp BistroExposure.comp
+                      BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
@@ -164,6 +164,10 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     # The mesh variant loop below also emits the plain Bistro.mesh stage.
     if(NOT name STREQUAL "Bistro.mesh")
         compile_stage("${name}" "${source}")
+    endif()
+    if(name STREQUAL "BistroAA.frag")
+        string(REPLACE "#version 460" "#version 460\n#define COLOR_GRADING" graded "${source}")
+        compile_stage("BistroGradedAA.frag" "${graded}")
     endif()
     if(name MATCHES "^Bistro[.](vert|frag)$")
         set(stage "${CMAKE_MATCH_1}")

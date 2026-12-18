@@ -12,6 +12,25 @@ layout(binding = 5) uniform sampler2D source;
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
 
+#ifdef COLOR_GRADING
+layout(binding = 7) uniform sampler3D gradeLut;
+#endif
+
+vec4 displayColor(vec3 rgb)
+{
+#ifdef COLOR_GRADING
+    // Grade once after TAA sharpening or FXAA. The sRGB attachment encodes the result.
+    vec3 linear = clamp(rgb, 0.0, 1.0);
+    vec3 encoded = sqrt(linear);
+    vec3 size = vec3(textureSize(gradeLut, 0));
+    vec3 uvw = (encoded * (size - 1.0) + .5) / size;
+    vec3 graded = clamp(encoded + textureLod(gradeLut, uvw, 0.0).rgb, 0.0, 1.0);
+    return vec4(mix(linear, graded * graded, tint.w), 1);
+#else
+    return vec4(rgb, 1);
+#endif
+}
+
 float luminance(vec3 c)
 {
     return sqrt(dot(c, vec3(.299, .587, .114)));
@@ -48,7 +67,7 @@ void main()
             vec3 detail = rgb - .25 * (a + b + c + d);
             rgb += params.y * clamp(detail, -.075, .075);
         }
-        color = vec4(max(rgb, vec3(0)), 1);
+        color = displayColor(max(rgb, vec3(0)));
         return;
     }
     float m = luminance(center);
@@ -60,7 +79,7 @@ void main()
     float high = max(m, max(max(a,b), max(c,d)));
     if (high - low < max(.045, high * .12))
     {
-        color = vec4(center, 1);
+        color = displayColor(center);
         return;
     }
 
@@ -72,5 +91,5 @@ void main()
     vec3 outer = .5 * inner + .25 * (textureLod(source, st - dir * .5, 0).rgb +
                                      textureLod(source, st + dir * .5, 0).rgb);
     float lum = luminance(outer);
-    color = vec4(lum < low || lum > high ? inner : outer, 1);
+    color = displayColor(lum < low || lum > high ? inner : outer);
 }

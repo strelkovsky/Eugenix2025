@@ -103,6 +103,11 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    # Switching cameras, exposure-independent effects and lighting must preserve the display LUT.
+    if "Bistro grading unavailable" not in log:
+        grades = re.findall(r"Bistro grade (\w+) \| LUT builds (\d+)", log)
+        if grades != [("cinema" if mode == "pbr" else "off", "1") for mode in expected]:
+            raise RuntimeError(f"Unexpected grading or LUT rebuilds {grades}")
     print(modes, bakes, captures, counts, reflections, ao, aa)
 
 

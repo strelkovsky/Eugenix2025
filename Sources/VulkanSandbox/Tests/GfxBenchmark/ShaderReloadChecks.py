@@ -42,7 +42,8 @@ def exercise(exe, folder, groups):
     env = dict(os.environ, EUGENIX_BISTRO_HOT_RELOAD="off", EUGENIX_BISTRO_SHADER_DIR=str(source),
                EUGENIX_BISTRO_SHADOWS="checkerboard", EUGENIX_BISTRO_SHADING="compute",
                EUGENIX_BISTRO_LIGHTING="pbr", EUGENIX_BISTRO_IBL="on", EUGENIX_BISTRO_PROBES="corrected",
-               EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on", EUGENIX_BISTRO_BLOOM="lens")
+               EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on", EUGENIX_BISTRO_BLOOM="lens",
+               EUGENIX_BISTRO_GRADE="cinema")
     if groups:
         env.update(EUGENIX_BISTRO_SUBMISSION="taskshader", EUGENIX_BISTRO_MESH_GROUP_SIZE="32",
                    EUGENIX_BISTRO_TASK_GROUP_SIZE="64", EUGENIX_BISTRO_TASK_COMPACTION="mask",
@@ -67,8 +68,11 @@ def exercise(exe, folder, groups):
             sky.write_text(sky.read_text().replace("const float g = .76", "const float g = .75"))
             lens = source / "BistroLens.frag"
             lens.write_text(lens.read_text().replace("t * .055", "t * .050"))
+            grade = source / "BistroGrade.comp"
+            grade.write_text(grade.read_text().replace("smoothstep(.18, .82", "smoothstep(.17, .82"))
             press(5)
-            wait("applied 4 stages | 4 pipelines")
+            wait("applied 5 stages | 5 pipelines")
+            wait("Bistro grade cinema | LUT builds 2")
             wait("Bistro sky physical | LUT builds 2")
             wait("Bistro IBL on | convolutions 2 | LUT builds 2")
             wait("Bistro probes corrected | local captures 4")
@@ -87,7 +91,8 @@ def exercise(exe, folder, groups):
             shadow = source / "BistroShadow.frag"
             shadow.write_text(shadow.read_text().replace(".38", ".39"))
             press(5)
-            wait("applied 4 stages | 4 pipelines", 2)
+            # Editing the AA source updates both variants. Only the graded pipeline is live.
+            wait("applied 5 stages | 4 pipelines")
             wait("Bistro IBL on | convolutions 3 | LUT builds 2")
             wait("Bistro probes corrected | local captures 6")
             press(6)
