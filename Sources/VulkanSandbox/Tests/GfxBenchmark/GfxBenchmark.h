@@ -883,6 +883,21 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            const auto volume = Bistro::environment("EUGENIX_BISTRO_VOLUMETRICS");
+            if (!volume.empty() && volume != "off" && volume != "on" &&
+                volume != "scatter" && volume != "transmittance")
+                return fail(ErrorKind::Initialization,
+                            "EUGENIX_BISTRO_VOLUMETRICS must be off, on, scatter or transmittance");
+            _volumetrics = volume != "off";
+            _volumeView = volume == "scatter" ? 1 : volume == "transmittance" ? 2 : 0;
+            const auto haze = Bistro::environment("EUGENIX_BISTRO_HAZE");
+            if (!haze.empty())
+            {
+                const auto* end = haze.data() + haze.size();
+                const auto parsed = std::from_chars(haze.data(), end, _haze);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(_haze) || _haze < 0.f || _haze > 2.f)
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_HAZE must be in [0, 2]");
+            }
             const auto motionView = Bistro::environment("EUGENIX_BISTRO_MOTION_VIEW");
             const auto motionTest = Bistro::environment("EUGENIX_BISTRO_MOTION_TEST");
             if (!motionView.empty() && motionView != "on" && motionView != "off")
@@ -1258,10 +1273,31 @@ namespace Eugenix::Vulkan::Tutorial
             return useContacts() ? color : _hdr;
         }
 
+        bool useVolumetrics() const
+        {
+            return _pbr && _volumetrics;
+        }
+
+        int volumeView() const
+        {
+            if (!useVolumetrics() || _meshletView || _aoView || showContacts() || (useSSR() && _ssrMask) ||
+                (_run.finished && usesGBuffer() && _inspect))
+                return 0;
+            return _volumeView;
+        }
+
+        void selectVolumeView(int view)
+        {
+            _volumeView = view;
+            _contactView = _aoView = _ssrMask = _motionView = false;
+            _inspect = 0;
+            resetHistory();
+        }
+
         bool useTAA() const
         {
             // Keep the original sampling grid and presentation for diagnostic views.
-            return _taa && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+            return _taa && !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
                    !(_run.finished && usesGBuffer() && _inspect);
         }
 
@@ -1440,7 +1476,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
-                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts()};
+                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
+                                            useVolumetrics()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1607,6 +1644,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
+                                useVolumetrics() ? volumeModes[volumeView()] : "off", _haze, _fogFalloff, _anisotropy);
                     std::printf("Bistro contacts %s | length %.2f | strength %.2f\n",
                                 useContacts() ? (showContacts() ? "mask" : "on") : "off",
                                 _contactLength, _contactStrength);
@@ -1768,6 +1807,21 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_U, false))
                 _motionView = !_motionView;
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F, false))
+            {
+                if (io.KeyShift && useVolumetrics())
+                {
+                    selectVolumeView((volumeView() + 1) % int(std::size(volumeModes)));
+                    if (!_run.finished)
+                        restart();
+                }
+                else if (!io.KeyShift)
+                {
+                    _volumetrics = !_volumetrics;
+                    _volumeView = 0;
+                    restart();
+                }
+            }
             if (shortcuts && _pbr && !_rayEnabled && ImGui::IsKeyPressed(ImGuiKey_X, false))
             {
                 _contacts = !_contacts;
@@ -2403,7 +2457,25 @@ namespace Eugenix::Vulkan::Tutorial
                     if (useGTAO() && ImGui::SliderFloat("GTAO radius", &_aoRadius, .2f, 3.f, "%.2f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                         _aoFrame = 0;
-                    ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f);
+                    if (_pbr && ImGui::Checkbox("Volumetric lighting (F)", &_volumetrics))
+                    {
+                        _volumeView = 0;
+                        restart();
+                    }
+                    bool fogChanged = ImGui::SliderFloat("Haze", &_haze, 0.f, 2.f, "%.2f",
+                                                         ImGuiSliderFlags_AlwaysClamp);
+                    if (useVolumetrics())
+                    {
+                        int view = volumeView();
+                        if (ImGui::Combo("Volume view (Shift+F)", &view, "Scene\0In-scattering\0Transmittance\0"))
+                            selectVolumeView(view);
+                        fogChanged |= ImGui::SliderFloat("Height falloff", &_fogFalloff, 0.f, .5f, "%.2f",
+                                                        ImGuiSliderFlags_AlwaysClamp);
+                        fogChanged |= ImGui::SliderFloat("Anisotropy", &_anisotropy, 0.f, .85f, "%.2f",
+                                                        ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    if (fogChanged)
+                        _taaFrame = 0;
                 }
                 else
                     ImGui::Text("Benchmark   %u / %u", std::min(_run.submitted, _run.samples + _run.warmup),
@@ -3471,6 +3543,12 @@ namespace Eugenix::Vulkan::Tutorial
             return screenPass(_contactPass, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, color});
         }
 
+        vec4 fogParameters(float phase) const
+        {
+            // The post pass uses X for its existing HDR output flag.
+            return vec4(phase, float(useVolumetrics()), _fogFalloff, _anisotropy);
+        }
+
         Result<> drawAtmosphere(Params p)
         {
             Texture* visibility = _depth; // Valid fallback for the original SSAO branch.
@@ -3513,6 +3591,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             p.settings.w = useGTAO() ? 1.f : 0.f;
+            p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
             return screenPass(_atmosphere, p, _air, {_depth, _shadow, visibility});
         }
 
@@ -3743,7 +3822,7 @@ namespace Eugenix::Vulkan::Tutorial
             else
             {
                 auto post = p;
-                post.material.x = useTAA() ? 1.f : 0.f; // Keep scene-linear HDR until temporal resolve.
+                post.material = fogParameters(useTAA() ? 1.f : 0.f);
                 // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
@@ -3752,6 +3831,8 @@ namespace Eugenix::Vulkan::Tutorial
                     post.settings.w = 4.f;
                 else if (showContacts() || (useSSR() && _ssrMask))
                     post.settings.w = 3.f;
+                else if (volumeView())
+                    post.settings.w = float(4 + volumeView());
                 auto* input = debugAlbedo ? _gbuffer[0] : showContacts() ? _hdr : sceneColor;
                 EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None));
@@ -3802,6 +3883,10 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
+        static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
+        bool _volumetrics = true;
+        int _volumeView{};
+        float _fogFalloff = .15f, _anisotropy = .6f;
         bool _contacts = true, _contactView{};
         float _contactLength = .45f, _contactStrength = .85f;
         Pass<Params> _contactPass{{"screen.vert", "BistroContact.frag"}};

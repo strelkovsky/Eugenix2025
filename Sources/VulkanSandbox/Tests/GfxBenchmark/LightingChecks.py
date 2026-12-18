@@ -17,7 +17,7 @@ def toggle(data, wait, press):
         keys = ("R", "R", "R", "I", "I", "B", "B", 2)
     if "Bistro SSR on |" in data:
         keys += ("T", "T", "N", "N")
-    keys += ("G", "G", "G", "Y", "Y", "X", "X")
+    keys += ("G", "G", "G", "Y", "Y", "X", "X", "F", "F")
     for count, key in enumerate(keys, 2):
         press(key)
         wait(" | 600 frames ", count)
@@ -56,10 +56,15 @@ def main():
     expected_temporal = states[:-2] + ["off", "on"] if available else states.copy()
     ao = re.findall(r"Bistro AO (\w+) \| frames since cut (\d+)", log)
     contacts = re.findall(r"Bistro contacts (\w+) ", log)
-    expected_contacts = ["on" if m == "pbr" else "off" for m in expected] + ["on"] * 5 + ["off", "on"]
+    pbr = ["on" if m == "pbr" else "off" for m in expected]
+    volumes = re.findall(r"Bistro volumetrics (\w+) ", log)
+    expected_volumes = pbr + ["on"] * 7 + ["off", "on"]
+    if volumes != expected_volumes:
+        raise RuntimeError(f"Expected volumetrics {expected_volumes}, got {volumes}")
+    expected_contacts = pbr + ["on"] * 5 + ["off", "on", "on", "on"]
     if contacts != expected_contacts:
         raise RuntimeError(f"Expected contact shadows {expected_contacts}, got {contacts}")
-    expected_ao = ["temporal" if m == "pbr" else "ssao" for m in expected] + ["ssao", "gtao"] + ["temporal"] * 5
+    expected_ao = ["temporal" if m == "pbr" else "ssao" for m in expected] + ["ssao", "gtao"] + ["temporal"] * 7
     if [mode for mode, _ in ao] != expected_ao:
         raise RuntimeError(f"Expected AO {expected_ao}, got {ao}")
     for mode, frames in ao:
@@ -67,7 +72,7 @@ def main():
         if not valid:
             raise RuntimeError(f"Unexpected AO history after the last camera cut: {ao}")
     aa = re.findall(r"Bistro AA (\w+) \| frames since cut (\d+)", log)
-    expected_aa = ["taa"] * (len(expected_ao) - 4) + ["fxaa", "taa", "taa", "taa"]
+    expected_aa = ["taa"] * (len(expected_ao) - 6) + ["fxaa"] + ["taa"] * 5
     motion = re.findall(r"Bistro motion vectors (on|off) \| view (on|off) \| sphere (on|off)", log)
     expected_motion = [("on" if mode == "taa" else "off", "off", "off") for mode in expected_aa]
     if motion != expected_motion:
@@ -80,7 +85,7 @@ def main():
             raise RuntimeError(f"Unexpected TAA history after the last camera cut: {aa}")
     # Repeating the tour with different AO and AA must not rebake lighting or change scene geometry.
     for values in (expected, history, probes, states, expected_temporal):
-        values.extend([values[-1]] * 7)
+        values.extend([values[-1]] * 9)
     if [mode for mode, _ in temporal] != expected_temporal:
         raise RuntimeError(f"Expected temporal SSR {expected_temporal}, got {temporal}")
     for mode, frames in temporal:

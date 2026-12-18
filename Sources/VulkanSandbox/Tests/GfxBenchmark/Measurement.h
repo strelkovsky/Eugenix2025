@@ -131,7 +131,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool ssr{};
         bool temporalSSR{};
         bool gtao{}, temporalAO{};
-        bool taa{}, contacts{};
+        bool taa{}, contacts{}, volumetrics{};
 
         constexpr bool splitFilter() const
         {
@@ -282,6 +282,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return "HDR composite";
             if (index == presentation && layout.taa)
                 return "Tone map + debug";
+            if (index == atmosphere && layout.volumetrics)
+                return layout.gtao ? "Volumetric lighting" : "SSAO + volumetric lighting";
             if (index == atmosphere && layout.gtao)
                 return "Atmosphere";
             if (index == lighting && lightingGroup(shading))

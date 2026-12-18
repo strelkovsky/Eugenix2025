@@ -17,10 +17,7 @@ float visibility(vec3 world, vec3 n)
     return mix(.55, lit / 9.0, inside);
 }
 
-// Light centres at the front door and below the two awnings, in exported world units.
-const vec3 lamps[] = vec3[](
-    vec3(-2.95, 4.1, -3.58), vec3(-.85, 4.1, 1.25), vec3(-1.76, 4.5, -7.58),
-    vec3(-.01, 4.5, -11.65), vec3(2.75, 4.5, 3.45), vec3(7.2, 4.5, 5.21));
+#include "BistroLights.glsl"
 
 vec3 lanterns(vec3 world, vec3 n)
 {
@@ -106,11 +103,10 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     {
         vec3 delta = lamps[i] - world;
         float d2 = dot(delta, delta);
-        if (d2 >= 16.0)
+        if (d2 >= lampRadius2)
             continue;
         vec3 l = delta * inversesqrt(max(d2, 1e-6));
-        float window = 1.0 - d2 / 16.0;
-        vec3 light = vec3(14.0, 5.9, 1.8) * (window * window / (.4 + d2));
+        vec3 light = lampColor * lampAttenuation(d2);
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
 

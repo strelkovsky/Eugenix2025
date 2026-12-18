@@ -26,7 +26,8 @@ def parse_case(value):
     return value
 
 
-def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None, contacts=None):
+def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
+                contacts=None, volumetrics=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -47,6 +48,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_AA"] = aa
     if contacts:
         env["EUGENIX_BISTRO_CONTACT_SHADOWS"] = contacts
+    if volumetrics:
+        env["EUGENIX_BISTRO_VOLUMETRICS"] = volumetrics
     if case != "performance":
         env["EUGENIX_BISTRO_SUBMISSION"], env["EUGENIX_BISTRO_SHADING"] = case.split(":")
     return env
@@ -59,7 +62,7 @@ def extract(pattern, text):
     return match
 
 
-def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts):
+def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts, volumetrics):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -99,6 +102,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         actual_contacts = extract(r"Bistro contacts (on|off) ", tour)[1]
         if actual_contacts != contacts:
             raise RuntimeError(f"Expected contact shadows {contacts}, got {actual_contacts}")
+        actual_volume = extract(r"Bistro volumetrics (on|off) ", tour)[1]
+        if actual_volume != volumetrics:
+            raise RuntimeError(f"Expected volumetrics {volumetrics}, got {actual_volume}")
         actual_aa = extract(r"Bistro AA (fxaa|taa) ", tour)[1]
         if actual_aa != aa:
             raise RuntimeError(f"Expected AA {aa}, got {actual_aa}")
@@ -119,7 +125,10 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
             if (name in dict(timings)) != (temporal_ssr == "on"):
                 raise RuntimeError(f"Unexpected {name} timing for temporal SSR {temporal_ssr}")
         ao_passes = {"GTAO horizons": ao != "ssao", "GTAO temporal": ao == "temporal",
-                     "Atmosphere": ao != "ssao", "SSAO + atmosphere": ao == "ssao"}
+                     "Atmosphere": ao != "ssao" and volumetrics == "off",
+                     "SSAO + atmosphere": ao == "ssao" and volumetrics == "off",
+                     "Volumetric lighting": ao != "ssao" and volumetrics == "on",
+                     "SSAO + volumetric lighting": ao == "ssao" and volumetrics == "on"}
         for name, enabled in ao_passes.items():
             if (name in dict(timings)) != enabled:
                 raise RuntimeError(f"Unexpected {name} timing for AO {ao}")
@@ -135,7 +144,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
             raise RuntimeError(f"Incomplete GPU pass timings for {case}")
         rows.append(dict(case=case, actual=actual, lighting=lighting, ibl=actual_ibl, probes=actual_probes,
                          ssr=actual_ssr, temporal_ssr=actual_temporal, ao=actual_ao, aa=actual_aa, contacts=actual_contacts,
-                         tour=index, warmup=index <= warmup,
+                         volumetrics=actual_volume, tour=index, warmup=index <= warmup,
                          gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
                          fps=float(frame[1]), cpu_record_ms=float(frame[2]), camera_calls=float(mode[2]),
                          triangles=int(frame[3]), resources_mib=float(vram[1]),
@@ -151,10 +160,10 @@ def measure(case, args):
 
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
-                          args.ao, args.aa, args.contacts)
+                          args.ao, args.aa, args.contacts, args.volumetrics)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
-                     args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts)
+                     args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics)
 
 
 def main():
@@ -170,6 +179,7 @@ def main():
     parser.add_argument("--ao", choices=("ssao", "gtao", "temporal"), help="Default temporal for PBR, SSAO for legacy")
     parser.add_argument("--aa", choices=("fxaa", "taa"), help="Default TAA for PBR, FXAA for legacy")
     parser.add_argument("--contacts", choices=("on", "off"), help="Default on for PBR, off for legacy")
+    parser.add_argument("--volumetrics", choices=("on", "off"), help="Default on for PBR, off for legacy")
     parser.add_argument("--warmup", type=int, choices=range(0, 6), default=2)
     parser.add_argument("--runs", type=int, choices=range(1, 16), default=5)
     parser.add_argument("--csv", type=Path, help="New CSV file including warmup tours")
@@ -193,12 +203,16 @@ def main():
     args.contacts = args.contacts or ("on" if args.lighting == "pbr" else "off")
     if args.contacts == "on" and args.lighting != "pbr":
         parser.error("Contact shadows require --lighting pbr")
+    args.volumetrics = args.volumetrics or ("on" if args.lighting == "pbr" else "off")
+    if args.volumetrics == "on" and args.lighting != "pbr":
+        parser.error("Volumetric lighting requires --lighting pbr")
     if args.csv and args.csv.exists():
         parser.error(f"{args.csv} already exists")
     results = []
     for case in args.cases:
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
-              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts})", flush=True)
+              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
+              f"volumetrics {args.volumetrics})", flush=True)
         rows = measure(case, args)
         if not rows:
             continue

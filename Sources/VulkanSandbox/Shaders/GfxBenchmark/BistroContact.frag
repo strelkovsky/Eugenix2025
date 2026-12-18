@@ -3,6 +3,7 @@
 #include "BistroGBuffer.glsl"
 #include "BistroIBL.glsl"
 #include "BistroAmbient.glsl"
+#include "BistroLights.glsl"
 #include "BistroSun.glsl"
 
 layout(binding = 9) uniform sampler2D lighting;
