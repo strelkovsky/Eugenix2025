@@ -10,7 +10,7 @@ from PerformanceTuning import environment
 
 
 def capture(exe, folder, mode):
-    env = environment("performance", lighting="pbr", volumetrics="off", aa="fxaa", sky=mode,
+    env = environment("performance", lighting="pbr", dof="off", volumetrics="off", aa="fxaa", sky=mode,
                       exposure="manual", bloom="classic", grade="off")
     env.update(EUGENIX_BISTRO_CAMERA="saved", EUGENIX_BISTRO_CAMERA_DIR=str(folder))
     target = folder / mode

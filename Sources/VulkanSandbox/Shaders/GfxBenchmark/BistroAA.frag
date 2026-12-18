@@ -41,6 +41,11 @@ void main()
 {
     vec2 st = vec2(uv.x, 1.0 - uv.y);
     vec2 pixel = 1.0 / textureSize(source, 0);
+    if (params.z < 0.0)
+    {
+        color = vec4(texture(source, st).rgb, 1);
+        return;
+    }
     if (params.z > 0.0)
     {
         // Direction of travel on screen (red right, green up), brightness = speed.

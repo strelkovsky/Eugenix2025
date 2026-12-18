@@ -11,7 +11,7 @@ from PerformanceTuning import environment
 
 def capture(exe, folder, mode):
     # Use the same non-jittered grid as the mask and isolate direct illumination.
-    env = environment("performance", lighting="pbr", ssr="off", aa="fxaa", contacts=mode)
+    env = environment("performance", lighting="pbr", dof="off", ssr="off", aa="fxaa", contacts=mode)
     capture_frames(exe, folder, env, (44,), 55)
     return pixels(folder, 44)
 

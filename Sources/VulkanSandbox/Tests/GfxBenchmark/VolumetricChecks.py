@@ -10,7 +10,7 @@ from PerformanceTuning import environment
 
 
 def capture(exe, folder, mode, haze):
-    env = environment("performance", lighting="pbr", volumetrics=mode, aa="fxaa")
+    env = environment("performance", lighting="pbr", dof="off", volumetrics=mode, aa="fxaa")
     env["EUGENIX_BISTRO_HAZE"] = str(haze)
     capture_frames(exe, folder, env, (44,), 55)
     w, h, data = pixels(folder, 44)

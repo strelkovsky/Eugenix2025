@@ -6,6 +6,7 @@
 #include "ShaderReload.h"
 #include "Viewpoint.h"
 #include "ColorGrading.h"
+#include "DepthOfField.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -884,6 +885,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            if (!_dof.configure(Bistro::environment("EUGENIX_BISTRO_DOF")))
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DOF must be off, tour, close, bokeh or coc");
             if (!_grade.configure(Bistro::environment("EUGENIX_BISTRO_GRADE")))
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_GRADE must be off, neutral, cinema, golden or noir");
@@ -1239,6 +1242,7 @@ namespace Eugenix::Vulkan::Tutorial
             _aoRaw = nullptr;
             _aoHistory = {};
             _taaHistory = {};
+            _nearField = nullptr;
             _profiler.memory.gbuffer = 0;
             EX_ASSIGN(_hdr, texture(extent));
             EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
@@ -1347,9 +1351,14 @@ namespace Eugenix::Vulkan::Tutorial
             return _pbr && sceneView() && !(_taa && _motionView);
         }
 
+        bool useDepthOfField() const
+        {
+            return _dof.enabled && useCameraEffects();
+        }
+
         bool useGrading() const
         {
-            return _gradeLut && _grade.enabled && useCameraEffects();
+            return _gradeLut && _grade.enabled && useCameraEffects() && !(_dof.enabled && _dof.visualize);
         }
 
         bool useAutoExposure() const
@@ -1556,7 +1565,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading()};
+                                            useGrading(), useDepthOfField()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1723,6 +1732,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro DOF %s | focus %.2f m | pupil %.1f mm | radius %.1f px at 1080p\n",
+                                !useDepthOfField() ? "off" : _dof.visualize ? "coc" : _dof.names[_dof.preset],
+                                _focus, _dof.pupil, _dof.radius);
                     std::printf("Bistro grade %s | LUT builds %u | intensity %.2f\n",
                                 useGrading() ? _grade.name() : "off", _grade.builds, _grade.strength);
                     std::printf("Bistro bloom %s | levels %zu | strength %.3f\n", bloomModes[int(activeBloom())],
@@ -1873,6 +1885,14 @@ namespace Eugenix::Vulkan::Tutorial
                 changeLighting();
             }
             _previewDelta = std::clamp(dt, 0.f, .25f);
+            if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Period, false))
+            {
+                if (io.KeyShift)
+                    _dof.select((_dof.preset + 1) % IM_ARRAYSIZE(_dof.names));
+                else
+                    _dof.enabled = !_dof.enabled;
+                restart();
+            }
             if (shortcuts && _gradeLut && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Tab, false))
             {
                 if (io.KeyShift)
@@ -2571,6 +2591,8 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     else if (!_pbr || !_autoExposure || !_histogram)
                         ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    if (useCameraEffects() && _dof.controls(_focus))
+                        restart();
                     if (useCameraEffects() && _gradeLut && _grade.controls())
                         restart();
                     int bloom = int(_bloomMode);
@@ -2810,6 +2832,10 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* pose = _run.finished ? (_viewpoint.active ? &_viewpoint.camera : nullptr)
                                              : (_fixedCamera ? &*_fixedCamera : nullptr);
             const auto eye = pose ? pose->Position() : mix(shot.from, shot.to, fract(cursor));
+            if (!_dof.follow)
+                _focus = _dof.distance;
+            else if (!pose)
+                _focus = length(shot.focus - eye);
             // Preserve the original daytime direction. The low sun looks down the third street.
             const vec3 sun = usePhysicalSky() && _sunset ? normalize(vec3(.62f, .09f, .78f))
                                                           : normalize(vec3(0.f, 1.25f, 1.f));
@@ -4073,11 +4099,57 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        struct FocusFrame
+        {
+            vec4 lens;   // Inverse focus, pupil radius in pixels, blur cap, highlight boost.
+            vec4 planes; // Inverse near/far, TAA velocity source, hexagonal aperture.
+            vec4 output; // Manual exposure, auto exposure, CoC diagnostic, reserved.
+        };
+
+        Result<> depthOfField()
+        {
+            // Bloom and atmosphere have been consumed. Reuse their half-resolution targets.
+            auto* packed = _bloom.front();
+            auto* farField = _air;
+            if (!_nearField)
+            {
+                EX_ASSIGN(_nearField, texture(packed->extent));
+                _profiler.memory.targets += _nearField->allocationBytes();
+            }
+
+            const float focal = .5f * height() / std::tan(.5f * radians(verticalFov));
+            const FocusFrame frame{
+                vec4(1.f / _focus, .0005f * _dof.pupil * focal, _dof.radius * height() / 1080.f, _dof.highlights),
+                vec4(1.f / cameraNear, 1.f / cameraFar, float(useTAA()), float(_dof.hexagonal)),
+                vec4(_exposure, float(useAutoExposure()), float(_dof.visualize), 0)};
+
+            // TAA motion.z also covers the moving test sphere. Preserve both history images.
+            auto* depths = useTAA() ? _hdr : _depth;
+            EX_TRY(screenPass(_dofPrefilter, frame, packed, {result, depths}));
+            begin({farField, _nearField}, nullptr);
+            bindings = {.textures = {packed}};
+            select(_quad);
+            use(_bokeh);
+            _bokeh.params = frame;
+            EX_TRY(vertices(3));
+            end();
+            sample(farField);
+            sample(_nearField);
+
+            auto* target = useTAA() ? color : _hdr;
+            EX_TRY(screenPass(_dofResolve, frame, target, {result, depths, farField, _nearField},
+                              ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
+            result = target;
+            return {};
+        }
+
         Result<> present() override
         {
             Push display{};
             if (useTAA())
                 display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
+            if (useDepthOfField() && _dof.visualize)
+                display.params = vec4(0, 0, -1, 0);
             const bool graded = useGrading();
             display.color.w = _grade.strength;
             Inputs inputs{.instances = _exposureSlots[_frameIndex].buffer,
@@ -4173,8 +4245,9 @@ namespace Eugenix::Vulkan::Tutorial
             else
             {
                 auto post = p;
-                // Positive for linear HDR, negative for automatic FXAA, zero for manual FXAA.
-                post.material = fogParameters(useTAA() ? 1.f : useAutoExposure() ? -1.f : 0.f);
+                // Keep HDR until the last optical pass, including on the FXAA path.
+                const bool keepHDR = useTAA() || useDepthOfField();
+                post.material = fogParameters(keepHDR ? 1.f : useAutoExposure() ? -1.f : 0.f);
                 // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
@@ -4196,10 +4269,15 @@ namespace Eugenix::Vulkan::Tutorial
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
                                   _exposureSlots[_frameIndex].buffer));
             }
-            EX_TRY(gpuCheckpoint(cmd)); // Composite, including tone mapping only on the FXAA path.
+            EX_TRY(gpuCheckpoint(cmd)); // Composite
             if (useTAA())
             {
                 EX_TRY(resolveTAA());
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            if (useDepthOfField())
+            {
+                EX_TRY(depthOfField());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
@@ -4246,6 +4324,12 @@ namespace Eugenix::Vulkan::Tutorial
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
         static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
+        Bistro::DepthOfField _dof;
+        float _focus = 15.f;
+        Texture* _nearField{};
+        Pass<FocusFrame> _dofPrefilter{{"screen.vert", "BistroDofPrefilter.frag"}};
+        Pass<FocusFrame> _bokeh{{"screen.vert", "BistroBokeh.frag"}};
+        Pass<FocusFrame> _dofResolve{{"screen.vert", "BistroDofResolve.frag"}};
         Bistro::ColorGrading _grade;
         Texture* _gradeLut{};
         std::vector<ExposureSlot> _exposureSlots;

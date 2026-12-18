@@ -10,7 +10,7 @@ from PerformanceTuning import environment
 
 
 def capture(exe, folder, aa, grade):
-    env = environment("performance", lighting="pbr", sky="physical", aa=aa, grade=grade)
+    env = environment("performance", lighting="pbr", dof="off", sky="physical", aa=aa, grade=grade)
     target = folder / f"{aa}-{grade}"
     capture_frames(exe, target, env, (44,), 55)
     width, height, rgb = pixels(target, 44)
