@@ -883,6 +883,10 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            const auto bloom = Bistro::environment("EUGENIX_BISTRO_BLOOM");
+            if (!bloom.empty() && bloom != "classic" && bloom != "advanced" && bloom != "lens")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BLOOM must be classic, advanced or lens");
+            _bloomMode = bloom == "classic" ? Bloom::Classic : bloom == "advanced" ? Bloom::Advanced : Bloom::Lens;
             const auto exposure = Bistro::environment("EUGENIX_BISTRO_EXPOSURE");
             if (!exposure.empty() && exposure != "auto" && exposure != "manual" && exposure != "trace")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_EXPOSURE must be auto, manual or trace");
@@ -1243,11 +1247,13 @@ namespace Eugenix::Vulkan::Tutorial
                 size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
                 EX_ASSIGN(level, texture(size));
             }
+            EX_ASSIGN(_lens, texture(_bloom[1]->extent));
+            _bloomUp.program.blend = Blend::Alpha;
             EX_ASSIGN(_air, texture(_bloom.front()->extent));
             // Include the two targets allocated by SampleApp itself, even when depth is unused.
             auto& targets = _profiler.memory.targets;
             targets = color->allocationBytes() + depth->allocationBytes() + _hdr->allocationBytes() +
-                      _depth->allocationBytes() + _air->allocationBytes();
+                      _depth->allocationBytes() + _air->allocationBytes() + _lens->allocationBytes();
             for (const auto* level : _bloom)
                 targets += level->allocationBytes();
             restart();
@@ -1331,9 +1337,22 @@ namespace Eugenix::Vulkan::Tutorial
             return _taa && sceneView();
         }
 
+        bool useCameraEffects() const
+        {
+            return _pbr && sceneView() && !(_taa && _motionView);
+        }
+
         bool useAutoExposure() const
         {
-            return _pbr && _histogram && _autoExposure && sceneView() && !(_taa && _motionView);
+            return _histogram && _autoExposure && useCameraEffects();
+        }
+
+        using Bloom = Bistro::Bloom;
+        static constexpr const char* bloomModes[] = {"classic", "advanced", "lens"};
+
+        Bloom activeBloom() const
+        {
+            return useCameraEffects() ? _bloomMode : Bloom::Classic;
         }
 
         bool useGTAO() const
@@ -1526,7 +1545,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
-                                            useVolumetrics(), drawSkyBackground(), useAutoExposure()};
+                                            useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1693,6 +1712,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro bloom %s | levels %zu | strength %.3f\n", bloomModes[int(activeBloom())],
+                                activeBloom() == Bloom::Classic ? classicLevels : _bloom.size(), _glow);
                     std::printf("Bistro exposure %s | multiplier %.4f | EV compensation %.2f\n",
                                 useAutoExposure() ? "auto" : "manual",
                                 useAutoExposure() && _meterReading ? _meterReading->x : _exposure, _compensation);
@@ -1839,6 +1860,11 @@ namespace Eugenix::Vulkan::Tutorial
                 changeLighting();
             }
             _previewDelta = std::clamp(dt, 0.f, .25f);
+            if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            {
+                _bloomMode = Bloom((size_t(_bloomMode) + 1) % std::size(bloomModes));
+                restart();
+            }
             if (shortcuts && _pbr && _histogram && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
             {
                 _autoExposure = !_autoExposure;
@@ -2519,7 +2545,25 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     else if (!_pbr || !_autoExposure || !_histogram)
                         ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f);
+                    int bloom = int(_bloomMode);
+                    if (useCameraEffects() &&
+                        ImGui::Combo("Bloom mode (Enter)", &bloom, bloomModes, IM_ARRAYSIZE(bloomModes)))
+                    {
+                        _bloomMode = Bloom(bloom);
+                        restart();
+                    }
+                    ImGui::SliderFloat("Bloom", &_glow, 0.f, .25f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    if (activeBloom() != Bloom::Classic)
+                    {
+                        ImGui::SliderFloat("Threshold", &_bloomThreshold, .2f, 3.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Soft knee", &_bloomKnee, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Bloom radius", &_bloomRadius, .4f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    if (activeBloom() == Bloom::Lens)
+                    {
+                        ImGui::SliderFloat("Lens streaks", &_streaks, 0.f, .15f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Ghosts and halo", &_ghosts, 0.f, .08f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    }
                     if (_pbr && ImGui::Combo("Ambient occlusion (G)", &_aoMode, aoModes, IM_ARRAYSIZE(aoModes)))
                         restart();
                     if (ImGui::Checkbox("AO visibility (J)", &_aoView))
@@ -3444,7 +3488,8 @@ namespace Eugenix::Vulkan::Tutorial
                             std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None,
                             Buffer* exposure = nullptr)
         {
-            begin({target});
+            // The upsample pass blends into the existing finer level. Opaque passes clear it.
+            begin({target}, nullptr, pass.program.blend != Blend::Opaque);
             bindings = {.instances = exposure};
             bindings.textures = inputs;
             if (maps == ScreenMaps::Environment)
@@ -3923,6 +3968,46 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> drawBloom(Texture* sceneColor, const Params& p)
+        {
+            const auto mode = activeBloom();
+            auto* source = sceneColor;
+            if (mode == Bloom::Classic)
+            {
+                for (size_t i = 0; i < classicLevels; ++i)
+                {
+                    auto down = p;
+                    down.settings.w = i == 0 ? 1.f : 0.f;
+                    EX_TRY(screenPass(_down, down, _bloom[i], {source}));
+                    source = _bloom[i];
+                }
+                return gpuCheckpoint(cmd);
+            }
+
+            auto* meter = _exposureSlots[_frameIndex].buffer;
+            const float exposure = useAutoExposure() ? 0.f : _exposure;
+            for (auto* level : _bloom)
+            {
+                const vec4 filter(_bloomThreshold, _bloomKnee, exposure, float(source == sceneColor));
+                EX_TRY(screenPass(_bloomDown, filter, level, {source}, ScreenMaps::None, meter));
+                source = level;
+            }
+
+            // Preserve the half-size highlights for the lens. Post combines them with the quarter-size glow.
+            const vec4 tent(_bloomRadius, .78f, 0, 0);
+            for (size_t i = _bloom.size() - 1; i > 1; --i)
+                EX_TRY(screenPass(_bloomUp, tent, _bloom[i - 1], {_bloom[i]}));
+            EX_TRY(gpuCheckpoint(cmd));
+            if (mode == Bloom::Lens)
+            {
+                const vec4 lens(_streaks, _ghosts, exposure, float(width()) / height());
+                EX_TRY(screenPass(_lensPass, lens, _lens, {_bloom[0], _bloom[1], _bloom[3]},
+                                  ScreenMaps::None, meter));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            return {};
+        }
+
         Result<> present() override
         {
             Push display{};
@@ -4008,15 +4093,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else
                 _meterValid = false;
-            auto source = sceneColor;
-            for (auto level : _bloom)
-            {
-                auto down = p;
-                down.settings.w = source == sceneColor ? 1.f : 0.f;
-                EX_TRY(screenPass(_down, down, level, {source}));
-                source = level;
-            }
-            EX_TRY(gpuCheckpoint(cmd)); // Bloom pyramid
+            EX_TRY(drawBloom(sceneColor, p));
             if (usesGBuffer() && _run.finished && _inspect)
             {
                 auto view = p;
@@ -4041,7 +4118,13 @@ namespace Eugenix::Vulkan::Tutorial
                 else if (volumeView())
                     post.settings.w = float(4 + volumeView());
                 auto* input = debugAlbedo ? _gbuffer[0] : showContacts() ? _hdr : sceneColor;
-                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
+                const auto mode = activeBloom();
+                const size_t first = mode == Bloom::Classic ? 1 : 0;
+                // Negative values select the new composition. Positive values are diagnostic views.
+                if (mode != Bloom::Classic)
+                    post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
+                auto* last = mode == Bloom::Lens ? _lens : _bloom[first + 2];
+                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[first], _bloom[first + 1], last},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
                                   _exposureSlots[_frameIndex].buffer));
             }
@@ -4174,7 +4257,12 @@ namespace Eugenix::Vulkan::Tutorial
         bool _profileShadows = true;
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{}, *_depth{}, *_hdr{}, *_air{};
-        std::array<Texture*, 4> _bloom{};
+        static constexpr size_t classicLevels = 4;
+        std::array<Texture*, 6> _bloom{};
+        Texture* _lens{};
+        Bloom _bloomMode = Bloom::Lens;
+        float _bloomThreshold = .95f, _bloomKnee = .5f, _bloomRadius = 1.f;
+        float _streaks = .045f, _ghosts = .012f;
         std::array<Texture*, 3> _gbuffer{};
         Shading _shading{};
         bool _canTrace{}, _rayEnabled{}, _soft{}, _checkerboard{};
@@ -4204,6 +4292,9 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _sky{{"BistroSky.vert", "BistroSky.frag"}};
         Pass<Params> _atmosphere{{"screen.vert", "BistroAir.frag"}};
         Pass<Params> _down{{"screen.vert", "BistroBloom.frag"}};
+        Pass<vec4> _bloomDown{{"screen.vert", "BistroBloomDown.frag"}};
+        Pass<vec4> _bloomUp{{"screen.vert", "BistroBloomUp.frag"}};
+        Pass<vec4> _lensPass{{"screen.vert", "BistroLens.frag"}};
         Pass<Params> _post{{"screen.vert", "BistroPost.frag"}};
         Bistro::Measurement _run;
         Bistro::Viewpoint _viewpoint;

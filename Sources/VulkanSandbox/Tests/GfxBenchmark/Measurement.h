@@ -123,6 +123,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {x[i] - .4453125f, y[i] / 9.f - .5f};
     }
 
+    enum class Bloom
+    {
+        Classic,
+        Advanced,
+        Lens
+    };
+
     struct PassLayout
     {
         CullLayout cull{};
@@ -132,6 +139,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool temporalSSR{};
         bool gtao{}, temporalAO{};
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
+        Bloom bloom{};
 
         constexpr bool splitFilter() const
         {
@@ -146,7 +154,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
                    (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + gtao + (gtao && temporalAO) +
-                   2 * taa + contacts + sky + exposure;
+                   2 * taa + contacts + sky + exposure + (bloom == Bloom::Lens);
         }
     };
 
@@ -158,6 +166,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                              "SSR temporal", "SSR spatial",
                                              "GTAO horizons", "GTAO temporal",
                                              "SSAO + atmosphere", "Physical sky", "Auto exposure", "Bloom (4 levels)",
+                                             "Lens effects",
                                              "Composite + tone map", "Motion vectors", "TAA resolve",
                                              "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
@@ -167,11 +176,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned contacts = 7;
         static constexpr unsigned ssrDepth = 8, ssrTrace = 9, ssrTemporal = 10, ssrSpatial = 11;
         static constexpr unsigned horizons = 12, aoTemporal = 13, atmosphere = 14, sky = 15, exposure = 16;
-        static constexpr unsigned composite = 18, motion = 19, taaResolve = 20, presentation = 21;
+        static constexpr unsigned bloom = 17, lens = 18;
+        static constexpr unsigned composite = 19, motion = 20, taaResolve = 21, presentation = 22;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
         static constexpr auto common = PassLayout{}.intervals();
-        static_assert(common + 15 == names.size());
+        static_assert(common + 16 == names.size());
         static constexpr unsigned maxShadowCheckpoints = 1;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
                                                 maxCullCheckpoints + maxShadowCheckpoints;
@@ -205,6 +215,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (index != contacts || layout.contacts) &&
                    ((index != ssrDepth && index != ssrTrace) || layout.ssr) &&
                    ((index != ssrTemporal && index != ssrSpatial) || (layout.ssr && layout.temporalSSR)) &&
+                   (index != lens || layout.bloom == Bloom::Lens) &&
                    (index != exposure || layout.exposure) &&
                    (index != sky || layout.sky) &&
                    (index != horizons || layout.gtao) &&
@@ -281,6 +292,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             // The common timeline retains two timestamp intervals even on a single pass.
             if (index < 2 && !temporal && !layout.cull.depth)
                 return index == 0 ? "Depth skipped" : "Hi-Z skipped";
+            if (index == bloom && layout.bloom != Bloom::Classic)
+                return "Advanced bloom";
             if (index == composite && layout.taa)
                 return "HDR composite";
             if (index == presentation && layout.taa)

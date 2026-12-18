@@ -112,8 +112,19 @@ void main()
         c = mix(c, vec3(.70, .83, 1.0), 1.0 - exp(-max(dist - 7.0, 0.0) * settings.z * .00145));
         c += vec3(1, .73, .37) * fx.g * (.0023 + .024 * glow) * settings.z;
     }
-    vec3 bloom = texture(nearGlow, uv).rgb + texture(midGlow, uv).rgb + texture(farGlow, uv).rgb;
-    c += bloom * settings.y;
+    if (settings.w < 0.0)
+    {
+        // Reconstruct the last octave at composition. Keep the four-level intensity scale.
+        vec3 bloom = mix(texture(nearGlow, uv).rgb, texture(midGlow, uv).rgb, .88);
+        c += bloom * (3.0 * settings.y);
+        if (settings.w == -2.0)
+            c += texture(farGlow, uv).rgb;
+    }
+    else
+    {
+        vec3 bloom = texture(nearGlow, uv).rgb + texture(midGlow, uv).rgb + texture(farGlow, uv).rgb;
+        c += bloom * settings.y;
+    }
     // TAA accumulates linear HDR before exposure, vignette and tone mapping.
     float exposure = material.x < 0.0 ? metering.x : settings.x;
     color = vec4(material.x > 0.0 ? c : toneMap(c, uv, exposure), 1);

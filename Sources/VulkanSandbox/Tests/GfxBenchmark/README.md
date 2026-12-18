@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky) и [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation) и [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -38,6 +38,7 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | Y | Переключить TAA и FXAA и повторить замер |
 | X | Включить или выключить контактные тени в PBR с PCF и повторить замер |
 | Z | Показать или скрыть маску контактных теней |
+| Enter | В PBR переключить classic → advanced → lens с повторным замером |
 | Backspace | В PBR переключить ручную и автоматическую экспозицию с повторным замером |
 | Space | В PBR переключить физическое небо и градиент этапа 10 |
 | Shift+Space | В PBR переключить день и закат с пересчётом теней и отражений |
@@ -4661,7 +4662,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4713,7 +4714,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -4786,7 +4787,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -4827,7 +4828,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -4878,7 +4879,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -4933,7 +4934,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -4992,7 +4993,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "fxaa", "taa") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -5099,7 +5100,7 @@ Forward, Deferred и Compute Lighting используют один проход
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -5152,7 +5153,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic
 }
 ```
 
@@ -5196,7 +5197,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "physical", "sunset") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic
 }
 ```
 
@@ -5251,7 +5252,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "manual", "auto") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic
 }
 ```
 
@@ -5267,3 +5268,63 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 Время прохода включает построение гистограммы и расчёт экспозиции. Разница медиан полного кадра (auto минус manual) составила 0,0130 мс (0,29 %). Она включает колебания времени других проходов. На графической очереди с поддержкой compute буфер гистограмм и истории занимает 36 КиБ и ещё 4 байта без учёта выравнивания. Память резервируется при запуске для переключения режима без новых выделений.
 
 В дневном туре на кадре 509 поправка составила +0,24 EV. На кадре 510 камера вышла на площадь, цель изменилась до −0,31 EV, а текущая поправка плавно снизилась до −0,20 EV к кадру 535. На закате в первом ракурсе автоматика дала +1,11 EV, то есть примерно ×2,16 относительно ручной экспозиции ×1.
+
+## Качество изображения · Этап 13 — Advanced Bloom и Lens Effects
+
+В PBR по умолчанию включён режим `lens`. **Enter** циклически переключает три варианта и заново запускает замер. В Legacy сохранён исходный bloom. В диагностических режимах новые эффекты отключаются.
+
+| `EUGENIX_BISTRO_BLOOM` | Эффект |
+| --- | --- |
+| `classic` | Вариант этапа 12. Четыре уровня уменьшения, фиксированный порог яркости 0,85 и сумма трёх последних уровней |
+| `advanced` | Шесть уровней, плавный порог с учётом экспозиции и обратное смешивание уровней |
+| `lens` | Вариант `advanced` с горизонтальными полосами, внутренними отражениями и ореолом |
+
+Чтобы сравнить режимы, включи закат через **Shift+Space**. В начале тура посмотри на фонарь справа от балкона. В третьем проезде хорошо видны вывеска кафе и свет на мостовой. Для оценки бликов сравни `advanced` и `lens` при одинаковых настройках.
+
+### Настройки в F1
+
+| Параметр | По умолчанию | Назначение |
+| --- | ---: | --- |
+| Bloom | 0,085 | Интенсивность рассеянного свечения |
+| Threshold | 0,95 | Порог яркости после учёта экспозиции |
+| Soft knee | 0,50 | Ширина плавного перехода как доля порога |
+| Bloom radius | 1,00 | Радиус фильтра при восстановлении, в текселях исходного уровня |
+| Lens streaks | 0,045 | Интенсивность горизонтальных полос |
+| Ghosts and halo | 0,012 | Интенсивность внутренних отражений и ореола |
+
+Полосы и отражения настраиваются отдельно от bloom. Чтобы увидеть только исходное освещение, выбери `advanced` и поставь **Bloom** на ноль.
+
+### Как формируется свечение
+
+1. [BistroBloomDown.frag](../../Shaders/GfxBenchmark/BistroBloomDown.frag) уменьшает HDR-изображение вдвое за проход. Фильтр из 13 билинейных выборок усредняет четыре перекрывающихся квадрата и центральную область. На первом уровне максимальная компонента RGB умножается на текущую экспозицию для проверки порога. Вблизи порога вклад меняется по квадратичной кривой. Результат остаётся в линейном HDR.
+2. [BistroBloomUp.frag](../../Shaders/GfxBenchmark/BistroBloomUp.frag) восстанавливает свечение от 1/64 до 1/4 исходных размеров. Девять отсчётов с весами тентового фильтра сглаживают грубый уровень. Смешивание по альфа-каналу оставляет 22 % более детального уровня и добавляет 78 % восстановленного. Каждый проход читает одну текстуру и пишет в другую. Дополнительная пирамида для обратного прохода не требуется.
+3. [BistroLens.frag](../../Shaders/GfxBenchmark/BistroLens.frag) работает на четверти ширины и высоты кадра. Разность уровней 1/2 и 1/4 выделяет компактные яркие источники для горизонтальных полос. Для внутренних отражений используются более мягкие уровни 1/4 и 1/16. Три смещённые цветные копии и ореол располагаются относительно центра кадра. Вклад источника затухает у края экрана.
+4. [BistroPost.frag](../../Shaders/GfxBenchmark/BistroPost.frag) смешивает детальный полумасштабный уровень с восстановленным свечением, добавляет блики и передаёт результат в TAA или на тональную коррекцию перед FXAA. Гистограмма яркости строится раньше, поэтому свечение не участвует в замере экспозиции.
+
+Это экранная аппроксимация оптики. Она учитывает видимую яркость кадра и не моделирует конкретный объектив. Источники за границами кадра не создают бликов. На резких переходах и при заслонении источников яркость эффекта может меняться.
+
+### Проверка
+
+[Тест BistroBloom](BloomChecks.py) сравнивает три снимка на закате с одинаковой камерой и FXAA. В кадре 44 он проверяет свечение над фонарём, горизонтальную полосу сбоку и стабильность тёмного участка мостовой. [BistroShaderReload](ShaderReloadChecks.py) проверяет горячую перезагрузку оптического прохода.
+
+[PerformanceTuning.py](PerformanceTuning.py) принимает `--bloom classic|advanced|lens` и сохраняет режим в CSV. Профайлер выводит `Bloom (4 levels)` или `Advanced bloom`, а для `lens` добавляет интервал `Lens effects`. Финальное смешивание входит в компоновку HDR. Для воспроизведения прежних этапов укажи `--bloom classic`.
+
+```powershell
+foreach ($mode in "classic", "advanced", "lens") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6
+}
+```
+
+### Замер на RTX 3060
+
+Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF, контактные тени, IBL, Temporal SSR, Temporal GTAO, TAA, объёмный свет, физическое дневное небо и автоэкспозиция. После одного прогрева каждого режима в одном процессе шесть раз повторялся цикл lens → classic → advanced. Приведены медианы шести проездов по 600 кадров на режим.
+
+| Режим | Bloom, мс | Lens effects, мс | Весь кадр GPU, мс | p95, мс | Ресурсы, МиБ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `classic` | 0,0855 | — | 4,4670 | 4,9290 | 1660,2 |
+| `advanced` | 0,1601 | — | 4,4910 | 4,7730 | 1660,2 |
+| `lens` | 0,1607 | 0,0691 | 4,6050 | 5,4065 | 1660,2 |
+
+Разница медиан полного кадра между `lens` и `classic` составила 0,1380 мс (3,09 %). Значения p95 заметно менялись между проездами, поэтому для оценки стоимости эффектов полезнее сравнивать интервалы отдельных проходов. Два дополнительных уровня пирамиды и текстура оптических эффектов резервируются во всех режимах для переключения без нового выделения памяти. При 1920 × 1080 счётчик ресурсов вырос примерно на 1,4 МиБ относительно этапа 12.
+
+На 22 дневных и закатных снимках в режиме `classic` максимальное среднее отклонение отдельного цветового канала от сохранённых кадров этапа 12 составило менее 0,002 из 255. По всем 660 кадрам каждого из двух туров максимальное расхождение экспозиции между тремя режимами составило около 0,000002 EV.
