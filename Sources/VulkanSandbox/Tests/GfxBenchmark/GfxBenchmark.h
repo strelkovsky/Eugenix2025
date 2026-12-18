@@ -7,6 +7,7 @@
 #include "Viewpoint.h"
 #include "ColorGrading.h"
 #include "DepthOfField.h"
+#include "MotionBlur.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -885,6 +886,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            if (!_blur.configure(Bistro::environment("EUGENIX_BISTRO_MOTION_BLUR")))
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MOTION_BLUR must be off, short, cinema or long");
             if (!_dof.configure(Bistro::environment("EUGENIX_BISTRO_DOF")))
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DOF must be off, tour, close, bokeh or coc");
             if (!_grade.configure(Bistro::environment("EUGENIX_BISTRO_GRADE")))
@@ -1356,6 +1359,16 @@ namespace Eugenix::Vulkan::Tutorial
             return _dof.enabled && useCameraEffects();
         }
 
+        bool useMotionBlur() const
+        {
+            return _blur.enabled && useCameraEffects() && !(_dof.enabled && _dof.visualize);
+        }
+
+        bool useMotionVectors() const
+        {
+            return useTAA() || useMotionBlur();
+        }
+
         bool useGrading() const
         {
             return _gradeLut && _grade.enabled && useCameraEffects() && !(_dof.enabled && _dof.visualize);
@@ -1392,7 +1405,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareGBuffer()
         {
             // Like the optional Hi-Z targets, these live until the next resize.
-            if (useSSR() && !_ssrColor)
+            const bool blurScratch = useMotionBlur() && (!useTAA() || useDepthOfField());
+            if ((useSSR() || blurScratch) && !_ssrColor)
             {
                 EX_ASSIGN(_ssrColor, texture(extent));
                 _profiler.memory.targets += _ssrColor->allocationBytes();
@@ -1462,7 +1476,7 @@ namespace Eugenix::Vulkan::Tutorial
             _shadowFrame = 0;
             _ssrFrame = 0;
             _aoFrame = 0;
-            _taaFrame = 0;
+            _motionFrame = _taaFrame = 0;
         }
 
         void restart()
@@ -1565,7 +1579,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField()};
+                                            useGrading(), useDepthOfField(), useMotionBlur()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1732,6 +1746,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro motion blur %s | shutter %.1f deg | radius %.1f px | pairs %d\n",
+                                useMotionBlur() ? _blur.name() : "off", _blur.angle, _blur.radius, _blur.pairs);
                     std::printf("Bistro DOF %s | focus %.2f m | pupil %.1f mm | radius %.1f px at 1080p\n",
                                 !useDepthOfField() ? "off" : _dof.visualize ? "coc" : _dof.names[_dof.preset],
                                 _focus, _dof.pupil, _dof.radius);
@@ -1751,8 +1767,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
-                    std::printf("Bistro motion vectors %s | view %s | sphere %s\n", useTAA() ? "on" : "off",
-                                useTAA() && _motionView ? "on" : "off", useTAA() && _motionTest ? "on" : "off");
+                    std::printf("Bistro motion vectors %s | view %s | sphere %s\n", useMotionVectors() ? "on" : "off",
+                                useTAA() && _motionView ? "on" : "off", useMotionVectors() && _motionTest ? "on" : "off");
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
                                 Bistro::submissionName(_submission), _run.sceneDraws, _run.indirectCommands);
                     std::printf("Bistro shading %s | %u bytes/pixel | %.2f MiB allocated for G-Buffer\n",
@@ -1885,6 +1901,14 @@ namespace Eugenix::Vulkan::Tutorial
                 changeLighting();
             }
             _previewDelta = std::clamp(dt, 0.f, .25f);
+            if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Comma, false))
+            {
+                if (io.KeyShift)
+                    _blur.select((_blur.preset + 1) % IM_ARRAYSIZE(_blur.names));
+                else
+                    _blur.enabled = !_blur.enabled;
+                restart();
+            }
             if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Period, false))
             {
                 if (io.KeyShift)
@@ -2570,11 +2594,11 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Checkbox("Motion vectors (U)", &_motionView);
                         if (_motionView)
                             ImGui::TextDisabled("Black: still   Magenta: no history   Full at 12 px/frame");
-                        if (ImGui::Checkbox("Moving sphere test", &_motionTest))
-                            restart();
                     }
                     else if (_taa)
                         ImGui::TextDisabled("FXAA in diagnostic views");
+                    if (useMotionVectors() && ImGui::Checkbox("Moving sphere test", &_motionTest))
+                        restart();
                     if (_pbr && _histogram && ImGui::Checkbox("Auto exposure (Backspace)", &_autoExposure))
                         restart();
                     if (useAutoExposure())
@@ -2592,6 +2616,8 @@ namespace Eugenix::Vulkan::Tutorial
                     else if (!_pbr || !_autoExposure || !_histogram)
                         ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     if (useCameraEffects() && _dof.controls(_focus))
+                        restart();
+                    if (useCameraEffects() && !(_dof.enabled && _dof.visualize) && _blur.controls())
                         restart();
                     if (useCameraEffects() && _gradeLut && _grade.controls())
                         restart();
@@ -3899,8 +3925,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.textures = {_depth}};
             select(_quad);
             use(_motionTestPass);
-            _motionTestPass.params = {sphere(_taaFrame), sphere(_taaFrame ? _taaFrame - 1 : 0),
-                                      vec4(focal, cameraNear, cameraFar, float(_taaFrame != 0)),
+            _motionTestPass.params = {sphere(_motionFrame), sphere(_motionFrame ? _motionFrame - 1 : 0),
+                                      vec4(focal, cameraNear, cameraFar, float(_motionFrame != 0)),
                                       vec4(_jitterUV, 0, 0)};
             EX_TRY(vertices(3));
             end();
@@ -3918,13 +3944,15 @@ namespace Eugenix::Vulkan::Tutorial
             dmat4 clip(1.0);
             clip[2] = dvec4(0, 0, (f + n) / (f - n), 1);
             clip[3] = dvec4(0, 0, -2.0 * n * f / (f - n), 0);
-            const bool stationary = _stableVP == _previousTaaVP;
-            MotionFrame frame{mat4(1.f), vec4(cameraNear, cameraFar, float(_taaFrame != 0), float(stationary))};
-            if (_taaFrame && !stationary)
-                frame.reprojection = mat4(dmat4(_previousTaaVP) * inverse(dmat4(_stableVP)) * clip);
+            const bool stationary = _stableVP == _previousMotionVP;
+            MotionFrame frame{mat4(1.f), vec4(cameraNear, cameraFar, float(_motionFrame != 0), float(stationary))};
+            if (_motionFrame && !stationary)
+                frame.reprojection = mat4(dmat4(_previousMotionVP) * inverse(dmat4(_stableVP)) * clip);
             EX_TRY(screenPass(_motion, frame, velocity, {_depth}));
             if (_motionTest)
                 EX_TRY(drawMotionTest(velocity));
+            _previousMotionVP = _stableVP;
+            ++_motionFrame;
             return {};
         }
 
@@ -3935,12 +3963,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resolveTAA()
         {
-            // The composited scene is in color. Lighting, SSR and bloom have all
-            // consumed the original HDR, so reuse its RGBA16F storage for motion.
-            auto* velocity = _hdr;
-            EX_TRY(motionVectors(velocity));
-            EX_TRY(gpuCheckpoint(cmd));
-
             if (!_taaHistory.front())
             {
                 for (auto& target : _taaHistory)
@@ -3953,10 +3975,9 @@ namespace Eugenix::Vulkan::Tutorial
             auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : color;
             result = _taaHistory[_taaFrame & 1];
             const TemporalFrame frame{vec4(_jitterUV, 0, 0)};
-            EX_TRY(screenPass(_taaResolve, frame, result, {color, velocity, previous}));
+            EX_TRY(screenPass(_taaResolve, frame, result, {color, _hdr, previous}));
             if (_motionView)
-                result = velocity;
-            _previousTaaVP = _stableVP;
+                result = _hdr;
             ++_taaFrame;
             return {};
         }
@@ -4099,6 +4120,34 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        struct ShutterFrame
+        {
+            vec4 shutter; // Half exposure in frames, preview scale, max radius, sample pairs.
+            vec4 display; // HDR output, manual exposure, auto exposure, reserved.
+        };
+
+        Result<> motionBlur()
+        {
+            // The benchmark advances in fixed steps. In preview keep a 60 Hz reference exposure.
+            const float scale = _run.finished ? 1.f / std::max(60.f * _previewDelta, .125f) : 1.f;
+            const ShutterFrame frame{
+                vec4(_blur.angle / 720.f, scale, _blur.radius, float(_blur.pairs)),
+                vec4(float(useTAA()), _exposure, float(useAutoExposure()), 0)};
+
+            // Bloom is already composited. Its 1/8 and 1/4 levels can now hold local motion bounds.
+            auto* tiles = _bloom[2];
+            auto* neighbors = _bloom[1];
+            EX_TRY(screenPass(_motionTiles, frame, tiles, {_hdr}));
+            EX_TRY(screenPass(_motionNeighbors, frame, neighbors, {tiles}));
+
+            // SSR has separate history. Its resolved color is dead after HDR composition.
+            auto* target = result == color ? _ssrColor : color;
+            EX_TRY(screenPass(_motionBlur, frame, target, {result, _hdr, neighbors},
+                              ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
+            result = target;
+            return {};
+        }
+
         struct FocusFrame
         {
             vec4 lens;   // Inverse focus, pupil radius in pixels, blur cap, highlight boost.
@@ -4120,11 +4169,11 @@ namespace Eugenix::Vulkan::Tutorial
             const float focal = .5f * height() / std::tan(.5f * radians(verticalFov));
             const FocusFrame frame{
                 vec4(1.f / _focus, .0005f * _dof.pupil * focal, _dof.radius * height() / 1080.f, _dof.highlights),
-                vec4(1.f / cameraNear, 1.f / cameraFar, float(useTAA()), float(_dof.hexagonal)),
+                vec4(1.f / cameraNear, 1.f / cameraFar, float(useMotionVectors()), float(_dof.hexagonal)),
                 vec4(_exposure, float(useAutoExposure()), float(_dof.visualize), 0)};
 
-            // TAA motion.z also covers the moving test sphere. Preserve both history images.
-            auto* depths = useTAA() ? _hdr : _depth;
+            // Motion.z covers the test sphere too. Preserve velocity and linear HDR for motion blur.
+            auto* depths = useMotionVectors() ? _hdr : _depth;
             EX_TRY(screenPass(_dofPrefilter, frame, packed, {result, depths}));
             begin({farField, _nearField}, nullptr);
             bindings = {.textures = {packed}};
@@ -4136,7 +4185,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(farField);
             sample(_nearField);
 
-            auto* target = useTAA() ? color : _hdr;
+            auto* target = useTAA() ? color : useMotionBlur() ? _ssrColor : _hdr;
             EX_TRY(screenPass(_dofResolve, frame, target, {result, depths, farField, _nearField},
                               ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
             result = target;
@@ -4184,6 +4233,8 @@ namespace Eugenix::Vulkan::Tutorial
             _lastShot = size_t(cursor);
             if (!useTAA())
                 _taaFrame = 0;
+            if (!useMotionVectors())
+                _motionFrame = 0;
             const auto p = camera(cursor);
             // Capture the phase before denoiseShadows advances the history for the next frame.
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(extent, _shadowFrame) : 0.f;
@@ -4246,7 +4297,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 auto post = p;
                 // Keep HDR until the last optical pass, including on the FXAA path.
-                const bool keepHDR = useTAA() || useDepthOfField();
+                const bool keepHDR = useMotionVectors() || useDepthOfField();
                 post.material = fogParameters(keepHDR ? 1.f : useAutoExposure() ? -1.f : 0.f);
                 // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
                 const bool debugAlbedo = _meshletView && usesGBuffer();
@@ -4270,6 +4321,12 @@ namespace Eugenix::Vulkan::Tutorial
                                   _exposureSlots[_frameIndex].buffer));
             }
             EX_TRY(gpuCheckpoint(cmd)); // Composite
+            if (useMotionVectors())
+            {
+                // All lighting consumers are done. Reuse the HDR target for velocity and depth.
+                EX_TRY(motionVectors(_hdr));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             if (useTAA())
             {
                 EX_TRY(resolveTAA());
@@ -4278,6 +4335,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (useDepthOfField())
             {
                 EX_TRY(depthOfField());
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            if (useMotionBlur())
+            {
+                EX_TRY(motionBlur());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
@@ -4348,9 +4410,13 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> _contactPass{{"screen.vert", "BistroContact.frag"}};
         bool _taa = true;
         float _taaSharpen = .35f;
-        uint32_t _taaFrame{};
+        Bistro::MotionBlur _blur;
+        Pass<ShutterFrame> _motionTiles{{"screen.vert", "BistroMotionTiles.frag"}};
+        Pass<ShutterFrame> _motionNeighbors{{"screen.vert", "BistroMotionNeighbors.frag"}};
+        Pass<ShutterFrame> _motionBlur{{"screen.vert", "BistroMotionBlur.frag"}};
+        uint32_t _taaFrame{}, _motionFrame{};
         vec2 _jitterUV{};
-        mat4 _stableVP{1.f}, _previousTaaVP{1.f};
+        mat4 _stableVP{1.f}, _previousMotionVP{1.f};
         std::array<Texture*, 2> _taaHistory{};
         bool _motionView{}, _motionTest{};
         Pass<MotionFrame> _motion{{"screen.vert", "BistroMotion.frag"}};

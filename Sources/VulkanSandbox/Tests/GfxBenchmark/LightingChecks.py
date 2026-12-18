@@ -74,7 +74,8 @@ def main():
     aa = re.findall(r"Bistro AA (\w+) \| frames since cut (\d+)", log)
     expected_aa = ["taa"] * (len(expected_ao) - 6) + ["fxaa"] + ["taa"] * 5
     motion = re.findall(r"Bistro motion vectors (on|off) \| view (on|off) \| sphere (on|off)", log)
-    expected_motion = [("on" if mode == "taa" else "off", "off", "off") for mode in expected_aa]
+    # FXAA also needs velocity for motion blur. TAA stays enabled on the Legacy detour.
+    expected_motion = [("on", "off", "off") for _ in expected_aa]
     if motion != expected_motion:
         raise RuntimeError(f"Unexpected motion vector modes: {motion}")
     if [mode for mode, _ in aa] != expected_aa:
@@ -103,6 +104,9 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    blur = re.findall(r"Bistro motion blur (\w+) ", log)
+    if blur != ["cinema" if mode == "pbr" else "off" for mode in expected]:
+        raise RuntimeError(f"Unexpected motion blur modes {blur}")
     focus = re.findall(r"Bistro DOF (\w+) ", log)
     if focus != ["tour" if mode == "pbr" else "off" for mode in expected]:
         raise RuntimeError(f"Unexpected depth of field modes {focus}")

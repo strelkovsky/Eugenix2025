@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut) и [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut), [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh) и [размытие в движении](#качество-изображения--этап-16--motion-blur). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -38,6 +38,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | Y | Переключить TAA и FXAA и повторить замер |
 | X | Включить или выключить контактные тени в PBR с PCF и повторить замер |
 | Z | Показать или скрыть маску контактных теней |
+| , | В PBR отключить или вернуть размытие в движении и повторить замер |
+| Shift+, | В PBR включить следующий угол затвора и повторить замер |
 | . | В PBR отключить или вернуть глубину резкости и повторить замер |
 | Shift+. | В PBR включить следующий пресет фокуса и повторить замер |
 | Tab | В PBR отключить или вернуть цветокоррекцию и повторить замер |
@@ -4666,7 +4668,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4718,7 +4720,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -4791,7 +4793,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -4832,7 +4834,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -4883,7 +4885,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -4938,7 +4940,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -4997,7 +4999,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "fxaa", "taa") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5025,7 +5027,7 @@ $env:EUGENIX_BISTRO_MOTION_VIEW = "on"
 Build/Vulkan/Release/VulkanSandbox.exe 81
 ```
 
-Верни обе переменные `MOTION_*` в `off` перед обычным замером. В FXAA, режимах инспекции G-Buffer, мешлетов, SSR и AO проход векторов пропускается.
+Верни `EUGENIX_BISTRO_MOTION_TEST` и `EUGENIX_BISTRO_MOTION_VIEW` в `off` перед обычным замером. С этапа 16 в FXAA векторы требуются при включённом Motion Blur. В режимах инспекции G-Buffer, мешлетов, SSR и AO проход векторов пропускается.
 
 ### Данные о движении
 
@@ -5104,7 +5106,7 @@ Forward, Deferred и Compute Lighting используют один проход
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5157,7 +5159,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5201,7 +5203,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "physical", "sunset") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5256,7 +5258,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "manual", "auto") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5315,7 +5317,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "advanced", "lens") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off --motion-blur off
 }
 ```
 
@@ -5365,7 +5367,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "cinema") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off --motion-blur off
 }
 ```
 
@@ -5408,7 +5410,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 2. [BistroBokeh.frag](../../Shaders/GfxBenchmark/BistroBokeh.frag) расширяет область поиска у переднего плана и собирает 48 выборок по спирали Фогеля внутри диафрагмы. Радиус каждого источника ограничивает его вклад. Шейдер отдельно выводит фон и ближний слой с покрытием. Яркость блика не меняет покрытие.
 3. [BistroDofResolve.frag](../../Shaders/GfxBenchmark/BistroDofResolve.frag) на полном разрешении смешивает резкий кадр и размытый фон по радиусу исходного пикселя, затем накладывает передний план. Для крупных бликов дополнительная фильтрация сглаживает рисунок выборок.
 
-С TAA эффект читает готовый HDR-кадр и глубину из канала Z векторов движения, включая тестовую сферу. Обе текстуры истории TAA остаются без размытия. С FXAA глубина восстанавливается из D32, а тональное отображение перенесено в конец сборки слоёв перед FXAA. Оба пути сохраняют исходный замер автоэкспозиции и применяют 3D LUT после оптических эффектов.
+С TAA эффект читает готовый HDR-кадр и глубину из канала Z векторов движения, включая тестовую сферу. Обе текстуры истории TAA остаются без размытия. С FXAA без Motion Blur глубина восстанавливается из D32, а тональное отображение перенесено в конец сборки слоёв перед FXAA. Если включён Motion Blur, глубина берётся из векторов движения, а сборка слоёв сохраняет HDR для следующего прохода. Оба пути сохраняют исходный замер автоэкспозиции и применяют 3D LUT после оптических эффектов.
 
 Эффект работает по видимым поверхностям. У тонких силуэтов возможны ореолы, поскольку скрытые за ними детали фона отсутствуют в буфере глубины. При заметном увеличении радиуса могут стать видны отдельные выборки. Диаметр зрачка и усиление бликов подобраны под сцену.
 
@@ -5420,7 +5422,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "tour", "close", "bokeh") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6 --motion-blur off
 }
 ```
 
@@ -5436,3 +5438,57 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 | `tour` | 0,3312 | 4,8725 | 5,2165 |
 
 Разница медиан полного кадра составила 0,3030 мс (6,63 %). Отдельный интервал DOF лучше отражает стоимость эффекта, поскольку время остальных проходов меняется между запусками. При близком фокусе больше пикселей требуют полного набора выборок, поэтому для `bokeh` время может быть выше.
+
+## Качество изображения · Этап 16 — Motion Blur
+
+В PBR по умолчанию включён `cinema`. Запятая на основной клавиатуре (`,`) выключает и возвращает размытие, `Shift+,` переключает выдержку. Обе комбинации заново запускают замер. Для сравнения с этапом 15 выбери `off`.
+
+| `EUGENIX_BISTRO_MOTION_BLUR` | Угол затвора | Выдержка при 60 кадрах/с |
+| --- | ---: | ---: |
+| `off` | — | Эффект выключен |
+| `short` | 90° | 1/240 с |
+| `cinema` | 180° | 1/120 с |
+| `long` | 360° | 1/60 с |
+
+В **F1 → Shutter** можно плавно менять угол затвора от 0° до 360°, максимальный радиус шлейфа от 1 до 16 пикселей и предел числа пар выборок от 2 до 12. По умолчанию радиус ограничен 12 пикселями и используется до 8 пар на направление. При угле 0° проходы всё ещё выполняются. Для замера без них используй `off`.
+
+Во время проезда сравни брусчатку внизу кадра и фонари по краям. Чтобы увидеть движение объекта отдельно от камеры, отключи глубину резкости и включи **Moving sphere test**. На первых 60 кадрах прогрева движется только полосатая сфера. **U** при TAA показывает исходные векторы. В Legacy, при просмотре векторов, карты CoC и в других диагностических режимах размытие отключается.
+
+### Данные о движении и порядок проходов
+
+TAA и Motion Blur используют один [буфер движения](../../Shaders/GfxBenchmark/BistroMotion.frag). В XY хранится смещение к предыдущему кадру в пикселях без дрожания проекции. Z содержит глубину вдоль оси камеры, у тестовой сферы она отрицательная, у неба равна нулю. Отрицательный W помечает невалидную репроекцию. При смене ракурса и перезапуске первый кадр остаётся резким. С FXAA векторы рассчитываются только при активном Motion Blur, без создания истории TAA.
+
+[MotionBlur.h](MotionBlur.h) хранит параметры затвора. [BistroShutter.glsl](../../Shaders/GfxBenchmark/BistroShutter.glsl) вычисляет половину шлейфа по формуле `смещение × угол / 720` и ограничивает длину в пикселях. В замере движение задаётся фиксированным шагом. В свободном просмотре скорость камеры приводится к интервалу 1/60 с по времени кадра, с ограничением усиления до 8 раз. У тестовой сферы фиксированный шаг сохраняется.
+
+1. [BistroMotionTiles.frag](../../Shaders/GfxBenchmark/BistroMotionTiles.frag) выбирает самый длинный вектор в каждом блоке 8 × 8. Крайние блоки учитывают остаток при нечётных размерах окна.
+2. [BistroMotionNeighbors.frag](../../Shaders/GfxBenchmark/BistroMotionNeighbors.frag) ищет движение в соседних блоках, которое может затронуть текущую область 4 × 4. Это позволяет учесть быстрое движение переднего плана на неподвижном фоне.
+3. [BistroMotionBlur.frag](../../Shaders/GfxBenchmark/BistroMotionBlur.frag) интегрирует цвет симметрично вдоль движения текущего пикселя. Количество выборок зависит от длины шлейфа. Ближние объекты обрабатываются отдельно с проверкой глубины и направления их движения. Пиксели с невалидной историей сохраняют исходный цвет.
+
+Эффект работает в линейном HDR после TAA и глубины резкости. История TAA, автоэкспозиция и 3D LUT от выдержки не зависят. В режиме FXAA тональное отображение выполняется при завершении размытия, перед сглаживанием. В режиме TAA оно остаётся в финальном шейдере вывода.
+
+Используются освободившиеся уровни bloom, исходный HDR и буфер результата SSR. При выключенных отражениях этот последний буфер создаётся при необходимости для FXAA или сочетания TAA с глубиной резкости. На 1920 × 1080 он занимает около 15,8 МиБ без учёта выравнивания.
+
+При перекрытии нескольких быстро движущихся силуэтов один максимальный вектор может пропустить часть движения. У границ кадра недоступны детали за экраном, а за непрозрачными объектами нет данных скрытых поверхностей. Для независимого движения моделей нужны их собственные векторы. Сейчас в Bistro они реализованы у тестовой сферы.
+
+### Проверка
+
+[BistroMotionBlur](MotionBlurChecks.py) сравнивает неподвижный фон, контраст полос сферы, движение камеры и кадры 0 и 210 при сбросе истории. [BistroShaderReload](ShaderReloadChecks.py) проверяет горячую перезагрузку фильтра. На 22 дневных и закатных снимках с `off` максимальное среднее отклонение отдельного цветового канала от этапа 15 составило менее 0,002 из 255. По всем 660 кадрам каждого тура расхождение автоэкспозиции между режимами составило до 0,000002 EV.
+
+[PerformanceTuning.py](PerformanceTuning.py) принимает `--motion-blur off|short|cinema|long` и сохраняет режим в CSV. Профайлер отдельно измеряет **Motion vectors** и **Motion blur**. Второй интервал включает поиск максимальных векторов, обработку соседей и сборку цвета.
+
+```powershell
+foreach ($mode in "off", "short", "cinema", "long") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --dof tour --motion-blur $mode --warmup 1 --runs 6
+}
+```
+
+### Замер на RTX 3060
+
+Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF, контактные тени, IBL, Temporal SSR, Temporal GTAO, TAA, объёмный свет, физическое дневное небо, автоэкспозиция, `lens`, цветокоррекция `cinema` и глубина резкости `tour`. После прогрева каждого режима в одном процессе трижды повторялся цикл `cinema → off → off → cinema`. В таблице приведены медианы шести проездов по 600 кадров на режим.
+
+| Режим | Motion blur, мс | Весь кадр GPU, мс | p95, мс |
+| --- | ---: | ---: | ---: |
+| `off` | — | 5,0805 | 5,6440 |
+| `cinema` | 0,5399 | 5,5910 | 6,1140 |
+
+Разница медиан полного кадра составила 0,5105 мс (10,05 %). Отдельный интервал Motion blur лучше отражает стоимость эффекта, поскольку время остальных проходов меняется между запусками. С TAA векторы движения уже рассчитывались в обоих режимах. При включённых отражениях SSR счётчик ресурсов составил 1665,2 МиБ без размытия и 1665,2 МиБ с ним.
