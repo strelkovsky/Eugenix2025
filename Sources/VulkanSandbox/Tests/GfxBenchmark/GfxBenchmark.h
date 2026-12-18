@@ -878,6 +878,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!aa.empty() && aa != "fxaa" && aa != "taa")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
             _taa = aa.empty() ? _pbr : aa == "taa";
+            const auto contacts = Bistro::environment("EUGENIX_BISTRO_CONTACT_SHADOWS");
+            if (!contacts.empty() && contacts != "on" && contacts != "off" && contacts != "mask")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
+            _contacts = contacts != "off";
+            _contactView = contacts == "mask";
             const auto motionView = Bistro::environment("EUGENIX_BISTRO_MOTION_VIEW");
             const auto motionTest = Bistro::environment("EUGENIX_BISTRO_MOTION_TEST");
             if (!motionView.empty() && motionView != "on" && motionView != "off")
@@ -1235,10 +1240,28 @@ namespace Eugenix::Vulkan::Tutorial
             return useSSR() && _temporalSSR;
         }
 
+        bool useContacts() const
+        {
+            // Ray queries already see these nearby blockers.
+            return _pbr && _contacts && !_rayEnabled && !_meshletView;
+        }
+
+        bool showContacts() const
+        {
+            return useContacts() && _contactView && !_aoView && !(useSSR() && _ssrMask);
+        }
+
+        Texture* lightingTarget() const
+        {
+            // The final composite does not need color until after SSR and bloom.
+            // Reuse it for indirect light, local lights and PCF visibility.
+            return useContacts() ? color : _hdr;
+        }
+
         bool useTAA() const
         {
             // Keep the original sampling grid and presentation for diagnostic views.
-            return _taa && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+            return _taa && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
                    !(_run.finished && usesGBuffer() && _inspect);
         }
 
@@ -1254,7 +1277,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool needsSurfaceData() const
         {
-            return usesGBuffer() || useSSR() || useGTAO();
+            return usesGBuffer() || useSSR() || useGTAO() || (_pbr && _contacts);
         }
 
         Result<> prepareGBuffer()
@@ -1417,7 +1440,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             // Shadow settings change only on restart, which invalidates every pending slot.
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
-                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA()};
+                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1584,6 +1607,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
+                    std::printf("Bistro contacts %s | length %.2f | strength %.2f\n",
+                                useContacts() ? (showContacts() ? "mask" : "on") : "off",
+                                _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
                     std::printf("Bistro motion vectors %s | view %s | sphere %s\n", useTAA() ? "on" : "off",
@@ -1742,6 +1768,19 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_U, false))
                 _motionView = !_motionView;
+            if (shortcuts && _pbr && !_rayEnabled && ImGui::IsKeyPressed(ImGuiKey_X, false))
+            {
+                _contacts = !_contacts;
+                _contactView = false;
+                restart();
+            }
+            if (shortcuts && useContacts() && ImGui::IsKeyPressed(ImGuiKey_Z, false))
+            {
+                _contactView = !_contactView;
+                _aoView = _ssrMask = false;
+                if (!_run.finished)
+                    restart();
+            }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
                 _aoMode = (_aoMode + 1) % int(std::size(aoModes));
@@ -1750,7 +1789,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_J, false))
             {
                 _aoView = !_aoView;
-                _ssrMask = false;
+                _contactView = _ssrMask = false;
                 if (!_run.finished)
                     restart();
             }
@@ -1762,7 +1801,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (shortcuts && useSSR() && ImGui::IsKeyPressed(ImGuiKey_V, false))
             {
                 _ssrMask = !_ssrMask;
-                _aoView = false;
+                _contactView = _aoView = false;
                 if (!_run.finished)
                     restart();
             }
@@ -2312,7 +2351,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 if (ImGui::Checkbox("Temporal SSR + denoising (N)", &_temporalSSR))
                                     restart();
                                 if (ImGui::Checkbox("SSR confidence (V)", &_ssrMask))
-                                    _aoView = false;
+                                    _contactView = _aoView = false;
                                 if (ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                                     _ssrFrame = 0;
@@ -2341,7 +2380,26 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_pbr && ImGui::Combo("Ambient occlusion (G)", &_aoMode, aoModes, IM_ARRAYSIZE(aoModes)))
                         restart();
                     if (ImGui::Checkbox("AO visibility (J)", &_aoView))
-                        _ssrMask = false;
+                        _contactView = _ssrMask = false;
+                    if (_pbr && !_rayEnabled && !_meshletView)
+                    {
+                        if (ImGui::Checkbox("Contact shadows (X)", &_contacts))
+                        {
+                            _contactView = false;
+                            restart();
+                        }
+                        if (_contacts)
+                        {
+                            if (ImGui::Checkbox("Contact visibility (Z)", &_contactView))
+                                _aoView = _ssrMask = false;
+                            bool changed = ImGui::SliderFloat("Contact length", &_contactLength, .05f, 1.f, "%.2f",
+                                                              ImGuiSliderFlags_AlwaysClamp);
+                            changed |= ImGui::SliderFloat("Contact strength", &_contactStrength, 0.f, 1.f, "%.2f",
+                                                          ImGuiSliderFlags_AlwaysClamp);
+                            if (changed)
+                                resetHistory();
+                        }
+                    }
                     if (useGTAO() && ImGui::SliderFloat("GTAO radius", &_aoRadius, .2f, 3.f, "%.2f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                         _aoFrame = 0;
@@ -2718,7 +2776,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (usesGBuffer())
                 begin({_gbuffer[0], _gbuffer[1], _gbuffer[2]}, _depth, load);
             else if (needsSurfaceData())
-                begin({_gbuffer[0], _gbuffer[1], _gbuffer[2], _hdr}, _depth, load);
+                begin({_gbuffer[0], _gbuffer[1], _gbuffer[2], lightingTarget()}, _depth, load);
             else
                 begin({_hdr}, _depth, load);
             if (!usesGBuffer())
@@ -2729,6 +2787,8 @@ namespace Eugenix::Vulkan::Tutorial
                                                                   : _surface;
             use(surface);
             surface.params = p;
+            if (useContacts() && !usesGBuffer())
+                surface.params.sun.w = -1.f;
             // Bindless shading gets material flags from the table. The task stage uses these
             // spare uniforms for cone tests, the material override and the early/late counter index.
             if (usesMeshShader())
@@ -3174,7 +3234,7 @@ namespace Eugenix::Vulkan::Tutorial
                     sample(target);
             }
             if (!usesGBuffer())
-                sample(_hdr);
+                sample(lightingTarget());
             sample(_depth);
             return {};
         }
@@ -3385,18 +3445,30 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> lightGBuffer(Params p)
         {
             const auto inputs = lightingInputs(p);
+            if (useContacts())
+                p.sun.w = -1.f;
+            auto* target = lightingTarget();
             if (_shading == Shading::Deferred)
-                return screenPass(_lighting, p, _hdr, inputs, ScreenMaps::Environment);
+                return screenPass(_lighting, p, target, inputs, ScreenMaps::Environment);
 
             const auto grid = Bistro::lightingGrid(extent, _shading);
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
             // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
-            _hdr->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = inputs, .output = _hdr};
+            target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = inputs, .output = target};
             bindEnvironment();
             EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
-            sample(_hdr);
+            sample(target);
             return {};
+        }
+
+        Result<> drawContactShadows(Params p)
+        {
+            const float phase = useTAA() ? float(_taaFrame % 8) * .125f : 0.f;
+            p.settings = vec4(_contactLength, _contactStrength, phase,
+                              height() / std::tan(.5f * radians(verticalFov)));
+            p.material = vec4(cameraNear, cameraFar, 0, 0);
+            return screenPass(_contactPass, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, color});
         }
 
         Result<> drawAtmosphere(Params p)
@@ -3641,6 +3713,11 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            if (useContacts())
+            {
+                EX_TRY(drawContactShadows(p));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             if (useSSR())
                 EX_TRY(reflectScreen(p));
             auto* sceneColor = useSSR() ? _ssrColor : _hdr;
@@ -3673,9 +3750,9 @@ namespace Eugenix::Vulkan::Tutorial
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
                 else if (_aoView)
                     post.settings.w = 4.f;
-                else if (useSSR() && _ssrMask)
+                else if (showContacts() || (useSSR() && _ssrMask))
                     post.settings.w = 3.f;
-                auto* input = debugAlbedo ? _gbuffer[0] : sceneColor;
+                auto* input = debugAlbedo ? _gbuffer[0] : showContacts() ? _hdr : sceneColor;
                 EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[1], _bloom[2], _bloom[3]},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None));
             }
@@ -3725,6 +3802,9 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
+        bool _contacts = true, _contactView{};
+        float _contactLength = .45f, _contactStrength = .85f;
+        Pass<Params> _contactPass{{"screen.vert", "BistroContact.frag"}};
         bool _taa = true;
         float _taaSharpen = .35f;
         uint32_t _taaFrame{};

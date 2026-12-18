@@ -1,21 +1,12 @@
 """Check actual velocity pixels with the optional Vulkan SDK screenshot layer."""
 
-import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 
 sys.dont_write_bytecode = True
+from BistroCapture import capture_frames, pixels
 from PerformanceTuning import environment
-
-
-def pixels(folder, frame):
-    header = (folder / f"{frame}.ppm").read_bytes().split(b"\n", 4)
-    if header[0] != b"P6" or header[3] != b"255":
-        raise RuntimeError(f"Unexpected screenshot format at frame {frame}")
-    width, height = map(int, header[1:3])
-    return width, height, header[4]
 
 
 def check(folder):
@@ -53,11 +44,8 @@ def check(folder):
 def main():
     with tempfile.TemporaryDirectory(prefix="BistroMotion") as tmp:
         env = environment("performance", aa="taa")
-        env.update(EUGENIX_BISTRO_MOTION_VIEW="on", EUGENIX_BISTRO_MOTION_TEST="on",
-                   VK_INSTANCE_LAYERS="VK_LAYER_KHRONOS_validation;VK_LAYER_LUNARG_screenshot",
-                   VK_SCREENSHOT_FRAMES="0,1,44,59,61,210,211", VK_SCREENSHOT_DIR=tmp + os.sep)
-        subprocess.run([sys.argv[1], "81", "--frames-in-flight", "2", "--frames", "225"],
-                       env=env, check=True)
+        env.update(EUGENIX_BISTRO_MOTION_VIEW="on", EUGENIX_BISTRO_MOTION_TEST="on")
+        capture_frames(sys.argv[1], Path(tmp), env, (0, 1, 44, 59, 61, 210, 211), 225)
         check(Path(tmp))
 
 

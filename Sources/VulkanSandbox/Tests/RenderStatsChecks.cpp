@@ -251,7 +251,16 @@ namespace
             return false;
 
         constexpr PassLayout full{{true, true, false, true}, PassMode::Checkerboard, true, true, true, true, true, true};
-        static_assert(full.intervals() + PassTimings::startupCount - 1 == PassTimings::checkpoints);
+        // The profiler reserves space for all optional labels even though
+        // PCF contact shadows are not needed with ray queries.
+        static_assert(full.intervals() + PassTimings::startupCount == PassTimings::checkpoints);
+        constexpr PassLayout contacts{.mode = PassMode::Deferred, .contacts = true};
+        PassTimings contactPasses;
+        if (!contactPasses.add(std::span(values).first(contacts.intervals()), contacts) ||
+            contactPasses.average(PassTimings::lighting) != 4 ||
+            contactPasses.average(PassTimings::contacts) != 5 ||
+            contactPasses.average(PassTimings::atmosphere) != 6 || contactPasses.shadowTotal() != 0)
+            return false;
         PassTimings combined;
         combined.add(values, full);
         combined.add(values, full);

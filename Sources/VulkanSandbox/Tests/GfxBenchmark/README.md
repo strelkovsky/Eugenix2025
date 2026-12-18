@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -36,6 +36,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | G | В PBR переключить SSAO, GTAO и GTAO с временной фильтрацией и повторить замер |
 | J | Показать или скрыть маску видимости AO |
 | Y | Переключить TAA и FXAA и повторить замер |
+| X | Включить или выключить контактные тени в PBR с PCF и повторить замер |
+| Z | Показать или скрыть маску контактных теней |
 | U | Показать или скрыть векторы движения при включённом TAA |
 | N | Сравнить обычный SSR с временным накоплением и пространственным фильтром |
 | R | Переключить общую карту, локальные пробы и коррекцию параллакса |
@@ -628,6 +630,7 @@ try {
 | Geometry + lighting | Геометрия города, освещение, переходы HDR и глубины к чтению, а в MDI также compute и синхронизация |
 | G-Buffer | Запись материала и нормалей в Deferred без временного отсечения |
 | Deferred lighting | Фрагментный расчёт освещения по G-Buffer и глубине, переход HDR к чтению |
+| Contact shadows | Короткие лучи в экранном пространстве и расчёт прямого солнечного света |
 | Compute lighting | Вычислительный вариант того же прохода с переходами HDR к записи и чтению |
 | SSAO + atmosphere | Исходный общий проход SSAO и рассеяния света |
 | GTAO horizons | Поиск горизонтов в половинном разрешении |
@@ -4651,7 +4654,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4703,7 +4706,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off
 }
 ```
 
@@ -4776,7 +4779,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off
 }
 ```
 
@@ -4817,7 +4820,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off
 }
 ```
 
@@ -4868,7 +4871,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off
 }
 ```
 
@@ -4923,7 +4926,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off
 }
 ```
 
@@ -4982,7 +4985,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "fxaa", "taa") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off
 }
 ```
 
@@ -5056,3 +5059,50 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 | TAA | 0,066 | 0,320 | 4,117 | 4,575 |
 
 Разница полного кадра с FXAA составила 0,374 мс (+10,0 %). По сравнению с отдельным замером этапа 7 суммарное время векторов и TAA resolve выросло с 0,271 до 0,386 мс. Суммарный объём ресурсов по счётчику Bistro остался на уровне 1658,5 МиБ при запуске с TAA.
+
+## Качество изображения · Этап 9 — Contact Shadows
+
+**X** включает и выключает контактные тени с повторным замером, **Z** показывает их маску. Для сравнения посмотри на колёса скутера, ножки стульев у кафе и углубления фасада. На маске белый означает отсутствие дополнительного затенения. Чем темнее участок, тем сильнее ослабляется прямой свет солнца. Участки в полной тени PCF остаются белыми на этой маске. В режиме маски используется FXAA без смещений камеры.
+
+В панели **F1** можно изменить длину луча **Contact length** (0,05–1,0 единицы сцены, по умолчанию 0,45) и интенсивность **Contact strength** (0–1, по умолчанию 0,85). Для полного отключения прохода используй **X**. Нулевая интенсивность сохраняет проход и расходы на расчёт света.
+
+```powershell
+$env:EUGENIX_BISTRO_PROFILE = "performance"
+$env:EUGENIX_BISTRO_LIGHTING = "pbr"
+$env:EUGENIX_BISTRO_CONTACT_SHADOWS = "on"    # on, off, mask
+Build/Vulkan/Release/VulkanSandbox.exe 81
+```
+
+Контактные тени включены по умолчанию для PBR с тенями PCF. В Legacy, при аппаратных тенях Ray Query и в режиме визуализации мешлетов этот проход пропускается. Для повторения прежних замеров PBR укажи `--contacts off` в [PerformanceTuning.py](PerformanceTuning.py).
+
+### Расчёт прямого света
+
+1. [BistroLighting.glsl](../../Shaders/GfxBenchmark/BistroLighting.glsl) сохраняет видимость солнца после PCF в альфа-канале HDR. В RGB остаются свет фонарей, IBL и свечение материалов. На этом шаге [GfxBenchmark](GfxBenchmark.h) использует буфер, который освободится к моменту финального сведения.
+2. Когда глубина всей сцены готова, [BistroContact.frag](../../Shaders/GfxBenchmark/BistroContact.frag) проецирует короткий луч к солнцу и проверяет до 16 точек на отрезке до 48 пикселей. Между концами отрезка линейно интерполируется обратная глубина. Смещение начала луча по геометрической нормали и проверка высоты над принимающей поверхностью ограничивают самозатенение.
+3. Видимость плавно возвращается к PCF у края экрана, на конце луча и при удалении от камеры с 18 до 32 единиц сцены. При включённом TAA фаза выборок меняется по циклу из восьми кадров. Для FXAA шаблон фиксирован. Дополнительной истории контактных теней нет.
+4. Видимость PCF умножается на видимость контакта. [Общая функция солнечного света](../../Shaders/GfxBenchmark/BistroSun.glsl) добавляет прямое освещение до SSR и bloom. Фонари и непрямое освещение не умножаются на маску. SSR получает уже затенённую сцену.
+
+Forward, Deferred и Compute Lighting используют один проход. При включении контактов в Forward расчёт солнечного света переносится на этап после растеризации и использует упакованные материалы G-Buffer. Поэтому возможны небольшие отличия в бликах и цвете. Если в Forward отключены SSR и GTAO, для контактов потребуются три текстуры G-Buffer по 4 байта на пиксель. В стандартном профиле они уже существуют.
+
+### Ограничения и проверка
+
+Экранная глубина описывает ближайший видимый слой. Объекты за границей кадра и скрытые за другой поверхностью могут не дать контакта. На тонких объектах и при скользящем угле камеры возможны разрывы. Слишком длинный луч увеличивает риск ложных теней от соседней геометрии.
+
+[BistroContacts](ContactChecks.py) сравнивает кадр 44 в трёх режимах при одинаковой сетке пикселей без SSR. Тест проверяет, что маска полутоновая, под препятствиями есть затемнение и большая часть изображения вне маски остаётся стабильной. В Windows он регистрируется при наличии сцены, Python и слоя снимков Vulkan SDK. [BistroLighting](LightingChecks.py) проверяет переключение **X**, сохранение геометрии и повторное использование карт освещения.
+
+```powershell
+foreach ($mode in "off", "on") {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6
+}
+```
+
+### Замер на RTX 3060
+
+Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF, IBL, Temporal SSR, Temporal GTAO и TAA. После одного прогрева каждого режима трижды повторялся цикл on → off → off → on в одном процессе. Приведены медианы шести проездов по 600 кадров для каждого режима.
+
+| Режим | Deferred lighting, мс | Contact shadows, мс | Кадр GPU, мс | p95, мс | Ресурсы, МиБ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PCF | 0,296 | — | 4,097 | 4,545 | 1658,5 |
+| PCF + контакты | 0,286 | 0,257 | 4,321 | 4,763 | 1658,5 |
+
+Время полного кадра выросло на 0,224 мс (+5,5 %). В интервал Contact shadows входит и расчёт прямого света солнца, который при выключенном эффекте выполняет основной шейдер освещения.

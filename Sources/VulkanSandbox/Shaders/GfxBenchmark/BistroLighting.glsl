@@ -70,21 +70,7 @@ vec4 shadeLegacy(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
 
 #include "BistroIBL.glsl"
 
-vec3 directBRDF(vec3 n, vec3 v, vec3 l, float nv, float alpha2, vec3 f0, vec3 diffuse)
-{
-    float nl = dot(n, l);
-    if (nl <= 0.0)
-        return vec3(0);
-
-    vec3 h = v + l;
-    h *= inversesqrt(max(dot(h, h), 1e-8));
-    float nh = clamp(dot(n, h), 0.0, 1.0);
-    float vh = clamp(dot(v, h), 0.0, 1.0);
-    float distribution = distributionGGX(nh, alpha2);
-    float smith = visibilitySmith(nv, nl, alpha2);
-    vec3 fresnel = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
-    return nl * ((1.0 - fresnel) * diffuse / pi + fresnel * distribution * smith);
-}
+#include "BistroSun.glsl"
 
 vec3 streetRadiance(vec3 r, float rough)
 {
@@ -112,9 +98,10 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     vec3 f0 = materialF0(base, rm.y, flags.y);
     vec3 diffuse = base * (1.0 - rm.y);
 
-    vec3 sunBRDF = directBRDF(n, v, sun.xyz, nv, alpha * alpha, f0, diffuse);
-    float transmission = max(0.0, -dot(n, sun.xyz)) * flags.x;
-    vec3 direct = vec3(8.7, 6.75, 4.65) * lit * (sunBRDF + transmission * diffuse / pi);
+    // With contact shadows the scene depth is ready only after rasterization.
+    // Carry PCF visibility to the sun pass and shade all other lights here.
+    bool delaySun = sun.w < 0.0;
+    vec3 direct = delaySun ? vec3(0) : sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
     for (int i = 0; i < lamps.length(); ++i)
     {
         vec3 delta = lamps[i] - world;
@@ -147,5 +134,5 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
         reflection = streetRadiance(r, rough);
     }
     vec3 indirect = (1.0 - response) * diffuse * ambient + response * reflection;
-    return vec4(direct + indirect + 6.0 * emissive, 1.0);
+    return vec4(direct + indirect + 6.0 * emissive, delaySun ? lit : 1.0);
 }

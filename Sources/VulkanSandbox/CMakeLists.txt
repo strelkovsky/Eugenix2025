@@ -313,7 +313,9 @@ if(BUILD_TESTING)
                 if(EXISTS "${sdkBin}/VkLayer_screenshot.json")
                     add_test(NAME BistroMotion COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/MotionChecks.py" "$<TARGET_FILE:VulkanSandbox>")
-                    set_tests_properties(BistroMotion PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+                    add_test(NAME BistroContacts COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ContactChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    set_tests_properties(BistroMotion BistroContacts PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
                         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
                 endif()
 
