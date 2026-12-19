@@ -958,6 +958,12 @@ namespace Eugenix::Vulkan::Tutorial
             if (!aa.empty() && aa != "fxaa" && aa != "taa")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
             _taa = aa.empty() ? _pbr : aa == "taa";
+            const auto tsr = Bistro::environment("EUGENIX_BISTRO_TSR");
+            if (!tsr.empty() && tsr != "off" && tsr != "85" && tsr != "75" && tsr != "67")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TSR must be off, 85, 75 or 67");
+            _tsr = tsr == "85" ? 1 : tsr == "75" ? 2 : tsr == "67" ? 3 : 0;
+            if (_tsr && !_taa)
+                return fail(ErrorKind::Initialization, "TSR requires EUGENIX_BISTRO_AA=taa");
             const auto contacts = Bistro::environment("EUGENIX_BISTRO_CONTACT_SHADOWS");
             if (!contacts.empty() && contacts != "on" && contacts != "off" && contacts != "mask")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
@@ -1354,6 +1360,18 @@ namespace Eugenix::Vulkan::Tutorial
             return prepareExposure();
         }
 
+        static constexpr unsigned renderScales[] = {100, 85, 75, 67};
+
+        unsigned renderScale() const
+        {
+            return _taa ? renderScales[_tsr] : 100;
+        }
+
+        bool useTSR() const
+        {
+            return useTAA() && _tsr != 0;
+        }
+
         Result<> resizeSample() override
         {
             _staticCascades = nullptr;
@@ -1381,15 +1399,23 @@ namespace Eugenix::Vulkan::Tutorial
             _aoRaw = nullptr;
             _aoHistory = {};
             _taaHistory = {};
-            _nearField = nullptr;
+            _nearField = _displayMotion = _displayScratch = nullptr;
+            _displayTiles = _displayNeighbors = _displayPacked = _displayFar = nullptr;
+            auto scaled = [scale = renderScale()](uint32_t n) { return std::max(1u, (n * scale + 50) / 100); };
+            _renderExtent = {scaled(extent.width), scaled(extent.height)};
+            _sceneColor = color;
+            if (renderScale() != 100)
+            {
+                EX_ASSIGN(_sceneColor, texture(_renderExtent));
+            }
             _profiler.memory.gbuffer = 0;
-            EX_ASSIGN(_hdr, texture(extent));
-            EX_ASSIGN(_depth, texture(extent, VK_FORMAT_D32_SFLOAT));
+            EX_ASSIGN(_hdr, texture(_renderExtent));
+            EX_ASSIGN(_depth, texture(_renderExtent, VK_FORMAT_D32_SFLOAT));
             _pyramid = _atlas = _ssrColor = nullptr;
-            _canSpd = _spdScratch && extent.width <= 4096 && extent.height <= 4096;
+            _canSpd = _spdScratch && _renderExtent.width <= 4096 && _renderExtent.height <= 4096;
             if (_requestSpd && !_canSpd)
                 std::puts("Bistro spd unavailable, using mips");
-            auto size = extent;
+            auto size = _renderExtent;
             for (auto& level : _bloom)
             {
                 size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
@@ -1402,6 +1428,8 @@ namespace Eugenix::Vulkan::Tutorial
             auto& targets = _profiler.memory.targets;
             targets = color->allocationBytes() + depth->allocationBytes() + _hdr->allocationBytes() +
                       _depth->allocationBytes() + _air->allocationBytes() + _lens->allocationBytes();
+            if (_sceneColor != color)
+                targets += _sceneColor->allocationBytes();
             for (const auto* level : _bloom)
                 targets += level->allocationBytes();
             restart();
@@ -1506,7 +1534,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             // The final composite does not need color until after SSR and bloom.
             // Reuse it for indirect light, local lights and raster visibility.
-            return useContacts() ? color : _hdr;
+            return useContacts() ? _sceneColor : _hdr;
         }
 
         bool usePhysicalSky() const
@@ -1638,27 +1666,27 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareGBuffer()
         {
             // Like the optional Hi-Z targets, these live until the next resize.
-            const bool blurScratch = useMotionBlur() && (!useTAA() || useDepthOfField());
+            const bool blurScratch = !useTSR() && useMotionBlur() && (!useTAA() || useDepthOfField());
             if ((useSSR() || blurScratch) && !_ssrColor)
             {
-                EX_ASSIGN(_ssrColor, texture(extent));
+                EX_ASSIGN(_ssrColor, texture(_renderExtent));
                 _profiler.memory.targets += _ssrColor->allocationBytes();
             }
             if (useTemporalSSR() && !_ssrReceiver)
             {
                 for (auto& target : _ssrHistory)
                 {
-                    EX_ASSIGN(target, texture(extent));
+                    EX_ASSIGN(target, texture(_renderExtent));
                     _profiler.memory.targets += target->allocationBytes();
                 }
-                EX_ASSIGN(_ssrReceiver, texture(extent));
+                EX_ASSIGN(_ssrReceiver, texture(_renderExtent));
                 _profiler.memory.targets += _ssrReceiver->allocationBytes();
             }
             if (!needsSurfaceData() || _gbuffer.front())
                 return {};
             for (auto& target : _gbuffer)
             {
-                EX_ASSIGN(target, texture(extent, VK_FORMAT_R8G8B8A8_UNORM));
+                EX_ASSIGN(target, texture(_renderExtent, VK_FORMAT_R8G8B8A8_UNORM));
                 target->nearest = true;
                 _profiler.memory.gbuffer += target->allocationBytes();
             }
@@ -1816,7 +1844,7 @@ namespace Eugenix::Vulkan::Tutorial
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
                                             useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(),
-                                            drawRain(), drawDroplets()};
+                                            drawRain(), drawDroplets(), useTSR()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -2019,6 +2047,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro TSR %u%% | render %ux%u | output %ux%u\n", renderScale(),
+                                _renderExtent.width, _renderExtent.height, extent.width, extent.height);
                     std::printf("Bistro motion vectors %s | view %s | sphere %s\n", useMotionVectors() ? "on" : "off",
                                 useTAA() && _motionView ? "on" : "off", useMotionVectors() && _motionTest ? "on" : "off");
                     std::printf("Bistro submission %s | %.1f camera calls | %.1f indirect commands\n",
@@ -2028,7 +2058,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 Bistro::VideoMemory::mib(_profiler.memory.gbuffer));
                     if (const auto group = Bistro::lightingGroup(_shading))
                     {
-                        const auto grid = Bistro::lightingGrid(extent, _shading);
+                        const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
                         std::printf("Bistro compute lighting | %ux%u local | %ux%u groups | 1 dispatch\n",
                                     group, group, grid.width, grid.height);
                     }
@@ -2072,7 +2102,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     _sunRadius, Bistro::VideoMemory::mib(filterBytes()));
                     if (checkerboardShadows())
                     {
-                        const auto grid = Bistro::shadowGrid(extent, true);
+                        const auto grid = Bistro::shadowGrid(_renderExtent, true);
                         std::printf("Bistro checkerboard | %ux%u groups/pass | alternating parity | 1 fill\n",
                                     grid.width, grid.height);
                     }
@@ -2149,6 +2179,16 @@ namespace Eugenix::Vulkan::Tutorial
             // The probe contains shaded surfaces. Rebuild it before starting a fresh tour.
             _lightingReady = false;
             restart();
+        }
+
+        void changeAA()
+        {
+            // RasterLesson recreates the targets after controls and before recording.
+            // Keep the selected scale while FXAA temporarily restores native rendering.
+            if (_tsr)
+                targetsDirty = true;
+            else
+                restart();
         }
 
         void update(float dt) override
@@ -2255,10 +2295,16 @@ namespace Eugenix::Vulkan::Tutorial
                 _ssrMask = false;
                 restart();
             }
+            if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Home, false))
+            {
+                _tsr = _taa ? (_tsr + 1) % IM_ARRAYSIZE(renderScales) : 1;
+                _taa = true;
+                targetsDirty = true;
+            }
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Y, false))
             {
                 _taa = !_taa;
-                restart();
+                changeAA();
             }
             if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_U, false))
                 _motionView = !_motionView;
@@ -2954,9 +3000,13 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     }
                     if (ImGui::Checkbox("Temporal AA (Y)", &_taa))
-                        restart();
+                        changeAA();
                     if (useTAA())
                     {
+                        if (ImGui::Combo("TSR (Home)", &_tsr, "Native\0" "85%\0" "75%\0" "67%\0"))
+                            targetsDirty = true;
+                        ImGui::Text("Render %u x %u  ->  %u x %u", _renderExtent.width, _renderExtent.height,
+                                    extent.width, extent.height);
                         ImGui::SliderFloat("TAA sharpening", &_taaSharpen, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Checkbox("Motion vectors (U)", &_motionView);
@@ -3170,7 +3220,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("Submission   %s", Bistro::submissionName(_submission));
                 if (const auto group = Bistro::lightingGroup(_shading))
                 {
-                    const auto grid = Bistro::lightingGrid(extent, _shading);
+                    const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
                     ImGui::Text("Compute lighting %ux%u | %ux%u groups", group, group, grid.width, grid.height);
                 }
                 else
@@ -3323,8 +3373,8 @@ namespace Eugenix::Vulkan::Tutorial
             _stableVP = p.vp;
             if (useTAA() && _taaFrame)
             {
-                const auto shift = Bistro::taaJitter(_taaFrame);
-                _jitterUV = vec2(shift[0] / width(), shift[1] / height());
+                const auto shift = Bistro::taaJitter(_taaFrame, useTSR());
+                _jitterUV = vec2(shift[0] / _renderExtent.width, shift[1] / _renderExtent.height);
                 for (int i = 0; i < 4; ++i)
                 {
                     p.vp[i].x += 2.f * _jitterUV.x * p.vp[i].w;
@@ -3606,8 +3656,8 @@ namespace Eugenix::Vulkan::Tutorial
                 surface.params.material = vec4(_testCones && _masterCulling, _forceSingle, load, 0);
                 // Exposure, bloom and haze are only read in separate post-processing passes.
                 constexpr float tolerance = 4.f * std::numeric_limits<float>::epsilon();
-                const float pad = _pixelPad + tolerance * float(std::max(width(), height()));
-                surface.params.settings = vec4(float(width()), float(height()), pad, float(_meshletView));
+                const float pad = _pixelPad + tolerance * float(std::max(_renderExtent.width, _renderExtent.height));
+                surface.params.settings = vec4(float(_renderExtent.width), float(_renderExtent.height), pad, float(_meshletView));
             }
         }
 
@@ -3699,7 +3749,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (target)
                 return {};
 
-            const VkExtent2D half{(extent.width + 1) / 2, (extent.height + 1) / 2};
+            const VkExtent2D half{(_renderExtent.width + 1) / 2, (_renderExtent.height + 1) / 2};
             const auto levels = std::bit_width(std::max(half.width, half.height));
             const VkExtent2D atlas{half.width + (half.width + 1) / 2, half.height + levels};
             target = &images.emplace_back();
@@ -3721,8 +3771,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _atlas->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 Inputs inputs{.vertices = _spdScratch, .textures = {_depth}, .output = _atlas};
-                EX_TRY(dispatch("BistroSpd.comp", inputs, {}, (extent.width + 63) / 64,
-                                (extent.height + 63) / 64));
+                EX_TRY(dispatch("BistroSpd.comp", inputs, {}, (_renderExtent.width + 63) / 64,
+                                (_renderExtent.height + 63) / 64));
                 sample(_atlas);
                 return {};
             }
@@ -3821,7 +3871,7 @@ namespace Eugenix::Vulkan::Tutorial
             const uint32_t culling = frustum.cull ? 1u + uint32_t(activeFrustumBounds()) : 0u;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
-                            uint32_t(_historyValid), _stableVP, ivec2(width(), height()), _hizMode,
+                            uint32_t(_historyValid), _stableVP, ivec2(_renderExtent.width, _renderExtent.height), _hizMode,
                             uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds),
                             uint32_t(_occlusionScope), uint32_t(_batchMaterials.size()), uint32_t(_primitives.size())};
             _cull.params.windMargin = windMargin();
@@ -4239,7 +4289,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (useCSM())
                 EX_TRY(updateCascades(p));
 
-            const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
+            const float focalPixels = .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov));
             if (_submission != Submission::Direct)
                 EX_TRY(drawIndirect(p, focalPixels, visibility));
             else
@@ -4309,7 +4359,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Texture*> shadowTarget(VkFormat format)
         {
             auto* target = &images.emplace_back();
-            EX_TRY(target->init(_device, _deviceMemoryProperties, extent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
+            EX_TRY(target->init(_device, _deviceMemoryProperties, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
                                 BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
@@ -4340,7 +4390,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Never bind an uninitialized image on a cut or after recreating the targets.
             auto* current = _shadowHistory[_shadowFrame & 1];
             auto* previous = _shadowFrame ? _shadowHistory[(_shadowFrame & 1) ^ 1] : _sunMask;
-            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
             current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings = {.textures = {nullptr, _gbuffer[1], nullptr, _depth, _sunMask, previous},
@@ -4457,7 +4507,7 @@ namespace Eugenix::Vulkan::Tutorial
                           .instances = vertices, .extra = _city.indices,
                           .textures = {nullptr, _gbuffer[1], nullptr, _depth}, .output = _sunMask};
             EX_ASSIGN(inputs.constants, writeUniforms(&p, sizeof(p)));
-            const auto grid = Bistro::shadowGrid(extent, checkerboardShadows());
+            const auto grid = Bistro::shadowGrid(_renderExtent, checkerboardShadows());
             EX_TRY(dispatch(rayKernel(), inputs, sampling, grid.width, grid.height, 1, &_rays->table));
             if (checkerboardShadows())
             {
@@ -4487,7 +4537,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_shading == Shading::Deferred)
                 return screenPass(_lighting, p, target, inputs, ScreenMaps::Environment);
 
-            const auto grid = Bistro::lightingGrid(extent, _shading);
+            const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
             // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
             target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -4502,9 +4552,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const float phase = useTAA() ? float(_taaFrame % 8) * .125f : 0.f;
             p.settings = vec4(_contactLength, _contactStrength, phase,
-                              height() / std::tan(.5f * radians(verticalFov)));
+                              _renderExtent.height / std::tan(.5f * radians(verticalFov)));
             p.material = vec4(cameraNear, cameraFar, 0, 0);
-            return screenPass(_contactPass, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, color});
+            return screenPass(_contactPass, p, _hdr, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _sceneColor});
         }
 
         vec4 fogParameters(float phase) const
@@ -4519,7 +4569,7 @@ namespace Eugenix::Vulkan::Tutorial
             // These half-resolution targets are overwritten later by atmosphere and bloom.
             auto* raw = _bloom.front();
             auto* filtered = _air;
-            p.settings = vec4(_gi.radius, .5f * height() / std::tan(.5f * radians(verticalFov)),
+            p.settings = vec4(_gi.radius, .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov)),
                               float(_giFrame % 8), _gi.radianceLimit);
             EX_TRY(screenPass(_giTrace, p, raw, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _hdr}));
             EX_TRY(gpuCheckpoint(cmd));
@@ -4591,7 +4641,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _profiler.memory.targets += _aoRaw->allocationBytes();
                 }
                 auto trace = p;
-                trace.settings = vec4(_aoRadius, .5f * float(height()) / std::tan(.5f * radians(verticalFov)),
+                trace.settings = vec4(_aoRadius, .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov)),
                                       float(_aoFrame % 8), 0);
                 EX_TRY(screenPass(_gtao, trace, _aoRaw, {nullptr, _gbuffer[1], nullptr, _depth}));
                 EX_TRY(gpuCheckpoint(cmd));
@@ -4636,7 +4686,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto* current = _ssrHistory[_ssrFrame & 1];
             auto* previous = _ssrFrame ? _ssrHistory[(_ssrFrame & 1) ^ 1] : _ssrColor;
             const Reprojection frame{p.inverseVP, _ssrFrame ? _previousSSRVP : mat4(0.f)};
-            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings = {.textures = {_gbuffer[0], _gbuffer[1], _ssrFrame ? _ssrReceiver : _ssrColor,
                                      _depth, _ssrColor, previous},
@@ -4673,7 +4723,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindEnvironment();
             bindings.cube = _pyramid;
             p.settings = vec4(_ssrDistance, cameraNear, useTemporalSSR() ? 1.f : 0.f, 0);
-            const auto grid = Bistro::lightingGrid(extent, Shading::Compute);
+            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             EX_TRY(run(Kernel<Params>{"BistroSSR.comp", p}, grid.width, grid.height));
             sample(_ssrColor);
             EX_TRY(gpuCheckpoint(cmd));
@@ -4704,8 +4754,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const float a = float(frame % 180) * (two_pi<float>() / 180.f);
                 return vec4(1.25f * std::sin(a), .15f * std::sin(2 * a), 2.4f + .3f * std::cos(a), .26f);
             };
-            const float focal = .5f * height() / std::tan(.5f * radians(verticalFov));
-            begin({color, velocity}, nullptr, true);
+            const float focal = .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov));
+            begin({_sceneColor, velocity}, nullptr, true);
             bindings = {.textures = {_depth}};
             select(_quad);
             use(_motionTestPass);
@@ -4714,7 +4764,7 @@ namespace Eugenix::Vulkan::Tutorial
                                       vec4(_jitterUV, 0, 0)};
             EX_TRY(vertices(3));
             end();
-            sample(color);
+            sample(_sceneColor);
             sample(velocity);
             return {};
         }
@@ -4749,6 +4799,24 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 jitter;
         };
 
+        // Native post effects borrow the consumed scene targets. With TSR these are
+        // smaller than the display, so allocate matching scratch only for active effects.
+        Result<> displayTarget(Texture*& target, unsigned divisor = 1)
+        {
+            if (!target)
+            {
+                const VkExtent2D size{std::max(1u, extent.width / divisor), std::max(1u, extent.height / divisor)};
+                EX_ASSIGN(target, texture(size));
+                _profiler.memory.targets += target->allocationBytes();
+            }
+            return {};
+        }
+
+        Texture* displayMotion() const
+        {
+            return useTSR() ? _displayMotion : _hdr;
+        }
+
         Result<> resolveTAA()
         {
             if (!_taaHistory.front())
@@ -4760,12 +4828,29 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
             // Graphics submissions are ordered, regardless of the swapchain image or frame slot.
-            auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : color;
+            auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : _sceneColor;
             result = _taaHistory[_taaFrame & 1];
-            const TemporalFrame frame{vec4(_jitterUV, 0, 0)};
-            EX_TRY(screenPass(_taaResolve, frame, result, {color, _hdr, previous}));
+            const TemporalFrame frame{vec4(_jitterUV, extent.width, extent.height)};
+            if (useTSR() && (useDepthOfField() || useMotionBlur() || _motionView))
+            {
+                // Export the same unjittered surface sample for full-resolution lens effects.
+                EX_TRY(displayTarget(_displayMotion));
+                begin({result, _displayMotion}, nullptr);
+                bindings = {.textures = {_sceneColor, _hdr, previous}};
+                select(_quad);
+                use(_tsrMotion);
+                _tsrMotion.params = frame;
+                EX_TRY(vertices(3));
+                end();
+                sample(result);
+                sample(_displayMotion);
+            }
+            else
+            {
+                EX_TRY(screenPass(useTSR() ? _tsrResolve : _taaResolve, frame, result, {_sceneColor, _hdr, previous}));
+            }
             if (_motionView)
-                result = _hdr;
+                result = displayMotion();
             ++_taaFrame;
             return {};
         }
@@ -4926,12 +5011,21 @@ namespace Eugenix::Vulkan::Tutorial
             // Bloom is already composited. Its 1/8 and 1/4 levels can now hold local motion bounds.
             auto* tiles = _bloom[2];
             auto* neighbors = _bloom[1];
-            EX_TRY(screenPass(_motionTiles, frame, tiles, {_hdr}));
+            if (useTSR())
+            {
+                EX_TRY(displayTarget(_displayTiles, 8));
+                EX_TRY(displayTarget(_displayNeighbors, 4));
+                tiles = _displayTiles;
+                neighbors = _displayNeighbors;
+            }
+            EX_TRY(screenPass(_motionTiles, frame, tiles, {displayMotion()}));
             EX_TRY(screenPass(_motionNeighbors, frame, neighbors, {tiles}));
 
             // SSR has separate history. Its resolved color is dead after HDR composition.
-            auto* target = result == color ? _ssrColor : color;
-            EX_TRY(screenPass(_motionBlur, frame, target, {result, _hdr, neighbors},
+            if (useTSR() && result == color)
+                EX_TRY(displayTarget(_displayScratch));
+            auto* target = result != color ? color : useTSR() ? _displayScratch : _ssrColor;
+            EX_TRY(screenPass(_motionBlur, frame, target, {result, displayMotion(), neighbors},
                               ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
             result = target;
             return {};
@@ -4949,6 +5043,13 @@ namespace Eugenix::Vulkan::Tutorial
             // Bloom and atmosphere have been consumed. Reuse their half-resolution targets.
             auto* packed = _bloom.front();
             auto* farField = _air;
+            if (useTSR())
+            {
+                EX_TRY(displayTarget(_displayPacked, 2));
+                EX_TRY(displayTarget(_displayFar, 2));
+                packed = _displayPacked;
+                farField = _displayFar;
+            }
             if (!_nearField)
             {
                 EX_ASSIGN(_nearField, texture(packed->extent));
@@ -4962,7 +5063,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec4(_exposure, float(useAutoExposure()), float(_dof.visualize), 0)};
 
             // Motion.z covers the test sphere too. Preserve velocity and linear HDR for motion blur.
-            auto* depths = useMotionVectors() ? _hdr : _depth;
+            auto* depths = useMotionVectors() ? displayMotion() : _depth;
             EX_TRY(screenPass(_dofPrefilter, frame, packed, {result, depths}));
             begin({farField, _nearField}, nullptr);
             bindings = {.textures = {packed}};
@@ -5007,7 +5108,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.textures = {_lampAtlas}};
             select(_quad);
             use(_rain);
-            p.settings = vec4(float(width()), float(height()), 0, 0);
+            p.settings = vec4(float(_renderExtent.width), float(_renderExtent.height), 0, 0);
             _rain.params = p;
             EX_TRY(vertices(6, Bistro::Weather::drops));
             end();
@@ -5018,6 +5119,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            result = _sceneColor;
             // VulkanSampleApp supplies the global F10 switch each frame. Record only the
             // effective frustum test in the queue, independently of Hi-Z and task cones.
             if (_masterCulling != _stats.queue.frustumCulling)
@@ -5047,7 +5149,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _weather.seconds = float(_run.submitted) / 60.f;
             const auto p = camera(cursor);
             // Capture the phase before denoiseShadows advances the history for the next frame.
-            const float phase = checkerboardShadows() ? Bistro::shadowPhase(extent, _shadowFrame) : 0.f;
+            const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
             EX_TRY(renderCity(p, visibility));
@@ -5113,7 +5215,7 @@ namespace Eugenix::Vulkan::Tutorial
                 view.settings.w = float(_inspect);
                 view.material.w = phase;
                 const auto inputs = lightingInputs(view, _inspect == 8 || _inspect == 9);
-                EX_TRY(screenPass(_inspector, view, color, inputs));
+                EX_TRY(screenPass(_inspector, view, _sceneColor, inputs));
             }
             else
             {
@@ -5145,7 +5247,7 @@ namespace Eugenix::Vulkan::Tutorial
                     post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
                 auto* last = mode == Bloom::Lens ? _lens : _bloom[first + 2];
                 auto* nearGlow = showLocalShadows() ? _lampAtlas : _bloom[first];
-                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, nearGlow, _bloom[first + 1], last},
+                EX_TRY(screenPass(_post, post, _sceneColor, {input, _depth, _air, nearGlow, _bloom[first + 1], last},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
                                   _exposureSlots[_frameIndex].buffer));
             }
@@ -5174,7 +5276,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (drawDroplets())
             {
                 // Both scratch targets are free after motion blur. Keep the TAA history clean.
-                auto* target = result == color ? _hdr : color;
+                auto* target = result == color ? displayMotion() : color;
                 const vec4 lens(_weather.seconds, _dropDensity, _dropRefraction, float(useTAA()));
                 EX_TRY(screenPass(_dropletPass, lens, target, {result}));
                 result = target;
@@ -5271,6 +5373,12 @@ namespace Eugenix::Vulkan::Tutorial
         bool _contacts = true, _contactView{};
         float _contactLength = .45f, _contactStrength = .85f;
         Pass<Params> _contactPass{{"screen.vert", "BistroContact.frag"}};
+        VkExtent2D _renderExtent{};
+        int _tsr{};
+        Texture *_sceneColor{}, *_displayMotion{}, *_displayScratch{};
+        Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};
+        Pass<TemporalFrame> _tsrResolve{{"screen.vert", "BistroTSR.frag"}};
+        Pass<TemporalFrame> _tsrMotion{{"screen.vert", "BistroTSRMotion.frag"}};
         bool _taa = true;
         float _taaSharpen = .35f;
         Bistro::MotionBlur _blur;

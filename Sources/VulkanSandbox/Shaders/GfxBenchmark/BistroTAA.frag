@@ -2,12 +2,25 @@
 
 layout(std140, binding = 0) uniform TemporalFrame
 {
-    vec4 jitter; // Current projection shift in UV units.
+    vec4 jitter; // XY projection shift in render UV, ZW display size in pixels.
 };
 layout(binding = 5) uniform sampler2D scene;
 layout(binding = 6) uniform sampler2D velocity;
 layout(binding = 7) uniform sampler2D previous;
 layout(location = 0) out vec4 resolved;
+
+#ifdef OUTPUT_MOTION
+layout(location = 1) out vec4 displayMotion;
+#endif
+
+vec4 readMotion(ivec2 pixel)
+{
+    vec4 v = texelFetch(velocity, pixel, 0);
+#ifdef TSR
+    v.xy *= jitter.zw / vec2(textureSize(velocity, 0));
+#endif
+    return v;
+}
 
 const float mixedCoverage = -65504.0; // Outside the signed scene depth range.
 
@@ -35,16 +48,20 @@ vec3 clipHistory(vec3 history, vec3 lo, vec3 hi)
     return center + delta / max(1.0, max(unit.x, max(unit.y, unit.z)));
 }
 
-vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
+vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float historyDepth)
 {
     // Centre the reconstruction kernel on the stable grid. Use it even when the
     // previous frame is invalid (camera cut, disocclusion or a screen border).
     ivec2 size = textureSize(scene, 0);
-    vec2 shift = jitter.xy * vec2(size);
     vec3 center = encodeColor(current);
     vec3 lo = center, hi = center;
     vec3 sum = vec3(0), squares = vec3(0), filtered = vec3(0);
     float kernel = 0.0;
+#ifdef TSR
+    // At fast silhouettes the depth test can reject the entire history.
+    // Widen the current footprint there to antialias wires and railings.
+    float soften = motion.w < 0.0 ? 1.0 : smoothstep(.5, 4.0, length(motion.xy));
+#endif
     historyDepth = motion.z;
     vec4 nearest = motion;
     float divergence = 0.0;
@@ -54,7 +71,16 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
         ivec2 at = clamp(pixel + ivec2(x, y), ivec2(0), size - 1);
         vec3 tap = encodeColor(texelFetch(scene, at, 0).rgb);
         vec2 delta = vec2(x, y) - shift;
+#ifdef TSR
+        // Compact radial kernel. Its small negative lobe retains fine structure
+        // between samples. Bound the result before undoing HDR compression.
+        float r2 = dot(delta, delta);
+        float a = max(1.0 - .25 * r2, 0.0);
+        float sharp = (1.0 - r2) * a * a * a * a * a;
+        float w = mix(sharp, exp2(-3.1 * r2), .75 * soften);
+#else
         float w = exp2(-3.1 * dot(delta, delta));
+#endif
         filtered += tap * w;
         kernel += w;
         lo = min(lo, tap);
@@ -66,7 +92,7 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
         // so a diagonal foreground sample cannot pull a full pixel of history.
         if (abs(x) + abs(y) == 1)
         {
-            vec4 v = texelFetch(velocity, at, 0);
+            vec4 v = readMotion(at);
             // The reconstruction kernel can mix a moving sample into a static
             // neighbour. Mark that footprint as well, including on the first frame.
             if (v.z < 0.0 && motion.z >= 0.0)
@@ -80,6 +106,9 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
         }
     }
     vec3 value = filtered / kernel;
+#ifdef TSR
+    value = clipHistory(value, lo, hi);
+#endif
     if (motion.w < 0.0)
         return decodeColor(value);
 
@@ -89,7 +118,9 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
     float edge = smoothstep(.25, 2.0, sqrt(divergence));
     if (length(nearest.xy - motion.xy) > .5)
         motion = nearest;
-    vec2 pos = vec2(pixel) + motion.xy;
+    // History always lives on the stable display grid, even on a camera cut
+    // when the fallback binding is the smaller current frame.
+    vec2 pos = gl_FragCoord.xy - .5 + motion.xy;
     float speedPx = length(motion.xy);
     ivec2 base = ivec2(floor(pos));
     vec2 f = fract(pos);
@@ -99,7 +130,7 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
     for (int x = 0; x < 2; ++x)
     {
         ivec2 at = base + ivec2(x, y);
-        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+        if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(jitter.zw))))
             continue;
         vec4 old = texelFetch(previous, at, 0);
         // Never apply the stationary jitter exception to a newly uncovered
@@ -133,6 +164,12 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
     radius += margin;
     vec3 bounded = clipHistory(history, max(lo, mean - radius), min(hi, mean + radius));
     float trust = mix(.935, .59, speed) + .032 * still;
+#ifdef TSR
+    // A jitter phase that landed close to this output pixel contributes more
+    // detail than one reconstructed between four distant samples.
+    float proximity = exp2(-8.0 * dot(shift, shift));
+    trust = mix(min(trust + .04, .98), trust - .10, proximity);
+#endif
     trust *= smoothstep(.08, .53, weight) * (1.0 - .65 * edge);
     trust *= 1.0 - .65 * smoothstep(.04, .25, abs(history.x - bounded.x));
     return decodeColor(mix(value, bounded, trust));
@@ -140,10 +177,23 @@ vec3 accumulate(ivec2 pixel, vec3 current, vec4 motion, out float historyDepth)
 
 void main()
 {
+    vec2 size = vec2(textureSize(scene, 0));
+    vec2 shift = jitter.xy * size;
+#ifdef TSR
+    // Map display sample centres into the jittered input grid. Keep the
+    // fractional phase per pixel, including for non-integral resolution ratios.
+    vec2 source = gl_FragCoord.xy * (size / jitter.zw) + shift - .5;
+    ivec2 pixel = clamp(ivec2(floor(source + .5)), ivec2(0), ivec2(size) - 1);
+    shift = clamp(source - vec2(pixel), vec2(-.5), vec2(.5));
+#else
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    vec4 motion = texelFetch(velocity, pixel, 0);
+#endif
+    vec4 motion = readMotion(pixel);
+#ifdef OUTPUT_MOTION
+    displayMotion = motion;
+#endif
     vec3 current = texelFetch(scene, pixel, 0).rgb;
     float depth;
-    vec3 rgb = accumulate(pixel, current, motion, depth);
+    vec3 rgb = accumulate(pixel, shift, current, motion, depth);
     resolved = vec4(rgb, depth);
 }

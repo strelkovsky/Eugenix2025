@@ -29,6 +29,8 @@ def run_window(exe, folder, env, exercise):
             # Integer arguments are function keys F1-F10. GLFW also needs a scan code.
             if isinstance(button, int):
                 key, scan = 0x6f + button, 0x3a + button
+            elif button == "Home":
+                key, scan = 0x24, 0x147
             elif button in ("Insert", "Delete"):
                 # Extended scan codes distinguish the navigation block from the keypad.
                 key, scan = (0x2d, 0x152) if button == "Insert" else (0x2e, 0x153)

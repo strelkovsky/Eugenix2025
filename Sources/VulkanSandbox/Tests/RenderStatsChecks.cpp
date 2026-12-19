@@ -98,16 +98,17 @@ namespace
                lightingGrid({1, 1}, Shading::Deferred).width == 0;
     }
 
-    constexpr bool checkTaaJitter()
+    constexpr bool checkTaaJitter(bool upscale)
     {
         using Eugenix::Vulkan::Tutorial::Bistro::taaJitter;
         std::array<float, 2> sum{};
-        if (taaJitter(0) != sum)
+        const unsigned phases = upscale ? 16 : 8;
+        if (taaJitter(0, upscale) != sum)
             return false;
-        for (unsigned i = 1; i <= 8; ++i)
+        for (unsigned i = 1; i <= phases; ++i)
         {
-            const auto offset = taaJitter(i);
-            if (offset != taaJitter(i + 8))
+            const auto offset = taaJitter(i, upscale);
+            if (offset != taaJitter(i + phases, upscale))
                 return false;
             for (size_t j = 0; j < sum.size(); ++j)
             {
@@ -118,7 +119,7 @@ namespace
         }
         return sum[0] == 0.f && sum[1] > -1e-6f && sum[1] < 1e-6f;
     }
-    static_assert(checkTaaJitter());
+    static_assert(checkTaaJitter(false) && checkTaaJitter(true));
 
     constexpr bool checkPassTimings()
     {
