@@ -29,7 +29,7 @@ def parse_case(value):
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
                 motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None, clouds=None,
-                god_rays=None, droplets=None, wind=None):
+                god_rays=None, droplets=None, wind=None, shadow_cache=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -52,6 +52,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_GOD_RAYS"] = god_rays
     if clouds:
         env["EUGENIX_BISTRO_CLOUDS"] = clouds
+    if shadow_cache:
+        env["EUGENIX_BISTRO_SHADOW_CACHE"] = shadow_cache
     if wind:
         env["EUGENIX_BISTRO_WIND"] = wind
     if droplets:
@@ -96,7 +98,7 @@ def extract(pattern, text):
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
               volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather, clouds,
-              god_rays, droplets, wind):
+              god_rays, droplets, wind, shadow_cache):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -230,6 +232,14 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         atlas = extract(r"Bistro CSM (\w+) \| atlas (\d+x\d+) \| updates (\d+) (\d+)", tour)
         if atlas[1] != csm or ("CSM update" in dict(timings)) != (csm == "on"):
             raise RuntimeError(f"Unexpected cascade mode or timing for {csm}")
+        cache = extract(r"Bistro shadow cache (on|off) \| static updates (\d+) (\d+) \| resident ([\d.]+) MiB", tour)
+        cached = shadow_cache == "on" and csm == "on" and wind == "on"
+        allocated = float(cache[4])
+        if (cache[1] == "on") != cached or (allocated < 32 if cached else allocated != 0):
+            raise RuntimeError(f"Unexpected shadow cache activation or allocation {cache[0]}")
+        expected = range(1, 600) if cached else (0,)
+        if any(int(count) not in expected for count in cache.group(2, 3)):
+            raise RuntimeError(f"Unexpected static cascade refresh count {cache[0]}")
         updates = range(1, 600) if csm == "on" else range(1)
         if csm == "on" and wind == "on":
             updates = (600,)
@@ -259,6 +269,8 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                          wind=wind, wind_amplitude=amplitude, wind_margin=float(foliage[3]),
                          clouds=clouds, weather=weather, droplets=lens[1], drops=drops, shelter=shelter,
                          local_shadows=local[1], local_atlas=local[2], local_builds=int(local[3]),
+                         shadow_cache=cache[1], static_near_updates=int(cache[2]), static_mid_updates=int(cache[3]),
+                         shadow_cache_mib=float(cache[4]),
                          csm=csm, shadow_atlas=atlas[2], near_updates=int(atlas[3]), mid_updates=int(atlas[4]),
                          tour=index, warmup=index <= warmup,
                          gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
@@ -278,13 +290,14 @@ def measure(case, args):
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
                           args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm,
-                          args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind)
+                          args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind,
+                          args.shadow_cache)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
                      args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi,
                      args.shadows, args.csm, args.local_shadows, args.weather, args.clouds, args.god_rays,
-                     args.droplets, args.wind)
+                     args.droplets, args.wind, args.shadow_cache)
 
 
 def main():
@@ -303,6 +316,8 @@ def main():
     parser.add_argument("--volumetrics", choices=("on", "off"), help="Default on for PBR, off for legacy")
     parser.add_argument("--god-rays", choices=("off", "on"), default="off")
     parser.add_argument("--clouds", choices=("off", "scattered", "overcast"), default="off")
+    parser.add_argument("--shadow-cache", choices=("off", "on"), default="on",
+                        help="Cache static casters when wind and CSM are enabled")
     parser.add_argument("--wind", choices=("off", "on"), default="off")
     parser.add_argument("--droplets", choices=("off", "on"), default="off")
     parser.add_argument("--weather", choices=("off", "rain", "wet"), default="off")
@@ -395,7 +410,7 @@ def main():
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, god rays {args.god_rays}, sky {args.sky}, clouds {args.clouds}, weather {args.weather}, "
-              f"wind {args.wind}, droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
+              f"wind {args.wind}, shadow cache {args.shadow_cache}, droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
               f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows}, CSM {args.csm}, local shadows {args.local_shadows})", flush=True)
         rows = measure(case, args)
         if not rows:

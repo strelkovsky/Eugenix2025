@@ -16,9 +16,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr std::array ends = {6.5f, 11.f};
         using Tiles = std::array<glm::vec4, ends.size()>;
 
-        bool enabled = true, view{};
-        Tiles cached{};
-        std::array<unsigned, ends.size()> updates{};
+        bool enabled = true, view{}, cache = true;
+        Tiles cached{}, staticTiles{}; // Complete still atlas and static-only wind cache.
+        std::array<unsigned, ends.size()> updates{}, staticUpdates{};
+
+        void invalidate()
+        {
+            cached = {};
+            staticTiles = {};
+        }
 
         static Tiles fit(const glm::mat4& lightVP, glm::vec3 eye, glm::vec3 forward, float tanHalfFov, float aspect)
         {

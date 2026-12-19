@@ -857,6 +857,10 @@ namespace Eugenix::Vulkan::Tutorial
             _allowLampMaps = _local.enabled = local != "off";
             _local.view = local == "view";
 
+            const auto shadowCache = Bistro::environment("EUGENIX_BISTRO_SHADOW_CACHE");
+            if (!shadowCache.empty() && shadowCache != "on" && shadowCache != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SHADOW_CACHE must be on or off");
+            _csm.cache = shadowCache != "off";
             const auto csm = Bistro::environment("EUGENIX_BISTRO_CSM");
             if (!csm.empty() && csm != "off" && csm != "on" && csm != "view")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CSM must be off, on or view");
@@ -1314,7 +1318,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Explicit opt-out and non-raster presets retain the original 4096-square allocation.
             const uint32_t extra = useCSM() ? Bistro::CascadedShadows::tileSize : 0;
             _csm.enabled = extra != 0;
-            EX_ASSIGN(_shadow, texture({shadowSize + extra, shadowSize}, VK_FORMAT_D32_SFLOAT));
+            EX_ASSIGN(_shadow, shadowAtlas(shadowSize + extra));
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
                 _skyView->allocationBytes();
@@ -1352,6 +1356,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            _staticCascades = nullptr;
+            _csm.invalidate();
             _cloudShadow = nullptr;
             _shadowCenter.reset();
             if (_cloudNoise)
@@ -1415,6 +1421,11 @@ namespace Eugenix::Vulkan::Tutorial
         bool useTemporalSSR() const
         {
             return useSSR() && _temporalSSR;
+        }
+
+        bool useShadowCache() const
+        {
+            return useCSM() && useWind() && _csm.cache;
         }
 
         bool useCSM() const
@@ -1717,6 +1728,7 @@ namespace Eugenix::Vulkan::Tutorial
             _run.shading = _shading;
             resetHistory();
             _csm.updates = {};
+            _csm.staticUpdates = {};
             _heapStats = {};
             _profiler.reset();
             refreshMemory();
@@ -2028,6 +2040,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 useLocalShadows() ? (_local.view ? "view" : "on") : "off",
                                 _lampAtlas ? _lampAtlas->extent.width : 0, _lampAtlas ? _lampAtlas->extent.height : 0,
                                 _local.builds);
+                    std::printf("Bistro shadow cache %s | static updates %u %u | resident %.2f MiB\n",
+                                useShadowCache() ? "on" : "off", _csm.staticUpdates[0], _csm.staticUpdates[1],
+                                _staticCascades ? Bistro::VideoMemory::mib(_staticCascades->allocationBytes()) : 0.);
                     std::printf("Bistro CSM %s | atlas %ux%u | updates %u %u\n",
                                 useCSM() ? (_csm.view ? "view" : "on") : "off", _shadow->extent.width,
                                 _shadow->extent.height, _csm.updates[0], _csm.updates[1]);
@@ -2283,6 +2298,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (shortcuts && _pbr && !_rayEnabled && _shadow->extent.width > shadowSize)
             {
+                if (useCSM() && useWind() && ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+                {
+                    _csm.cache = !_csm.cache;
+                    restart();
+                }
                 if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false))
                 {
                     _csm.enabled = !_csm.enabled;
@@ -3015,6 +3035,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _csm.view = false;
                                 restart();
                             }
+                            if (useCSM() && useWind() && ImGui::Checkbox("Static shadow cache (Del)", &_csm.cache))
+                                restart();
                             if (useCSM() && ImGui::Checkbox("Show cascades (])", &_csm.view))
                             {
                                 changeShadowView(_csm.view, _local.view);
@@ -3061,7 +3083,8 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::SliderFloat("Wind strength", &_weather.windStrength, .1f, 1.5f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
-                        ImGui::TextDisabled(useCSM() ? "Animated cascade shadows" : "Static shadow maps");
+                        ImGui::TextDisabled(!useCSM() ? "Static shadow maps" :
+                                            useShadowCache() ? "Cached scene + moving foliage" : "Full cascade redraw");
                     }
                     if (drawRain() && ImGui::Checkbox("Lens droplets (`)", &_droplets))
                         restart();
@@ -3157,6 +3180,10 @@ namespace Eugenix::Vulkan::Tutorial
                 if (useCSM())
                     ImGui::Text("CSM   %.0f / %.0f m   |   updates %u / %u", Bistro::CascadedShadows::ends[0],
                                 Bistro::CascadedShadows::ends[1], _csm.updates[0], _csm.updates[1]);
+                if (_staticCascades)
+                    ImGui::Text("Shadow cache   %s   %.2f MiB   |   static updates %u / %u",
+                                useShadowCache() ? "on" : "idle", Bistro::VideoMemory::mib(_staticCascades->allocationBytes()),
+                                _csm.staticUpdates[0], _csm.staticUpdates[1]);
                 if (_rayEnabled && _rays)
                 {
                     ImGui::Text("RT LOD %s   %u triangles   %.2f%% saved", _rayLod.policy.adaptive ? "auto" : "off",
@@ -3975,20 +4002,43 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdSetScissor(cmd, 0, 1, &rect);
         }
 
-        Result<> drawCascade(const Params& p, size_t index)
+        enum class Casters
+        {
+            All,
+            Static,
+            Dynamic
+        };
+
+        Result<Texture*> shadowAtlas(uint32_t width)
+        {
+            if (width == shadowSize)
+                return texture({width, shadowSize}, VK_FORMAT_D32_SFLOAT);
+
+            constexpr auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+            auto& target = images.emplace_back();
+            EX_TRY(target.init(_device, _deviceMemoryProperties, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
+                               1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Synchronization2, transfer));
+            return &target;
+        }
+
+        Result<> drawCascade(const Params& p, size_t index, Casters casters)
         {
             constexpr auto size = Bistro::CascadedShadows::tileSize;
             const VkRect2D rect{{int(shadowSize), int(index * size)}, {size, size}};
-            const VkClearRect clear{rect, 0, 1};
-            VkClearAttachment depth{};
-            depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-            depth.clearValue.depthStencil.depth = 1.f;
-            vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
+            if (casters != Casters::Dynamic)
+            {
+                const VkClearRect clear{rect, 0, 1};
+                VkClearAttachment depth{};
+                depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                depth.clearValue.depthStencil.depth = 1.f;
+                vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
+            }
             shadowViewport(rect);
-            return drawShadowCasters(p, Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]));
+            const auto projection = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
+            return drawShadowCasters(p, projection, casters);
         }
 
-        Result<> drawShadowCasters(const Params& p, const mat4& projection)
+        Result<> drawShadowCasters(const Params& p, const mat4& projection, Casters casters = Casters::All)
         {
             _sunPass.params = p;
             _sunPass.params.lightVP = projection;
@@ -3996,6 +4046,9 @@ namespace Eugenix::Vulkan::Tutorial
             const auto planes = Math::Frustum::ExtractPlanes(_sunPass.params.lightVP, Math::Frustum::NearZO);
             for (const auto& group : _groups)
             {
+                const bool foliage = _materials[group.material].foliage;
+                if (casters != Casters::All && foliage != (casters == Casters::Dynamic))
+                    continue;
                 if (!Math::Frustum::Visible(planes, mat4(1), sweptBox(group)))
                     continue;
 
@@ -4008,7 +4061,7 @@ namespace Eugenix::Vulkan::Tutorial
                     // A material can span the whole street without any visible primitive in this tile.
                     if (!bound)
                     {
-                        _sunPass.params.material.x = float(_materials[group.material].foliage);
+                        _sunPass.params.material.x = float(foliage);
                         bindings.textures[0] = _materials[group.material].albedo;
                         EX_TRY(bindDraw());
                         bound = true;
@@ -4059,25 +4112,79 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> restoreStaticCascades(const Params& p, bool measuring)
+        {
+            constexpr auto size = Bistro::CascadedShadows::tileSize;
+            static_assert(size * Bistro::CascadedShadows::ends.size() == shadowSize);
+            if (!_staticCascades)
+            {
+                EX_ASSIGN(_staticCascades, shadowAtlas(size));
+                _profiler.memory.targets += _staticCascades->allocationBytes();
+            }
+
+            // Rasterize misses at the original atlas coordinates. Moving the viewport
+            // to x = 0 in the cache can change subpixel coverage along shadow edges.
+            if (_csm.staticTiles != p.cascades)
+            {
+                begin({}, _shadow, true);
+                use(_sunPass);
+                for (size_t i = 0; i < p.cascades.size(); ++i)
+                {
+                    if (_csm.staticTiles[i] == p.cascades[i])
+                        continue;
+                    EX_TRY(drawCascade(p, i, Casters::Static));
+                    if (measuring)
+                        ++_csm.staticUpdates[i];
+                }
+                end();
+            }
+
+            // One D32 copy per tile. Save freshly rendered depth or replace the previous
+            // frame's moving shadows with the cached depth. Never touch the far map.
+            for (size_t i = 0; i < p.cascades.size(); ++i)
+            {
+                const bool save = _csm.staticTiles[i] != p.cascades[i];
+                auto* src = save ? _shadow : _staticCascades;
+                auto* dst = save ? _staticCascades : _shadow;
+                if (src->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                    src->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+                // Consecutive misses can write the same cache image in successive frames.
+                if (i == 0 || dst->layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+                    dst->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+
+                VkImageCopy copy{};
+                copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                copy.srcOffset = {save ? int(shadowSize) : 0, int(i * size), 0};
+                copy.dstOffset = {save ? 0 : int(shadowSize), int(i * size), 0};
+                copy.extent = {size, size, 1};
+                vkCmdCopyImage(cmd, src->handle(), src->layout, dst->handle(), dst->layout, 1, &copy);
+            }
+            _csm.staticTiles = p.cascades;
+            return {};
+        }
+
         Result<> updateCascades(const Params& p)
         {
             if (useWind() || _csm.cached != p.cascades)
             {
-                // Preserve both the far map and any clean tile. The atlas is sampled
-                // again by the camera and the atmosphere after this rendering scope.
                 bindings = {};
                 select(_city);
+                const bool measuring = !_run.finished && _run.submitted >= _run.warmup &&
+                                       _run.submitted < _run.warmup + _run.samples;
+                const bool split = useShadowCache();
+                if (split)
+                    EX_TRY(restoreStaticCascades(p, measuring));
+
                 begin({}, _shadow, true);
                 use(_sunPass);
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
                     if (!useWind() && _csm.cached[i] == p.cascades[i])
                         continue;
-                    EX_TRY(drawCascade(p, i));
+                    EX_TRY(drawCascade(p, i, split ? Casters::Dynamic : Casters::All));
                     // A moving tile must also be redrawn once when wind stops.
                     _csm.cached[i] = useWind() ? vec4(0) : p.cascades[i];
-                    if (!_run.finished && _run.submitted >= _run.warmup &&
-                        _run.submitted < _run.warmup + _run.samples)
+                    if (measuring)
                         ++_csm.updates[i];
                 }
                 end();
@@ -4096,7 +4203,7 @@ namespace Eugenix::Vulkan::Tutorial
                 Params rest = p;
                 rest.wind = vec4(0);
                 EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
-                _csm.cached = {};
+                _csm.invalidate();
                 begin({}, _shadow);
                 shadowViewport({{0, 0}, {shadowSize, shadowSize}});
                 use(_sunPass);
@@ -5146,6 +5253,7 @@ namespace Eugenix::Vulkan::Tutorial
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
+        Texture* _staticCascades{};
         Bistro::Weather _weather;
         bool _droplets{};
         float _dropDensity = .72f, _dropRefraction = 1.f;

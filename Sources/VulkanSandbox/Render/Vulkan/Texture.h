@@ -131,6 +131,11 @@ namespace Eugenix::Vulkan
             return createImage(properties, ci);
         }
 
+        VkImage handle() const
+        {
+            return image;
+        }
+
         // The dedicated allocation includes all levels, layers and driver alignment.
         VkDeviceSize allocationBytes() const
         {
