@@ -93,9 +93,9 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec4, LocalShadows::rows> lamps;
             vec4 localShadow;
             mat4 rainVP;
-            vec4 weather, clouds;
+            vec4 weather, clouds, shafts;
         };
-        static_assert(sizeof(Params) == 736);
+        static_assert(sizeof(Params) == 752);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -971,6 +971,10 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization,
                             "EUGENIX_BISTRO_VOLUMETRICS must be off, on, scatter or transmittance");
             _volumetrics = volume != "off";
+            const auto rays = Bistro::environment("EUGENIX_BISTRO_GOD_RAYS");
+            if (!rays.empty() && rays != "off" && rays != "on")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GOD_RAYS must be off or on");
+            _godRays = rays == "on";
             _volumeView = volume == "scatter" ? 1 : volume == "transmittance" ? 2 : 0;
             const auto haze = Bistro::environment("EUGENIX_BISTRO_HAZE");
             if (!haze.empty())
@@ -1307,6 +1311,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            _cloudShadow = nullptr;
+            _shadowCenter.reset();
             if (_cloudNoise)
             {
                 _cloudNoise = nullptr;
@@ -1471,6 +1477,11 @@ namespace Eugenix::Vulkan::Tutorial
         bool useVolumetrics() const
         {
             return _pbr && _volumetrics;
+        }
+
+        bool useGodRays() const
+        {
+            return useVolumetrics() && _godRays;
         }
 
         int volumeView() const
@@ -1933,6 +1944,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 drawRain() ? Bistro::Weather::drops : 0, useWeather() ? Bistro::Weather::tile : 0);
                     std::printf("Bistro sky %s | LUT builds %u\n",
                                 usePhysicalSky() ? skyModes[_skyMode] : "classic", _skyBuilds);
+                    std::printf("Bistro god rays %s | cloud shadow %u | builds %u\n",
+                                useGodRays() ? "on" : "off", useGodRays() && useClouds() ? cloudShadowSize : 0,
+                                _cloudShadowBuilds);
                     std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
                                 useVolumetrics() ? volumeModes[volumeView()] : "off", _haze, _fogFalloff, _anisotropy);
                     std::printf("Bistro contacts %s | length %.2f | strength %.2f\n",
@@ -2170,6 +2184,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_U, false))
                 _motionView = !_motionView;
+            if (shortcuts && useVolumetrics() && ImGui::IsKeyPressed(ImGuiKey_Semicolon, false))
+            {
+                _godRays = !_godRays;
+                restart();
+            }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F, false))
             {
                 if (io.KeyShift && useVolumetrics())
@@ -2412,6 +2431,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _grade.dirty = true;
             if (changed.contains("BistroBRDF.comp"))
                 _lutReady = false;
+            if (affected(_shadowBake.program))
+                _shadowCenter.reset();
             if (affected(_noiseBake.program))
                 _noiseReady = _lightingReady = false;
             if (affected(_skyBake.program))
@@ -2988,6 +3009,11 @@ namespace Eugenix::Vulkan::Tutorial
                                                          ImGuiSliderFlags_AlwaysClamp);
                     if (useVolumetrics())
                     {
+                        if (ImGui::Checkbox("God rays (;)", &_godRays))
+                            restart();
+                        if (_godRays)
+                            fogChanged |= ImGui::SliderFloat("Shaft strength", &_shaftStrength, .1f, 2.f, "%.2f",
+                                                            ImGuiSliderFlags_AlwaysClamp);
                         int view = volumeView();
                         if (ImGui::Combo("Volume view (Shift+F)", &view, "Scene\0In-scattering\0Transmittance\0"))
                             selectVolumeView(view);
@@ -3229,6 +3255,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.rainVP = Bistro::Weather::projection();
             p.weather = useWeather() ? _weather.parameters() : vec4(0);
             p.clouds = useClouds() ? _weather.cloudParameters() : vec4(0);
+            p.shafts = vec4(useGodRays() ? _shaftStrength : 0.f, 0, 0, 0);
             p.lamps = LocalShadows::lamps;
             p.localShadow = vec4(float(useLocalShadows()), LocalShadows::nearPlane,
                                  float(LocalShadows::tileSize), LocalShadows::scale);
@@ -4011,6 +4038,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if ((useWeather() || useLocalShadows()) && !_local.ready)
                     EX_TRY(bakeLocalShadows(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
+                _shadowCenter.reset();
                 EX_TRY(bakeSky(p));
                 EX_TRY(captureStreet(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
@@ -4334,6 +4362,31 @@ namespace Eugenix::Vulkan::Tutorial
                               {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, filtered});
         }
 
+        Result<> prepareCloudShadow(Params& p)
+        {
+            // Centre the map in the moving cloud frame. A quarter-tile shift is
+            // an integral number of texels, keeping the overlap stable.
+            const auto sun = vec3(p.sun);
+            const auto right = normalize(cross(vec3(0, 1, 0), sun));
+            const auto up = cross(sun, right);
+            const auto origin = vec3(p.eye) - vec3(p.clouds.y, 0, p.clouds.z);
+            constexpr float span = 2560.f;
+            const auto center = round(vec2(dot(origin, right), dot(origin, up)) / (span / 4)) * (span / 4);
+            p.shafts = vec4(_shaftStrength, center, span);
+            if (_shadowCenter == center)
+                return {};
+
+            if (!_cloudShadow)
+            {
+                EX_ASSIGN(_cloudShadow, texture({cloudShadowSize, cloudShadowSize}, VK_FORMAT_R16_SFLOAT));
+                _profiler.memory.targets += _cloudShadow->allocationBytes();
+            }
+            EX_TRY(screenPass(_shadowBake, p, _cloudShadow, {nullptr, _cloudNoise}));
+            _shadowCenter = center;
+            ++_cloudShadowBuilds;
+            return {};
+        }
+
         Result<> drawAtmosphere(Params p)
         {
             Texture* visibility = _depth; // Valid fallback for the original SSAO branch.
@@ -4375,10 +4428,13 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
+            if (useGodRays() && useClouds())
+                EX_TRY(prepareCloudShadow(p));
             p.settings.w = useGTAO() ? 1.f : 0.f;
             p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
             return screenPass(_atmosphere, p, _air,
-                              {_depth, _shadow, visibility, (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow});
+                              {_depth, _shadow, visibility, (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow,
+                               useGodRays() && useClouds() ? _cloudShadow : _shadow});
         }
 
         Result<> denoiseReflections(const Params& p)
@@ -4980,6 +5036,13 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<float> _skySunY;
         uint32_t _skyBuilds{};
         bool _volumetrics = true;
+        bool _godRays{};
+        float _shaftStrength = 1.f;
+        static constexpr uint32_t cloudShadowSize = 512;
+        Texture* _cloudShadow{};
+        std::optional<vec2> _shadowCenter;
+        uint32_t _cloudShadowBuilds{};
+        Pass<Params> _shadowBake{{"screen.vert", "BistroCloudShadow.frag"}};
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;

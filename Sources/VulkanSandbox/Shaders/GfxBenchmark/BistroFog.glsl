@@ -29,3 +29,19 @@ float phaseHG(float cosine, float g)
     float d = 1.0 + g * g - 2.0 * g * clamp(cosine, -1.0, 1.0);
     return inverseSphere * (1.0 - g * g) / (d * sqrt(d));
 }
+
+// The sky uses the far-plane depth sentinel. Only those rays extend beyond
+// geometry to the underside of the deck, never through an opaque receiver.
+float shaftPath(vec3 dir, float distanceToEye, float depth)
+{
+    float end = depth >= 1.0 ? 1150.0 : distanceToEye;
+    if (dir.y > 0.0 && clouds.x > 0.0)
+        end = min(end, max(0.0, cloudBase - eye.y) / dir.y);
+    return max(0.0, end - fogRange);
+}
+
+float shaftOpticalDepth(float path)
+{
+    // A dilute aerosol layer above and beyond the dense street fog.
+    return .00032 * settings.z * path * shafts.x;
+}

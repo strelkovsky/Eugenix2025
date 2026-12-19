@@ -37,3 +37,9 @@ float cloudTransmission(vec3 point)
                         cloudCover(entry + slope * (.65 * cloudDepth)));
     return mix(1.0, .24, smoothstep(.34, .67, cover));
 }
+
+mat3x2 cloudLightBasis()
+{
+    vec3 right = normalize(cross(vec3(0, 1, 0), sun.xyz));
+    return transpose(mat2x3(right, cross(sun.xyz, right)));
+}

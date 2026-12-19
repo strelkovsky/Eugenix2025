@@ -86,18 +86,22 @@ void main()
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
         {
-#ifdef GTAO_POST
-            // Fetch before interpolating to prevent background AO leaking across silhouettes.
+#ifndef GTAO_POST
+            if (shafts.x == 0.0)
+            {
+                vec4 tap = texture(air, uv + vec2(x,y) * pixel);
+                float w = float((2 - abs(x)) * (2 - abs(y))) / (1.0 + 5.0 * abs(dist - tap.b));
+                fx += vec4(tap.rg, 1, tap.a) * w;
+                continue;
+            }
+#endif
+            // Test depth before interpolation to keep distant shafts behind silhouettes.
             ivec2 size = textureSize(air, 0);
             ivec2 at = clamp(ivec2(uv * vec2(size)) + ivec2(x, y), ivec2(0), size - 1);
             vec4 tap = texelFetch(air, at, 0);
             vec2 d = uv * vec2(size) - (vec2(at) + .5);
             float dz = abs(dist - tap.b) / (.025 + .012 * dist);
             float w = exp2(-dot(d, d)) / (1.0 + dz * dz);
-#else
-            vec4 tap = texture(air, uv + vec2(x,y) * pixel);
-            float w = float((2 - abs(x)) * (2 - abs(y))) / (1.0 + 5.0 * abs(dist - tap.b));
-#endif
             fx += vec4(tap.rg, 1, tap.a) * w;
         }
     fx.xyw /= fx.z;
@@ -119,10 +123,36 @@ void main()
     {
         // Compute extinction at the actual pixel depth. Reusing the half-size
         // depth here would put the background fog in front of thin silhouettes.
-        float transmittance = exp(-opticalDepth(ray, min(dist, fogRange)));
+        float tau = opticalDepth(ray, min(dist, fogRange));
+        if (shafts.x > 0.0)
+            tau += shaftOpticalDepth(shaftPath(ray, dist, z));
+        float transmittance = exp(-tau);
         vec3 ambient = night() ? vec3(.018, .031, .056) : vec3(.105, .13, .17);
-        vec3 midpoint = eye.xyz + ray * (.5 * min(dist, fogRange));
-        vec3 sunlight = solarIrradiance() * cloudTransmission(midpoint) * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
+        float mu = dot(ray, sun.xyz);
+        float phase = phaseHG(mu, material.w);
+        vec3 sunlight;
+        if (shafts.x > 0.0)
+        {
+            // The air pass has already integrated both blockers. A narrower
+            // forward lobe emphasises illuminated shafts without brightening umbrae.
+            float forward = phaseHG(mu, min(.84, material.w + .15));
+            float lobe = phase + .6 * shafts.x * forward;
+            if (z >= 1.0 && probeFrame.w > 0.0)
+            {
+                // Physical sky already includes clear-air scattering. Remove the
+                // obscured portion and limit extra haze near the solar disc.
+                float shadow = (1.0 - fx.g) * (1.0 - transmittance);
+                float dusk = 1.0 - smoothstep(.1, .52, sun.y);
+                c *= 1.0 - min(.5, mix(1.05, 2.0, dusk) * shafts.x * shadow);
+                lobe *= mix(.32, 1.65, dusk) / (1.0 + 1.25 * lobe);
+            }
+            sunlight = solarIrradiance() * fx.g * lobe;
+        }
+        else
+        {
+            vec3 midpoint = eye.xyz + ray * (.5 * min(dist, fogRange));
+            sunlight = solarIrradiance() * cloudTransmission(midpoint) * fx.g * phase;
+        }
         // A thin foreground wire may have no matching half-resolution tap.
         // Suppress lamp radiance from behind it when all bilateral weights are tiny.
         float local = fx.a * smoothstep(.001, .06, fx.z);

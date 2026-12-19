@@ -124,6 +124,7 @@ file(READ "${bistro}/BistroSun.glsl" sunHeader)
 file(READ "${bistro}/BistroLights.glsl" lightsHeader)
 file(READ "${bistro}/BistroClouds.glsl" cloudsHeader)
 file(READ "${bistro}/BistroCloudLayer.glsl" cloudLayerHeader)
+file(READ "${bistro}/BistroCloudDensity.glsl" cloudDensityHeader)
 file(READ "${bistro}/BistroLocalShadows.glsl" localShadowHeader)
 file(READ "${bistro}/BistroWindows.glsl" windowsHeader)
 file(READ "${bistro}/BistroRain.glsl" rainHeader)
@@ -142,7 +143,7 @@ file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
-                      BistroCloudNoise.frag BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag
+                      BistroCloudNoise.frag BistroCloudShadow.frag BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag
                       BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroDofPrefilter.frag BistroBokeh.frag BistroDofResolve.frag
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
@@ -165,6 +166,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroLights.glsl\"" "${lightsHeader}" source "${source}")
     string(REPLACE "#include \"BistroClouds.glsl\"" "${cloudsHeader}" source "${source}")
     string(REPLACE "#include \"BistroCloudLayer.glsl\"" "${cloudLayerHeader}" source "${source}")
+    string(REPLACE "#include \"BistroCloudDensity.glsl\"" "${cloudDensityHeader}" source "${source}")
     string(REPLACE "#include \"BistroLocalShadows.glsl\"" "${localShadowHeader}" source "${source}")
     string(REPLACE "#include \"BistroWindows.glsl\"" "${windowsHeader}" source "${source}")
     string(REPLACE "#include \"BistroRain.glsl\"" "${rainHeader}" source "${source}")

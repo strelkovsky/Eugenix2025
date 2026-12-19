@@ -31,12 +31,59 @@ float ao(vec3 p, float distanceToEye, float noise)
     return clamp(1.0 - sum * .19, .32, 1.0);
 }
 
+layout(binding = 9) uniform sampler2D cloudShadow;
+
+float skyVisibility(vec2 st)
+{
+    return textureLod(cloudShadow, st, 0.0).r;
+}
+
+// The extra segment starts beyond the street shadow volume. Integrate the
+// moving cloud shadows uniformly in scattered energy, just like the near ray.
+float distantVisibility(vec2 start, vec2 delta, float tau, float jitter)
+{
+    if (shafts.w == 0.0)
+        return 1.0;
+    const int taps = 32;
+    float opacity = 1.0 - exp(-tau);
+    // Estimate a broad penumbra on both sides of the plane containing the
+    // view and light rays. Accumulate before boosting contrast to keep the
+    // signal continuous and avoid outlining buildings or the solar disc.
+    vec2 side = vec2(-delta.y, delta.x);
+    side *= min(.24, .047 / max(length(side), 1e-6));
+    float sum = 0.0, surround = 0.0;
+    for (int i = 0; i < taps; ++i)
+    {
+        float u = (float(i) + jitter) / float(taps);
+        float fraction = tau < .001 ? u : -log(1.0 - u * opacity) / tau;
+        vec2 st = start + fraction * delta;
+        // Fade in ray space, independent of atlas recentring. Leave room
+        // for the centre offset (1/8), near path (60 m) and side samples.
+        vec2 d = abs(fraction * delta);
+        float fade = smoothstep(.22, .28, max(d.x, d.y));
+        vec2 shift = side * fraction;
+        float adjacent = .5 * (skyVisibility(st + shift) + skyVisibility(st - shift));
+        sum += mix(skyVisibility(st), 1.0 - clouds.x, fade);
+        surround += mix(adjacent, 1.0 - clouds.x, fade);
+    }
+    float visibility = sum / float(taps);
+    float contrast = (sum - surround) / float(taps);
+    return clamp(visibility + 3.5 * shafts.x * contrast, 0.0, 1.0);
+}
+
 // Sample uniformly in accumulated scattering rather than world distance.
 // Invert 1 - exp(-tau) and then the exponential height integral. A fully lit
 // segment has visibility 1, independent of the number of integration steps.
-float sunVisibility(vec3 dir, float path, float tau, float jitter)
+float sunVisibility(vec3 dir, float path, float tau, float jitter, float farPath)
 {
-    const int count = 32;
+    int count = shafts.x > 0.0 ? 48 : 32;
+    vec2 st = vec2(0), stepUV = vec2(0);
+    if (shafts.w > 0.0)
+    {
+        mat3x2 basis = cloudLightBasis();
+        st = .5 + (basis * (eye.xyz - vec3(clouds.y, 0, clouds.z)) - shafts.yz) / shafts.w;
+        stepUV = basis * dir / shafts.w;
+    }
     float slope = material.z * (max(0.0, eye.y + dir.y * path) - max(0.0, eye.y));
     float opacity = 1.0 - exp(-tau);
     float densityChange = 1.0 - exp(-slope);
@@ -58,9 +105,18 @@ float sunVisibility(vec3 dir, float path, float tau, float jitter)
             float depth = textureLod(shadowMap, globalShadowUV(s.xy * .5 + .5), 0.0).r;
             visible = mix(step(s.z, depth), 1.0, smoothstep(.93, 1.0, edge));
         }
+        if (shafts.w > 0.0)
+            visible *= skyVisibility(st + stepUV * (path * t));
         sum += visible;
     }
-    return sum / float(count);
+    float nearLight = sum / float(count);
+    if (farPath <= 0.0)
+        return nearLight;
+
+    float farTau = shaftOpticalDepth(farPath);
+    float farLight = distantVisibility(st + stepUV * path, stepUV * farPath, farTau, jitter);
+    float farWeight = exp(-tau) * (1.0 - exp(-farTau));
+    return (opacity * nearLight + farWeight * farLight) / max(opacity + farWeight, 1e-7);
 }
 
 // The street lamps share one spectrum. Integrate a scalar per ray, clipping
@@ -114,9 +170,10 @@ void main()
         float tau = opticalDepth(dir, path);
         float visibility = 0.0;
         float local = 0.0;
-        if (tau > 0.0)
+        float farPath = shafts.x > 0.0 ? shaftPath(dir, dist, z) : 0.0;
+        if (tau > 0.0 || shaftOpticalDepth(farPath) > 0.0)
         {
-            visibility = sunVisibility(dir, path, tau, fract(noise + material.x));
+            visibility = sunVisibility(dir, path, tau, fract(noise + material.x), farPath);
             local = lampScatter(dir, path);
         }
         // Keep the receiver distance and AO for joint bilateral upsampling.
