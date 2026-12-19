@@ -18,7 +18,13 @@ void main()
     vec3 ground = night() ? vec3(.012, .01, .01) : vec3(.29, .20, .14);
     light = mix(ground, light, smoothstep(-.25, 0.0, ray.y));
 
-    if (settings.w == 0.0)
+    if (weather.y > 0.0)
+    {
+        vec3 cloud = night() ? vec3(.026, .04, .072) : vec3(.31, .39, .48);
+        light = mix(light, cloud * (1.3 - .6 * max(ray.y, 0.0)), .76 * weather.y);
+    }
+
+    if (settings.w == 0.0 && weather.y == 0.0)
     {
         // Angular radius 0.266 degrees. Limit disc radiance for Bistro's fixed exposure and bloom.
         float distanceToSun = length(ray - sun.xyz);

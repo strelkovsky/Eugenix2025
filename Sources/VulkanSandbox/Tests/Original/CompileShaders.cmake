@@ -124,6 +124,8 @@ file(READ "${bistro}/BistroSun.glsl" sunHeader)
 file(READ "${bistro}/BistroLights.glsl" lightsHeader)
 file(READ "${bistro}/BistroLocalShadows.glsl" localShadowHeader)
 file(READ "${bistro}/BistroWindows.glsl" windowsHeader)
+file(READ "${bistro}/BistroRain.glsl" rainHeader)
+file(READ "${bistro}/BistroWet.glsl" wetHeader)
 file(READ "${bistro}/BistroFog.glsl" fogHeader)
 file(READ "${bistro}/BistroIBL.glsl" iblHeader)
 file(READ "${bistro}/BistroReflections.glsl" reflectionHeader)
@@ -138,7 +140,7 @@ file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
-                      BistroSkyView.frag BistroSky.vert BistroSky.frag
+                      BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag
                       BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroDofPrefilter.frag BistroBokeh.frag BistroDofResolve.frag
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
@@ -161,6 +163,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
     string(REPLACE "#include \"BistroLights.glsl\"" "${lightsHeader}" source "${source}")
     string(REPLACE "#include \"BistroLocalShadows.glsl\"" "${localShadowHeader}" source "${source}")
     string(REPLACE "#include \"BistroWindows.glsl\"" "${windowsHeader}" source "${source}")
+    string(REPLACE "#include \"BistroRain.glsl\"" "${rainHeader}" source "${source}")
+    string(REPLACE "#include \"BistroWet.glsl\"" "${wetHeader}" source "${source}")
     string(REPLACE "#include \"BistroFog.glsl\"" "${fogHeader}" source "${source}")
     string(REPLACE "#include \"BistroIBL.glsl\"" "${iblHeader}" source "${source}")
     string(REPLACE "#include \"BistroReflections.glsl\"" "${reflectionHeader}" source "${source}")

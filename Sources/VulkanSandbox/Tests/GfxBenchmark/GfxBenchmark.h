@@ -11,6 +11,7 @@
 #include "ScreenSpaceGI.h"
 #include "CascadedShadows.h"
 #include "LocalShadows.h"
+#include "Weather.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -57,6 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
             // All static shadow faces can be built in the same frame as the probes.
             if (Bistro::environment("EUGENIX_BISTRO_LOCAL_SHADOWS") != "off")
                 maxDraws += 132 * localFaces;
+            maxDraws += 132; // Optional rain shelter projection.
             uniformBytesPerDraw = sizeof(Params);
         }
 
@@ -90,8 +92,10 @@ namespace Eugenix::Vulkan::Tutorial
             Bistro::CascadedShadows::Tiles cascades;
             std::array<vec4, LocalShadows::rows> lamps;
             vec4 localShadow;
+            mat4 rainVP;
+            vec4 weather;
         };
-        static_assert(sizeof(Params) == 640);
+        static_assert(sizeof(Params) == 720);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -506,7 +510,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                     heaps != nullptr);
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
             // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
-            const size_t materialPasses = 1 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
+            const size_t materialPasses = 2 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
             const auto bakeDraws = _groups.size() + _rayLod.ranges.size();
             _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
                       materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
@@ -825,7 +829,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto local = Bistro::environment("EUGENIX_BISTRO_LOCAL_SHADOWS");
             if (!local.empty() && local != "off" && local != "on" && local != "view")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOCAL_SHADOWS must be off, on or view");
-            _local.enabled = local != "off";
+            _allowLampMaps = _local.enabled = local != "off";
             _local.view = local == "view";
 
             const auto csm = Bistro::environment("EUGENIX_BISTRO_CSM");
@@ -948,6 +952,10 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_EXPOSURE must be auto, manual or trace");
             _autoExposure = exposure != "manual";
             _traceExposure = exposure == "trace";
+            const auto weather = Bistro::environment("EUGENIX_BISTRO_WEATHER");
+            if (!weather.empty() && weather != "off" && weather != "rain" && weather != "wet")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_WEATHER must be off, rain or wet");
+            _weather.mode = weather == "rain" ? 1 : weather == "wet" ? 2 : 0;
             const auto sky = Bistro::environment("EUGENIX_BISTRO_SKY");
             if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset" && sky != "night")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical, sunset or night");
@@ -1261,10 +1269,12 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
                 _skyView->allocationBytes();
-            if (_local.enabled)
+            _rain.program.blend = Blend::Add;
+            _rain.program.depthWrite = false;
+            _initialShelter = _hasShelter = useWeather();
+            if (_allowLampMaps || _hasShelter)
             {
-                EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height(night())},
-                                              VK_FORMAT_D32_SFLOAT));
+                EX_ASSIGN(_lampAtlas, texture(atlasExtent(night(), _hasShelter), VK_FORMAT_D32_SFLOAT));
                 _initialLampAtlas = _lampAtlas;
                 _profiler.memory.lighting += _lampAtlas->allocationBytes();
             }
@@ -1297,6 +1307,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_lampAtlas != _initialLampAtlas)
             {
                 _lampAtlas = _initialLampAtlas;
+                _hasShelter = _initialShelter;
                 _local.ready = _lightingReady = false;
             }
             _gbuffer = {};
@@ -1353,6 +1364,22 @@ namespace Eugenix::Vulkan::Tutorial
         bool useCSM() const
         {
             return _pbr && !_rayEnabled && _csm.enabled;
+        }
+
+        bool useWeather() const
+        {
+            return _pbr && _weather.mode != 0;
+        }
+
+        bool drawRain() const
+        {
+            return _weather.mode == 1 && useCameraEffects() && !(_dof.enabled && _dof.visualize);
+        }
+
+        VkExtent2D atlasExtent(bool nightMode, bool shelter) const
+        {
+            const uint32_t lamps = _allowLampMaps ? LocalShadows::height(nightMode) : 0;
+            return {LocalShadows::width, lamps + (shelter ? Bistro::Weather::tile : 0)};
         }
 
         bool useLocalShadows() const
@@ -1703,7 +1730,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM()};
+                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(), drawRain()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1885,6 +1912,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 useAutoExposure() ? "auto" : "manual",
                                 useAutoExposure() && _meterReading ? _meterReading->x : _exposure,
                                 useAutoExposure() ? exposureCompensation() : _compensation);
+                    std::printf("Bistro weather %s | drops %u | shelter %u\n",
+                                useWeather() ? Bistro::Weather::modes[_weather.mode] : "off",
+                                drawRain() ? Bistro::Weather::drops : 0, useWeather() ? Bistro::Weather::tile : 0);
                     std::printf("Bistro sky %s | LUT builds %u\n",
                                 usePhysicalSky() ? skyModes[_skyMode] : "classic", _skyBuilds);
                     std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
@@ -2074,6 +2104,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _autoExposure = !_autoExposure;
                 restart();
             }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F12, false))
+            {
+                _weather.mode = (_weather.mode + 1) % IM_ARRAYSIZE(Bistro::Weather::modes);
+                changeLighting();
+            }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F11, false))
             {
                 _skyMode = night() ? 0 : 2;
@@ -2129,7 +2164,7 @@ namespace Eugenix::Vulkan::Tutorial
                     restart();
                 }
             }
-            if (shortcuts && _pbr && _lampAtlas)
+            if (shortcuts && _pbr && _allowLampMaps)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_Backslash, false))
                 {
@@ -2852,7 +2887,7 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     if (ImGui::Checkbox("AO visibility (J)", &_aoView))
                         _contactView = _ssrMask = false;
-                    if (_pbr && _lampAtlas && !_meshletView)
+                    if (_pbr && _allowLampMaps && !_meshletView)
                     {
                         if (ImGui::Checkbox("Local light shadows (\\)", &_local.enabled))
                         {
@@ -2910,6 +2945,9 @@ namespace Eugenix::Vulkan::Tutorial
                     if (useGTAO() && ImGui::SliderFloat("GTAO radius", &_aoRadius, .2f, 3.f, "%.2f",
                                                        ImGuiSliderFlags_AlwaysClamp))
                         _aoFrame = 0;
+                    if (_pbr && ImGui::Combo("Weather (F12)", &_weather.mode, Bistro::Weather::modes,
+                                             IM_ARRAYSIZE(Bistro::Weather::modes)))
+                        changeLighting();
                     if (_pbr && ImGui::Checkbox("Physical sky (Space)", &_physicalSky))
                         changeLighting();
                     if (usePhysicalSky() && ImGui::Combo("Sky (Shift+Space, F11)", &_skyMode, skyModes,
@@ -3158,10 +3196,12 @@ namespace Eugenix::Vulkan::Tutorial
             // Zero for legacy, negative for analytic PBR, positive for IBL intensity.
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
-            p.settings = {_exposure, _glow, _haze, 0};
+            p.settings = {_exposure, _glow, _haze * (useWeather() && _weather.mode == 1 ? 1.45f : 1.f), 0};
             p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()),
                                 night() ? 2.f : float(usePhysicalSky()));
             p.probes = localProbes;
+            p.rainVP = Bistro::Weather::projection();
+            p.weather = useWeather() ? _weather.parameters() : vec4(0);
             p.lamps = LocalShadows::lamps;
             p.localShadow = vec4(float(useLocalShadows()), LocalShadows::nearPlane,
                                  float(LocalShadows::tileSize), LocalShadows::scale);
@@ -3234,7 +3274,7 @@ namespace Eugenix::Vulkan::Tutorial
             // Inactive branches still need valid cube views before the first local bake.
             // Slot 11 holds a 2D depth view here. Without IBL the street cube
             // already occupies table[0], in place of diffuse irradiance.
-            bindings.cube = useLocalShadows() ? _lampAtlas : _shadow;
+            bindings.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow;
             bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
             bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe,
                               _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe};
@@ -3271,6 +3311,9 @@ namespace Eugenix::Vulkan::Tutorial
             // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
             bindings = {};
             p.eye = vec4(origin, 1);
+            // The probe is static. Capture the settled film without animated ripples.
+            if (useWeather())
+                p.weather.x = 1.f;
             const auto faces = Math::Cubemap::ViewProjectionsNO(vec3(p.eye), .1f, 210.f);
             clearColor(0, 0, 0, 0);
             for (int face = 0; face < 6; ++face)
@@ -3278,7 +3321,7 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_probe}, _probeDepth, false, nullptr, face);
                 p.vp = faces[face];
                 select(_city);
-                bindings = {.cube = useLocalShadows() ? _lampAtlas : _shadow};
+                bindings = {.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow};
                 use(_capture);
                 _capture.params = p;
                 for (const auto& part : _groups)
@@ -3374,6 +3417,8 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_hdr}, _depth, load);
             if (!usesGBuffer())
                 bindEnvironment();
+            else
+                bindings.cube = useWeather() ? _lampAtlas : _shadow;
             auto& surface = _submission == Submission::TaskShader   ? _taskSurface
                             : _submission == Submission::MeshShader ? _meshSurface
                             : usesBindless()                      ? _bindless
@@ -3842,7 +3887,8 @@ namespace Eugenix::Vulkan::Tutorial
             begin({}, _lampAtlas);
             use(_sunPass);
             constexpr auto size = LocalShadows::tileSize;
-            const auto rows = _lampAtlas->extent.height / size;
+            const auto lampHeight = _lampAtlas->extent.height - (_hasShelter ? Bistro::Weather::tile : 0);
+            const auto rows = lampHeight / size;
             for (size_t i = 0; i < rows; ++i)
             {
                 const auto faces = LocalShadows::projections(p.lamps[i]);
@@ -3851,6 +3897,12 @@ namespace Eugenix::Vulkan::Tutorial
                     shadowViewport({{int(face * size), int(i * size)}, {size, size}});
                     EX_TRY(drawShadowCasters(p, faces[face]));
                 }
+            }
+            if (_hasShelter)
+            {
+                constexpr auto side = Bistro::Weather::tile;
+                shadowViewport({{0, int(lampHeight)}, {side, side}});
+                EX_TRY(drawShadowCasters(p, p.rainVP));
             }
             end();
             sample(_lampAtlas);
@@ -3905,15 +3957,19 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 end();
                 sample(_shadow);
-                if (useLocalShadows() && _lampAtlas->extent.height < LocalShadows::height(night()))
+                // Share the lamp binding with a separate shelter tile. Keep all existing
+                // rows on a weather change and only grow on the first switch to a larger layout.
+                const bool needShelter = useWeather() && !_hasShelter;
+                const bool needLamps = useLocalShadows() &&
+                                       _lampAtlas->extent.height < atlasExtent(night(), _hasShelter).height;
+                if (needShelter || needLamps)
                 {
-                    // Grow once on the first interactive switch. The daytime rows are a prefix.
-                    EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height(true)},
-                                                  VK_FORMAT_D32_SFLOAT));
+                    _hasShelter |= needShelter;
+                    EX_ASSIGN(_lampAtlas, texture(atlasExtent(true, _hasShelter), VK_FORMAT_D32_SFLOAT));
                     _profiler.memory.targets += _lampAtlas->allocationBytes();
                     _local.ready = false;
                 }
-                if (useLocalShadows() && !_local.ready)
+                if ((useWeather() || useLocalShadows()) && !_local.ready)
                     EX_TRY(bakeLocalShadows(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
                 EX_TRY(bakeSky(p));
@@ -4283,7 +4339,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.settings.w = useGTAO() ? 1.f : 0.f;
             p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
             return screenPass(_atmosphere, p, _air,
-                              {_depth, _shadow, visibility, useLocalShadows() ? _lampAtlas : _shadow});
+                              {_depth, _shadow, visibility, (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow});
         }
 
         Result<> denoiseReflections(const Params& p)
@@ -4650,6 +4706,23 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> drawRainStreaks(Params p, Texture* sceneColor)
+        {
+            // Hardware depth testing hides drops behind geometry. Meter the scene
+            // before the streaks, but let bright drops participate in bloom and TAA.
+            begin({sceneColor}, _depth, true);
+            bindings = {.textures = {_lampAtlas}};
+            select(_quad);
+            use(_rain);
+            p.settings = vec4(float(width()), float(height()), 0, 0);
+            _rain.params = p;
+            EX_TRY(vertices(6, Bistro::Weather::drops));
+            end();
+            sample(sceneColor);
+            sample(_depth);
+            return {};
+        }
+
         Result<> drawSample() override
         {
             // VulkanSampleApp supplies the global F10 switch each frame. Record only the
@@ -4675,6 +4748,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _taaFrame = 0;
             if (!useMotionVectors())
                 _motionFrame = 0;
+            if (_run.finished)
+                _weather.seconds += _previewDelta;
+            else
+                _weather.seconds = float(_run.submitted) / 60.f;
             const auto p = camera(cursor);
             // Capture the phase before denoiseShadows advances the history for the next frame.
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(extent, _shadowFrame) : 0.f;
@@ -4731,6 +4808,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else
                 _meterValid = false;
+            if (drawRain())
+            {
+                EX_TRY(drawRainStreaks(p, sceneColor));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             EX_TRY(drawBloom(sceneColor, p));
             if (usesGBuffer() && _run.finished && _inspect)
             {
@@ -4862,6 +4944,9 @@ namespace Eugenix::Vulkan::Tutorial
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
+        Bistro::Weather _weather;
+        Pass<Params> _rain{{"BistroRain.vert", "BistroRain.frag"}};
+        bool _allowLampMaps{}, _initialShelter{}, _hasShelter{};
         LocalShadows _local;
         Texture *_lampAtlas{}, *_initialLampAtlas{};
         bool _pcss = true;

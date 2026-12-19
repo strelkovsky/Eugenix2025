@@ -28,6 +28,8 @@ layout(std140, binding = 0) uniform Frame
     vec4 cascades[2]; // XY centre in far NDC, Z projection scale, W split depth in metres.
     vec4 lamps[12]; // World-space centre and radius.
     vec4 localShadow; // Enabled, near plane, tile size, projection scale.
+    mat4 rainVP;
+    vec4 weather; // Wetness, rainfall, elapsed seconds, shelter tile size.
 };
 
 // The left square is the original full-scene map. The two half-size tiles

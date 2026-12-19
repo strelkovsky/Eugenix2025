@@ -54,8 +54,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         // flags.x bit 0 is foliage, bit 1 selects normal Z reconstruction per material.
         const bool bc5 = m.normal && m.normal->format == VK_FORMAT_BC5_UNORM_BLOCK;
-        // Y = 2 marks windows until the fragment shader emits the usual one-bit glass flag.
-        return vec4(float(m.foliage) + (bc5 ? 2.f : 0.f), m.window ? 2.f : float(m.glass), m.emission != nullptr,
+        // The fragment shader resolves pavement (-1) and windows (2) before packing glass into one bit.
+        const float surface = m.pavement ? -1.f : m.window ? 2.f : float(m.glass);
+        return vec4(float(m.foliage) + (bc5 ? 2.f : 0.f), surface, m.emission != nullptr,
                     m.properties ? m.roughnessScale : 0.f);
     }
 

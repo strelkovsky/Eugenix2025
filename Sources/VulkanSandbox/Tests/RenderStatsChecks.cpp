@@ -239,7 +239,7 @@ namespace
         constexpr PassLayout soft{{}, PassMode::Soft, true};
         constexpr PassLayout unsplit{{}, PassMode::Checkerboard};
         static_assert(soft.intervals() == unsplit.intervals());
-        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33};
+        constexpr double values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34};
         const auto frame = std::span(values).first(soft.intervals());
         PassTimings passes;
         if (passes.add(frame, soft) != 15 || passes.historyMs != 5 || passes.spatialMs != 6 ||
@@ -251,7 +251,7 @@ namespace
             return false;
 
         constexpr PassLayout full{{true, true, false, true}, PassMode::Checkerboard, true, true, true, true, true, true,
-                                  false, true, true, true, Bloom::Lens, true, true, true, true};
+                                  false, true, true, true, Bloom::Lens, true, true, true, true, false, true};
         // The profiler reserves space for all optional labels even though
         // PCF contact shadows are not needed with ray queries.
         static_assert(full.intervals() + PassTimings::startupCount == PassTimings::checkpoints);
@@ -279,7 +279,7 @@ namespace
         PassTimings combined;
         combined.add(values, full);
         combined.add(values, full);
-        return combined.frames == 2 && combined.total() == 1122 && combined.shadowTotal() == 76 &&
+        return combined.frames == 2 && combined.total() == 1190 && combined.shadowTotal() == 76 &&
                combined.average(PassTimings::shadows) == 8 && combined.average(PassTimings::fill) == 9 &&
                combined.historyMs == 20 && combined.spatialMs == 22 &&
                combined.average(PassTimings::denoise) == 21 && combined.average(PassTimings::lighting) == 12 &&
@@ -289,11 +289,11 @@ namespace
                combined.average(PassTimings::giResolve) == 19 &&
                combined.average(PassTimings::horizons) == 20 && combined.average(PassTimings::aoTemporal) == 21 &&
                combined.average(PassTimings::sky) == 23 && combined.average(PassTimings::exposure) == 24 &&
-               combined.average(PassTimings::bloom) == 25 && combined.average(PassTimings::lens) == 26 &&
-               combined.average(PassTimings::motion) == 28 && combined.average(PassTimings::taaResolve) == 29 &&
-               combined.average(PassTimings::dof) == 30 && combined.average(PassTimings::motionBlur) == 31 &&
-               combined.average(PassTimings::presentation) == 32 &&
-               combined.average(PassTimings::names.size() - 1) == 33 && PassTimings{}.shadowPercent() == 0;
+               combined.average(PassTimings::rain) == 25 && combined.average(PassTimings::bloom) == 26 &&
+               combined.average(PassTimings::lens) == 27 && combined.average(PassTimings::motion) == 29 &&
+               combined.average(PassTimings::taaResolve) == 30 && combined.average(PassTimings::dof) == 31 &&
+               combined.average(PassTimings::motionBlur) == 32 && combined.average(PassTimings::presentation) == 33 &&
+               combined.average(PassTimings::names.size() - 1) == 34 && PassTimings{}.shadowPercent() == 0;
     }
 
     constexpr bool checkShadowGrid()

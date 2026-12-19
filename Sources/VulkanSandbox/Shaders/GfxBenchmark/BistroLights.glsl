@@ -8,8 +8,9 @@ vec3 solarIrradiance()
 {
     // The directional light and its shadow maps follow the moon at night.
     if (night())
-        return vec3(.165, .265, .44);
-    const vec3 daylight = vec3(8.7, 6.75, 4.65);
+        return vec3(.165, .265, .44) * (1.0 - .35 * weather.y);
+    // Thick cloud cover suppresses the direct beam more than ambient light.
+    vec3 daylight = mix(vec3(8.7, 6.75, 4.65), vec3(1.35, 1.22, 1.12), weather.y);
     if (probeFrame.w == 0.0)
         return daylight;
     // Relative air mass, normalized to the original daytime lighting at sin(elevation) = .781.

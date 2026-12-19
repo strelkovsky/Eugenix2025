@@ -48,6 +48,11 @@ layout(location = 0) out vec4 radiance;
 #endif
 #endif
 
+#if defined(GBUFFER) && !defined(FORWARD_SSR)
+layout(binding = 11) uniform sampler2D lampAtlas;
+#endif
+#include "BistroRain.glsl"
+#include "BistroWet.glsl"
 #include "BistroWindows.glsl"
 
 // Cotangent frame from world-space derivatives, including mirrored UVs.
@@ -97,6 +102,8 @@ void main()
     vec3 v = normalize(eye.xyz - world);
     vec3 g = normalize(geometric);
     g *= dot(g, v) < 0.0 ? -1.0 : 1.0;
+    bool pavement = flags.y < 0.0;
+    flags.y = max(flags.y, 0.0);
     bool bc5 = flags.x >= 2.0;
     if (bc5)
         flags.x -= 2.0;
@@ -106,6 +113,9 @@ void main()
     {
         if (flags.w > 0.0)
             rm.x *= flags.w;
+
+        if (weather.x > 0.0 && flags.x == 0.0 && flags.y == 0.0 && flags.z == 0.0)
+            wetSurface(world, g, pavement, base.rgb, n, rm.x);
 
         // Widen subpixel highlights before the forward/G-buffer split.
         vec3 dx = dFdx(n), dy = dFdy(n);

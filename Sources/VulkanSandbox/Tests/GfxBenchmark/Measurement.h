@@ -140,7 +140,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool gtao{}, temporalAO{};
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
         Bloom bloom{};
-        bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{};
+        bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{}, rain{};
 
         constexpr bool splitFilter() const
         {
@@ -155,7 +155,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray || cascades) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
                    (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + 3 * ssgi + gtao + (gtao && temporalAO) +
-                   (taa || motionBlur) + taa + contacts + sky + exposure + (bloom == Bloom::Lens) + dof + motionBlur;
+                   (taa || motionBlur) + taa + contacts + sky + exposure + rain + (bloom == Bloom::Lens) + dof + motionBlur;
         }
     };
 
@@ -167,8 +167,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                              "SSR temporal", "SSR spatial",
                                              "SSGI trace", "SSGI filter", "SSGI resolve",
                                              "GTAO horizons", "GTAO temporal",
-                                             "SSAO + atmosphere", "Physical sky", "Auto exposure", "Bloom (4 levels)",
-                                             "Lens effects",
+                                             "SSAO + atmosphere", "Physical sky", "Auto exposure",
+                                             "Rain streaks", "Bloom (4 levels)", "Lens effects",
                                              "Composite + tone map", "Motion vectors", "TAA resolve",
                                              "Depth of field", "Motion blur", "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
@@ -179,12 +179,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned ssrDepth = 8, ssrTrace = 9, ssrTemporal = 10, ssrSpatial = 11;
         static constexpr unsigned giTrace = 12, giFilter = 13, giResolve = 14;
         static constexpr unsigned horizons = 15, aoTemporal = 16, atmosphere = 17, sky = 18, exposure = 19;
-        static constexpr unsigned bloom = 20, lens = 21;
-        static constexpr unsigned composite = 22, motion = 23, taaResolve = 24, dof = 25, motionBlur = 26, presentation = 27;
+        static constexpr unsigned rain = 20, bloom = 21, lens = 22;
+        static constexpr unsigned composite = 23, motion = 24, taaResolve = 25, dof = 26, motionBlur = 27, presentation = 28;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
         static constexpr auto common = PassLayout{}.intervals();
-        static_assert(common + 21 == names.size());
+        static_assert(common + 22 == names.size());
         static constexpr unsigned maxShadowCheckpoints = 1;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
                                                 maxCullCheckpoints + maxShadowCheckpoints;
@@ -221,6 +221,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (index != dof || layout.dof) &&
                    (index != lens || layout.bloom == Bloom::Lens) &&
                    (index != exposure || layout.exposure) &&
+                   (index != rain || layout.rain) &&
                    (index != sky || layout.sky) &&
                    (index < giTrace || index > giResolve || layout.ssgi) &&
                    (index != horizons || layout.gtao) &&
