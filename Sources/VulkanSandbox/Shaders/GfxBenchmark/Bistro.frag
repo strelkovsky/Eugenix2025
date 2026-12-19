@@ -120,7 +120,7 @@ void main()
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy);
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
-    radiance = shadeBistro(world, v, visibility(world, g), n, base.rgb, rm, emissive, flags.xy);
+    radiance = shadeBistro(world, g, v, visibility(world, g), n, base.rgb, rm, emissive, flags.xy);
 #endif
 }
 #endif

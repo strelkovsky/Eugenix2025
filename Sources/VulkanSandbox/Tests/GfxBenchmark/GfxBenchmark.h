@@ -10,6 +10,7 @@
 #include "MotionBlur.h"
 #include "ScreenSpaceGI.h"
 #include "CascadedShadows.h"
+#include "LocalShadows.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -53,11 +54,16 @@ namespace Eugenix::Vulkan::Tutorial
             // Reserve all six material passes and the filtering dispatches per extra capture.
             maxDraws = 1200 + 2 * 132 + localProbeCount * (6 * 132 + specularLevels) +
                        (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
+            // All static shadow faces can be built in the same frame as the probes.
+            if (Bistro::environment("EUGENIX_BISTRO_LOCAL_SHADOWS") != "off")
+                maxDraws += 132 * localFaces;
             uniformBytesPerDraw = sizeof(Params);
         }
 
       private:
         using Shading = Bistro::Shading;
+        using LocalShadows = Bistro::LocalShadows;
+        static constexpr uint32_t localFaces = LocalShadows::rows * LocalShadows::columns;
 
         struct alignas(16) ReflectionProbe
         {
@@ -82,8 +88,10 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<ReflectionProbe, localProbeCount> probes;
             vec4 shadowFilter;
             Bistro::CascadedShadows::Tiles cascades;
+            std::array<vec4, LocalShadows::rows> lamps;
+            vec4 localShadow;
         };
-        static_assert(sizeof(Params) == 432);
+        static_assert(sizeof(Params) == 544);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -498,7 +506,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                     heaps != nullptr);
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
             // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
-            constexpr size_t materialPasses = 1 + 6 * (1 + localProbeCount);
+            const size_t materialPasses = 1 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
             const auto bakeDraws = _groups.size() + _rayLod.ranges.size();
             _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
                       materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
@@ -814,11 +822,17 @@ namespace Eugenix::Vulkan::Tutorial
             _soft = shadows == "soft" || _checkerboard;
             _rayEnabled = shadows == "ray" || _soft || ((_omm || _compactBlas || _clas) && shadows.empty());
 
+            const auto local = Bistro::environment("EUGENIX_BISTRO_LOCAL_SHADOWS");
+            if (!local.empty() && local != "off" && local != "on" && local != "view")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LOCAL_SHADOWS must be off, on or view");
+            _local.enabled = local != "off";
+            _local.view = local == "view";
+
             const auto csm = Bistro::environment("EUGENIX_BISTRO_CSM");
             if (!csm.empty() && csm != "off" && csm != "on" && csm != "view")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CSM must be off, on or view");
             _csm.enabled = csm != "off";
-            _csm.view = csm == "view";
+            _csm.view = csm == "view" && !_local.view;
 
             const auto radius = Bistro::environment("EUGENIX_BISTRO_PCSS_RADIUS");
             if (!radius.empty())
@@ -1247,6 +1261,11 @@ namespace Eugenix::Vulkan::Tutorial
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
                 _skyView->allocationBytes();
+            if (_local.enabled)
+            {
+                EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height}, VK_FORMAT_D32_SFLOAT));
+                _profiler.memory.lighting += _lampAtlas->allocationBytes();
+            }
 
             if (_maxLightGroup)
             {
@@ -1328,10 +1347,31 @@ namespace Eugenix::Vulkan::Tutorial
             return _pbr && !_rayEnabled && _csm.enabled;
         }
 
-        bool showCascades() const
+        bool useLocalShadows() const
         {
-            return useCSM() && _csm.view && !volumeView() && !showContacts() && !_meshletView &&
-                   !_aoView && !(useSSR() && _ssrMask) && !(_run.finished && usesGBuffer() && _inspect);
+            return _pbr && _local.enabled;
+        }
+
+        bool showShadowView() const
+        {
+            return ((useLocalShadows() && _local.view) || (useCSM() && _csm.view)) &&
+                   !volumeView() && !showContacts() && !_meshletView && !_aoView &&
+                   !(useSSR() && _ssrMask) && !(_run.finished && usesGBuffer() && _inspect);
+        }
+
+        bool showLocalShadows() const
+        {
+            return useLocalShadows() && _local.view && showShadowView();
+        }
+
+        void changeShadowView(bool selected, bool& other)
+        {
+            if (selected)
+            {
+                other = false;
+                selectVolumeView(0);
+            }
+            restart();
         }
 
         bool usePCSS() const
@@ -1364,7 +1404,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool drawSkyBackground() const
         {
-            return usePhysicalSky() && !showCascades() && !showBounce() && !_meshletView && !_aoView && !showContacts() &&
+            return usePhysicalSky() && !showShadowView() && !showBounce() && !_meshletView && !_aoView && !showContacts() &&
                    !(useSSR() && _ssrMask) && !volumeView();
         }
 
@@ -1392,7 +1432,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool sceneView() const
         {
             // Keep the original sampling grid and presentation for diagnostic views.
-            return !showCascades() && !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+            return !showShadowView() && !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
                    !(_run.finished && usesGBuffer() && _inspect);
         }
 
@@ -1851,6 +1891,10 @@ namespace Eugenix::Vulkan::Tutorial
                                 shadowMode(),
                                 Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
+                    std::printf("Bistro local shadows %s | atlas %ux%u | builds %u\n",
+                                useLocalShadows() ? (_local.view ? "view" : "on") : "off",
+                                _lampAtlas ? _lampAtlas->extent.width : 0, _lampAtlas ? _lampAtlas->extent.height : 0,
+                                _local.builds);
                     std::printf("Bistro CSM %s | atlas %ux%u | updates %u %u\n",
                                 useCSM() ? (_csm.view ? "view" : "on") : "off", _shadow->extent.width,
                                 _shadow->extent.height, _csm.updates[0], _csm.updates[1]);
@@ -2059,6 +2103,20 @@ namespace Eugenix::Vulkan::Tutorial
                     restart();
                 }
             }
+            if (shortcuts && _pbr && _lampAtlas)
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_Backslash, false))
+                {
+                    _local.enabled = !_local.enabled;
+                    _local.view = false;
+                    changeLighting();
+                }
+                if (_local.enabled && ImGui::IsKeyPressed(ImGuiKey_Apostrophe, false))
+                {
+                    _local.view = !_local.view;
+                    changeShadowView(_local.view, _csm.view);
+                }
+            }
             if (shortcuts && _pbr && !_rayEnabled && _shadow->extent.width > shadowSize)
             {
                 if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false))
@@ -2071,9 +2129,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _csm.enabled = true;
                     _csm.view = !_csm.view;
-                    if (_csm.view)
-                        selectVolumeView(0);
-                    restart();
+                    changeShadowView(_csm.view, _local.view);
                 }
             }
             if (shortcuts && _pbr && !_rayEnabled && ImGui::IsKeyPressed(ImGuiKey_Equal, false))
@@ -2276,6 +2332,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _lutReady = false;
             if (affected(_skyBake.program))
                 _skySunY.reset();
+            if (affected(_sunPass.program))
+                _local.ready = false;
             if (affected(_skyBake.program) || affected(_sky.program) || affected(_capture.program) ||
                 affected(_sunPass.program) || changed.contains("BistroIBL.comp") ||
                 changed.contains("BistroBRDF.comp"))
@@ -2766,6 +2824,18 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     if (ImGui::Checkbox("AO visibility (J)", &_aoView))
                         _contactView = _ssrMask = false;
+                    if (_pbr && _lampAtlas && !_meshletView)
+                    {
+                        if (ImGui::Checkbox("Local light shadows (\\)", &_local.enabled))
+                        {
+                            _local.view = false;
+                            changeLighting();
+                        }
+                        if (_local.enabled && ImGui::Checkbox("Show lamp visibility (')", &_local.view))
+                        {
+                            changeShadowView(_local.view, _csm.view);
+                        }
+                    }
                     if (_pbr && !_rayEnabled && !_meshletView)
                     {
                         if (_shadow->extent.width > shadowSize)
@@ -2777,9 +2847,7 @@ namespace Eugenix::Vulkan::Tutorial
                             }
                             if (useCSM() && ImGui::Checkbox("Show cascades (])", &_csm.view))
                             {
-                                if (_csm.view)
-                                    selectVolumeView(0);
-                                restart();
+                                changeShadowView(_csm.view, _local.view);
                             }
                         }
                         else
@@ -3061,6 +3129,9 @@ namespace Eugenix::Vulkan::Tutorial
             p.settings = {_exposure, _glow, _haze, 0};
             p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()), float(usePhysicalSky()));
             p.probes = localProbes;
+            p.lamps = LocalShadows::lamps;
+            p.localShadow = vec4(float(useLocalShadows()), LocalShadows::nearPlane,
+                                 float(LocalShadows::tileSize), LocalShadows::scale);
             return p;
         }
 
@@ -3128,7 +3199,9 @@ namespace Eugenix::Vulkan::Tutorial
         void bindEnvironment()
         {
             // Inactive branches still need valid cube views before the first local bake.
-            bindings.cube = _probe;
+            // Slot 11 holds a 2D depth view here. Without IBL the street cube
+            // already occupies table[0], in place of diffuse irradiance.
+            bindings.cube = useLocalShadows() ? _lampAtlas : _shadow;
             bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
             bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe,
                               _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe};
@@ -3172,6 +3245,7 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({_probe}, _probeDepth, false, nullptr, face);
                 p.vp = faces[face];
                 select(_city);
+                bindings = {.cube = useLocalShadows() ? _lampAtlas : _shadow};
                 use(_capture);
                 _capture.params = p;
                 for (const auto& part : _groups)
@@ -3687,22 +3761,33 @@ namespace Eugenix::Vulkan::Tutorial
             depth.clearValue.depthStencil.depth = 1.f;
             vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
             shadowViewport(rect);
+            return drawShadowCasters(p, Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]));
+        }
+
+        Result<> drawShadowCasters(const Params& p, const mat4& projection)
+        {
             _sunPass.params = p;
-            _sunPass.params.lightVP = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
-            // Keep off-camera occluders along the full sun ray. Only reject bounds outside the light frustum.
+            _sunPass.params.lightVP = projection;
+            // Keep off-camera occluders. Only reject bounds outside the light frustum.
             const auto planes = Math::Frustum::ExtractPlanes(_sunPass.params.lightVP, Math::Frustum::NearZO);
             for (const auto& group : _groups)
             {
                 if (!Math::Frustum::Visible(planes, mat4(1), group.bounds))
                     continue;
 
-                bindings.textures[0] = _materials[group.material].albedo;
-                EX_TRY(bindDraw());
+                bool bound = false;
                 uint32_t first = 0, count = 0;
                 for (const auto& part : std::span(_primitives).subspan(group.primitiveStart, group.primitiveCount))
                 {
                     if (!Math::Frustum::Visible(planes, mat4(1), part.bounds))
                         continue;
+                    // A material can span the whole street without any visible primitive in this tile.
+                    if (!bound)
+                    {
+                        bindings.textures[0] = _materials[group.material].albedo;
+                        EX_TRY(bindDraw());
+                        bound = true;
+                    }
                     if (count && first + count != part.first)
                     {
                         drawIndexedBound(count, 1, first, 0);
@@ -3715,6 +3800,29 @@ namespace Eugenix::Vulkan::Tutorial
                 if (count)
                     drawIndexedBound(count, 1, first, 0);
             }
+            return {};
+        }
+
+        Result<> bakeLocalShadows(const Params& p)
+        {
+            bindings = {};
+            begin({}, _lampAtlas);
+            use(_sunPass);
+            constexpr auto size = LocalShadows::tileSize;
+            for (size_t i = 0; i < p.lamps.size(); ++i)
+            {
+                const auto faces = LocalShadows::projections(p.lamps[i]);
+                for (size_t face = 0; face < faces.size(); ++face)
+                {
+                    shadowViewport({{int(face * size), int(i * size)}, {size, size}});
+                    EX_TRY(drawShadowCasters(p, faces[face]));
+                }
+            }
+            end();
+            sample(_lampAtlas);
+            bindings = {};
+            _local.ready = true;
+            ++_local.builds;
             return {};
         }
 
@@ -3763,6 +3871,8 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 end();
                 sample(_shadow);
+                if (useLocalShadows() && !_local.ready)
+                    EX_TRY(bakeLocalShadows(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
                 EX_TRY(bakeSky(p));
                 EX_TRY(captureStreet(p));
@@ -4130,7 +4240,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             p.settings.w = useGTAO() ? 1.f : 0.f;
             p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
-            return screenPass(_atmosphere, p, _air, {_depth, _shadow, visibility});
+            return screenPass(_atmosphere, p, _air,
+                              {_depth, _shadow, visibility, useLocalShadows() ? _lampAtlas : _shadow});
         }
 
         Result<> denoiseReflections(const Params& p)
@@ -4483,7 +4594,7 @@ namespace Eugenix::Vulkan::Tutorial
             Push display{};
             if (useTAA())
                 display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
-            if (showCascades() || showBounce() || (useDepthOfField() && _dof.visualize))
+            if (showShadowView() || showBounce() || (useDepthOfField() && _dof.visualize))
                 display.params = vec4(0, 0, -1, 0);
             const bool graded = useGrading();
             display.color.w = _grade.strength;
@@ -4596,7 +4707,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
-                else if (showCascades())
+                else if (showLocalShadows())
+                    post.settings.w = 8.f;
+                else if (showShadowView())
                     post.settings.w = 7.f;
                 else if (showBounce())
                     post.settings.w = 1.f;
@@ -4613,7 +4726,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (mode != Bloom::Classic)
                     post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
                 auto* last = mode == Bloom::Lens ? _lens : _bloom[first + 2];
-                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, _bloom[first], _bloom[first + 1], last},
+                auto* nearGlow = showLocalShadows() ? _lampAtlas : _bloom[first];
+                EX_TRY(screenPass(_post, post, color, {input, _depth, _air, nearGlow, _bloom[first + 1], last},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
                                   _exposureSlots[_frameIndex].buffer));
             }
@@ -4703,6 +4817,8 @@ namespace Eugenix::Vulkan::Tutorial
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
+        LocalShadows _local;
+        Texture* _lampAtlas{};
         bool _pcss = true;
         float _pcssRadius = .5f;
         bool _contacts = true, _contactView{};

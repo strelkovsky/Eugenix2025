@@ -1,6 +1,5 @@
 layout(binding = 9) uniform sampler2D shadowMap;
 #ifndef CAPTURE_STREET
-layout(binding = 11) uniform samplerCube street;
 #include "BistroPCSS.glsl"
 #endif
 
@@ -55,15 +54,20 @@ float visibility(vec3 world, vec3 n)
 }
 
 #include "BistroLights.glsl"
+#include "BistroIBL.glsl"
+#include "BistroReflections.glsl"
+#include "BistroLocalShadows.glsl"
+
+layout(binding = 11) uniform sampler2D lampAtlas;
 
 vec3 lanterns(vec3 world, vec3 n)
 {
     float irradiance = 0.0;
     for (int i = 0; i < lamps.length(); ++i)
     {
-        vec3 delta = lamps[i] - world;
+        vec3 delta = lamps[i].xyz - world;
         float d2 = dot(delta, delta);
-        float falloff = max(0.0, 1.0 - d2 / 16.0);
+        float falloff = max(0.0, 1.0 - d2 / lampRadius2(i));
         irradiance += max(0.0, dot(n, normalize(delta))) * falloff * falloff / (.4 + d2);
     }
     return vec3(4.0, 1.57, .41) * irradiance;
@@ -94,15 +98,13 @@ vec4 shadeLegacy(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
 #ifndef CAPTURE_STREET
     // A single, static street probe is most useful on the windows and polished metal.
     vec3 r = reflect(-v, n);
-    vec4 environment = textureLod(street, r, 0.0);
+    vec4 environment = textureLod(iblMaps[0], r, 0.0);
     vec3 reflected = mix(sky(r), environment.rgb, environment.a);
     float glass = flags.y * (.31 + .45 * pow(1.0 - nv, 3.0));
     indirect += reflected * (vec3(glass) + f0 * (1.0 - rough) * rm.y * .65);
 #endif
     return vec4(direct + indirect + 6.0 * emissive * vec3(1, .71, .40), 1.0);
 }
-
-#include "BistroIBL.glsl"
 
 #include "BistroSun.glsl"
 
@@ -112,16 +114,14 @@ vec3 streetRadiance(vec3 r, float rough)
 #ifndef CAPTURE_STREET
     // Approximate the specular footprint with a box-filtered mip chain. The probe is
     // cleared to transparent black, so its filtered RGB already includes coverage.
-    float lod = log2(1.0 + rough * rough * float(textureSize(street, 0).x) * .35);
-    vec4 probe = textureLod(street, r, lod);
+    float lod = log2(1.0 + rough * rough * float(textureSize(iblMaps[0], 0).x) * .35);
+    vec4 probe = textureLod(iblMaps[0], r, lod);
     environment = probe.rgb + environment * (1.0 - probe.a);
 #endif
     return environment;
 }
 
-#include "BistroReflections.glsl"
-
-vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
+vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
 {
     if (!usePBR())
         return shadeLegacy(world, v, lit, n, base, rm, emissive, flags);
@@ -138,12 +138,14 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     vec3 direct = delaySun ? vec3(0) : sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
     for (int i = 0; i < lamps.length(); ++i)
     {
-        vec3 delta = lamps[i] - world;
+        vec3 delta = lamps[i].xyz - world;
         float d2 = dot(delta, delta);
-        if (d2 >= lampRadius2)
+        if (d2 >= lampRadius2(i))
             continue;
         vec3 l = delta * inversesqrt(max(d2, 1e-6));
-        vec3 light = lampColor * lampAttenuation(d2);
+        vec3 light = lampColor * lampAttenuation(i, d2);
+        if (localShadow.x > 0.0)
+            light *= lampVisibility(lampAtlas, i, -delta, max(0.0, dot(g, l)), true);
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
 

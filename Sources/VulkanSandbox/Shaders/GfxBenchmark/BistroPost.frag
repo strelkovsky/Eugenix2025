@@ -2,6 +2,7 @@
 #include "Bistro.glsl"
 #include "BistroLights.glsl"
 #include "BistroFog.glsl"
+#include "BistroLocalShadows.glsl"
 
 layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 layout(binding = 5) uniform sampler2D source;
@@ -49,6 +50,23 @@ void main()
     }
 
     float z = texture(depthMap, uv).r;
+    if (settings.w == 8.0)
+    {
+        // In this view binding 8 holds the atlas instead of bloom.
+        vec3 world = worldPosition(uv, z);
+        vec3 tint = vec3(.015);
+        for (int i = 0; i < lamps.length(); ++i)
+        {
+            vec3 ray = world - lamps[i].xyz;
+            float weight = 1.0 - dot(ray, ray) / lampRadius2(i);
+            if (weight <= 0.0)
+                continue;
+            float lit = lampVisibility(nearGlow, i, ray, 0.0, true);
+            tint += weight * mix(vec3(.05, .2, .95), vec3(1, .52, .08), lit);
+        }
+        color = vec4(z >= 1.0 ? vec3(0) : tint, 1);
+        return;
+    }
     if (settings.w == 7.0)
     {
         vec3 weights = cascadeWeights(worldPosition(uv, z));

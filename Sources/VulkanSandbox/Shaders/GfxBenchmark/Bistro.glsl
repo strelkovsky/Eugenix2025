@@ -26,6 +26,8 @@ layout(std140, binding = 0) uniform Frame
     ReflectionProbe probes[2];
     vec4 shadowFilter; // Texels per depth unit, maximum radius, receiver slope scale, far UV width.
     vec4 cascades[2]; // XY centre in far NDC, Z projection scale, W split depth in metres.
+    vec4 lamps[6]; // World-space centre and radius.
+    vec4 localShadow; // Enabled, near plane, tile size, projection scale.
 };
 
 // The left square is the original full-scene map. The two half-size tiles

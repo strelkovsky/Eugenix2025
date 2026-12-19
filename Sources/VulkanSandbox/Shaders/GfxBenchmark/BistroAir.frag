@@ -2,6 +2,9 @@
 #include "Bistro.glsl"
 #include "BistroLights.glsl"
 #include "BistroFog.glsl"
+#include "BistroLocalShadows.glsl"
+
+layout(binding = 8) uniform sampler2D lampAtlas;
 
 layout(binding = 5) uniform sampler2D depthMap;
 layout(binding = 6) uniform sampler2D shadowMap;
@@ -67,9 +70,9 @@ float lampScatter(vec3 dir, float path)
     float sum = 0.0;
     for (int i = 0; i < lamps.length(); ++i)
     {
-        vec3 toLight = lamps[i] - eye.xyz;
+        vec3 toLight = lamps[i].xyz - eye.xyz;
         float center = dot(toLight, dir);
-        float h2 = lampRadius2 - dot(toLight, toLight) + center * center;
+        float h2 = lampRadius2(i) - dot(toLight, toLight) + center * center;
         if (h2 <= 0.0)
             continue;
         float radius = sqrt(h2);
@@ -87,7 +90,9 @@ float lampScatter(vec3 dir, float path)
             float d2 = dot(delta, delta);
             float cosine = (center - t) * inversesqrt(max(d2, 1e-6));
             float scatter = extinction(eye.y + dir.y * t) * exp(-opticalDepth(dir, t));
-            sum += dt * scatter * lampAttenuation(d2) * phaseHG(cosine, material.w);
+            if (localShadow.x > 0.0)
+                scatter *= lampVisibility(lampAtlas, i, -delta, 1.0, false);
+            sum += dt * scatter * lampAttenuation(i, d2) * phaseHG(cosine, material.w);
         }
     }
     return sum;

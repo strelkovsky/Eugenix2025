@@ -29,6 +29,6 @@ vec4 resolveBistro(ivec2 pixel, vec2 uv)
     return vec4(value, 1);
 #else
     vec3 v = normalize(eye.xyz - world);
-    return shadeBistro(world, v, lit, n, base, rm, emissive, flags);
+    return shadeBistro(world, g, v, lit, n, base, rm, emissive, flags);
 #endif
 }

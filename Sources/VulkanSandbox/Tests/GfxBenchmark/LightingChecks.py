@@ -104,6 +104,9 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    local = re.findall(r"Bistro local shadows (\w+) \| atlas (\d+x\d+) \| builds (\d+)", log)
+    if local != [("on" if mode == "pbr" else "off", "1536x1536", "1") for mode in expected]:
+        raise RuntimeError(f"Unexpected lamp shadow mode or rebake {local}")
     csm = re.findall(r"Bistro CSM (\w+) \| atlas (\d+x\d+) \| updates (\d+) (\d+)", log)
     available_csm = "Bistro CSM atlas unavailable" not in log
     if [row[0] for row in csm] != ["on" if mode == "pbr" and available_csm else "off" for mode in expected]:
