@@ -3,6 +3,7 @@
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "Render/Vulkan/DeviceMemory.h"
 #include "GfxBenchmark/Measurement.h"
+#include "GfxBenchmark/DynamicResolution.h"
 #include "GfxBenchmark/RayBuild.h"
 
 namespace
@@ -97,6 +98,54 @@ namespace
                lightingGrid({1, 1}, Shading::Forward).width == 0 &&
                lightingGrid({1, 1}, Shading::Deferred).width == 0;
     }
+
+    constexpr bool checkDynamicResolution()
+    {
+        using Eugenix::Vulkan::Tutorial::Bistro::DynamicResolution;
+        DynamicResolution drs;
+        drs.enabled = true;
+        drs.fps = 100;
+        auto feed = [&](int count, double ms)
+        {
+            for (int i = 0; i < count; ++i)
+                drs.complete({drs.level, true}, ms);
+        };
+
+        // One spike should not lower quality. Sustained pressure should lower it one step.
+        feed(40, 10.);
+        feed(1, 12.);
+        feed(24, 10.);
+        if (drs.level || drs.changes)
+            return false;
+        feed(12, 14.);
+        if (drs.level != 1 || drs.changes != 1)
+            return false;
+
+        // Late slots are still counted against the level that actually rendered them.
+        for (int i = 0; i < 32; ++i)
+            drs.complete({0, true}, 30.);
+        if (drs.level != 1 || drs.frames[0] + drs.frames[1] != 109 || drs.timed != 109)
+            return false;
+        feed(64, 9.);
+        if (drs.level != 1)
+            return false;
+        feed(100, 25.);
+        if (drs.level != 3)
+            return false;
+        feed(160, 4.);
+        if (drs.level || drs.changes != 6)
+            return false;
+
+        drs.reset();
+        for (int i = 0; i < 64; ++i)
+            drs.complete({0, true}, std::nullopt);
+        if (drs.timed || drs.frames[0] != 64 || drs.changes || drs.overBudget)
+            return false;
+        for (int i = 0; i < 16; ++i)
+            drs.complete({0, false}, 20.);
+        return drs.level == 1 && !drs.changes && !drs.timed && drs.fps == 100 && drs.enabled;
+    }
+    static_assert(checkDynamicResolution());
 
     constexpr bool checkTaaJitter(bool upscale)
     {
