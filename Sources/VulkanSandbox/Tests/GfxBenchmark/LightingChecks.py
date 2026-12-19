@@ -104,6 +104,15 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    csm = re.findall(r"Bistro CSM (\w+) \| atlas (\d+x\d+) \| updates (\d+) (\d+)", log)
+    available_csm = "Bistro CSM atlas unavailable" not in log
+    if [row[0] for row in csm] != ["on" if mode == "pbr" and available_csm else "off" for mode in expected]:
+        raise RuntimeError(f"Unexpected cascade modes {csm}")
+    for mode, atlas, near, mid in csm:
+        if mode == "on" and (atlas != "6144x4096" or not 0 < int(near) < 600 or not 0 < int(mid) < 600):
+            raise RuntimeError(f"Expected cached cascades: {csm}")
+        if mode == "off" and (near != "0" or mid != "0"):
+            raise RuntimeError(f"Inactive cascades were updated: {csm}")
     shadows = re.findall(r"Bistro shadows (\w+) \|", log)
     if shadows != ["pcss" if mode == "pbr" else "pcf" for mode in expected]:
         raise RuntimeError(f"Unexpected sun shadows {shadows}")

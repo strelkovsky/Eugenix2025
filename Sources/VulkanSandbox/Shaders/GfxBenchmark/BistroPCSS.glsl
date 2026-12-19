@@ -18,15 +18,18 @@ const vec2 disk[16] = vec2[](
     vec2(-0.575129, 0.818062),
     vec2(-0.128511, -0.991708));
 
-float pcss(vec2 st, float receiver, vec3 n, vec2 texel)
+float pcss(vec2 st, float receiver, vec3 n, vec2 texel, float density)
 {
     // Depth slope per texel on the receiver plane. Use the actual fetched texel
     // centres to avoid treating a sloped road as a row of nearby blockers.
     float facing = dot(n, sun.xyz);
     float denom = facing < 0.0 ? min(facing, -.1) : max(facing, .1);
-    vec2 slope = (lightVP * vec4(n, 0)).xy * shadowFilter.z / denom;
+    // Convert world distances using this cascade's texel size. The upper
+    // penumbra limit stays constant in metres across split boundaries.
+    vec2 slope = (lightVP * vec4(n, 0)).xy * shadowFilter.z / (denom * density);
+    vec2 filterScale = shadowFilter.xy * density;
     vec2 center = st / texel - .5;
-    float search = min(shadowFilter.y, receiver * shadowFilter.x);
+    float search = min(filterScale.y, receiver * filterScale.x);
     float separation = 0.0;
     float count = 0.0;
 
@@ -40,7 +43,7 @@ float pcss(vec2 st, float receiver, vec3 n, vec2 texel)
         vec2 offset = vec2(at) - center;
         float gap = receiver + dot(slope, offset) - z;
         // A blocker outside the cone subtended by the sun cannot cast onto this point.
-        float radius = gap * shadowFilter.x;
+        float radius = gap * filterScale.x;
         if (gap > 0.0 && dot(offset, offset) <= (radius + 1.0) * (radius + 1.0))
         {
             separation += gap;
@@ -51,7 +54,7 @@ float pcss(vec2 st, float receiver, vec3 n, vec2 texel)
         return 1.0;
 
     // radius = tan(angular radius) * average separation / metres per texel.
-    float radius = clamp(shadowFilter.x * separation / count, 1.0, shadowFilter.y);
+    float radius = clamp(filterScale.x * separation / count, 1.0, filterScale.y);
     float lit = 0.0;
     for (int i = 0; i < 16; ++i)
     {

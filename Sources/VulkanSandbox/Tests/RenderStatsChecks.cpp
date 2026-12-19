@@ -268,6 +268,14 @@ namespace
             fxaa.average(PassTimings::motion) != 7 || fxaa.average(PassTimings::taaResolve) != 0 ||
             fxaa.average(PassTimings::motionBlur) != 8 || fxaa.average(PassTimings::presentation) != 9)
             return false;
+        constexpr PassLayout cascades{.mode = PassMode::Deferred, .contacts = true, .cascades = true};
+        PassTimings raster;
+        if (raster.add(std::span(values).first(cascades.intervals()), cascades) != 1 ||
+            raster.average(PassTimings::shadows) != 1 || raster.average(0) != 2 ||
+            raster.average(PassTimings::lighting) != 5 || raster.average(PassTimings::contacts) != 6 ||
+            raster.total() != 66)
+            return false;
+
         PassTimings combined;
         combined.add(values, full);
         combined.add(values, full);

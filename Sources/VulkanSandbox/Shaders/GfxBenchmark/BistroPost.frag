@@ -49,6 +49,16 @@ void main()
     }
 
     float z = texture(depthMap, uv).r;
+    if (settings.w == 7.0)
+    {
+        vec3 weights = cascadeWeights(worldPosition(uv, z));
+        vec3 tint = weights.x * vec3(.16, .86, .38) + weights.y * vec3(1, .61, .10)
+                  + weights.z * vec3(.18, .45, 1);
+        vec3 scene = texture(source, uv).rgb;
+        float detail = dot(scene, vec3(.2126, .7152, .0722));
+        color = vec4(z >= 1.0 ? vec3(0) : tint * (.35 + .65 * detail / (detail + .3)), 1);
+        return;
+    }
     vec3 ray = worldPosition(uv, z) - eye.xyz;
     float dist = length(ray);
     ray /= dist;

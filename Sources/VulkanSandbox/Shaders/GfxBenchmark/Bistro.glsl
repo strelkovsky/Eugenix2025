@@ -24,8 +24,26 @@ layout(std140, binding = 0) uniform Frame
     vec4 positionStep; // XYZ position decoding, W is legacy (0), analytic PBR (<0) or IBL intensity (>0).
     vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), physical sky.
     ReflectionProbe probes[2];
-    vec4 shadowFilter; // Texels per depth unit, maximum radius, receiver slope scale, reserved.
+    vec4 shadowFilter; // Texels per depth unit, maximum radius, receiver slope scale, far UV width.
+    vec4 cascades[2]; // XY centre in far NDC, Z projection scale, W split depth in metres.
 };
+
+// The left square is the original full-scene map. The two half-size tiles
+// on its right can be refreshed independently of the probe and atmosphere.
+vec2 globalShadowUV(vec2 st)
+{
+    return st * vec2(shadowFilter.w, 1.0);
+}
+
+// A fragment in the last 15% of a split samples both maps. The same weights
+// drive the debug view. View-space depth is independent of TAA jitter.
+vec3 cascadeWeights(vec3 world)
+{
+    float depth = (vp * vec4(world, 1)).w;
+    vec2 ends = vec2(cascades[0].w, cascades[1].w);
+    vec2 fade = smoothstep(.85 * ends, ends, vec2(depth));
+    return vec3(1.0 - fade.x, fade.x - fade.y, fade.y);
+}
 
 bool usePBR()
 {

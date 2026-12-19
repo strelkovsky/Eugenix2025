@@ -162,7 +162,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (timings.layout.profileShadows)
                     drawShadows(timings, run, run.finished && !_showLive);
                 else if (timings.layout.mode < PassMode::Ray)
-                    ImGui::TextDisabled("PCF included in lighting");
+                    ImGui::TextDisabled("Shadow filtering included in lighting");
                 const double sum = timings.total();
                 ImGui::Text("Mean %.3f ms   /   %u frames", sum / timings.frames, timings.frames);
                 if (ImGui::BeginTable("Pass timings", 4, ImGuiTableFlags_SizingFixedFit))

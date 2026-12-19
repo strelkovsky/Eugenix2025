@@ -4,27 +4,54 @@ layout(binding = 11) uniform samplerCube street;
 #include "BistroPCSS.glsl"
 #endif
 
-float visibility(vec3 world, vec3 n)
+float sampleSun(vec2 st, float receiver, vec3 n, float density)
 {
-    vec3 p = (lightVP * vec4(world + n * .025, 1)).xyz;
-    vec2 st = p.xy * .5 + .5;
-    float inside = 1.0 - smoothstep(.93, 1.0, max(abs(p.x), abs(p.y)));
-    float bias = .00008 + .00019 * (1.0 - max(0.0, dot(n, sun.xyz)));
     vec2 texel = 1.0 / textureSize(shadowMap, 0);
 #ifndef CAPTURE_STREET
     if (shadowFilter.x > 0.0)
-    {
-        // The visibility fade is wider than the largest search disk. Avoid out-of-range fetches.
-        if (inside <= 0.0 || p.z <= 0.0 || p.z >= 1.0)
-            return .55;
-        return mix(.55, pcss(st, p.z - bias, n, texel), inside);
-    }
+        return pcss(st, receiver, n, texel, density);
 #endif
     float lit = 0.0;
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
-            lit += step(p.z - bias, textureLod(shadowMap, st + vec2(i, j) * texel, 0.0).r);
-    return mix(.55, lit / 9.0, inside);
+            lit += step(receiver, textureLod(shadowMap, st + vec2(i, j) * texel, 0.0).r);
+    return lit / 9.0;
+}
+
+float visibility(vec3 world, vec3 n)
+{
+    vec3 p = (lightVP * vec4(world + n * .025, 1)).xyz;
+    float bias = .00008 + .00019 * (1.0 - max(0.0, dot(n, sun.xyz)));
+    float lit = 0.0, farWeight = 1.0;
+#ifndef CAPTURE_STREET
+    if (cascades[0].z > 0.0)
+    {
+        vec3 weights = cascadeWeights(world);
+        for (int i = 0; i < 2; ++i)
+        {
+            if (weights[i] <= 0.0)
+                continue;
+            // Each tile has half as many texels per axis as the far map.
+            vec4 tile = cascades[i];
+            float density = .5 * tile.z;
+            vec3 q = (lightVP * vec4(world + n * (.025 / density), 1)).xyz;
+            vec2 local = (q.xy - tile.xy) * tile.z;
+            // Fall back to the full map if the filter footprint could reach a neighbour.
+            if (max(abs(local.x), abs(local.y)) > .93 || q.z <= 0.0 || q.z >= 1.0)
+                continue;
+            vec2 st = vec2(shadowFilter.w, .5 * float(i)) + (local * .5 + .5) * vec2(.5 * shadowFilter.w, .5);
+            lit += weights[i] * sampleSun(st, q.z - bias / density, n, density);
+            farWeight -= weights[i];
+        }
+        if (farWeight <= 0.0)
+            return lit;
+    }
+#endif
+    float inside = 1.0 - smoothstep(.93, 1.0, max(abs(p.x), abs(p.y)));
+    if (inside <= 0.0 || p.z <= 0.0 || p.z >= 1.0)
+        return lit + farWeight * .55;
+    float farLit = sampleSun(globalShadowUV(p.xy * .5 + .5), p.z - bias, n, 1.0);
+    return lit + farWeight * mix(.55, farLit, inside);
 }
 
 #include "BistroLights.glsl"

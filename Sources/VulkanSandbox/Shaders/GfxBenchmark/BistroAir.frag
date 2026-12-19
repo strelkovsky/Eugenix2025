@@ -52,7 +52,7 @@ float sunVisibility(vec3 dir, float path, float tau, float jitter)
         float visible = 1.0;
         if (edge < 1.0 && s.z > 0.0 && s.z < 1.0)
         {
-            float depth = textureLod(shadowMap, s.xy * .5 + .5, 0.0).r;
+            float depth = textureLod(shadowMap, globalShadowUV(s.xy * .5 + .5), 0.0).r;
             visible = mix(step(s.z, depth), 1.0, smoothstep(.93, 1.0, edge));
         }
         sum += visible;
@@ -125,7 +125,10 @@ void main()
     for (int i = 0; i < 24; ++i)
     {
         vec3 s = start + stepSize * (float(i) + noise);
-        lit += step(s.z, texture(shadowMap, s.xy * .5 + .5).r);
+        vec2 st = globalShadowUV(s.xy * .5 + .5);
+        if (shadowFilter.w < 1.0)
+            st.x = clamp(st.x, 0.0, shadowFilter.w - .5 / float(textureSize(shadowMap, 0).x));
+        lit += step(s.z, texture(shadowMap, st).r);
     }
     effects = vec4(ambient, lit * path / 24.0, dist, 1);
 }

@@ -9,6 +9,7 @@
 #include "DepthOfField.h"
 #include "MotionBlur.h"
 #include "ScreenSpaceGI.h"
+#include "CascadedShadows.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -50,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             _maxGpuCheckpoints = Bistro::PassTimings::checkpoints + 2; // Optional OMM bake, then AS build
             // OMM needs one tile dispatch per material and one bake per contiguous ray range.
             // Reserve all six material passes and the filtering dispatches per extra capture.
-            maxDraws = 1200 + localProbeCount * (6 * 132 + specularLevels) +
+            maxDraws = 1200 + 2 * 132 + localProbeCount * (6 * 132 + specularLevels) +
                        (_config.vulkan.opacityMicromap ? 2 * 256 : 0);
             uniformBytesPerDraw = sizeof(Params);
         }
@@ -80,10 +81,11 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 probeFrame;
             std::array<ReflectionProbe, localProbeCount> probes;
             vec4 shadowFilter;
+            Bistro::CascadedShadows::Tiles cascades;
         };
-        static_assert(sizeof(Params) == 400);
-        static constexpr uint32_t shadowSize = 4096;
-        static constexpr float shadowWidth = 92.f, shadowNear = .1f, shadowFar = 230.f;
+        static_assert(sizeof(Params) == 432);
+        static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
+        static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
         static constexpr float verticalFov = 60.f;
         static constexpr float cameraNear = .12f, cameraFar = 210.f;
@@ -472,6 +474,11 @@ namespace Eugenix::Vulkan::Tutorial
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(_physicalDevice, &props);
             _maxIndirectCount = props.limits.maxDrawIndirectCount;
+            if (props.limits.maxImageDimension2D < shadowSize + Bistro::CascadedShadows::tileSize)
+            {
+                _csm.enabled = false;
+                std::puts("Bistro CSM atlas unavailable, using single shadow map");
+            }
             uint32_t count{};
             vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, nullptr);
             std::vector<VkQueueFamilyProperties> families(count);
@@ -806,6 +813,12 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_SHADOWS must be pcf, pcss, ray, soft or checkerboard");
             _soft = shadows == "soft" || _checkerboard;
             _rayEnabled = shadows == "ray" || _soft || ((_omm || _compactBlas || _clas) && shadows.empty());
+
+            const auto csm = Bistro::environment("EUGENIX_BISTRO_CSM");
+            if (!csm.empty() && csm != "off" && csm != "on" && csm != "view")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CSM must be off, on or view");
+            _csm.enabled = csm != "off";
+            _csm.view = csm == "view";
 
             const auto radius = Bistro::environment("EUGENIX_BISTRO_PCSS_RADIUS");
             if (!radius.empty())
@@ -1227,7 +1240,10 @@ namespace Eugenix::Vulkan::Tutorial
             _sky.program.depthWrite = false;
             _sky.program.compare = VK_COMPARE_OP_EQUAL;
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
-            EX_ASSIGN(_shadow, texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT));
+            // Explicit opt-out and non-raster presets retain the original 4096-square allocation.
+            const uint32_t extra = useCSM() ? Bistro::CascadedShadows::tileSize : 0;
+            _csm.enabled = extra != 0;
+            EX_ASSIGN(_shadow, texture({shadowSize + extra, shadowSize}, VK_FORMAT_D32_SFLOAT));
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
                 _skyView->allocationBytes();
@@ -1307,6 +1323,17 @@ namespace Eugenix::Vulkan::Tutorial
             return useSSR() && _temporalSSR;
         }
 
+        bool useCSM() const
+        {
+            return _pbr && !_rayEnabled && _csm.enabled;
+        }
+
+        bool showCascades() const
+        {
+            return useCSM() && _csm.view && !volumeView() && !showContacts() && !_meshletView &&
+                   !_aoView && !(useSSR() && _ssrMask) && !(_run.finished && usesGBuffer() && _inspect);
+        }
+
         bool usePCSS() const
         {
             return _pbr && _pcss && !_rayEnabled;
@@ -1337,7 +1364,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool drawSkyBackground() const
         {
-            return usePhysicalSky() && !showBounce() && !_meshletView && !_aoView && !showContacts() &&
+            return usePhysicalSky() && !showCascades() && !showBounce() && !_meshletView && !_aoView && !showContacts() &&
                    !(useSSR() && _ssrMask) && !volumeView();
         }
 
@@ -1365,7 +1392,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool sceneView() const
         {
             // Keep the original sampling grid and presentation for diagnostic views.
-            return !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
+            return !showCascades() && !volumeView() && !showContacts() && !_meshletView && !_aoView && !(useSSR() && _ssrMask) &&
                    !(_run.finished && usesGBuffer() && _inspect);
         }
 
@@ -1530,6 +1557,7 @@ namespace Eugenix::Vulkan::Tutorial
             _run = {};
             _run.shading = _shading;
             resetHistory();
+            _csm.updates = {};
             _heapStats = {};
             _profiler.reset();
             refreshMemory();
@@ -1616,7 +1644,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI()};
+                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1823,6 +1851,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 shadowMode(),
                                 Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
+                    std::printf("Bistro CSM %s | atlas %ux%u | updates %u %u\n",
+                                useCSM() ? (_csm.view ? "view" : "on") : "off", _shadow->extent.width,
+                                _shadow->extent.height, _csm.updates[0], _csm.updates[1]);
                     if (usePCSS())
                         std::printf("Bistro PCSS | radius %.3f deg | limit %.0f texels\n", _pcssRadius, maxPenumbra);
                     std::printf("Bistro OMM %s\n", _rayEnabled && _rays && _rays->opacity ? "on" : "off");
@@ -2025,6 +2056,23 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     _volumetrics = !_volumetrics;
                     _volumeView = 0;
+                    restart();
+                }
+            }
+            if (shortcuts && _pbr && !_rayEnabled && _shadow->extent.width > shadowSize)
+            {
+                if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket, false))
+                {
+                    _csm.enabled = !_csm.enabled;
+                    _csm.view = false;
+                    restart();
+                }
+                if (ImGui::IsKeyPressed(ImGuiKey_RightBracket, false))
+                {
+                    _csm.enabled = true;
+                    _csm.view = !_csm.view;
+                    if (_csm.view)
+                        selectVolumeView(0);
                     restart();
                 }
             }
@@ -2720,6 +2768,22 @@ namespace Eugenix::Vulkan::Tutorial
                         _contactView = _ssrMask = false;
                     if (_pbr && !_rayEnabled && !_meshletView)
                     {
+                        if (_shadow->extent.width > shadowSize)
+                        {
+                            if (ImGui::Checkbox("Cascaded shadows ([)", &_csm.enabled))
+                            {
+                                _csm.view = false;
+                                restart();
+                            }
+                            if (useCSM() && ImGui::Checkbox("Show cascades (])", &_csm.view))
+                            {
+                                if (_csm.view)
+                                    selectVolumeView(0);
+                                restart();
+                            }
+                        }
+                        else
+                            ImGui::TextDisabled("CSM atlas not allocated at startup");
                         if (ImGui::Checkbox("PCSS (=)", &_pcss))
                             restart();
                         if (_pcss)
@@ -2825,6 +2889,9 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Shading   %s%s", usesGBuffer() ? "Deferred" : "Forward",
                                 needsSurfaceData() ? " / 12 B per pixel for G-Buffer" : "");
                 ImGui::Text("Sun shadows   %s", shadowMode());
+                if (useCSM())
+                    ImGui::Text("CSM   %.0f / %.0f m   |   updates %u / %u", Bistro::CascadedShadows::ends[0],
+                                Bistro::CascadedShadows::ends[1], _csm.updates[0], _csm.updates[1]);
                 if (_rayEnabled && _rays)
                 {
                     ImGui::Text("RT LOD %s   %u triangles   %.2f%% saved", _rayLod.policy.adaptive ? "auto" : "off",
@@ -2953,8 +3020,9 @@ namespace Eugenix::Vulkan::Tutorial
             Params p{};
             mat4 toVulkan(1.f);
             toVulkan[2][2] = toVulkan[3][2] = .5f;
-            p.vp = perspectiveNO(radians(verticalFov), float(width()) / height(), cameraNear, cameraFar) *
-                   (pose ? pose->View() : lookAtRH(eye, shot.focus, vec3(0, 1, 0)));
+            const auto view = pose ? pose->View() : lookAtRH(eye, shot.focus, vec3(0, 1, 0));
+            const float aspect = float(width()) / height();
+            p.vp = perspectiveNO(radians(verticalFov), aspect, cameraNear, cameraFar) * view;
             // The unjittered frustum contains all pixel centres even after a subpixel shift.
             // Hi-Z already expands projected bounds by one pixel. Keep its projection symmetric.
             _stableVP = p.vp;
@@ -2978,7 +3046,14 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr float texel = shadowWidth / shadowSize;
             constexpr float range = shadowFar - shadowNear;
             const float scale = usePCSS() ? std::tan(radians(_pcssRadius)) * range / texel : 0.f;
-            p.shadowFilter = vec4(scale, maxPenumbra, halfWidth * texel / range, 0.f);
+            p.shadowFilter = vec4(scale, maxPenumbra, halfWidth * texel / range,
+                                  float(shadowSize) / _shadow->extent.width);
+            if (useCSM())
+            {
+                const vec3 forward(-view[0].z, -view[1].z, -view[2].z);
+                p.cascades = Bistro::CascadedShadows::fit(p.lightVP, eye, forward,
+                                                          std::tan(.5f * radians(verticalFov)), aspect);
+            }
             p.eye = vec4(eye, 1);
             // Zero for legacy, negative for analytic PBR, positive for IBL intensity.
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
@@ -3594,13 +3669,91 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        void shadowViewport(VkRect2D rect)
+        {
+            const VkViewport viewport{float(rect.offset.x), float(rect.offset.y), float(rect.extent.width),
+                                      float(rect.extent.height), 0.f, 1.f};
+            vkCmdSetViewport(cmd, 0, 1, &viewport);
+            vkCmdSetScissor(cmd, 0, 1, &rect);
+        }
+
+        Result<> drawCascade(const Params& p, size_t index)
+        {
+            constexpr auto size = Bistro::CascadedShadows::tileSize;
+            const VkRect2D rect{{int(shadowSize), int(index * size)}, {size, size}};
+            const VkClearRect clear{rect, 0, 1};
+            VkClearAttachment depth{};
+            depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            depth.clearValue.depthStencil.depth = 1.f;
+            vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
+            shadowViewport(rect);
+            _sunPass.params = p;
+            _sunPass.params.lightVP = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
+            // Keep off-camera occluders along the full sun ray. Only reject bounds outside the light frustum.
+            const auto planes = Math::Frustum::ExtractPlanes(_sunPass.params.lightVP, Math::Frustum::NearZO);
+            for (const auto& group : _groups)
+            {
+                if (!Math::Frustum::Visible(planes, mat4(1), group.bounds))
+                    continue;
+
+                bindings.textures[0] = _materials[group.material].albedo;
+                EX_TRY(bindDraw());
+                uint32_t first = 0, count = 0;
+                for (const auto& part : std::span(_primitives).subspan(group.primitiveStart, group.primitiveCount))
+                {
+                    if (!Math::Frustum::Visible(planes, mat4(1), part.bounds))
+                        continue;
+                    if (count && first + count != part.first)
+                    {
+                        drawIndexedBound(count, 1, first, 0);
+                        count = 0;
+                    }
+                    if (!count)
+                        first = part.first;
+                    count += part.count;
+                }
+                if (count)
+                    drawIndexedBound(count, 1, first, 0);
+            }
+            return {};
+        }
+
+        Result<> updateCascades(const Params& p)
+        {
+            if (_csm.cached != p.cascades)
+            {
+                // Preserve both the far map and any clean tile. The atlas is sampled
+                // again by the camera and the atmosphere after this rendering scope.
+                bindings = {};
+                select(_city);
+                begin({}, _shadow, true);
+                use(_sunPass);
+                for (size_t i = 0; i < p.cascades.size(); ++i)
+                {
+                    if (_csm.cached[i] == p.cascades[i])
+                        continue;
+                    EX_TRY(drawCascade(p, i));
+                    _csm.cached[i] = p.cascades[i];
+                    if (!_run.finished && _run.submitted >= _run.warmup &&
+                        _run.submitted < _run.warmup + _run.samples)
+                        ++_csm.updates[i];
+                }
+                end();
+                sample(_shadow);
+                bindings = {};
+            }
+            return gpuCheckpoint(cmd);
+        }
+
         Result<> renderCity(const Params& p, Bistro::Visibility& visibility)
         {
             select(_city);
             if (!_lightingReady)
             {
                 EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
+                _csm.cached = {};
                 begin({}, _shadow);
+                shadowViewport({{0, 0}, {shadowSize, shadowSize}});
                 use(_sunPass);
                 _sunPass.params = p;
                 for (const auto& part : _groups)
@@ -3616,6 +3769,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
                 _lightingReady = true;
             }
+            if (useCSM())
+                EX_TRY(updateCascades(p));
 
             const float focalPixels = .5f * float(height()) / std::tan(.5f * radians(verticalFov));
             if (_submission != Submission::Direct)
@@ -4328,7 +4483,7 @@ namespace Eugenix::Vulkan::Tutorial
             Push display{};
             if (useTAA())
                 display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
-            if (showBounce() || (useDepthOfField() && _dof.visualize))
+            if (showCascades() || showBounce() || (useDepthOfField() && _dof.visualize))
                 display.params = vec4(0, 0, -1, 0);
             const bool graded = useGrading();
             display.color.w = _grade.strength;
@@ -4441,6 +4596,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
+                else if (showCascades())
+                    post.settings.w = 7.f;
                 else if (showBounce())
                     post.settings.w = 1.f;
                 else if (_aoView)
@@ -4545,6 +4702,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _volumetrics = true;
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
+        Bistro::CascadedShadows _csm;
         bool _pcss = true;
         float _pcssRadius = .5f;
         bool _contacts = true, _contactView{};

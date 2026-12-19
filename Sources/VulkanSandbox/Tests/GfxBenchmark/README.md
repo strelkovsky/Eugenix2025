@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut), [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh), [размытие в движении](#качество-изображения--этап-16--motion-blur) и [рассеянное отражённое освещение](#качество-изображения--этап-17--screen-space-global-illumination-ssgi). Для растровых теней включены [PCSS](#качество-изображения--этап-18--percentage-closer-soft-shadows-pcss) и [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut), [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh), [размытие в движении](#качество-изображения--этап-16--motion-blur) и [рассеянное отражённое освещение](#качество-изображения--этап-17--screen-space-global-illumination-ssgi). Для растровых теней включены [каскадные карты](#качество-изображения--этап-19--cascaded-shadow-maps-csm), [PCSS](#качество-изображения--этап-18--percentage-closer-soft-shadows-pcss) и [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -36,6 +36,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | G | В PBR переключить SSAO, GTAO и GTAO с временной фильтрацией и повторить замер |
 | J | Показать или скрыть маску видимости AO |
 | Y | Переключить TAA и FXAA и повторить замер |
+| `[` | Переключить каскады и исходную карту в растровом PBR |
+| `]` | Показать зоны каскадов или вернуться к сцене |
 | = | Переключить PCSS и PCF при растровом освещении в PBR и повторить замер |
 | X | Включить или выключить контактные тени в PBR с PCF или PCSS и повторить замер |
 | Z | Показать или скрыть маску контактных теней |
@@ -4671,7 +4673,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4723,7 +4725,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -4796,7 +4798,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -4837,7 +4839,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -4888,7 +4890,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -4943,7 +4945,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5002,7 +5004,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "fxaa", "taa") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5109,7 +5111,7 @@ Forward, Deferred и Compute Lighting используют один проход
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5162,7 +5164,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5206,7 +5208,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "physical", "sunset") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5261,7 +5263,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "manual", "auto") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5320,7 +5322,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "advanced", "lens") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5370,7 +5372,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "cinema") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5425,7 +5427,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "tour", "close", "bokeh") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6 --motion-blur off --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6 --motion-blur off --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5481,7 +5483,7 @@ TAA и Motion Blur используют один [буфер движения](.
 
 ```powershell
 foreach ($mode in "off", "short", "cinema", "long") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --dof tour --motion-blur $mode --warmup 1 --runs 6 --ssgi off --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --dof tour --motion-blur $mode --warmup 1 --runs 6 --ssgi off --shadows pcf --csm off
 }
 ```
 
@@ -5524,7 +5526,7 @@ SSGI дополняет IBL одним локальным переотражен
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroSSGI$" --output-on-failure
 foreach ($mode in 'off', 'spatial', 'temporal') {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssgi $mode --warmup 1 --runs 6 --shadows pcf
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssgi $mode --warmup 1 --runs 6 --shadows pcf --csm off
 }
 ```
 
@@ -5550,12 +5552,12 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 | Переменная | Назначение |
 | --- | --- |
 | `EUGENIX_BISTRO_SHADOWS=pcss` | Растровые мягкие тени для PBR в Forward, Deferred и Compute |
-| `EUGENIX_BISTRO_SHADOWS=pcf` | Прежний фильтр этапа 17. Также используется в Legacy и при недоступности запрошенных Ray Queries |
+| `EUGENIX_BISTRO_SHADOWS=pcf` | Прежний фильтр этапа 17. Для полной конфигурации этапа 17 задай также `EUGENIX_BISTRO_CSM=off`. Фильтр используется в Legacy и при недоступности запрошенных Ray Queries |
 | `EUGENIX_BISTRO_PCSS_RADIUS=0.5` | Угловой радиус источника в градусах. Попробуй 0,27 для узкой полутени и 1,25 для широкой |
 
 ### Как вычисляется полутень
 
-1. [GfxBenchmark.h](GfxBenchmark.h) передаёт масштабы ортографической проекции и угловой радиус солнца. Карта D32 размером 4096 × 4096 покрывает 92 м по каждой оси. Один тексель соответствует примерно 2,25 см.
+1. [GfxBenchmark.h](GfxBenchmark.h) передаёт масштабы ортографической проекции и угловой радиус солнца. Дальняя карта D32 размером 4096 × 4096 покрывает 92 м по каждой оси. Один тексель соответствует примерно 2,25 см.
 2. [BistroPCSS.glsl](../../Shaders/GfxBenchmark/BistroPCSS.glsl) проверяет центр и 16 позиций на диске вокруг него. Поправка глубины по геометрической нормали учитывает наклон принимающей поверхности. Если ни один образец не заслоняет солнце, дальнейшая фильтрация пропускается.
 3. Для направленного света радиус фильтра в метрах равен `tan(угловой радиус) × среднее расстояние до препятствий вдоль света`. Глубина ортографической карты линейна. Радиус ограничен диапазоном 1–16 текселей, верхняя граница соответствует примерно 36 см.
 4. Для каждой из 16 позиций фильтра `textureGather` возвращает четыре значения глубины. Шейдер сравнивает их с глубиной приёмника перед билинейной интерполяцией. Рисунок выборок фиксирован в пространстве света и работает с FXAA без накопления кадров.
@@ -5572,7 +5574,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroPCSS$" --output-on-failure
 foreach ($mode in 'pcf', 'pcss') {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --shadows $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --shadows $mode --warmup 1 --runs 6 --csm off
 }
 ```
 
@@ -5586,3 +5588,59 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred и PBR. �
 | PCSS 0,5° | 0,5676 | 0,2706 | 7,0480 | 7,6640 | 1674,6 |
 
 Медиана времени прохода освещения увеличилась на 0,2831 мс. Разница медиан полного кадра составила 0,2780 мс (4,11 %). Разница зависит от доли затенённых пикселей и расстояния до препятствий. В Forward фильтрация входит в отрисовку геометрии, в Compute — в вычислительный проход освещения.
+
+## Качество изображения · Этап 19 — Cascaded Shadow Maps (CSM)
+
+CSM увеличивает плотность текселей карты теней вблизи камеры. PCF и PCSS по-прежнему отвечают за фильтрацию тени внутри каждого каскада. В растровом PBR по умолчанию включены CSM и PCSS. Для сравнения посмотри на тень под скутером и у основания столбика на кадре 609, а также на ограду и кашпо на кадре 307.
+
+| Управление | Действие |
+| --- | --- |
+| `[` | Переключить каскады и исходную карту с повторным замером |
+| `]` | Показать зоны каскадов или вернуться к сцене |
+| `=` | Сменить фильтр PCSS / PCF независимо от каскадов |
+| `F1` | Управление через **Cascaded shadows** и **Show cascades**, счётчики обновлений |
+| `EUGENIX_BISTRO_CSM=on` | Выделить атлас при запуске в растровом PBR |
+| `EUGENIX_BISTRO_CSM=view` | Запустить растровый PBR с визуализацией зон |
+| `EUGENIX_BISTRO_CSM=off` | Выделить только исходную карту 4096 × 4096 для сравнения с этапом 18 |
+
+Режимы Legacy и Ray Queries обходят каскады. При старте в этих режимах, при явном `off` или при отсутствии поддержки изображения шириной 6144 пикселя атлас не выделяется. Для включения каскадов в такой сессии нужен перезапуск в растровом PBR с доступным атласом. После обычного запуска переключение клавишей `[` сохраняет выделенную память и содержимое карт для быстрого сравнения.
+
+### Охват и стабилизация
+
+В атласе D32 размером 6144 × 4096 исходная карта занимает левый квадрат 4096 × 4096. В правой полосе расположены два квадрата 2048 × 2048. Для камеры с вертикальным полем зрения 60° и соотношением сторон 16:9 получаются следующие значения.
+
+| Каскад | Цвет | Конец диапазона по глубине камеры | Сторона области в пространстве света | Шаг текселя |
+| --- | --- | ---: | ---: | ---: |
+| Ближний | Зелёный | 6,5 м | 20 м | 9,77 мм |
+| Средний | Янтарный | 11 м | 32 м | 15,63 мм |
+| Дальний | Синий | До границы общей карты | 92 м | 22,46 мм |
+
+[Расчёт проекций](CascadedShadows.h) охватывает каждый участок пирамиды видимости сферой с центром на дальней грани. Радиус учитывает пропорции окна. При повороте камеры масштаб остаётся постоянным. Центр привязывается к сетке с шагом 128 текселей в пространстве солнца. Дрожание проекции для TAA в расчёт не входит. Запас по краям учитывает смещение при округлении и радиус фильтра.
+
+[Рендерер](GfxBenchmark.h) перерисовывает только изменившиеся области. Глубина остальных участков сохраняется. Объекты проверяются по границам в пространстве света на всём диапазоне глубины солнца. Благодаря этому здания и навесы за пределами кадра продолжают отбрасывать тени. При пересоздании освещения, в том числе при смене направления солнца, кэш очищается. Такая схема рассчитана на статичную геометрию Bistro. Движущиеся объекты потребуют дополнительного сброса затронутых областей.
+
+[Шейдер освещения](../../Shaders/GfxBenchmark/BistroLighting.glsl) смешивает видимость соседних карт в последних 15 % каждого диапазона. В режиме `view` те же веса задают цвет. Для [PCSS](../../Shaders/GfxBenchmark/BistroPCSS.glsl) расстояние до препятствия переводится в тексели выбранной карты. Предел ширины полутени сохраняется в метрах. Смещение приёмника и поправка глубины уменьшаются при повышении плотности текселей. Статические отражения и объёмный свет используют дальнюю карту.
+
+### Проверка
+
+[Тест BistroCSM](CSMChecks.py) сравнивает одну карту с каскадами и цветной визуализацией на кадрах 44, 210 и 307. Он проверяет наличие всех трёх зон и их смешивания, локальные изменения ближних теней и стабильность дальней области. [BistroLighting](LightingChecks.py) проверяет переключение PBR и Legacy, выделение атласа и повторное использование карт. [PerformanceTuning.py](PerformanceTuning.py) записывает режим, размер атласа, число обновлений и GPU-время в CSV.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release -R "^BistroCSM$" --output-on-failure
+foreach ($mode in 'off', 'on') {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --shadows pcss --csm $mode --warmup 1 --runs 6
+}
+```
+
+### Замер на RTX 3060
+
+Release, 1920 × 1080, профиль `performance`, Bindless Deferred и PBR. В обоих режимах включены PCSS 0,5°, контактные тени, IBL, Temporal SSR, Temporal SSGI, Temporal GTAO, TAA, объёмный свет, дневное физическое небо, автоэкспозиция, `lens`, цветокоррекция `cinema`, глубина резкости `tour` и размытие в движении `cinema`. После прогрева в одном процессе трижды повторялся цикл `on → off → off → on`. В таблице приведены медианы шести проездов по 600 кадров на режим.
+
+| Карты | CSM update, мс | Deferred lighting, мс | Весь кадр GPU, мс | p95, мс | FPS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Одна | — | 0,5713 | 6,9705 | 7,4795 | 143,2 |
+| Три каскада | 0,0311 | 0,6678 | 7,1235 | 7,6830 | 140,13 |
+
+Разница медиан полного кадра составила 0,1530 мс (2,19 %). `CSM update` показывает среднюю стоимость обновления за кадр проезда, включая кадры без перерисовки. Выбор каскада и смешивание входят в проход освещения. В течение 600 измеренных кадров днём ближняя и средняя карты обновились 20 и 14 раз, на закате — 12 и 7 раз. Неподвижная камера использует готовые карты.
+
+Для замера памяти использовались отдельные старты. С одной картой счётчик ресурсов показал 1674,6 МиБ, с атласом — 1706,6 МиБ. Разница 32 МиБ соответствует двум дополнительным областям D32 по 2048 × 2048.

@@ -140,7 +140,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool gtao{}, temporalAO{};
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
         Bloom bloom{};
-        bool grading{}, dof{}, motionBlur{}, ssgi{};
+        bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{};
 
         constexpr bool splitFilter() const
         {
@@ -152,7 +152,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         constexpr size_t intervals() const
         {
             constexpr size_t common = 8; // Geometry, Hi-Z and five final passes.
-            return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray) +
+            return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray || cascades) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
                    (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + 3 * ssgi + gtao + (gtao && temporalAO) +
                    (taa || motionBlur) + taa + contacts + sky + exposure + (bloom == Bloom::Lens) + dof + motionBlur;
@@ -211,7 +211,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         constexpr bool active(size_t index) const
         {
-            return (index != shadows || layout.mode >= PassMode::Ray) &&
+            return (index != shadows || layout.cascades || layout.mode >= PassMode::Ray) &&
                    (index != fill || layout.mode == PassMode::Checkerboard) &&
                    (index != denoise || layout.mode >= PassMode::Soft) &&
                    (index != lighting || layout.mode >= PassMode::Deferred) &&
@@ -237,9 +237,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return std::nullopt;
             layout = profile;
             size_t source = 0;
+            // Raster cascades and ray shadows are mutually exclusive. The atlas
+            // update uses the shadow timing slot but precedes camera geometry.
+            const bool raster = layout.cascades && layout.mode < PassMode::Ray;
+            double shadowMs = raster ? intervals[source++] : 0.;
+            sums[shadows] += shadowMs;
             addGeometry(intervals, source);
-            double shadowMs = 0.;
-            for (size_t i = shadows; i < names.size(); ++i)
+            for (size_t i = raster ? lighting : shadows; i < names.size(); ++i)
             {
                 if (!active(i))
                     continue;
@@ -299,6 +303,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             // The common timeline retains two timestamp intervals even on a single pass.
             if (index < 2 && !temporal && !layout.cull.depth)
                 return index == 0 ? "Depth skipped" : "Hi-Z skipped";
+            if (index == shadows && layout.cascades && layout.mode < PassMode::Ray)
+                return "CSM update";
             if (index == bloom && layout.bloom != Bloom::Classic)
                 return "Advanced bloom";
             if (index == composite && (layout.taa || layout.dof || layout.motionBlur))
