@@ -140,7 +140,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool gtao{}, temporalAO{};
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
         Bloom bloom{};
-        bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{}, rain{};
+        bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{}, rain{}, droplets{};
 
         constexpr bool splitFilter() const
         {
@@ -155,7 +155,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray || cascades) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
                    (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + 3 * ssgi + gtao + (gtao && temporalAO) +
-                   (taa || motionBlur) + taa + contacts + sky + exposure + rain + (bloom == Bloom::Lens) + dof + motionBlur;
+                   (taa || motionBlur) + taa + contacts + sky + exposure + rain + (bloom == Bloom::Lens) + dof +
+                   motionBlur + droplets;
         }
     };
 
@@ -170,7 +171,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                              "SSAO + atmosphere", "Physical sky", "Auto exposure",
                                              "Rain streaks", "Bloom (4 levels)", "Lens effects",
                                              "Composite + tone map", "Motion vectors", "TAA resolve",
-                                             "Depth of field", "Motion blur", "FXAA + debug", "ImGui + transition"};
+                                             "Depth of field", "Motion blur", "Lens droplets",
+                                             "FXAA + debug", "ImGui + transition"};
         static constexpr unsigned shadows = 3;
         static constexpr unsigned fill = 4;
         static constexpr unsigned denoise = 5;
@@ -180,11 +182,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr unsigned giTrace = 12, giFilter = 13, giResolve = 14;
         static constexpr unsigned horizons = 15, aoTemporal = 16, atmosphere = 17, sky = 18, exposure = 19;
         static constexpr unsigned rain = 20, bloom = 21, lens = 22;
-        static constexpr unsigned composite = 23, motion = 24, taaResolve = 25, dof = 26, motionBlur = 27, presentation = 28;
+        static constexpr unsigned composite = 23, motion = 24, taaResolve = 25, dof = 26, motionBlur = 27;
+        static constexpr unsigned droplets = 28, presentation = 29;
         static constexpr unsigned startupCount = 3;
         static constexpr unsigned maxCullCheckpoints = 4;
         static constexpr auto common = PassLayout{}.intervals();
-        static_assert(common + 22 == names.size());
+        static_assert(common + 23 == names.size());
         static constexpr unsigned maxShadowCheckpoints = 1;
         static constexpr unsigned checkpoints = unsigned(names.size()) + startupCount - 1 +
                                                 maxCullCheckpoints + maxShadowCheckpoints;
@@ -228,7 +231,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (index != aoTemporal || (layout.gtao && layout.temporalAO)) &&
                    (index != motion || layout.taa || layout.motionBlur) &&
                    (index != taaResolve || layout.taa) &&
-                   (index != motionBlur || layout.motionBlur);
+                   (index != motionBlur || layout.motionBlur) && (index != droplets || layout.droplets);
         }
 
         // Return this frame's shadow cost for percentiles, excluding lighting and AS setup.

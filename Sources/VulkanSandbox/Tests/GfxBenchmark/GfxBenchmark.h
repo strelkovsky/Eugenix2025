@@ -956,6 +956,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!weather.empty() && weather != "off" && weather != "rain" && weather != "wet")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_WEATHER must be off, rain or wet");
             _weather.mode = weather == "rain" ? 1 : weather == "wet" ? 2 : 0;
+            const auto droplets = Bistro::environment("EUGENIX_BISTRO_DROPLETS");
+            if (!droplets.empty() && droplets != "on" && droplets != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DROPLETS must be on or off");
+            _droplets = droplets == "on";
             const auto clouds = Bistro::environment("EUGENIX_BISTRO_CLOUDS");
             if (!clouds.empty() && clouds != "off" && clouds != "scattered" && clouds != "overcast")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CLOUDS must be off, scattered or overcast");
@@ -1391,6 +1395,11 @@ namespace Eugenix::Vulkan::Tutorial
             return _pbr && _weather.mode != 0;
         }
 
+        bool drawDroplets() const
+        {
+            return _droplets && drawRain();
+        }
+
         bool drawRain() const
         {
             return _weather.mode == 1 && useCameraEffects() && !(_dof.enabled && _dof.visualize);
@@ -1755,7 +1764,8 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(), drawRain()};
+                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(),
+                                            drawRain(), drawDroplets()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1939,6 +1949,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useAutoExposure() ? exposureCompensation() : _compensation);
                     std::printf("Bistro clouds %s | noise builds %u\n",
                                 Bistro::Weather::cloudModes[useClouds() ? _weather.clouds : 0], _noiseBuilds);
+                    std::printf("Bistro droplets %s | density %.2f | refraction %.2f\n",
+                                drawDroplets() ? "on" : "off", _dropDensity, _dropRefraction);
                     std::printf("Bistro weather %s | drops %u | shelter %u\n",
                                 useWeather() ? Bistro::Weather::modes[_weather.mode] : "off",
                                 drawRain() ? Bistro::Weather::drops : 0, useWeather() ? Bistro::Weather::tile : 0);
@@ -2138,6 +2150,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _weather.clouds = (_weather.clouds + 1) % IM_ARRAYSIZE(Bistro::Weather::cloudModes);
                 changeLighting();
+            }
+            if (shortcuts && drawRain() && ImGui::IsKeyPressed(ImGuiKey_GraveAccent, false))
+            {
+                _droplets = !_droplets;
+                restart();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F12, false))
             {
@@ -2992,6 +3009,13 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_pbr && ImGui::Combo("Weather (F12)", &_weather.mode, Bistro::Weather::modes,
                                              IM_ARRAYSIZE(Bistro::Weather::modes)))
                         changeLighting();
+                    if (drawRain() && ImGui::Checkbox("Lens droplets (`)", &_droplets))
+                        restart();
+                    if (drawDroplets())
+                    {
+                        ImGui::SliderFloat("Drop density", &_dropDensity, .1f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Refraction", &_dropRefraction, .1f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    }
                     if (usePhysicalSky() && ImGui::Combo("Clouds (/)", &_weather.clouds, Bistro::Weather::cloudModes,
                                                         IM_ARRAYSIZE(Bistro::Weather::cloudModes)))
                         changeLighting();
@@ -4973,6 +4997,15 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(motionBlur());
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            if (drawDroplets())
+            {
+                // Both scratch targets are free after motion blur. Keep the TAA history clean.
+                auto* target = result == color ? _hdr : color;
+                const vec4 lens(_weather.seconds, _dropDensity, _dropRefraction, float(useTAA()));
+                EX_TRY(screenPass(_dropletPass, lens, target, {result}));
+                result = target;
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
             if (useGrading() && _grade.dirty)
                 EX_TRY(bakeGrading());
@@ -5047,6 +5080,9 @@ namespace Eugenix::Vulkan::Tutorial
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
         Bistro::Weather _weather;
+        bool _droplets{};
+        float _dropDensity = .72f, _dropRefraction = 1.f;
+        Pass<vec4> _dropletPass{{"screen.vert", "BistroDroplets.frag"}};
         Texture* _cloudNoise{};
         bool _noiseReady{};
         uint32_t _noiseBuilds{};

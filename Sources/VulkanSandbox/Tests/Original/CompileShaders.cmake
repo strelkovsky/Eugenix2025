@@ -143,7 +143,7 @@ file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
 foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
-                      BistroCloudNoise.frag BistroCloudShadow.frag BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag
+                      BistroCloudNoise.frag BistroCloudShadow.frag BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag BistroDroplets.frag
                       BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroDofPrefilter.frag BistroBokeh.frag BistroDofResolve.frag
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
