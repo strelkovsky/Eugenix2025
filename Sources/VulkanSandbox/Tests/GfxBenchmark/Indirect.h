@@ -75,12 +75,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t hizBounds{}; // 0 box, 1 sphere, 2 hybrid.
         uint32_t occlusionScope{}, parentBase{}, parentCount{};
         alignas(8) vec2 sideScale{};
+        float windMargin{};
     };
 
     struct alignas(16) CullGroup
     {
-        vec4 center, extents;
-        uvec4 range; // For parents, xy hold LOD counts and w holds the current Hi-Z result.
+        vec4 center, extents; // Material extents.w marks foliage for the camera pass.
+        uvec4 range; // Parent entries store LOD counts, foliage flag and current Hi-Z result.
         vec4 sphere{}; // Material groups and meshlet parents.
     };
 
@@ -91,7 +92,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         vec4 sphere;
     };
 
-    static_assert(sizeof(CullCamera) == 240 && offsetof(CullCamera, vp) == 128);
+    static_assert(sizeof(CullCamera) == 256 && offsetof(CullCamera, windMargin) == 240 && offsetof(CullCamera, vp) == 128);
     static_assert(offsetof(CullCamera, historyValid) == 124);
     static_assert(offsetof(CullCamera, viewport) == 192 && offsetof(CullCamera, hizMode) == 200);
     static_assert(offsetof(CullCamera, sphereLod) == 204);

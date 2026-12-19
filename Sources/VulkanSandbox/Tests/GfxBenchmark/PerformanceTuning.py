@@ -29,7 +29,7 @@ def parse_case(value):
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
                 motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None, clouds=None,
-                god_rays=None, droplets=None):
+                god_rays=None, droplets=None, wind=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -52,6 +52,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_GOD_RAYS"] = god_rays
     if clouds:
         env["EUGENIX_BISTRO_CLOUDS"] = clouds
+    if wind:
+        env["EUGENIX_BISTRO_WIND"] = wind
     if droplets:
         env["EUGENIX_BISTRO_DROPLETS"] = droplets
     if weather:
@@ -94,7 +96,7 @@ def extract(pattern, text):
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
               volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather, clouds,
-              god_rays, droplets):
+              god_rays, droplets, wind):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -212,6 +214,10 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         lens = extract(r"Bistro droplets (on|off) \|", tour)
         if lens[1] != droplets or ("Lens droplets" in dict(timings)) != (droplets == "on"):
             raise RuntimeError(f"Unexpected lens droplets or timing {lens[0]}")
+        foliage = extract(r"Bistro wind (on|off) \| amplitude ([\d.]+) \| margin ([\d.]+) m", tour)
+        amplitude = (1.5 if weather == "rain" else 1.0) if wind == "on" else 0.0
+        if foliage.groups() != (wind, f"{amplitude:.2f}", f"{amplitude * .13:.3f}"):
+            raise RuntimeError(f"Unexpected wind or culling margin {foliage[0]}")
         drops = 42000 if weather == "rain" else 0
         shelter = 1024 if weather != "off" else 0
         if rain.groups() != (weather, str(drops), str(shelter)) or ("Rain streaks" in dict(timings)) != bool(drops):
@@ -225,6 +231,8 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if atlas[1] != csm or ("CSM update" in dict(timings)) != (csm == "on"):
             raise RuntimeError(f"Unexpected cascade mode or timing for {csm}")
         updates = range(1, 600) if csm == "on" else range(1)
+        if csm == "on" and wind == "on":
+            updates = (600,)
         if (atlas[2] != ("6144x4096" if csm == "on" else "4096x4096") or
                 any(int(count) not in updates for count in atlas.group(3, 4))):
             raise RuntimeError(f"Unexpected cascade allocation or refresh count {atlas[0]}")
@@ -248,6 +256,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
                          grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
                          god_rays=shafts[1], cloud_shadow=int(shafts[2]), cloud_shadow_builds=int(shafts[3]),
+                         wind=wind, wind_amplitude=amplitude, wind_margin=float(foliage[3]),
                          clouds=clouds, weather=weather, droplets=lens[1], drops=drops, shelter=shelter,
                          local_shadows=local[1], local_atlas=local[2], local_builds=int(local[3]),
                          csm=csm, shadow_atlas=atlas[2], near_updates=int(atlas[3]), mid_updates=int(atlas[4]),
@@ -269,13 +278,13 @@ def measure(case, args):
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
                           args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm,
-                          args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets)
+                          args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
                      args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi,
                      args.shadows, args.csm, args.local_shadows, args.weather, args.clouds, args.god_rays,
-                     args.droplets)
+                     args.droplets, args.wind)
 
 
 def main():
@@ -294,6 +303,7 @@ def main():
     parser.add_argument("--volumetrics", choices=("on", "off"), help="Default on for PBR, off for legacy")
     parser.add_argument("--god-rays", choices=("off", "on"), default="off")
     parser.add_argument("--clouds", choices=("off", "scattered", "overcast"), default="off")
+    parser.add_argument("--wind", choices=("off", "on"), default="off")
     parser.add_argument("--droplets", choices=("off", "on"), default="off")
     parser.add_argument("--weather", choices=("off", "rain", "wet"), default="off")
     parser.add_argument("--sky", choices=("classic", "physical", "sunset", "night"),
@@ -340,6 +350,8 @@ def main():
         parser.error("Volumetric lighting requires --lighting pbr")
     if args.god_rays == "on" and args.volumetrics != "on":
         parser.error("God rays require volumetric lighting")
+    if args.wind == "on" and args.lighting != "pbr":
+        parser.error("--wind on requires --lighting pbr")
     if args.droplets == "on" and args.weather != "rain":
         parser.error("--droplets on requires --weather rain")
     if args.weather != "off" and args.lighting != "pbr":
@@ -383,7 +395,7 @@ def main():
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, god rays {args.god_rays}, sky {args.sky}, clouds {args.clouds}, weather {args.weather}, "
-              f"droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
+              f"wind {args.wind}, droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
               f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows}, CSM {args.csm}, local shadows {args.local_shadows})", flush=True)
         rows = measure(case, args)
         if not rows:

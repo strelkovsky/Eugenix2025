@@ -1,5 +1,6 @@
 #version 460
 #include "Bistro.glsl"
+#include "BistroWind.glsl"
 
 #ifdef PACKED_VERTICES
 layout(location = 0) in uvec4 vertex;
@@ -17,5 +18,8 @@ void main()
 #else
     uv = coordinates;
 #endif
-    gl_Position = lightVP * vec4(position, 1);
+    vec3 world = position;
+    if (wind.z > 0.0 && material.x != 0.0)
+        world += windOffset(position, wind);
+    gl_Position = lightVP * vec4(world, 1);
 }

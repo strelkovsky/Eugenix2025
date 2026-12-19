@@ -24,6 +24,7 @@ layout(std140, binding = 0) uniform Camera
     uint parentBase;
     uint parentCount;
     vec2 sideScale;
+    float windMargin;
 };
 
 struct Group
@@ -309,7 +310,9 @@ void main()
     {
         uint index = parentBase + id;
         Group parent = groups[index];
-        groups[index].range.w = uint(occluded(parent.center.xyz, parent.extents.xyz, parent.sphere));
+        float pad = windMargin * float(parent.range.z);
+        parent.sphere.w += pad;
+        groups[index].range.w = uint(occluded(parent.center.xyz, parent.extents.xyz + pad, parent.sphere));
     }
 }
 #else
@@ -357,6 +360,7 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
     vec4 sphere = vec4(p.center, p.radius);
     vec3 center = p.center;
     vec3 extents = p.extents;
+    float pad = windMargin * float(parent.range.z);
 #ifdef MESH_SHADER
     uint first = p.dataOffset;
 #else
@@ -376,7 +380,11 @@ Command makeDraw(uint index, bool keepGroup, bool testGroup)
     vec4 sphere = p.sphere;
     vec3 center = p.centerError1.xyz;
     vec3 extents = p.extentsError2.xyz;
+    float pad = windMargin * groups[gl_WorkGroupID.x].extents.w;
 #endif
+    // Keep LOD selection on the rest pose. Both frustum and Hi-Z need the swept bounds.
+    sphere.w += pad;
+    extents += pad;
     if (!selected || !keepGroup || (culling != 0 && !testGroup && !visible(center, extents, sphere)))
     {
 #if defined(TEMPORAL_LATE) && !defined(PACKED_HISTORY)
@@ -487,7 +495,9 @@ void main()
 #else
     Group group = groups[material];
     bool testGroup = byMaterial != 0;
-    bool keepGroup = culling == 0 || !testGroup || visible(group.center.xyz, group.extents.xyz, group.sphere);
+    float pad = windMargin * group.extents.w;
+    group.sphere.w += pad;
+    bool keepGroup = culling == 0 || !testGroup || visible(group.center.xyz, group.extents.xyz + pad, group.sphere);
 #endif
     uint drawCount = 0;
 #ifdef COMPACT_DRAWS

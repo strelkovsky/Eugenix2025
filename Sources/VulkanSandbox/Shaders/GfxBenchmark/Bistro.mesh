@@ -10,6 +10,8 @@ layout(constant_id = 1) const uint taskGroupSize = 32u;
 #define BISTRO_TASK_PAYLOAD
 #endif
 #include "Bistro.glsl"
+#include "BistroWind.glsl"
+#include "BistroMaterials.glsl"
 
 #ifndef MESHLET_TRIANGLES
 #define MESHLET_TRIANGLES 124
@@ -146,6 +148,8 @@ void main()
     if (taskEntryWords == 1u && meshletSingleSided(counts))
         entry.y |= 0x80000000u;
 #endif
+    uint group = entry.y & 0x7fffffffu;
+    bool animate = wind.z > 0.0 && (uint(materials[group].flags.x) & 1u) != 0u;
     uint vertexCount = counts & 255u;
     uint triangleCount = (counts >> 8) & 255u;
 #ifdef PACKED_MESHLETS
@@ -185,6 +189,8 @@ void main()
         geometric[i] = vec3(a.w, b.xy);
         uv[i] = b.zw;
 #endif
+        if (animate)
+            position += windOffset(position, wind);
         // The unlit diagnostic needs no world position. Keep the normal and alpha-test UVs.
         world[i] = settings.w != 0.0 ? debugColor : position;
 #ifdef TASK_SHADER

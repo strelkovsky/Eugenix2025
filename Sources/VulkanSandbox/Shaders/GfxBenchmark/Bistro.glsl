@@ -31,6 +31,7 @@ layout(std140, binding = 0) uniform Frame
     mat4 rainVP;
     vec4 weather; // Wetness, rainfall, elapsed seconds, shelter tile size.
     vec4 clouds; // Coverage, XZ wind displacement (m), extinction per metre.
+    vec4 wind; // Direction XZ, amplitude, seconds.
     vec4 shafts; // Strength (zero disables shafts), light-space centre XY and map span (m).
 };
 

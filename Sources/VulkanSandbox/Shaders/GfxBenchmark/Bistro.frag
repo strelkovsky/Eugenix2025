@@ -9,12 +9,7 @@ layout(location = 3) flat in uint materialIndex;
 #ifdef TASK_SHADER
 layout(location = 4) flat in uint singleSided;
 #endif
-struct Material
-{
-    uvec4 maps;
-    vec4 flags;
-};
-layout(std430, binding = 1) readonly buffer Materials { Material materials[]; };
+#include "BistroMaterials.glsl"
 layout(set = 1, binding = 0) uniform sampler2D textures[512];
 #define albedo textures[nonuniformEXT(materials[materialIndex].maps.x)]
 #define normals textures[nonuniformEXT(materials[materialIndex].maps.y)]

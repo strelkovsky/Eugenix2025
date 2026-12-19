@@ -116,6 +116,8 @@ endif()
 
 # Shared by the Visual Studio and CMake builds and the optional reload worker.
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
+file(READ "${bistro}/BistroWind.glsl" windHeader)
+file(READ "${bistro}/BistroMaterials.glsl" materialsHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
 file(READ "${bistro}/BistroGBuffer.glsl" gbufferHeader)
 file(READ "${bistro}/BistroLighting.glsl" lightingHeader)
@@ -157,6 +159,8 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
                       BistroOpacityTiles.comp BistroOpacityBake.comp)
     file(READ "${bistro}/${name}" source)
+    string(REPLACE "#include \"BistroWind.glsl\"" "${windHeader}" source "${source}")
+    string(REPLACE "#include \"BistroMaterials.glsl\"" "${materialsHeader}" source "${source}")
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
     string(REPLACE "#include \"BistroGBuffer.glsl\"" "${gbufferHeader}" source "${source}")

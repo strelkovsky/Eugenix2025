@@ -14,6 +14,19 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr const char* cloudModes[] = {"off", "scattered", "overcast"};
         int mode{}, clouds{};
         float seconds{};
+        bool wind{};
+        float windStrength = 1.f;
+
+        float amplitude() const
+        {
+            return windStrength * (mode == 1 ? 1.5f : 1.f);
+        }
+
+        glm::vec4 windParameters() const
+        {
+            // Gust fronts travel with the cloud layer, including in clear weather.
+            return {glm::normalize(glm::vec2(15.f, -5.f)), amplitude(), seconds};
+        }
 
         // Same shear as the drop trajectories. Higher surfaces have smaller Vulkan depth.
         static glm::mat4 projection()

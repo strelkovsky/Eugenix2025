@@ -1,5 +1,9 @@
 #version 460
 #include "Bistro.glsl"
+#include "BistroWind.glsl"
+#ifdef BINDLESS
+#include "BistroMaterials.glsl"
+#endif
 
 #ifdef PACKED_VERTICES
 layout(location = 0) in uvec4 vertex;
@@ -29,6 +33,16 @@ void main()
     geometric = normal;
     uv = coordinates;
 #endif
+    if (wind.z > 0.0)
+    {
+#ifdef BINDLESS
+        float flags = materials[materialIndex].flags.x;
+#else
+        float flags = material.x;
+#endif
+        if ((uint(flags) & 1u) != 0u)
+            world += windOffset(world, wind);
+    }
     gl_Position = vp * vec4(world, 1);
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 }

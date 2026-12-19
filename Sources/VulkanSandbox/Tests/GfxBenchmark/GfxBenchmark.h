@@ -93,9 +93,9 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec4, LocalShadows::rows> lamps;
             vec4 localShadow;
             mat4 rainVP;
-            vec4 weather, clouds, shafts;
+            vec4 weather, clouds, wind, shafts;
         };
-        static_assert(sizeof(Params) == 752);
+        static_assert(sizeof(Params) == 768);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -140,13 +140,37 @@ namespace Eugenix::Vulkan::Tutorial
             return frustumBoundsNames[activeFrustumBounds()];
         }
 
+        bool useWind() const
+        {
+            return _pbr && _weather.wind;
+        }
+
+        float windMargin() const
+        {
+            // Conservative displacement bound from BistroWind.glsl, in metres.
+            return useWind() ? .13f * _weather.amplitude() : 0.f;
+        }
+
+        Math::BoundingBox sweptBox(const Bistro::Part& part) const
+        {
+            auto box = part.bounds;
+            if (_materials[part.material].foliage)
+                box.extents += vec3(windMargin());
+            return box;
+        }
+
         // Preserve the queue sort origin when only the visibility test changes.
         void withFrustumBounds(const Bistro::Part& part, const auto& visit) const
         {
             if (_frustumBounds != 0)
-                visit(part.sphere);
+            {
+                auto sphere = part.sphere;
+                if (_materials[part.material].foliage)
+                    sphere.radius += windMargin();
+                visit(sphere);
+            }
             else
-                visit(part.bounds);
+                visit(sweptBox(part));
         }
 
         struct Shot
@@ -615,7 +639,8 @@ namespace Eugenix::Vulkan::Tutorial
             const size_t slots = capacity + (_canCompact ? batches : 0);
             std::vector<Bistro::CullGroup> groups;
             for (const auto& group : _groups)
-                groups.push_back({{group.bounds.center, 0}, {group.bounds.extents, 0},
+                groups.push_back({{group.bounds.center, 0},
+                                  {group.bounds.extents, float(_materials[group.material].foliage)},
                                   {group.primitiveStart, group.primitiveCount, uint32_t(groups.size()), 0},
                                   {group.sphere.center, group.sphere.radius}});
             std::vector<Bistro::CullPrimitive> primitives;
@@ -956,6 +981,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!weather.empty() && weather != "off" && weather != "rain" && weather != "wet")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_WEATHER must be off, rain or wet");
             _weather.mode = weather == "rain" ? 1 : weather == "wet" ? 2 : 0;
+            const auto wind = Bistro::environment("EUGENIX_BISTRO_WIND");
+            if (!wind.empty() && wind != "on" && wind != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_WIND must be on or off");
+            _weather.wind = wind == "on";
             const auto droplets = Bistro::environment("EUGENIX_BISTRO_DROPLETS");
             if (!droplets.empty() && droplets != "on" && droplets != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_DROPLETS must be on or off");
@@ -1245,7 +1274,15 @@ namespace Eugenix::Vulkan::Tutorial
             _groups = std::move(model.groups);
             _materials = std::move(model.materials);
             _clusterGeometry = std::move(cooked.clusters);
-            EX_TRY(prepareIndirect(cooked.meshlets));
+            // Populate the runtime flag after both import and cache load. Parent entries
+            // follow the batch table, in the same order as the original primitives.
+            auto& meshlets = cooked.meshlets;
+            if (!meshlets.groups.empty())
+            {
+                for (size_t i = 0; i < _primitives.size(); ++i)
+                    meshlets.groups[meshlets.batchCount + i].range.z = _materials[_primitives[i].material].foliage;
+            }
+            EX_TRY(prepareIndirect(meshlets));
             if (_meshletView && !usesMeshShader())
             {
                 std::puts("Bistro meshlet view requires meshshader or taskshader, using off");
@@ -1582,7 +1619,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool needsSurfaceData() const
         {
-            return usesGBuffer() || useSSR() || useGTAO() || (_pbr && (_contacts || _gi.enabled));
+            // Wind motion reads the foliage bit even when forward shading has no other MRT consumers.
+            return usesGBuffer() || useSSR() || useGTAO() || (_pbr && (_contacts || _gi.enabled)) ||
+                   (useWind() && (_taa || _blur.enabled));
         }
 
         Result<> prepareGBuffer()
@@ -1949,6 +1988,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useAutoExposure() ? exposureCompensation() : _compensation);
                     std::printf("Bistro clouds %s | noise builds %u\n",
                                 Bistro::Weather::cloudModes[useClouds() ? _weather.clouds : 0], _noiseBuilds);
+                    std::printf("Bistro wind %s | amplitude %.2f | margin %.3f m\n",
+                                useWind() ? "on" : "off", useWind() ? _weather.amplitude() : 0.f, windMargin());
                     std::printf("Bistro droplets %s | density %.2f | refraction %.2f\n",
                                 drawDroplets() ? "on" : "off", _dropDensity, _dropRefraction);
                     std::printf("Bistro weather %s | drops %u | shelter %u\n",
@@ -2150,6 +2191,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _weather.clouds = (_weather.clouds + 1) % IM_ARRAYSIZE(Bistro::Weather::cloudModes);
                 changeLighting();
+            }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_Insert, false))
+            {
+                _weather.wind = !_weather.wind;
+                restart();
             }
             if (shortcuts && drawRain() && ImGui::IsKeyPressed(ImGuiKey_GraveAccent, false))
             {
@@ -3009,6 +3055,14 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_pbr && ImGui::Combo("Weather (F12)", &_weather.mode, Bistro::Weather::modes,
                                              IM_ARRAYSIZE(Bistro::Weather::modes)))
                         changeLighting();
+                    if (_pbr && ImGui::Checkbox("Foliage wind (Insert)", &_weather.wind))
+                        restart();
+                    if (useWind())
+                    {
+                        ImGui::SliderFloat("Wind strength", &_weather.windStrength, .1f, 1.5f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled(useCSM() ? "Animated cascade shadows" : "Static shadow maps");
+                    }
                     if (drawRain() && ImGui::Checkbox("Lens droplets (`)", &_droplets))
                         restart();
                     if (drawDroplets())
@@ -3277,6 +3331,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 night() ? 2.f : float(usePhysicalSky()));
             p.probes = localProbes;
             p.rainVP = Bistro::Weather::projection();
+            p.wind = useWind() ? _weather.windParameters() : vec4(0);
             p.weather = useWeather() ? _weather.parameters() : vec4(0);
             p.clouds = useClouds() ? _weather.cloudParameters() : vec4(0);
             p.shafts = vec4(useGodRays() ? _shaftStrength : 0.f, 0, 0, 0);
@@ -3742,6 +3797,7 @@ namespace Eugenix::Vulkan::Tutorial
                             uint32_t(_historyValid), _stableVP, ivec2(width(), height()), _hizMode,
                             uint32_t(_sphereLod), {cameraNear, cameraFar}, uint32_t(_hizBounds),
                             uint32_t(_occlusionScope), uint32_t(_batchMaterials.size()), uint32_t(_primitives.size())};
+            _cull.params.windMargin = windMargin();
             if (culling == 3u)
             {
                 // Undo the side-plane normalization once per camera. For each axis the two
@@ -3940,18 +3996,19 @@ namespace Eugenix::Vulkan::Tutorial
             const auto planes = Math::Frustum::ExtractPlanes(_sunPass.params.lightVP, Math::Frustum::NearZO);
             for (const auto& group : _groups)
             {
-                if (!Math::Frustum::Visible(planes, mat4(1), group.bounds))
+                if (!Math::Frustum::Visible(planes, mat4(1), sweptBox(group)))
                     continue;
 
                 bool bound = false;
                 uint32_t first = 0, count = 0;
                 for (const auto& part : std::span(_primitives).subspan(group.primitiveStart, group.primitiveCount))
                 {
-                    if (!Math::Frustum::Visible(planes, mat4(1), part.bounds))
+                    if (!Math::Frustum::Visible(planes, mat4(1), sweptBox(part)))
                         continue;
                     // A material can span the whole street without any visible primitive in this tile.
                     if (!bound)
                     {
+                        _sunPass.params.material.x = float(_materials[group.material].foliage);
                         bindings.textures[0] = _materials[group.material].albedo;
                         EX_TRY(bindDraw());
                         bound = true;
@@ -4004,7 +4061,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> updateCascades(const Params& p)
         {
-            if (_csm.cached != p.cascades)
+            if (useWind() || _csm.cached != p.cascades)
             {
                 // Preserve both the far map and any clean tile. The atlas is sampled
                 // again by the camera and the atmosphere after this rendering scope.
@@ -4014,10 +4071,11 @@ namespace Eugenix::Vulkan::Tutorial
                 use(_sunPass);
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
-                    if (_csm.cached[i] == p.cascades[i])
+                    if (!useWind() && _csm.cached[i] == p.cascades[i])
                         continue;
                     EX_TRY(drawCascade(p, i));
-                    _csm.cached[i] = p.cascades[i];
+                    // A moving tile must also be redrawn once when wind stops.
+                    _csm.cached[i] = useWind() ? vec4(0) : p.cascades[i];
                     if (!_run.finished && _run.submitted >= _run.warmup &&
                         _run.submitted < _run.warmup + _run.samples)
                         ++_csm.updates[i];
@@ -4034,12 +4092,15 @@ namespace Eugenix::Vulkan::Tutorial
             select(_city);
             if (!_lightingReady)
             {
+                // Bake the far shadow, lamp atlas, rain shelter and probes in the rest pose.
+                Params rest = p;
+                rest.wind = vec4(0);
                 EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
                 _csm.cached = {};
                 begin({}, _shadow);
                 shadowViewport({{0, 0}, {shadowSize, shadowSize}});
                 use(_sunPass);
-                _sunPass.params = p;
+                _sunPass.params = rest;
                 for (const auto& part : _groups)
                 {
                     bindings.textures[0] = _materials[part.material].albedo;
@@ -4060,11 +4121,11 @@ namespace Eugenix::Vulkan::Tutorial
                     _local.ready = false;
                 }
                 if ((useWeather() || useLocalShadows()) && !_local.ready)
-                    EX_TRY(bakeLocalShadows(p));
+                    EX_TRY(bakeLocalShadows(rest));
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
                 _shadowCenter.reset();
-                EX_TRY(bakeSky(p));
-                EX_TRY(captureStreet(p));
+                EX_TRY(bakeSky(rest));
+                EX_TRY(captureStreet(rest));
                 EX_TRY(gpuCheckpoint(cmd)); // Static reflection probe
                 _lightingReady = true;
             }
@@ -4518,6 +4579,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             mat4 reprojection;
             vec4 planes;
+            mat4 inverseVP, previousVP;
+            vec4 wind, previousWind;
         };
 
         struct MotionTest
@@ -4549,7 +4612,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> motionVectors(Texture* velocity)
+        Result<> motionVectors(Texture* velocity, const Params& p)
         {
             // Convert (ndc.xy, 1, reciprocal view depth) to stable clip coordinates.
             // Zero reciprocal depth gives a direction, removing camera translation for sky.
@@ -4559,10 +4622,14 @@ namespace Eugenix::Vulkan::Tutorial
             clip[2] = dvec4(0, 0, (f + n) / (f - n), 1);
             clip[3] = dvec4(0, 0, -2.0 * n * f / (f - n), 0);
             const bool stationary = _stableVP == _previousMotionVP;
-            MotionFrame frame{mat4(1.f), vec4(cameraNear, cameraFar, float(_motionFrame != 0), float(stationary))};
+            // A stationary camera still projects moving foliage. Keep clip.w = 1 for
+            // points expressed relative to their current view depth.
+            MotionFrame frame{mat4(clip), vec4(cameraNear, cameraFar, float(_motionFrame != 0), float(stationary)),
+                              p.inverseVP, _previousMotionVP, p.wind, _previousWind};
             if (_motionFrame && !stationary)
                 frame.reprojection = mat4(dmat4(_previousMotionVP) * inverse(dmat4(_stableVP)) * clip);
-            EX_TRY(screenPass(_motion, frame, velocity, {_depth}));
+            EX_TRY(screenPass(_motion, frame, velocity, {_depth, useWind() ? _gbuffer[2] : _depth}));
+            _previousWind = p.wind;
             if (_motionTest)
                 EX_TRY(drawMotionTest(velocity));
             _previousMotionVP = _stableVP;
@@ -4979,7 +5046,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (useMotionVectors())
             {
                 // All lighting consumers are done. Reuse the HDR target for velocity and depth.
-                EX_TRY(motionVectors(_hdr));
+                EX_TRY(motionVectors(_hdr, p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useTAA())
@@ -5105,6 +5172,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _taaFrame{}, _motionFrame{};
         vec2 _jitterUV{};
         mat4 _stableVP{1.f}, _previousMotionVP{1.f};
+        vec4 _previousWind{};
         std::array<Texture*, 2> _taaHistory{};
         bool _motionView{}, _motionTest{};
         Pass<MotionFrame> _motion{{"screen.vert", "BistroMotion.frag"}};
