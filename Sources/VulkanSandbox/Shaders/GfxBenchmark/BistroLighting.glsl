@@ -1,6 +1,7 @@
 layout(binding = 9) uniform sampler2D shadowMap;
 #ifndef CAPTURE_STREET
 layout(binding = 11) uniform samplerCube street;
+#include "BistroPCSS.glsl"
 #endif
 
 float visibility(vec3 world, vec3 n)
@@ -10,6 +11,15 @@ float visibility(vec3 world, vec3 n)
     float inside = 1.0 - smoothstep(.93, 1.0, max(abs(p.x), abs(p.y)));
     float bias = .00008 + .00019 * (1.0 - max(0.0, dot(n, sun.xyz)));
     vec2 texel = 1.0 / textureSize(shadowMap, 0);
+#ifndef CAPTURE_STREET
+    if (shadowFilter.x > 0.0)
+    {
+        // The visibility fade is wider than the largest search disk. Avoid out-of-range fetches.
+        if (inside <= 0.0 || p.z <= 0.0 || p.z >= 1.0)
+            return .55;
+        return mix(.55, pcss(st, p.z - bias, n, texel), inside);
+    }
+#endif
     float lit = 0.0;
     for (int j = -1; j <= 1; ++j)
         for (int i = -1; i <= 1; ++i)
@@ -96,7 +106,7 @@ vec4 shadeBistro(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
     vec3 diffuse = base * (1.0 - rm.y);
 
     // With contact shadows the scene depth is ready only after rasterization.
-    // Carry PCF visibility to the sun pass and shade all other lights here.
+    // Carry raster visibility to the sun pass and shade all other lights here.
     bool delaySun = sun.w < 0.0;
     vec3 direct = delaySun ? vec3(0) : sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
     for (int i = 0; i < lamps.length(); ++i)

@@ -28,7 +28,7 @@ def parse_case(value):
 
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
-                motion_blur=None, ssgi=None):
+                motion_blur=None, ssgi=None, shadows=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -47,6 +47,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_AO"] = ao
     if aa:
         env["EUGENIX_BISTRO_AA"] = aa
+    if shadows:
+        env["EUGENIX_BISTRO_SHADOWS"] = shadows
     if contacts:
         env["EUGENIX_BISTRO_CONTACT_SHADOWS"] = contacts
     if volumetrics:
@@ -78,7 +80,7 @@ def extract(pattern, text):
 
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
-              volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi):
+              volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -149,7 +151,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if actual_aa != aa:
             raise RuntimeError(f"Expected AA {aa}, got {actual_aa}")
         required = (f"Bistro lighting model {lighting} |", "Bistro camera LOD budget | 1 px", "Bistro LOD auto |",
-                    "Bistro shadows pcf |", "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
+                    f"Bistro shadows {shadows} |", "Bistro visibility tests | frustum on", "Bistro GPU passes (600 frames)")
         if not all(token in tour for token in required):
             raise RuntimeError(f"Unexpected scene settings or missing timestamps for {case}\n{tour}")
         frame = extract(r"Bistro 1920x1080 \| 600 frames [\d.]+ s \| ([\d.]+) FPS \| CPU record ([\d.]+) ms "
@@ -199,7 +201,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                 raise RuntimeError(f"Unexpected {name} timing for AA {aa}")
         if abs(sum(float(ms) for _, ms in timings) - float(frame[4])) > .00051 + .00005 * len(timings):
             raise RuntimeError(f"Incomplete GPU pass timings for {case}")
-        rows.append(dict(case=case, actual=actual, lighting=lighting, ibl=actual_ibl, probes=actual_probes,
+        rows.append(dict(case=case, actual=actual, lighting=lighting, ibl=actual_ibl, probes=actual_probes, shadows=shadows,
                          ssr=actual_ssr, temporal_ssr=actual_temporal, ao=actual_ao, aa=actual_aa, contacts=actual_contacts,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
                          grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
@@ -220,11 +222,11 @@ def measure(case, args):
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
-                          args.grade, args.dof, args.motion_blur, args.ssgi)
+                          args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
-                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi)
+                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows)
 
 
 def main():
@@ -246,6 +248,7 @@ def main():
     parser.add_argument("--exposure", choices=("manual", "auto"), help="Default auto for PBR, manual for legacy")
     parser.add_argument("--bloom", choices=("classic", "advanced", "lens"),
                         help="Default lens for PBR, classic for legacy")
+    parser.add_argument("--shadows", choices=("pcf", "pcss"), help="Default PCSS for PBR, PCF for legacy")
     parser.add_argument("--ssgi", choices=("off", "spatial", "temporal"),
                         help="Default temporal for PBR, off for legacy")
     parser.add_argument("--motion-blur", choices=("off", "short", "cinema", "long"),
@@ -289,6 +292,9 @@ def main():
     args.bloom = args.bloom or ("lens" if args.lighting == "pbr" else "classic")
     if args.bloom != "classic" and args.lighting != "pbr":
         parser.error("Advanced bloom requires --lighting pbr")
+    args.shadows = args.shadows or ("pcss" if args.lighting == "pbr" else "pcf")
+    if args.shadows == "pcss" and args.lighting != "pbr":
+        parser.error("PCSS requires --lighting pbr")
     args.ssgi = args.ssgi or ("temporal" if args.lighting == "pbr" else "off")
     if args.ssgi != "off" and args.lighting != "pbr":
         parser.error("SSGI requires --lighting pbr")
@@ -308,7 +314,7 @@ def main():
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, sky {args.sky}, exposure {args.exposure}, bloom {args.bloom}, "
-              f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi})", flush=True)
+              f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows})", flush=True)
         rows = measure(case, args)
         if not rows:
             continue

@@ -321,6 +321,8 @@ if(BUILD_TESTING)
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PhysicalSkyChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroBloom COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/BloomChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    add_test(NAME BistroPCSS COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PCSSChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroSSGI COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/SSGIChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroMotionBlur COMMAND Python3::Interpreter
@@ -330,7 +332,7 @@ if(BUILD_TESTING)
                     add_test(NAME BistroGrading COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GradingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     set_tests_properties(BistroMotion BistroContacts BistroVolumetrics BistroPhysicalSky BistroBloom
-                        BistroGrading BistroDepthOfField BistroMotionBlur BistroSSGI
+                        BistroGrading BistroDepthOfField BistroMotionBlur BistroSSGI BistroPCSS
                         PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
                         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
                 endif()
@@ -415,7 +417,7 @@ if(BUILD_TESTING)
         add_test(NAME BistroPerformanceProfile COMMAND VulkanSandbox 81 --frames-in-flight 2 --frames 664)
         set_tests_properties(BistroPerformanceProfile PROPERTIES
             ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1;EUGENIX_BISTRO_PROFILE=performance"
-            PASS_REGULAR_EXPRESSION "Bistro startup profile performance.*Bistro packing full [|] 16 bytes/vertex.*Bistro textures full.*Bistro camera LOD budget [|] 1 px.*Bistro submission bindless [|] 1[.]0 camera calls.*Bistro shading deferred.*Bistro shadows pcf"
+            PASS_REGULAR_EXPRESSION "Bistro startup profile performance.*Bistro packing full [|] 16 bytes/vertex.*Bistro textures full.*Bistro camera LOD budget [|] 1 px.*Bistro submission bindless [|] 1[.]0 camera calls.*Bistro shading deferred.*Bistro shadows pcss"
             SKIP_REGULAR_EXPRESSION "Bistro (GPU indirect|bindless) unavailable"
             FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-"
             TIMEOUT 180 RUN_SERIAL TRUE)

@@ -11,7 +11,7 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 radiance;
 
 // March towards the sun in screen space. A short ray fills gaps left by the
-// light-space bias. PCF remains responsible for distant and off-screen casters.
+// light-space bias. The shadow map remains responsible for distant and off-screen casters.
 float contactVisibility(vec3 world, vec3 g, float depth)
 {
     float facing = dot(g, sun.xyz);
@@ -76,7 +76,7 @@ void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 light = texelFetch(lighting, pixel, 0);
-    // RGB already contains lamp, IBL and emissive terms. A holds the PCF visibility.
+    // RGB already contains lamp, IBL and emissive terms. A holds the raster visibility.
     radiance = vec4(light.rgb, 1);
     if (light.a <= 0.0)
         return;

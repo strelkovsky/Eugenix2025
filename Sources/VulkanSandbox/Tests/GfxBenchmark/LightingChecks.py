@@ -104,6 +104,9 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    shadows = re.findall(r"Bistro shadows (\w+) \|", log)
+    if shadows != ["pcss" if mode == "pbr" else "pcf" for mode in expected]:
+        raise RuntimeError(f"Unexpected sun shadows {shadows}")
     gi = re.findall(r"Bistro SSGI (\w+) \| frames since cut (\d+)", log)
     if [mode for mode, _ in gi] != ["temporal" if mode == "pbr" else "off" for mode in expected]:
         raise RuntimeError(f"Unexpected SSGI modes {gi}")

@@ -79,8 +79,12 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 eye, sun, settings, material, positionStep;
             vec4 probeFrame;
             std::array<ReflectionProbe, localProbeCount> probes;
+            vec4 shadowFilter;
         };
-        static_assert(sizeof(Params) == 384);
+        static_assert(sizeof(Params) == 400);
+        static constexpr uint32_t shadowSize = 4096;
+        static constexpr float shadowWidth = 92.f, shadowNear = .1f, shadowFar = 230.f;
+        static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
         static constexpr float verticalFov = 60.f;
         static constexpr float cameraNear = .12f, cameraFar = 210.f;
         static constexpr float minLodPixels = .125f;
@@ -499,6 +503,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_rayEnabled && !_canTrace)
             {
                 _rayEnabled = false;
+                _pcss = false;
                 std::puts("Bistro ray queries unavailable, using PCF");
             }
             if (_rayEnabled && !usesGBuffer())
@@ -795,11 +800,22 @@ namespace Eugenix::Vulkan::Tutorial
             _omm = opacity == "on";
             const auto shadows = Bistro::environment("EUGENIX_BISTRO_SHADOWS");
             _checkerboard = shadows == "checkerboard";
-            if (!shadows.empty() && shadows != "pcf" && shadows != "ray" && shadows != "soft" && !_checkerboard)
+            _pcss = shadows.empty() || shadows == "pcss";
+            if (!_pcss && shadows != "pcf" && shadows != "ray" && shadows != "soft" && !_checkerboard)
                 return fail(ErrorKind::Initialization,
-                            "EUGENIX_BISTRO_SHADOWS must be pcf, ray, soft or checkerboard");
+                            "EUGENIX_BISTRO_SHADOWS must be pcf, pcss, ray, soft or checkerboard");
             _soft = shadows == "soft" || _checkerboard;
             _rayEnabled = shadows == "ray" || _soft || ((_omm || _compactBlas || _clas) && shadows.empty());
+
+            const auto radius = Bistro::environment("EUGENIX_BISTRO_PCSS_RADIUS");
+            if (!radius.empty())
+            {
+                const auto* end = radius.data() + radius.size();
+                const auto parsed = std::from_chars(radius.data(), end, _pcssRadius);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::isfinite(_pcssRadius) ||
+                    _pcssRadius < .1f || _pcssRadius > 2.f)
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PCSS_RADIUS must be in [0.1, 2]");
+            }
 
             const auto shading = Bistro::environment("EUGENIX_BISTRO_SHADING");
             if (shading == "compute")
@@ -1211,7 +1227,7 @@ namespace Eugenix::Vulkan::Tutorial
             _sky.program.depthWrite = false;
             _sky.program.compare = VK_COMPARE_OP_EQUAL;
             EX_ASSIGN(_probeDepth, texture({768, 768}, VK_FORMAT_D32_SFLOAT));
-            EX_ASSIGN(_shadow, texture({4096, 4096}, VK_FORMAT_D32_SFLOAT));
+            EX_ASSIGN(_shadow, texture({shadowSize, shadowSize}, VK_FORMAT_D32_SFLOAT));
             _profiler.memory.lighting =
                 _probe->allocationBytes() + _probeDepth->allocationBytes() + _shadow->allocationBytes() +
                 _skyView->allocationBytes();
@@ -1291,6 +1307,11 @@ namespace Eugenix::Vulkan::Tutorial
             return useSSR() && _temporalSSR;
         }
 
+        bool usePCSS() const
+        {
+            return _pbr && _pcss && !_rayEnabled;
+        }
+
         bool useContacts() const
         {
             // Ray queries already see these nearby blockers.
@@ -1305,7 +1326,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* lightingTarget() const
         {
             // The final composite does not need color until after SSR and bloom.
-            // Reuse it for indirect light, local lights and PCF visibility.
+            // Reuse it for indirect light, local lights and raster visibility.
             return useContacts() ? color : _hdr;
         }
 
@@ -1481,7 +1502,7 @@ namespace Eugenix::Vulkan::Tutorial
             case Bistro::PassMode::Ray:
                 return "ray";
             default:
-                return "pcf";
+                return usePCSS() ? "pcss" : "pcf";
             }
         }
 
@@ -1802,6 +1823,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 shadowMode(),
                                 Bistro::VideoMemory::mib(_rays ? _rays->bytes : 0),
                                 Bistro::VideoMemory::mib(_sunMask ? _sunMask->allocationBytes() : 0));
+                    if (usePCSS())
+                        std::printf("Bistro PCSS | radius %.3f deg | limit %.0f texels\n", _pcssRadius, maxPenumbra);
                     std::printf("Bistro OMM %s\n", _rayEnabled && _rays && _rays->opacity ? "on" : "off");
                     const bool clustered = _rayEnabled && _rays && _rays->clusterCount;
                     std::printf("Bistro CLAS %s\n", clustered ? "on" : "off");
@@ -2004,6 +2027,11 @@ namespace Eugenix::Vulkan::Tutorial
                     _volumeView = 0;
                     restart();
                 }
+            }
+            if (shortcuts && _pbr && !_rayEnabled && ImGui::IsKeyPressed(ImGuiKey_Equal, false))
+            {
+                _pcss = !_pcss;
+                restart();
             }
             if (shortcuts && _pbr && !_rayEnabled && ImGui::IsKeyPressed(ImGuiKey_X, false))
             {
@@ -2692,6 +2720,16 @@ namespace Eugenix::Vulkan::Tutorial
                         _contactView = _ssrMask = false;
                     if (_pbr && !_rayEnabled && !_meshletView)
                     {
+                        if (ImGui::Checkbox("PCSS (=)", &_pcss))
+                            restart();
+                        if (_pcss)
+                        {
+                            if (ImGui::SliderFloat("PCSS sun radius", &_pcssRadius, .1f, 2.f, "%.2f deg",
+                                                   ImGuiSliderFlags_AlwaysClamp))
+                                resetHistory();
+                            if (ImGui::IsItemDeactivatedAfterEdit())
+                                restart();
+                        }
                         if (ImGui::Checkbox("Contact shadows (X)", &_contacts))
                         {
                             _contactView = false;
@@ -2933,8 +2971,14 @@ namespace Eugenix::Vulkan::Tutorial
             else
                 _jitterUV = vec2(0);
             p.inverseVP = inverse(toVulkan * p.vp);
-            p.lightVP = toVulkan * orthoNO(-46.f, 46.f, -46.f, 46.f, .1f, 230.f) *
+            constexpr float halfWidth = .5f * shadowWidth;
+            p.lightVP = toVulkan * orthoNO(-halfWidth, halfWidth, -halfWidth, halfWidth, shadowNear, shadowFar) *
                         lookAtRH(center + sun * 115.f, center, vec3(0, 1, 0));
+            // Orthographic depth and UV have different scales. Convert both to metres first.
+            constexpr float texel = shadowWidth / shadowSize;
+            constexpr float range = shadowFar - shadowNear;
+            const float scale = usePCSS() ? std::tan(radians(_pcssRadius)) * range / texel : 0.f;
+            p.shadowFilter = vec4(scale, maxPenumbra, halfWidth * texel / range, 0.f);
             p.eye = vec4(eye, 1);
             // Zero for legacy, negative for analytic PBR, positive for IBL intensity.
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
@@ -4501,6 +4545,8 @@ namespace Eugenix::Vulkan::Tutorial
         bool _volumetrics = true;
         int _volumeView{};
         float _fogFalloff = .15f, _anisotropy = .6f;
+        bool _pcss = true;
+        float _pcssRadius = .5f;
         bool _contacts = true, _contactView{};
         float _contactLength = .45f, _contactStrength = .85f;
         Pass<Params> _contactPass{{"screen.vert", "BistroContact.frag"}};

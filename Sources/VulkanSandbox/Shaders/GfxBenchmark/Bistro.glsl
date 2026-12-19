@@ -24,6 +24,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 positionStep; // XYZ position decoding, W is legacy (0), analytic PBR (<0) or IBL intensity (>0).
     vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), physical sky.
     ReflectionProbe probes[2];
+    vec4 shadowFilter; // Texels per depth unit, maximum radius, receiver slope scale, reserved.
 };
 
 bool usePBR()
