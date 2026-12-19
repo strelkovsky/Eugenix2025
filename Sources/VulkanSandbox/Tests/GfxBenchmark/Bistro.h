@@ -76,6 +76,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Texture *albedo{}, *normal{}, *properties{}, *emission{};
         bool foliage{}, glass{}, doubleSided{};
         float roughnessScale = 1.f;
+        bool window{};
         bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
     };
 
@@ -361,6 +362,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                             &target.opaqueAlbedo});
             maps.push_back({directory / files.normal, VK_FORMAT_BC5_UNORM_BLOCK, &target.normal});
             target.roughnessScale = roughnessScale(files.properties);
+            // Resolve after cache load too. Glass on the scooter and bottles stays unlit.
+            target.window = files.albedo.contains("MASTER_Glass_Exterior") ||
+                            files.albedo.contains("MASTER_Glass_Dirty") || files.albedo.contains("MASTER_Frosted_Glass");
             if (!files.properties.empty())
                 maps.push_back({directory / files.properties, VK_FORMAT_BC7_UNORM_BLOCK, &target.properties});
             if (!files.emission.empty())

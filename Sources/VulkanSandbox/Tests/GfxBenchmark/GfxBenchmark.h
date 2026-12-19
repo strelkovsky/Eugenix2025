@@ -91,7 +91,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec4, LocalShadows::rows> lamps;
             vec4 localShadow;
         };
-        static_assert(sizeof(Params) == 544);
+        static_assert(sizeof(Params) == 640);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -949,10 +949,10 @@ namespace Eugenix::Vulkan::Tutorial
             _autoExposure = exposure != "manual";
             _traceExposure = exposure == "trace";
             const auto sky = Bistro::environment("EUGENIX_BISTRO_SKY");
-            if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical or sunset");
+            if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset" && sky != "night")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical, sunset or night");
             _physicalSky = sky != "classic";
-            _sunset = sky == "sunset";
+            _skyMode = sky == "night" ? 2 : sky == "sunset" ? 1 : 0;
             const auto volume = Bistro::environment("EUGENIX_BISTRO_VOLUMETRICS");
             if (!volume.empty() && volume != "off" && volume != "on" &&
                 volume != "scatter" && volume != "transmittance")
@@ -1263,7 +1263,9 @@ namespace Eugenix::Vulkan::Tutorial
                 _skyView->allocationBytes();
             if (_local.enabled)
             {
-                EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height}, VK_FORMAT_D32_SFLOAT));
+                EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height(night())},
+                                              VK_FORMAT_D32_SFLOAT));
+                _initialLampAtlas = _lampAtlas;
                 _profiler.memory.lighting += _lampAtlas->allocationBytes();
             }
 
@@ -1291,6 +1293,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            // A larger atlas allocated when switching to night belongs to the resize targets.
+            if (_lampAtlas != _initialLampAtlas)
+            {
+                _lampAtlas = _initialLampAtlas;
+                _local.ready = _lightingReady = false;
+            }
             _gbuffer = {};
             _sunMask = _filteredMask = nullptr;
             _shadowHistory = {};
@@ -1400,6 +1408,17 @@ namespace Eugenix::Vulkan::Tutorial
         bool usePhysicalSky() const
         {
             return _pbr && _physicalSky;
+        }
+
+        bool night() const
+        {
+            return usePhysicalSky() && _skyMode == 2;
+        }
+
+        float exposureCompensation() const
+        {
+            // Preserve a lower night-time key after the automatic meter has adapted.
+            return _compensation - (night() ? 1.45f : 0.f);
         }
 
         bool drawSkyBackground() const
@@ -1864,9 +1883,10 @@ namespace Eugenix::Vulkan::Tutorial
                                 activeBloom() == Bloom::Classic ? classicLevels : _bloom.size(), _glow);
                     std::printf("Bistro exposure %s | multiplier %.4f | EV compensation %.2f\n",
                                 useAutoExposure() ? "auto" : "manual",
-                                useAutoExposure() && _meterReading ? _meterReading->x : _exposure, _compensation);
+                                useAutoExposure() && _meterReading ? _meterReading->x : _exposure,
+                                useAutoExposure() ? exposureCompensation() : _compensation);
                     std::printf("Bistro sky %s | LUT builds %u\n",
-                                usePhysicalSky() ? (_sunset ? "sunset" : "physical") : "classic", _skyBuilds);
+                                usePhysicalSky() ? skyModes[_skyMode] : "classic", _skyBuilds);
                     std::printf("Bistro volumetrics %s | haze %.2f | falloff %.2f | anisotropy %.2f\n",
                                 useVolumetrics() ? volumeModes[volumeView()] : "off", _haze, _fogFalloff, _anisotropy);
                     std::printf("Bistro contacts %s | length %.2f | strength %.2f\n",
@@ -2054,12 +2074,18 @@ namespace Eugenix::Vulkan::Tutorial
                 _autoExposure = !_autoExposure;
                 restart();
             }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F11, false))
+            {
+                _skyMode = night() ? 0 : 2;
+                _physicalSky = true;
+                changeLighting();
+            }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_Space, false))
             {
                 if (io.KeyShift)
                 {
                     _physicalSky = true;
-                    _sunset = !_sunset;
+                    _skyMode = _skyMode == 1 ? 0 : 1;
                 }
                 else
                     _physicalSky = !_physicalSky;
@@ -2786,6 +2812,8 @@ namespace Eugenix::Vulkan::Tutorial
                         if (_meterReading)
                             ImGui::Text("Exposure %.2fx   EV %+.2f   Target %+.2f", _meterReading->x,
                                         _meterReading->y, _meterReading->z);
+                        if (night())
+                            ImGui::TextDisabled("Night bias -1.45 EV   Total %+.2f EV", exposureCompensation());
                         ImGui::SliderFloat("Compensation (EV)", &_compensation, -2.f, 2.f, "%+.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Adapt to dark (1/s)", &_darkRate, .2f, 8.f, "%.2f",
@@ -2884,7 +2912,8 @@ namespace Eugenix::Vulkan::Tutorial
                         _aoFrame = 0;
                     if (_pbr && ImGui::Checkbox("Physical sky (Space)", &_physicalSky))
                         changeLighting();
-                    if (usePhysicalSky() && ImGui::Checkbox("Sunset (Shift+Space)", &_sunset))
+                    if (usePhysicalSky() && ImGui::Combo("Sky (Shift+Space, F11)", &_skyMode, skyModes,
+                                                        IM_ARRAYSIZE(skyModes)))
                         changeLighting();
                     if (_pbr && ImGui::Checkbox("Volumetric lighting (F)", &_volumetrics))
                     {
@@ -3082,8 +3111,11 @@ namespace Eugenix::Vulkan::Tutorial
             else if (!pose)
                 _focus = length(shot.focus - eye);
             // Preserve the original daytime direction. The low sun looks down the third street.
-            const vec3 sun = usePhysicalSky() && _sunset ? normalize(vec3(.62f, .09f, .78f))
-                                                          : normalize(vec3(0.f, 1.25f, 1.f));
+            vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
+            if (night())
+                sun = normalize(vec3(-.34f, .64f, .73f));
+            else if (usePhysicalSky() && _skyMode == 1)
+                sun = normalize(vec3(.62f, .09f, .78f));
             const vec3 center(0, 4, 0);
             Params p{};
             mat4 toVulkan(1.f);
@@ -3127,7 +3159,8 @@ namespace Eugenix::Vulkan::Tutorial
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
             p.settings = {_exposure, _glow, _haze, 0};
-            p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()), float(usePhysicalSky()));
+            p.probeFrame = vec4(normalize(vec2(.91f, .414f)), float(activeProbeMode()),
+                                night() ? 2.f : float(usePhysicalSky()));
             p.probes = localProbes;
             p.lamps = LocalShadows::lamps;
             p.localShadow = vec4(float(useLocalShadows()), LocalShadows::nearPlane,
@@ -3809,7 +3842,8 @@ namespace Eugenix::Vulkan::Tutorial
             begin({}, _lampAtlas);
             use(_sunPass);
             constexpr auto size = LocalShadows::tileSize;
-            for (size_t i = 0; i < p.lamps.size(); ++i)
+            const auto rows = _lampAtlas->extent.height / size;
+            for (size_t i = 0; i < rows; ++i)
             {
                 const auto faces = LocalShadows::projections(p.lamps[i]);
                 for (size_t face = 0; face < faces.size(); ++face)
@@ -3871,6 +3905,14 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 end();
                 sample(_shadow);
+                if (useLocalShadows() && _lampAtlas->extent.height < LocalShadows::height(night()))
+                {
+                    // Grow once on the first interactive switch. The daytime rows are a prefix.
+                    EX_ASSIGN(_lampAtlas, texture({LocalShadows::width, LocalShadows::height(true)},
+                                                  VK_FORMAT_D32_SFLOAT));
+                    _profiler.memory.targets += _lampAtlas->allocationBytes();
+                    _local.ready = false;
+                }
                 if (useLocalShadows() && !_local.ready)
                     EX_TRY(bakeLocalShadows(p));
                 EX_TRY(gpuCheckpoint(cmd)); // Shadow
@@ -4429,7 +4471,8 @@ namespace Eugenix::Vulkan::Tutorial
                             {}, meterWidth, meterHeight));
             // Tours advance by camera samples, independently of GPU speed. Keep adapting across cuts.
             Push settings;
-            settings.params = vec4(_run.finished ? _previewDelta : 1.f / 60.f, _compensation, _darkRate, _brightRate);
+            settings.params = vec4(_run.finished ? _previewDelta : 1.f / 60.f,
+                                   exposureCompensation(), _darkRate, _brightRate);
             settings.mode = ivec4(meterWidth * meterHeight, int(_meterValid), 0, 0);
             EX_TRY(dispatch("BistroExposure.comp", {.vertices = _histogram, .instances = slot.buffer}, settings, 1));
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
@@ -4810,7 +4853,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<vec4> _meterReading;
         bool _autoExposure = true, _traceExposure{}, _meterValid{};
         float _previewDelta{}, _compensation{}, _darkRate = 1.5f, _brightRate = 4.f;
-        bool _physicalSky = true, _sunset{};
+        static constexpr const char* skyModes[] = {"physical", "sunset", "night"};
+        bool _physicalSky = true;
+        int _skyMode{};
         std::optional<float> _skySunY;
         uint32_t _skyBuilds{};
         bool _volumetrics = true;
@@ -4818,7 +4863,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
         LocalShadows _local;
-        Texture* _lampAtlas{};
+        Texture *_lampAtlas{}, *_initialLampAtlas{};
         bool _pcss = true;
         float _pcssRadius = .5f;
         bool _contacts = true, _contactView{};

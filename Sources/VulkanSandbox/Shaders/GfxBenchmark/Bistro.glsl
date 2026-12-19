@@ -22,11 +22,11 @@ layout(std140, binding = 0) uniform Frame
     vec4 settings; // Exposure, bloom, haze, first downsample.
     vec4 material; // Foliage, glass, emissive map, roughness scale (zero without a map).
     vec4 positionStep; // XYZ position decoding, W is legacy (0), analytic PBR (<0) or IBL intensity (>0).
-    vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), physical sky.
+    vec4 probeFrame; // Cosine, sine, mode (0 global, 1 local, 2 corrected), sky (0 classic, 1 day/dusk, 2 night).
     ReflectionProbe probes[2];
     vec4 shadowFilter; // Texels per depth unit, maximum radius, receiver slope scale, far UV width.
     vec4 cascades[2]; // XY centre in far NDC, Z projection scale, W split depth in metres.
-    vec4 lamps[6]; // World-space centre and radius.
+    vec4 lamps[12]; // World-space centre and radius.
     vec4 localShadow; // Enabled, near plane, tile size, projection scale.
 };
 
@@ -45,6 +45,17 @@ vec3 cascadeWeights(vec3 world)
     vec2 ends = vec2(cascades[0].w, cascades[1].w);
     vec2 fade = smoothstep(.85 * ends, ends, vec2(depth));
     return vec3(1.0 - fade.x, fade.x - fade.y, fade.y);
+}
+
+bool night()
+{
+    return probeFrame.w == 2.0;
+}
+
+const int cafeCount = 6;
+int lampCount()
+{
+    return night() ? lamps.length() : cafeCount;
 }
 
 bool usePBR()

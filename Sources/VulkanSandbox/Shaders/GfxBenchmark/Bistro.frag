@@ -48,6 +48,8 @@ layout(location = 0) out vec4 radiance;
 #endif
 #endif
 
+#include "BistroWindows.glsl"
+
 // Cotangent frame from world-space derivatives, including mirrored UVs.
 vec3 mappedNormal(vec3 n, bool bc5)
 {
@@ -112,6 +114,12 @@ void main()
         rm.x = sqrt(sqrt(min(1.0, alpha * alpha + variance)));
     }
     vec3 emissive = texture(emission, uv).rgb * flags.z;
+    if (flags.y > 1.0)
+    {
+        flags.y = 1.0;
+        if (night())
+            emissive = windowEmission(world, v, base.rgb);
+    }
 
     if (base.a < .38)
         discard;

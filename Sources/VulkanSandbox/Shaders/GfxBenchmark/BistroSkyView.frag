@@ -76,5 +76,12 @@ void main()
         start = end;
     }
     // Bistro's HDR scale for indirect light. The solar disc belongs only to the camera.
-    color = vec4(radiance * vec3(19, 20, 21), 1);
+    if (night())
+    {
+        // Cold single scattering around the moon and a warmer urban horizon.
+        vec3 city = vec3(.055, .036, .032) * exp(-6.0 * y);
+        color = vec4(city + vec3(.011, .024, .044) + radiance * vec3(.85, 1.45, 2.15), 1);
+    }
+    else
+        color = vec4(radiance * vec3(19, 20, 21), 1);
 }

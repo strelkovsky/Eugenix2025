@@ -68,7 +68,7 @@ float sunVisibility(vec3 dir, float path, float tau, float jitter)
 float lampScatter(vec3 dir, float path)
 {
     float sum = 0.0;
-    for (int i = 0; i < lamps.length(); ++i)
+    for (int i = 0; i < lampCount(); ++i)
     {
         vec3 toLight = lamps[i].xyz - eye.xyz;
         float center = dot(toLight, dir);
@@ -81,7 +81,7 @@ float lampScatter(vec3 dir, float path)
         if (first >= last)
             continue;
 
-        const int steps = 6;
+        int steps = i >= cafeCount ? 12 : 6;
         float dt = (last - first) / float(steps);
         for (int k = 0; k < steps; ++k)
         {

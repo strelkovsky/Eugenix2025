@@ -55,7 +55,7 @@ void main()
         // In this view binding 8 holds the atlas instead of bloom.
         vec3 world = worldPosition(uv, z);
         vec3 tint = vec3(.015);
-        for (int i = 0; i < lamps.length(); ++i)
+        for (int i = 0; i < lampCount(); ++i)
         {
             vec3 ray = world - lamps[i].xyz;
             float weight = 1.0 - dot(ray, ray) / lampRadius2(i);
@@ -120,11 +120,13 @@ void main()
         // Compute extinction at the actual pixel depth. Reusing the half-size
         // depth here would put the background fog in front of thin silhouettes.
         float transmittance = exp(-opticalDepth(ray, min(dist, fogRange)));
-        vec3 ambient = vec3(.105, .13, .17);
+        vec3 ambient = night() ? vec3(.018, .031, .056) : vec3(.105, .13, .17);
         vec3 sunlight = solarIrradiance() * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
         // A thin foreground wire may have no matching half-resolution tap.
         // Suppress lamp radiance from behind it when all bilateral weights are tiny.
         float local = fx.a * smoothstep(.001, .06, fx.z);
+        if (night())
+            local *= .58;
         vec3 scatter = .9 * ((1.0 - transmittance) * (ambient + sunlight) + lampColor * local);
         if (settings.w >= 5.0)
         {
@@ -137,8 +139,9 @@ void main()
     else if (z < 1.0)
     {
         float glow = pow(max(dot(ray, sun.xyz), 0.0), 8.0);
-        c = mix(c, vec3(.70, .83, 1.0), 1.0 - exp(-max(dist - 7.0, 0.0) * settings.z * .00145));
-        c += vec3(1, .73, .37) * fx.g * (.0023 + .024 * glow) * settings.z;
+        vec3 haze = night() ? vec3(.018, .035, .08) : vec3(.70, .83, 1.0);
+        c = mix(c, haze, 1.0 - exp(-max(dist - 7.0, 0.0) * settings.z * .00145));
+        c += (night() ? vec3(.01, .02, .04) : vec3(1, .73, .37)) * fx.g * (.0023 + .024 * glow) * settings.z;
     }
     if (settings.w < 0.0)
     {

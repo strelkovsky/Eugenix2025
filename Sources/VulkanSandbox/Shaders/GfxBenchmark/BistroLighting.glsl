@@ -63,7 +63,7 @@ layout(binding = 11) uniform sampler2D lampAtlas;
 vec3 lanterns(vec3 world, vec3 n)
 {
     float irradiance = 0.0;
-    for (int i = 0; i < lamps.length(); ++i)
+    for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;
         float d2 = dot(delta, delta);
@@ -110,7 +110,7 @@ vec4 shadeLegacy(vec3 world, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3
 
 vec3 streetRadiance(vec3 r, float rough)
 {
-    vec3 environment = ambientSky(r);
+    vec3 environment = night() ? diffuseSky(r) : ambientSky(r);
 #ifndef CAPTURE_STREET
     // Approximate the specular footprint with a box-filtered mip chain. The probe is
     // cleared to transparent black, so its filtered RGB already includes coverage.
@@ -119,6 +119,32 @@ vec3 streetRadiance(vec3 r, float rough)
     environment = probe.rgb + environment * (1.0 - probe.a);
 #endif
     return environment;
+}
+
+// Small pools of coloured light near the strings and warm spill from the
+// front windows. These short-range emitters have no individual shadow maps.
+vec3 accentLighting(vec3 world, vec3 n)
+{
+    const vec4 sources[] = vec4[](
+        vec4(-1.85, 3.13, -1.05, 9.0), vec4(-1.25, 3.2, -7.18, 3.8),
+        vec4(1.0, 3.2, -11.25, 3.8), vec4(7.42, 2.59, 4.62, 3.8),
+        vec4(-2.66, 7.19, -7.67, 2.6), vec4(-1.07, 7.36, 2.01, 2.5),
+        vec4(-4.03, 7.26, -3.13, 2.5), vec4(-2.99, 7.08, 3.16, 2.5),
+        vec4(-.75, 6.86, 5.39, 2.5), vec4(-2.12, 6.9, -12.39, 2.5));
+    const vec3 warm = vec3(4.4, 1.95, .76);
+    const vec3 colors[] = vec3[](
+        vec3(10, 4.8, 2.1), warm, warm, warm, vec3(1, .06, .02), vec3(.05, .72, .12),
+        vec3(.05, .72, .12), vec3(.8, .68, .47), vec3(.8, .68, .47), vec3(.04, .16, 1));
+    vec3 sum = vec3(0);
+    for (int i = 0; i < sources.length(); ++i)
+    {
+        vec3 l = sources[i].xyz - world;
+        float d2 = dot(l, l);
+        float weight = 1.0 - d2 / (sources[i].w * sources[i].w);
+        if (weight > 0.0)
+            sum += colors[i] * weight * weight * max(0.0, dot(n, l)) * inversesqrt(max(d2, 1e-6)) / (.6 + d2);
+    }
+    return sum;
 }
 
 vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
@@ -136,7 +162,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     // Carry raster visibility to the sun pass and shade all other lights here.
     bool delaySun = sun.w < 0.0;
     vec3 direct = delaySun ? vec3(0) : sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
-    for (int i = 0; i < lamps.length(); ++i)
+    for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;
         float d2 = dot(delta, delta);
@@ -148,6 +174,9 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
             light *= lampVisibility(lampAtlas, i, -delta, max(0.0, dot(g, l)), true);
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
+
+    if (night() && world.y < 10.0)
+        direct += diffuse * accentLighting(world, n) / pi;
 
     vec3 r = reflect(-v, n);
     vec3 ambient, reflection, response;

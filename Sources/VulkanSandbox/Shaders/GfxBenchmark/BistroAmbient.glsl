@@ -22,5 +22,7 @@ vec3 specularResponse(sampler2D brdfLut, vec3 f0, float nv, float rough)
 
 vec3 diffuseSky(vec3 n)
 {
+    if (night())
+        return mix(vec3(.032, .027, .031), vec3(.065, .105, .175), n.y * .5 + .5);
     return mix(vec3(.25, .155, .095), vec3(.32, .51, .81), n.y * .5 + .5);
 }

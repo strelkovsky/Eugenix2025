@@ -321,6 +321,8 @@ if(BUILD_TESTING)
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PhysicalSkyChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroBloom COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/BloomChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                    add_test(NAME BistroNightLighting COMMAND Python3::Interpreter
+                        "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/NightLightingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroLocalShadows COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LocalShadowChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     add_test(NAME BistroCSM COMMAND Python3::Interpreter
@@ -336,7 +338,7 @@ if(BUILD_TESTING)
                     add_test(NAME BistroGrading COMMAND Python3::Interpreter
                         "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GradingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                     set_tests_properties(BistroMotion BistroContacts BistroVolumetrics BistroPhysicalSky BistroBloom
-                        BistroGrading BistroDepthOfField BistroMotionBlur BistroSSGI BistroPCSS BistroCSM BistroLocalShadows
+                        BistroGrading BistroDepthOfField BistroMotionBlur BistroSSGI BistroPCSS BistroCSM BistroLocalShadows BistroNightLighting
                         PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
                         ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
                 endif()

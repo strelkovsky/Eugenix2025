@@ -145,7 +145,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         actual_exposure = extract(r"Bistro exposure (manual|auto) ", tour)[1]
         if actual_exposure != exposure:
             raise RuntimeError(f"Expected exposure {exposure}, got {actual_exposure}")
-        actual_sky = extract(r"Bistro sky (classic|physical|sunset) ", tour)[1]
+        actual_sky = extract(r"Bistro sky (classic|physical|sunset|night) ", tour)[1]
         if actual_sky != sky:
             raise RuntimeError(f"Expected sky {sky}, got {actual_sky}")
         actual_volume = extract(r"Bistro volumetrics (on|off) ", tour)[1]
@@ -191,7 +191,8 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if ("Physical sky" in dict(timings)) != (sky != "classic"):
             raise RuntimeError(f"Unexpected physical sky timing for {sky}")
         local = extract(r"Bistro local shadows (\w+) \| atlas (\d+x\d+) \| builds (\d+)", tour)
-        expected = ("on", "1536x1536", "1") if local_shadows == "on" else ("off", "0x0", "0")
+        size = "1536x3072" if sky == "night" else "1536x1536"
+        expected = ("on", size, "1") if local_shadows == "on" else ("off", "0x0", "0")
         if local.groups() != expected:
             raise RuntimeError(f"Unexpected local shadow mode, allocation or bake count {local[0]}")
         atlas = extract(r"Bistro CSM (\w+) \| atlas (\d+x\d+) \| updates (\d+) (\d+)", tour)
@@ -260,7 +261,7 @@ def main():
     parser.add_argument("--aa", choices=("fxaa", "taa"), help="Default TAA for PBR, FXAA for legacy")
     parser.add_argument("--contacts", choices=("on", "off"), help="Default on for PBR, off for legacy")
     parser.add_argument("--volumetrics", choices=("on", "off"), help="Default on for PBR, off for legacy")
-    parser.add_argument("--sky", choices=("classic", "physical", "sunset"),
+    parser.add_argument("--sky", choices=("classic", "physical", "sunset", "night"),
                         help="Default physical for PBR, classic for legacy")
     parser.add_argument("--exposure", choices=("manual", "auto"), help="Default auto for PBR, manual for legacy")
     parser.add_argument("--bloom", choices=("classic", "advanced", "lens"),

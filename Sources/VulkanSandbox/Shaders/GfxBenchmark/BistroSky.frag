@@ -15,14 +15,16 @@ void main()
     vec2 st = vec2(acos(cosine) / 3.14159265, sqrt(max(ray.y, 0.0)));
     vec2 size = vec2(textureSize(skyView, 0));
     vec3 light = textureLod(skyView, (st * (size - 1.0) + .5) / size, 0.0).rgb;
-    light = mix(vec3(.29, .20, .14), light, smoothstep(-.25, 0.0, ray.y));
+    vec3 ground = night() ? vec3(.012, .01, .01) : vec3(.29, .20, .14);
+    light = mix(ground, light, smoothstep(-.25, 0.0, ray.y));
 
     if (settings.w == 0.0)
     {
         // Angular radius 0.266 degrees. Limit disc radiance for Bistro's fixed exposure and bloom.
         float distanceToSun = length(ray - sun.xyz);
         float edge = max(fwidth(distanceToSun) * .5, 1e-5);
-        light += solarIrradiance() * 6.0 * (1.0 - smoothstep(.00465 - edge, .00465 + edge, distanceToSun));
+        vec3 disc = night() ? vec3(4.0, 4.6, 5.0) : solarIrradiance() * 6.0;
+        light += disc * (1.0 - smoothstep(.00465 - edge, .00465 + edge, distanceToSun));
     }
     color = vec4(light, 1);
 }
