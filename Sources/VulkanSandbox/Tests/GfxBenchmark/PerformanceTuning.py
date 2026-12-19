@@ -27,7 +27,8 @@ def parse_case(value):
 
 
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
-                contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None, motion_blur=None):
+                contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
+                motion_blur=None, ssgi=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -56,6 +57,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_EXPOSURE"] = exposure
     if bloom:
         env["EUGENIX_BISTRO_BLOOM"] = bloom
+    if ssgi:
+        env["EUGENIX_BISTRO_SSGI"] = ssgi
     if motion_blur:
         env["EUGENIX_BISTRO_MOTION_BLUR"] = motion_blur
     if dof:
@@ -75,7 +78,7 @@ def extract(pattern, text):
 
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
-              volumetrics, sky, exposure, bloom, grade, dof, motion_blur):
+              volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -115,6 +118,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         actual_contacts = extract(r"Bistro contacts (on|off) ", tour)[1]
         if actual_contacts != contacts:
             raise RuntimeError(f"Expected contact shadows {contacts}, got {actual_contacts}")
+        gi = extract(r"Bistro SSGI (off|spatial|temporal) \| frames since cut (\d+)", tour)
+        if gi[1] != ssgi or (int(gi[2]) > 0) != (ssgi == "temporal"):
+            raise RuntimeError(f"Expected SSGI {ssgi}, got {gi[1]} with {gi[2]} history frames")
         actual_blur = extract(r"Bistro motion blur (off|short|cinema|long) ", tour)[1]
         if actual_blur != motion_blur:
             raise RuntimeError(f"Expected motion blur {motion_blur}, got {actual_blur}")
@@ -158,6 +164,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         for name in ("SSR temporal", "SSR spatial"):
             if (name in dict(timings)) != (temporal_ssr == "on"):
                 raise RuntimeError(f"Unexpected {name} timing for temporal SSR {temporal_ssr}")
+        for name in ("SSGI trace", "SSGI filter", "SSGI resolve"):
+            if (name in dict(timings)) != (ssgi != "off"):
+                raise RuntimeError(f"Unexpected {name} timing for SSGI {ssgi}")
         ao_passes = {"GTAO horizons": ao != "ssao", "GTAO temporal": ao == "temporal",
                      "Atmosphere": ao != "ssao" and volumetrics == "off",
                      "SSAO + atmosphere": ao == "ssao" and volumetrics == "off",
@@ -193,7 +202,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         rows.append(dict(case=case, actual=actual, lighting=lighting, ibl=actual_ibl, probes=actual_probes,
                          ssr=actual_ssr, temporal_ssr=actual_temporal, ao=actual_ao, aa=actual_aa, contacts=actual_contacts,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
-                         grade=actual_grade, dof=actual_dof, motion_blur=actual_blur,
+                         grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
                          tour=index, warmup=index <= warmup,
                          gpu_ms=float(frame[4]), p95_ms=float(frame[5]), p99_ms=float(frame[6]),
                          fps=float(frame[1]), cpu_record_ms=float(frame[2]), camera_calls=float(mode[2]),
@@ -211,11 +220,11 @@ def measure(case, args):
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
-                          args.grade, args.dof, args.motion_blur)
+                          args.grade, args.dof, args.motion_blur, args.ssgi)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
-                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur)
+                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi)
 
 
 def main():
@@ -237,6 +246,8 @@ def main():
     parser.add_argument("--exposure", choices=("manual", "auto"), help="Default auto for PBR, manual for legacy")
     parser.add_argument("--bloom", choices=("classic", "advanced", "lens"),
                         help="Default lens for PBR, classic for legacy")
+    parser.add_argument("--ssgi", choices=("off", "spatial", "temporal"),
+                        help="Default temporal for PBR, off for legacy")
     parser.add_argument("--motion-blur", choices=("off", "short", "cinema", "long"),
                         help="Default cinema for PBR, off for legacy")
     parser.add_argument("--dof", choices=("off", "tour", "close", "bokeh"),
@@ -278,6 +289,9 @@ def main():
     args.bloom = args.bloom or ("lens" if args.lighting == "pbr" else "classic")
     if args.bloom != "classic" and args.lighting != "pbr":
         parser.error("Advanced bloom requires --lighting pbr")
+    args.ssgi = args.ssgi or ("temporal" if args.lighting == "pbr" else "off")
+    if args.ssgi != "off" and args.lighting != "pbr":
+        parser.error("SSGI requires --lighting pbr")
     args.motion_blur = args.motion_blur or ("cinema" if args.lighting == "pbr" else "off")
     if args.motion_blur != "off" and args.lighting != "pbr":
         parser.error("Motion blur requires --lighting pbr")
@@ -294,7 +308,7 @@ def main():
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, sky {args.sky}, exposure {args.exposure}, bloom {args.bloom}, "
-              f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur})", flush=True)
+              f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi})", flush=True)
         rows = measure(case, args)
         if not rows:
             continue

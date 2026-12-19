@@ -44,7 +44,7 @@ def exercise(exe, folder, groups):
                EUGENIX_BISTRO_LIGHTING="pbr", EUGENIX_BISTRO_IBL="on", EUGENIX_BISTRO_PROBES="corrected",
                EUGENIX_BISTRO_TEXTURES="full", EUGENIX_BISTRO_GEOMETRY_CACHE="on", EUGENIX_BISTRO_BLOOM="lens",
                EUGENIX_BISTRO_GRADE="cinema", EUGENIX_BISTRO_DOF="tour",
-               EUGENIX_BISTRO_MOTION_BLUR="cinema")
+               EUGENIX_BISTRO_MOTION_BLUR="cinema", EUGENIX_BISTRO_SSGI="temporal")
     if groups:
         env.update(EUGENIX_BISTRO_SUBMISSION="taskshader", EUGENIX_BISTRO_MESH_GROUP_SIZE="32",
                    EUGENIX_BISTRO_TASK_GROUP_SIZE="64", EUGENIX_BISTRO_TASK_COMPACTION="mask",
@@ -73,11 +73,13 @@ def exercise(exe, folder, groups):
             focus.write_text(focus.read_text().replace("lens.y * (lens.x", ".98 * lens.y * (lens.x"))
             blur = source / "BistroMotionBlur.frag"
             blur.write_text(blur.read_text().replace("depth * .025", "depth * .027"))
+            gi = source / "BistroSSGI.frag"
+            gi.write_text(gi.read_text().replace("min(320.0,", "min(319.0,"))
             grade = source / "BistroGrade.comp"
             grade.write_text(grade.read_text().replace("smoothstep(.18, .82", "smoothstep(.17, .82"))
             press(5)
             # The CoC equation is shared by the half-resolution prefilter and full-resolution resolve.
-            wait("applied 8 stages | 8 pipelines")
+            wait("applied 9 stages | 9 pipelines")
             wait("Bistro grade cinema | LUT builds 2")
             wait("Bistro sky physical | LUT builds 2")
             wait("Bistro IBL on | convolutions 2 | LUT builds 2")

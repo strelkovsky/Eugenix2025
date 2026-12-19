@@ -104,6 +104,13 @@ def main():
     skies = re.findall(r"Bistro sky (\w+) \| LUT builds (\d+)", log)
     if skies != [("physical" if mode == "pbr" else "classic", "1") for mode in expected]:
         raise RuntimeError(f"Unexpected sky modes or rebakes {skies}")
+    gi = re.findall(r"Bistro SSGI (\w+) \| frames since cut (\d+)", log)
+    if [mode for mode, _ in gi] != ["temporal" if mode == "pbr" else "off" for mode in expected]:
+        raise RuntimeError(f"Unexpected SSGI modes {gi}")
+    for mode, frames in gi:
+        valid = 150 <= int(frames) <= 153 if mode == "temporal" else int(frames) == 0
+        if not valid:
+            raise RuntimeError(f"Unexpected SSGI history after the last camera cut: {gi}")
     blur = re.findall(r"Bistro motion blur (\w+) ", log)
     if blur != ["cinema" if mode == "pbr" else "off" for mode in expected]:
         raise RuntimeError(f"Unexpected motion blur modes {blur}")

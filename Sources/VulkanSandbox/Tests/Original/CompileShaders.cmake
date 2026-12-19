@@ -138,6 +138,7 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroDefe
                       BistroSkyView.frag BistroSky.vert BistroSky.frag
                       BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroDofPrefilter.frag BistroBokeh.frag BistroDofResolve.frag
+                      BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
                       BistroMotionTiles.frag BistroMotionNeighbors.frag BistroMotionBlur.frag
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag

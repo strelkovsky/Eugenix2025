@@ -4,7 +4,7 @@
 
 ## Запуск
 
-В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut), [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh) и [размытие в движении](#качество-изображения--этап-16--motion-blur). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
+В Bistro по умолчанию включены [PBR](#качество-изображения--этап-1--pbr), [Image-Based Lighting](#качество-изображения--этап-2--image-based-lighting), [локальные отражения](#качество-изображения--этап-3--local-reflection-probes-и-parallax-correction) и [Screen Space Reflections](#качество-изображения--этап-4--screen-space-reflections) с [временным накоплением](#качество-изображения--этап-5--temporal-ssr-и-denoising). За затенение рассеянного света отвечает [GTAO с временной фильтрацией](#качество-изображения--этап-6--ground-truth-ambient-occlusion), за сглаживание — [TAA](#качество-изображения--этап-7--temporal-anti-aliasing) с [векторами движения](#качество-изображения--этап-8--motion-vectors-и-улучшение-taa). В PBR включены [объёмное освещение](#качество-изображения--этап-10--volumetric-lighting), [физическое небо](#качество-изображения--этап-11--physical-sky), [автоэкспозиция](#качество-изображения--этап-12--auto-exposure-и-eye-adaptation), [свечение с оптическими эффектами](#качество-изображения--этап-13--advanced-bloom-и-lens-effects), [цветокоррекция через 3D LUT](#качество-изображения--этап-14--color-grading-и-3d-lut), [глубина резкости](#качество-изображения--этап-15--depth-of-field-и-bokeh), [размытие в движении](#качество-изображения--этап-16--motion-blur) и [рассеянное отражённое освещение](#качество-изображения--этап-17--screen-space-global-illumination-ssgi). При PCF включены [контактные тени](#качество-изображения--этап-9--contact-shadows). Клавиша **I** переключает освещение от окружения, **B** возвращает Legacy.
 
 Для быстрого запуска с профилем `performance` задай `$env:EUGENIX_BISTRO_PROFILE = "performance"` перед стартом теста 81. В [этапе 64](#этап-64--niagara--final-performance-tuning) приведены замеры, настройки и команда для выгрузки CSV.
 
@@ -38,6 +38,8 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox
 | Y | Переключить TAA и FXAA и повторить замер |
 | X | Включить или выключить контактные тени в PBR с PCF и повторить замер |
 | Z | Показать или скрыть маску контактных теней |
+| - | В PBR отключить или вернуть SSGI и повторить замер |
+| Shift+- | В PBR показать только отражённый свет SSGI или вернуться к сцене и повторить замер |
 | , | В PBR отключить или вернуть размытие в движении и повторить замер |
 | Shift+, | В PBR включить следующий угол затвора и повторить замер |
 | . | В PBR отключить или вернуть глубину резкости и повторить замер |
@@ -4668,7 +4670,7 @@ $env:EUGENIX_BISTRO_LIGHTING = "pbr"  # либо "legacy"
 
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^BistroLighting$" --output-on-failure
-python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 ```
 
 Контрольный замер на GeForce RTX 3060 в Release, 1920 × 1080, профиль `performance`, bindless + deferred, тени PCF. В одном процессе после прогрева каждого режима трижды повторялся порядок PBR → Legacy → Legacy → PBR. В таблице приведены медианы шести проездов по 600 кадров на режим, без захвата скриншотов. Время подготовки статических карт в кадр не входит.
@@ -4720,7 +4722,7 @@ python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulka
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl $mode --probes global --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -4793,7 +4795,7 @@ $env:EUGENIX_BISTRO_PROBES = "corrected"
 ```powershell
 ctest --test-dir Build/Vulkan -C Release -R "^Bistro(Lighting|ShaderReload)$" --output-on-failure
 foreach ($mode in "global", "local", "corrected") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes $mode --ssr off --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -4834,7 +4836,7 @@ Deferred и Compute Lighting используют готовый G-Buffer. В Fo
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ibl on --probes corrected --ssr $mode --temporal-ssr off --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -4885,7 +4887,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr $mode --warmup 1 --runs 6 --ao ssao --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -4940,7 +4942,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "ssao", "gtao", "temporal") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssr on --temporal-ssr on --ao $mode --warmup 1 --runs 6 --aa fxaa --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -4999,7 +5001,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "fxaa", "taa") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --aa $mode --warmup 1 --runs 6 --contacts off --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5106,7 +5108,7 @@ Forward, Deferred и Compute Lighting используют один проход
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --contacts $mode --warmup 1 --runs 6 --volumetrics off --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5159,7 +5161,7 @@ Build/Vulkan/Release/VulkanSandbox.exe 81
 
 ```powershell
 foreach ($mode in "off", "on") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --volumetrics $mode --warmup 1 --runs 6 --sky classic --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5203,7 +5205,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "physical", "sunset") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --sky $mode --warmup 1 --runs 6 --exposure manual --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5258,7 +5260,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "manual", "auto") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --exposure $mode --warmup 1 --runs 6 --bloom classic --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5317,7 +5319,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "classic", "advanced", "lens") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom $mode --warmup 1 --runs 6 --grade off --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5367,7 +5369,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "cinema") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --bloom lens --grade $mode --warmup 1 --runs 6 --dof off --motion-blur off --ssgi off
 }
 ```
 
@@ -5422,7 +5424,7 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 
 ```powershell
 foreach ($mode in "off", "tour", "close", "bokeh") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6 --motion-blur off
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --grade cinema --dof $mode --warmup 1 --runs 6 --motion-blur off --ssgi off
 }
 ```
 
@@ -5478,7 +5480,7 @@ TAA и Motion Blur используют один [буфер движения](.
 
 ```powershell
 foreach ($mode in "off", "short", "cinema", "long") {
-    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --dof tour --motion-blur $mode --warmup 1 --runs 6
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --dof tour --motion-blur $mode --warmup 1 --runs 6 --ssgi off
 }
 ```
 
@@ -5492,3 +5494,48 @@ Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF
 | `cinema` | 0,5399 | 5,5910 | 6,1140 |
 
 Разница медиан полного кадра составила 0,5105 мс (10,05 %). Отдельный интервал Motion blur лучше отражает стоимость эффекта, поскольку время остальных проходов меняется между запусками. С TAA векторы движения уже рассчитывались в обоих режимах. При включённых отражениях SSR счётчик ресурсов составил 1665,2 МиБ без размытия и 1665,2 МиБ с ним.
+
+## Качество изображения · Этап 17 — Screen Space Global Illumination (SSGI)
+
+Фасад под красным навесом получает красноватый оттенок, а освещённая мостовая подсвечивает двери и низ стоящих рядом предметов. В PBR по умолчанию включён `temporal`. В Legacy эффект отключён. Аппаратная трассировка лучей не требуется.
+
+Клавиша минус (`-`) в цифровом ряду основной клавиатуры выключает и возвращает SSGI. `Shift+-` включает просмотр отражённого света и возвращает обычную картинку. Обе комбинации перезапускают замер. В `F1 → Screen-space GI → Diffuse bounce` можно менять интенсивность (1,65), радиус поиска (6 м), ограничение яркости источника (4), переключать временную фильтрацию и сбрасывать настройки.
+
+| `EUGENIX_BISTRO_SSGI` | Режим |
+| --- | --- |
+| `off` | Пропустить все три прохода и воспроизвести освещение этапа 16 |
+| `spatial` | Фиксированный рисунок выборок и пространственная фильтрация без истории SSGI |
+| `temporal` | Вращение выборок и накопление света с перепроекцией |
+| `bounce` | Показать только вклад SSGI с усилением `1 − exp(−40 × light)`, без автоэкспозиции, TAA и эффектов камеры |
+
+### Как получается отражённый свет
+
+1. **SSGI trace** читает исходный HDR до добавления SSR, тумана и неба. В половинном разрешении по каждой оси шейдер восстанавливает позиции по глубине и ищет видимые участки поверхностей в шести направлениях по шесть шагов. Вклад учитывает изменение угла горизонта, ориентацию обеих поверхностей, расстояние и близость края экрана. Радиус ограничен 320 пикселями. Ограничение яркости сохраняет оттенок источника.
+2. **SSGI filter** усредняет соседние значения в окне 3 × 3 с учётом глубины и нормалей. Временной фильтр находит точку в предыдущем кадре, проверяет глубину каждой из четырёх выборок и ограничивает историю диапазоном текущих соседей. Смена камеры, размера изображения, радиуса или предела яркости сбрасывает накопление.
+3. **SSGI resolve** восстанавливает полное разрешение по четырём соседям с учётом границ геометрии и материала получателя. Вклад умножается на диффузный цвет и добавляется в HDR после SSR перед атмосферой и автоэкспозицией. Металлы и стекло не получают диффузную добавку. Замер экспозиции видит новый свет, поэтому итоговая разница может затрагивать и другие части кадра.
+
+SSGI дополняет IBL одним локальным переотражением. Вне кадра и за передней поверхностью данных нет. При движении камеры на тонких объектах возможны шум и утечки света. Для сравнения удобно посмотреть на левый фасад с красными навесами на дневном кадре 535 и на дверь за скутером на кадре 44. В режиме `bounce` вклад намеренно усилен.
+
+### Проверка
+
+`BistroSSGI` сравнивает четыре режима с фиксированной экспозицией и FXAA. На кадрах 0 и 210 после склейки режимы `spatial` и `temporal` должны совпадать, а на кадрах 44 и 230 должна проявляться история. Тест также проверяет цветной свет, прирост яркости и отсутствие вклада на чистом небе. `BistroLighting` проверяет переходы между PBR и Legacy, `BistroShaderReload` — перезагрузку шейдера трассировки.
+
+```powershell
+ctest --test-dir Build/Vulkan -C Release -R "^BistroSSGI$" --output-on-failure
+foreach ($mode in 'off', 'spatial', 'temporal') {
+    python Sources/VulkanSandbox/Tests/GfxBenchmark/PerformanceTuning.py Build/Vulkan/Release/VulkanSandbox.exe --cases performance --lighting pbr --ssgi $mode --warmup 1 --runs 6
+}
+```
+
+### Замер на RTX 3060
+
+Release, 1920 × 1080, профиль `performance`, Bindless Deferred, PBR, PCF, контактные тени, IBL, Temporal SSR, Temporal GTAO, TAA, объёмный свет, физическое дневное небо, автоэкспозиция, `lens`, цветокоррекция `cinema`, глубина резкости `tour` и размытие в движении `cinema`. После прогрева обоих режимов в одном процессе трижды повторялся цикл `temporal → off → off → temporal`. В таблице приведены медианы шести проездов по 600 кадров на режим.
+
+| Режим | SSGI, мс | Весь кадр GPU, мс | p95, мс |
+| --- | ---: | ---: | ---: |
+| `off` | — | 5,4920 | 5,8920 |
+| `temporal` | 1,2006 | 6,7425 | 7,2600 |
+
+Медиана интервала `SSGI trace` составила 0,9373 мс, `SSGI filter` — 0,1009 мс, `SSGI resolve` — 0,1621 мс. В таблице SSGI считается как медиана суммы трёх интервалов за каждый проезд. Разница медиан полного кадра составила 1,2505 мс (22,77 %).
+
+Для промежуточных результатов переиспользуются текстуры bloom и атмосферы. Для истории при первом включении временной фильтрации создаются две текстуры RGBA16F по 960 × 540. При отдельных запусках счётчик ресурсов показал 1665,2 МиБ без SSGI и 1674,6 МиБ с историей (+9,4 МиБ с учётом выделения памяти). При переключении клавишей `-` память истории сохраняется до пересоздания целей рендеринга.

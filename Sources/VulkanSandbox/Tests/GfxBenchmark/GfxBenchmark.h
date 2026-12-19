@@ -8,6 +8,7 @@
 #include "ColorGrading.h"
 #include "DepthOfField.h"
 #include "MotionBlur.h"
+#include "ScreenSpaceGI.h"
 #include "Engine/Math/Cubemap.h"
 #include <charconv>
 #include <chrono>
@@ -886,6 +887,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONTACT_SHADOWS must be on, off or mask");
             _contacts = contacts != "off";
             _contactView = contacts == "mask";
+            if (!_gi.configure(Bistro::environment("EUGENIX_BISTRO_SSGI")))
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SSGI must be off, spatial, temporal or bounce");
             if (!_blur.configure(Bistro::environment("EUGENIX_BISTRO_MOTION_BLUR")))
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MOTION_BLUR must be off, short, cinema or long");
             if (!_dof.configure(Bistro::environment("EUGENIX_BISTRO_DOF")))
@@ -1242,6 +1245,7 @@ namespace Eugenix::Vulkan::Tutorial
             _shadowHistory = {};
             _ssrHistory = {};
             _ssrReceiver = nullptr;
+            _giHistory = {};
             _aoRaw = nullptr;
             _aoHistory = {};
             _taaHistory = {};
@@ -1312,7 +1316,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool drawSkyBackground() const
         {
-            return usePhysicalSky() && !_meshletView && !_aoView && !showContacts() &&
+            return usePhysicalSky() && !showBounce() && !_meshletView && !_aoView && !showContacts() &&
                    !(useSSR() && _ssrMask) && !volumeView();
         }
 
@@ -1344,14 +1348,25 @@ namespace Eugenix::Vulkan::Tutorial
                    !(_run.finished && usesGBuffer() && _inspect);
         }
 
+        bool useSSGI() const
+        {
+            return _pbr && _gi.enabled && sceneView() && !(_taa && _motionView) &&
+                   !(_dof.enabled && _dof.visualize);
+        }
+
+        bool showBounce() const
+        {
+            return _gi.view && useSSGI();
+        }
+
         bool useTAA() const
         {
-            return _taa && sceneView();
+            return _taa && sceneView() && !showBounce();
         }
 
         bool useCameraEffects() const
         {
-            return _pbr && sceneView() && !(_taa && _motionView);
+            return _pbr && sceneView() && !(_taa && _motionView) && !showBounce();
         }
 
         bool useDepthOfField() const
@@ -1399,7 +1414,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool needsSurfaceData() const
         {
-            return usesGBuffer() || useSSR() || useGTAO() || (_pbr && _contacts);
+            return usesGBuffer() || useSSR() || useGTAO() || (_pbr && (_contacts || _gi.enabled));
         }
 
         Result<> prepareGBuffer()
@@ -1475,6 +1490,7 @@ namespace Eugenix::Vulkan::Tutorial
             _historyValid = false;
             _shadowFrame = 0;
             _ssrFrame = 0;
+            _giFrame = 0;
             _aoFrame = 0;
             _motionFrame = _taaFrame = 0;
         }
@@ -1579,7 +1595,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
                                             useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
                                             useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField(), useMotionBlur()};
+                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI()};
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -1744,6 +1760,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useSSR() ? (_ssrMask ? "mask" : "on") : "off", _ssrDistance);
                     std::printf("Bistro temporal SSR %s | frames since cut %u\n",
                                 useTemporalSSR() ? "on" : "off", _ssrFrame);
+                    std::printf("Bistro SSGI %s | frames since cut %u | radius %.2f | strength %.2f | cap %.2f\n",
+                                useSSGI() ? _gi.name() : "off", _giFrame, _gi.radius, _gi.intensity, _gi.radianceLimit);
                     std::printf("Bistro AO %s | frames since cut %u | radius %.2f | view %s\n",
                                 aoModes[_pbr ? _aoMode : 0], _aoFrame, _aoRadius, _aoView ? "on" : "off");
                     std::printf("Bistro motion blur %s | shutter %.1f deg | radius %.1f px | pairs %d\n",
@@ -1999,6 +2017,25 @@ namespace Eugenix::Vulkan::Tutorial
                 _aoView = _ssrMask = false;
                 if (!_run.finished)
                     restart();
+            }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_Minus, false))
+            {
+                if (io.KeyShift)
+                {
+                    _gi.enabled = true;
+                    _gi.view = !_gi.view;
+                    if (_gi.view)
+                    {
+                        selectVolumeView(0);
+                        _dof.visualize = false;
+                    }
+                }
+                else
+                {
+                    _gi.enabled = !_gi.enabled;
+                    _gi.view = false;
+                }
+                restart();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
             {
@@ -2582,8 +2619,17 @@ namespace Eugenix::Vulkan::Tutorial
                             }
                             if (ImGui::SliderFloat("IBL intensity", &_iblIntensity, .1f, 3.f, "%.2f",
                                                    ImGuiSliderFlags_AlwaysClamp))
-                                _ssrFrame = 0;
+                                _giFrame = _ssrFrame = 0;
                         }
+                    }
+                    if (_pbr && _gi.controls(_giFrame))
+                    {
+                        if (_gi.enabled && _gi.view)
+                        {
+                            selectVolumeView(0);
+                            _dof.visualize = false;
+                        }
+                        restart();
                     }
                     if (ImGui::Checkbox("Temporal AA (Y)", &_taa))
                         restart();
@@ -3801,6 +3847,47 @@ namespace Eugenix::Vulkan::Tutorial
             return vec4(phase, float(useVolumetrics()), _fogFalloff, _anisotropy);
         }
 
+        Result<> drawSSGI(Params p, Texture* sceneColor)
+        {
+            // Trace against the lit HDR before SSR. Its color never includes the current bounce.
+            // These half-resolution targets are overwritten later by atmosphere and bloom.
+            auto* raw = _bloom.front();
+            auto* filtered = _air;
+            p.settings = vec4(_gi.radius, .5f * height() / std::tan(.5f * radians(verticalFov)),
+                              float(_giFrame % 8), _gi.radianceLimit);
+            EX_TRY(screenPass(_giTrace, p, raw, {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, _hdr}));
+            EX_TRY(gpuCheckpoint(cmd));
+
+            if (_gi.temporal)
+            {
+                if (!_giHistory.front())
+                {
+                    for (auto& target : _giHistory)
+                    {
+                        EX_ASSIGN(target, texture(raw->extent));
+                        _profiler.memory.targets += target->allocationBytes();
+                    }
+                }
+                filtered = _giHistory[_giFrame & 1];
+            }
+            // A zero projection disables history for camera cuts and the spatial-only mode.
+            auto* previous = _giFrame ? _giHistory[(_giFrame & 1) ^ 1] : raw;
+            const Reprojection frame{p.inverseVP, _giFrame ? _previousGiVP : mat4(0.f)};
+            EX_TRY(screenPass(_giFilter, frame, filtered, {nullptr, _gbuffer[1], nullptr, _depth, raw, previous}));
+            EX_TRY(gpuCheckpoint(cmd));
+            if (_gi.temporal)
+            {
+                _previousGiVP = p.vp;
+                ++_giFrame;
+            }
+
+            // The receiver's diffuse reflectance is evaluated per full-resolution pixel.
+            p.settings = vec4(1.f / cameraNear, 1.f / cameraFar, _gi.intensity, float(_gi.view));
+            _giResolve.program.blend = _gi.view ? Blend::Opaque : Blend::Add;
+            return screenPass(_giResolve, p, sceneColor,
+                              {_gbuffer[0], _gbuffer[1], _gbuffer[2], _depth, filtered});
+        }
+
         Result<> drawAtmosphere(Params p)
         {
             Texture* visibility = _depth; // Valid fallback for the original SSAO branch.
@@ -4197,7 +4284,7 @@ namespace Eugenix::Vulkan::Tutorial
             Push display{};
             if (useTAA())
                 display.params = vec4(_exposure, _taaSharpen, float(_motionView), float(useAutoExposure()));
-            if (useDepthOfField() && _dof.visualize)
+            if (showBounce() || (useDepthOfField() && _dof.visualize))
                 display.params = vec4(0, 0, -1, 0);
             const bool graded = useGrading();
             display.color.w = _grade.strength;
@@ -4265,6 +4352,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (useSSR())
                 EX_TRY(reflectScreen(p));
             auto* sceneColor = useSSR() ? _ssrColor : _hdr;
+            if (useSSGI())
+            {
+                EX_TRY(drawSSGI(p, sceneColor));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            else
+                _giFrame = 0;
             EX_TRY(drawAtmosphere(p));
             EX_TRY(gpuCheckpoint(cmd));
             if (drawSkyBackground())
@@ -4303,6 +4397,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool debugAlbedo = _meshletView && usesGBuffer();
                 if (_meshletView)
                     post.settings.w = debugAlbedo ? 2.f : 1.f;
+                else if (showBounce())
+                    post.settings.w = 1.f;
                 else if (_aoView)
                     post.settings.w = 4.f;
                 else if (showContacts() || (useSSR() && _ssrMask))
@@ -4423,6 +4519,13 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<MotionTest> _motionTestPass{{"screen.vert", "BistroMotionTest.frag"}};
         Pass<TemporalFrame> _taaResolve{{"screen.vert", "BistroTAA.frag"}};
 
+        Bistro::ScreenSpaceGI _gi;
+        uint32_t _giFrame{};
+        mat4 _previousGiVP{1.f};
+        std::array<Texture*, 2> _giHistory{};
+        Pass<Params> _giTrace{{"screen.vert", "BistroSSGI.frag"}};
+        Pass<Reprojection> _giFilter{{"screen.vert", "BistroSSGIFilter.frag"}};
+        Pass<Params> _giResolve{{"screen.vert", "BistroSSGIResolve.frag"}};
         int _aoMode = 2;
         bool _aoView{};
         float _aoRadius = 1.3f;
