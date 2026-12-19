@@ -93,9 +93,9 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec4, LocalShadows::rows> lamps;
             vec4 localShadow;
             mat4 rainVP;
-            vec4 weather;
+            vec4 weather, clouds;
         };
-        static_assert(sizeof(Params) == 720);
+        static_assert(sizeof(Params) == 736);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -956,6 +956,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!weather.empty() && weather != "off" && weather != "rain" && weather != "wet")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_WEATHER must be off, rain or wet");
             _weather.mode = weather == "rain" ? 1 : weather == "wet" ? 2 : 0;
+            const auto clouds = Bistro::environment("EUGENIX_BISTRO_CLOUDS");
+            if (!clouds.empty() && clouds != "off" && clouds != "scattered" && clouds != "overcast")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CLOUDS must be off, scattered or overcast");
+            _weather.clouds = clouds == "scattered" ? 1 : clouds == "overcast" ? 2 : 0;
             const auto sky = Bistro::environment("EUGENIX_BISTRO_SKY");
             if (!sky.empty() && sky != "classic" && sky != "physical" && sky != "sunset" && sky != "night")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SKY must be classic, physical, sunset or night");
@@ -1303,6 +1307,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            if (_cloudNoise)
+            {
+                _cloudNoise = nullptr;
+                _noiseReady = _lightingReady = false;
+            }
             // A larger atlas allocated when switching to night belongs to the resize targets.
             if (_lampAtlas != _initialLampAtlas)
             {
@@ -1364,6 +1373,11 @@ namespace Eugenix::Vulkan::Tutorial
         bool useCSM() const
         {
             return _pbr && !_rayEnabled && _csm.enabled;
+        }
+
+        bool useClouds() const
+        {
+            return usePhysicalSky() && _weather.clouds != 0;
         }
 
         bool useWeather() const
@@ -1912,6 +1926,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 useAutoExposure() ? "auto" : "manual",
                                 useAutoExposure() && _meterReading ? _meterReading->x : _exposure,
                                 useAutoExposure() ? exposureCompensation() : _compensation);
+                    std::printf("Bistro clouds %s | noise builds %u\n",
+                                Bistro::Weather::cloudModes[useClouds() ? _weather.clouds : 0], _noiseBuilds);
                     std::printf("Bistro weather %s | drops %u | shelter %u\n",
                                 useWeather() ? Bistro::Weather::modes[_weather.mode] : "off",
                                 drawRain() ? Bistro::Weather::drops : 0, useWeather() ? Bistro::Weather::tile : 0);
@@ -2103,6 +2119,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _autoExposure = !_autoExposure;
                 restart();
+            }
+            if (shortcuts && usePhysicalSky() && ImGui::IsKeyPressed(ImGuiKey_Slash, false))
+            {
+                _weather.clouds = (_weather.clouds + 1) % IM_ARRAYSIZE(Bistro::Weather::cloudModes);
+                changeLighting();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_F12, false))
             {
@@ -2391,6 +2412,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _grade.dirty = true;
             if (changed.contains("BistroBRDF.comp"))
                 _lutReady = false;
+            if (affected(_noiseBake.program))
+                _noiseReady = _lightingReady = false;
             if (affected(_skyBake.program))
                 _skySunY.reset();
             if (affected(_sunPass.program))
@@ -2948,6 +2971,9 @@ namespace Eugenix::Vulkan::Tutorial
                     if (_pbr && ImGui::Combo("Weather (F12)", &_weather.mode, Bistro::Weather::modes,
                                              IM_ARRAYSIZE(Bistro::Weather::modes)))
                         changeLighting();
+                    if (usePhysicalSky() && ImGui::Combo("Clouds (/)", &_weather.clouds, Bistro::Weather::cloudModes,
+                                                        IM_ARRAYSIZE(Bistro::Weather::cloudModes)))
+                        changeLighting();
                     if (_pbr && ImGui::Checkbox("Physical sky (Space)", &_physicalSky))
                         changeLighting();
                     if (usePhysicalSky() && ImGui::Combo("Sky (Shift+Space, F11)", &_skyMode, skyModes,
@@ -3202,6 +3228,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.probes = localProbes;
             p.rainVP = Bistro::Weather::projection();
             p.weather = useWeather() ? _weather.parameters() : vec4(0);
+            p.clouds = useClouds() ? _weather.cloudParameters() : vec4(0);
             p.lamps = LocalShadows::lamps;
             p.localShadow = vec4(float(useLocalShadows()), LocalShadows::nearPlane,
                                  float(LocalShadows::tileSize), LocalShadows::scale);
@@ -3282,6 +3309,18 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> bakeSky(Params p)
         {
+            if (useClouds() && !_noiseReady)
+            {
+                if (!_cloudNoise)
+                {
+                    EX_ASSIGN(_cloudNoise, texture({256, 256}, VK_FORMAT_R8G8B8A8_UNORM));
+                    _cloudNoise->repeat = true;
+                    _profiler.memory.targets += _cloudNoise->allocationBytes();
+                }
+                EX_TRY(screenPass(_noiseBake, p, _cloudNoise, {}));
+                _noiseReady = true;
+                ++_noiseBuilds;
+            }
             // The street-level atmosphere depends on solar elevation, not the camera or tour.
             if (!usePhysicalSky() || _skySunY == p.sun.y)
                 return {};
@@ -3299,7 +3338,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (probe)
                 p.inverseVP = inverse(p.vp);
             p.settings.w = float(probe);
-            bindings = {.textures = {_skyView}};
+            bindings = {.textures = {_skyView, useClouds() ? _cloudNoise : _skyView}};
             select(_quad);
             use(_sky);
             _sky.params = p;
@@ -4945,6 +4984,10 @@ namespace Eugenix::Vulkan::Tutorial
         float _fogFalloff = .15f, _anisotropy = .6f;
         Bistro::CascadedShadows _csm;
         Bistro::Weather _weather;
+        Texture* _cloudNoise{};
+        bool _noiseReady{};
+        uint32_t _noiseBuilds{};
+        Pass<Params> _noiseBake{{"screen.vert", "BistroCloudNoise.frag"}};
         Pass<Params> _rain{{"BistroRain.vert", "BistroRain.frag"}};
         bool _allowLampMaps{}, _initialShelter{}, _hasShelter{};
         LocalShadows _local;

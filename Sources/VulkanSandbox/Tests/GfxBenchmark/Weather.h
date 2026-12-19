@@ -11,7 +11,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr const char* modes[] = {"off", "rain", "wet"};
         static constexpr uint32_t tile = 1024;
         static constexpr uint32_t drops = 42000;
-        int mode{};
+        static constexpr const char* cloudModes[] = {"off", "scattered", "overcast"};
+        int mode{}, clouds{};
         float seconds{};
 
         // Same shear as the drop trajectories. Higher surfaces have smaller Vulkan depth.
@@ -25,6 +26,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             vp[3][2] = 40.f / 48.f;
             vp[3][3] = 1.f;
             return vp;
+        }
+
+        glm::vec4 cloudParameters() const
+        {
+            // Coverage bias, wind displacement in metres, optical thickness per metre.
+            const float storm = mode == 1 ? 1.f : 0.f;
+            return {clouds == 1 ? .48f : .76f, 15.f * seconds, -5.f * seconds, .022f + .012f * storm};
         }
 
         glm::vec4 parameters() const

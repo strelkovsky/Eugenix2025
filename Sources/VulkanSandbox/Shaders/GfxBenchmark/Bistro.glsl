@@ -30,6 +30,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 localShadow; // Enabled, near plane, tile size, projection scale.
     mat4 rainVP;
     vec4 weather; // Wetness, rainfall, elapsed seconds, shelter tile size.
+    vec4 clouds; // Coverage, XZ wind displacement (m), extinction per metre.
 };
 
 // The left square is the original full-scene map. The two half-size tiles

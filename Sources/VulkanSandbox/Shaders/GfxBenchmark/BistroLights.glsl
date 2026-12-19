@@ -1,3 +1,5 @@
+#include "BistroClouds.glsl"
+
 // Sea-level coefficients in inverse kilometres, scale heights in kilometres.
 const vec3 rayleigh = vec3(.005802, .013558, .0331);
 const float mieScattering = .003996;

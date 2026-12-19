@@ -96,6 +96,6 @@ void main()
     float alpha = rough * rough;
     vec3 f0 = materialF0(base, rm.y, flags.y);
     vec3 diffuse = base * (1.0 - rm.y);
-    radiance.rgb += sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, light.a * contact);
+    radiance.rgb += sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, light.a * contact);
     radiance.a = contact;
 }

@@ -28,7 +28,7 @@ def parse_case(value):
 
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
-                motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None):
+                motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None, clouds=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -47,6 +47,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_AO"] = ao
     if aa:
         env["EUGENIX_BISTRO_AA"] = aa
+    if clouds:
+        env["EUGENIX_BISTRO_CLOUDS"] = clouds
     if weather:
         env["EUGENIX_BISTRO_WEATHER"] = weather
     if local_shadows:
@@ -86,7 +88,7 @@ def extract(pattern, text):
 
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
-              volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather):
+              volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather, clouds):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -193,6 +195,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if ("Physical sky" in dict(timings)) != (sky != "classic"):
             raise RuntimeError(f"Unexpected physical sky timing for {sky}")
         local = extract(r"Bistro local shadows (\w+) \| atlas (\d+x\d+) \| builds (\d+)", tour)
+        layer = extract(r"Bistro clouds (\w+) \| noise builds (\d+)", tour)
+        if layer.groups() != (clouds, "0" if clouds == "off" else "1"):
+            raise RuntimeError(f"Unexpected cloud mode or noise rebuild {layer[0]}")
         rain = extract(r"Bistro weather (\w+) \| drops (\d+) \| shelter (\d+)", tour)
         drops = 42000 if weather == "rain" else 0
         shelter = 1024 if weather != "off" else 0
@@ -229,7 +234,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                          ssr=actual_ssr, temporal_ssr=actual_temporal, ao=actual_ao, aa=actual_aa, contacts=actual_contacts,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
                          grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
-                         weather=weather, drops=drops, shelter=shelter,
+                         clouds=clouds, weather=weather, drops=drops, shelter=shelter,
                          local_shadows=local[1], local_atlas=local[2], local_builds=int(local[3]),
                          csm=csm, shadow_atlas=atlas[2], near_updates=int(atlas[3]), mid_updates=int(atlas[4]),
                          tour=index, warmup=index <= warmup,
@@ -249,11 +254,11 @@ def measure(case, args):
     with tempfile.TemporaryDirectory(prefix="BistroTuning") as folder:
         env = environment(case, args.lighting, args.ibl, args.probes, args.ssr, args.temporal_ssr,
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
-                          args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm, args.local_shadows, args.weather)
+                          args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm, args.local_shadows, args.weather, args.clouds)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
-                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm, args.local_shadows, args.weather)
+                     args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm, args.local_shadows, args.weather, args.clouds)
 
 
 def main():
@@ -270,6 +275,7 @@ def main():
     parser.add_argument("--aa", choices=("fxaa", "taa"), help="Default TAA for PBR, FXAA for legacy")
     parser.add_argument("--contacts", choices=("on", "off"), help="Default on for PBR, off for legacy")
     parser.add_argument("--volumetrics", choices=("on", "off"), help="Default on for PBR, off for legacy")
+    parser.add_argument("--clouds", choices=("off", "scattered", "overcast"), default="off")
     parser.add_argument("--weather", choices=("off", "rain", "wet"), default="off")
     parser.add_argument("--sky", choices=("classic", "physical", "sunset", "night"),
                         help="Default physical for PBR, classic for legacy")
@@ -316,6 +322,8 @@ def main():
     if args.weather != "off" and args.lighting != "pbr":
         parser.error("Rain and wet surfaces require --lighting pbr")
     args.sky = args.sky or ("physical" if args.lighting == "pbr" else "classic")
+    if args.clouds != "off" and args.sky == "classic":
+        parser.error("Volumetric clouds require a physical sky")
     if args.sky != "classic" and args.lighting != "pbr":
         parser.error("Physical sky requires --lighting pbr")
     args.exposure = args.exposure or ("auto" if args.lighting == "pbr" else "manual")
@@ -351,7 +359,7 @@ def main():
     for case in args.cases:
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, contacts {args.contacts}, "
-              f"volumetrics {args.volumetrics}, sky {args.sky}, weather {args.weather}, exposure {args.exposure}, bloom {args.bloom}, "
+              f"volumetrics {args.volumetrics}, sky {args.sky}, clouds {args.clouds}, weather {args.weather}, exposure {args.exposure}, bloom {args.bloom}, "
               f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows}, CSM {args.csm}, local shadows {args.local_shadows})", flush=True)
         rows = measure(case, args)
         if not rows:

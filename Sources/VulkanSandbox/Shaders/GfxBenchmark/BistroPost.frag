@@ -121,7 +121,8 @@ void main()
         // depth here would put the background fog in front of thin silhouettes.
         float transmittance = exp(-opticalDepth(ray, min(dist, fogRange)));
         vec3 ambient = night() ? vec3(.018, .031, .056) : vec3(.105, .13, .17);
-        vec3 sunlight = solarIrradiance() * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
+        vec3 midpoint = eye.xyz + ray * (.5 * min(dist, fogRange));
+        vec3 sunlight = solarIrradiance() * cloudTransmission(midpoint) * fx.g * phaseHG(dot(ray, sun.xyz), material.w);
         // A thin foreground wire may have no matching half-resolution tap.
         // Suppress lamp radiance from behind it when all bilateral weights are tiny.
         float local = fx.a * smoothstep(.001, .06, fx.z);

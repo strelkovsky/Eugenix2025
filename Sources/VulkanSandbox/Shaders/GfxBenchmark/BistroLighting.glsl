@@ -161,7 +161,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     // With contact shadows the scene depth is ready only after rasterization.
     // Carry raster visibility to the sun pass and shade all other lights here.
     bool delaySun = sun.w < 0.0;
-    vec3 direct = delaySun ? vec3(0) : sunlight(n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
+    vec3 direct = delaySun ? vec3(0) : sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
     for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;
