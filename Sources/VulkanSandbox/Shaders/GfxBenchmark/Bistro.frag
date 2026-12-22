@@ -64,7 +64,8 @@ vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
 }
 
 // Cotangent frame from world-space derivatives, including mirrored UVs.
-vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out float variance)
+vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out float variance,
+                  out float reliefVisibility)
 {
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     vec3 a = cross(dFdy(world), n);
@@ -73,10 +74,11 @@ vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out
     vec3 t = a * dx.x + b * dy.x;
     vec3 bit = a * dx.y + b * dy.y;
     st = uv;
+    reliefVisibility = 1.0;
     if (thickness > 0.0)
     {
         float footprint = max(length(dx), length(dy)) * float(textureSize(emission, 0).x);
-        st = parallaxUV(view, n, t, bit, area, footprint, thickness);
+        st = parallaxUV(view, n, t, bit, area, footprint, thickness, reliefVisibility);
     }
     float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
     mat3 frame = mat3(t * scale, bit * scale, n);
@@ -140,7 +142,7 @@ void main()
 #ifdef GBUFFER
         // Keep valid normals for the shadow passes. Composite reads the debug albedo directly.
         vec3 normal = dot(geometric, geometric) > 0.0 ? normalize(geometric) : vec3(0, 1, 0);
-        storeSurface(world, vec2(1, 0), normal, normal, vec3(0), vec2(0));
+        storeSurface(world, vec2(1, 0), normal, normal, vec3(0), vec2(0), 1.0);
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
         radiance = vec4(world, 1);
@@ -161,9 +163,9 @@ void main()
     if (pavement)
         thickness *= 1.0 - .65 * weather.x * smoothstep(.5, .95, g.y);
 
-    float normalVariance;
+    float normalVariance, reliefVisibility;
     vec2 st;
-    vec3 n = mappedNormal(g, v, bc5, thickness, st, normalVariance);
+    vec3 n = mappedNormal(g, v, bc5, thickness, st, normalVariance, reliefVisibility);
     vec2 packedRM = texture(properties, uv, max(0.0, mipBias)).gb;
     vec2 dxUV = dFdx(uv), dyUV = dFdy(uv);
     if (any(notEqual(st, uv)))
@@ -208,10 +210,11 @@ void main()
         discard;
 
 #ifdef GBUFFER
-    storeSurface(base.rgb, rm, n, g, emissive, flags.xy);
+    storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
-    radiance = shadeBistro(world, g, v, visibility(world, g), n, base.rgb, rm, emissive, flags.xy);
+    radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
+                           n, base.rgb, rm, emissive, flags.xy);
 #endif
 }
 #endif

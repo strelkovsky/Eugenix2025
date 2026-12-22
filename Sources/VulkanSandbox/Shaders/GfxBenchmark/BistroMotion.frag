@@ -28,9 +28,9 @@ void main()
     float invDepth = mix(1.0 / planes.x, 1.0 / planes.y, z);
     float depth = sky ? 0.0 : 1.0 / invDepth;
 
-    // Bit 6 is the foliage flag from storeSurface, including the forward MRT path.
+    // Only class 1 is foliage. Class 3 carries static relief visibility.
     bool moving = wind.z > 0.0 && !sky &&
-                  (uint(round(texelFetch(emissionMetal, pixel, 0).a * 255.0)) & 64u) != 0u;
+                  (uint(round(texelFetch(emissionMetal, pixel, 0).a * 255.0)) >> 6) == 1u;
     motion = vec4(0, 0, moving ? -depth : depth, -1);
     if (planes.z == 0.0)
         return;

@@ -21,17 +21,21 @@ layout(location = 0) out vec4 baseRoughness;
 layout(location = 1) out vec4 surfaceNormals;
 layout(location = 2) out vec4 emissionMetal;
 
-void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags)
+void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags, float reliefVisibility)
 {
     // Keep ten bits per component for reflections. Shadow bias only needs six.
     // Even divisors preserve zero exactly on axis-aligned facades and window panes.
     uvec2 shading = uvec2(round(octEncode(n) * 1022.0));
     uvec2 geometric = uvec2(round(octEncode(g) * 62.0));
     uvec2 high = (geometric << 2) | (shading >> 8);
-    uint bits = uint(round(rm.y * 63.0)) | (uint(flags.x) << 6) | (uint(flags.y) << 7);
+    // Bistro material classes: 0 ordinary, 1 foliage, 2 glass, 3 shadowed relief.
+    // Relief never emits, so its red channel can carry linear sun visibility.
+    uint kind = reliefVisibility < 1.0 ? 3u : uint(flags.x) | (uint(flags.y) << 1);
+    uint bits = uint(round(rm.y * 63.0)) | (kind << 6);
     baseRoughness = vec4(sqrt(base), rm.x);
     surfaceNormals = vec4(shading & 255u, high) / 255.0;
-    emissionMetal = vec4(sqrt(emissive), float(bits) / 255.0);
+    vec3 encoded = kind == 3u ? vec3(reliefVisibility, 0, 0) : sqrt(emissive);
+    emissionMetal = vec4(encoded, float(bits) / 255.0);
 }
 #else
 #ifdef GTAO_POST
@@ -57,7 +61,7 @@ vec2 shadingOct(uvec4 b)
 
 #ifndef SSR_FILTER
 void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g,
-                 out vec3 emissive, out vec2 flags)
+                 out vec3 emissive, out vec2 flags, out float reliefVisibility)
 {
 #ifdef GTAO_POST
     vec4 a = texelFetch(surfaces[0], pixel, 0);
@@ -70,11 +74,20 @@ void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g
 #endif
     uint bits = uint(round(c.a * 255.0));
     base = a.rgb * a.rgb;
-    emissive = c.rgb * c.rgb;
+    uint kind = bits >> 6;
+    emissive = kind == 3u ? vec3(0) : c.rgb * c.rgb;
+    reliefVisibility = kind == 3u ? c.r : 1.0;
     rm = vec2(a.a, float(bits & 63u) / 63.0);
-    flags = vec2((bits >> 6) & 1u, bits >> 7);
+    flags = vec2(kind == 1u, kind == 2u);
     n = octDecode(shadingOct(b));
     g = geometricNormal(b.zw);
+}
+
+void loadSurface(ivec2 pixel, out vec3 base, out vec2 rm, out vec3 n, out vec3 g,
+                 out vec3 emissive, out vec2 flags)
+{
+    float unusedVisibility;
+    loadSurface(pixel, base, rm, n, g, emissive, flags, unusedVisibility);
 }
 #endif
 #endif

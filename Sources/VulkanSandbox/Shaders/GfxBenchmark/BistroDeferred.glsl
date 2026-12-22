@@ -10,14 +10,17 @@ vec4 resolveBistro(ivec2 pixel, vec2 uv)
 
     vec3 base, n, g, emissive;
     vec2 rm, flags;
-    loadSurface(pixel, base, rm, n, g, emissive, flags);
+    float reliefVisibility;
+    loadSurface(pixel, base, rm, n, g, emissive, flags, reliefVisibility);
     vec3 world = worldPosition(uv, z);
     float lit = sun.w > .5 ? texelFetch(shadowMap, pixel, 0).r : visibility(world, g);
 #ifdef INSPECT
     int view = int(settings.w);
-    if (view == 8 && material.w != 0.0 && ((pixel.x ^ pixel.y) & 1) != int(material.w < 0.0))
+    if (view == 8)
+        return vec4(vec3(reliefVisibility), 1);
+    if (view == 9 && material.w != 0.0 && ((pixel.x ^ pixel.y) & 1) != int(material.w < 0.0))
         return vec4(.04, .18, .45, 1); // Reconstructed pixels in the raw ray inspector.
-    if (view == 9 && lit < 0.0)
+    if (view == 10 && lit < 0.0)
         return vec4(1, .2, .05, 1); // No suitable neighbour, history decides.
 
     vec3 value = view == 1 ? base :
@@ -29,6 +32,6 @@ vec4 resolveBistro(ivec2 pixel, vec2 uv)
     return vec4(value, 1);
 #else
     vec3 v = normalize(eye.xyz - world);
-    return shadeBistro(world, g, v, lit, n, base, rm, emissive, flags);
+    return shadeBistro(world, g, v, lit * reliefVisibility, n, base, rm, emissive, flags);
 #endif
 }

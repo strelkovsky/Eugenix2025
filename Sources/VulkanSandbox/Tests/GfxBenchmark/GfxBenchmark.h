@@ -835,6 +835,11 @@ namespace Eugenix::Vulkan::Tutorial
                     return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_POM must be off, low, on or high");
                 _pom = int(found - std::begin(pomModes));
             }
+            const auto pomShadows = Bistro::environment("EUGENIX_BISTRO_POM_SHADOWS");
+            if (!pomShadows.empty() && pomShadows != "on" && pomShadows != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_POM_SHADOWS must be on or off");
+            _pomShadows = pomShadows != "off";
+
             if (!_requestedAF)
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ANISOTROPY must be 1, 2, 4, 8 or 16");
             const auto bias = Bistro::environment("EUGENIX_BISTRO_MIP_BIAS");
@@ -1469,9 +1474,15 @@ namespace Eugenix::Vulkan::Tutorial
             return biasValues[_biasMode - 1];
         }
 
+        bool usePomShadows() const
+        {
+            return _pbr && _heightCount && _pom && _pomShadows;
+        }
+
         void cameraFiltering(Params& p) const
         {
             // The light-space projection is only needed by the later volumetric pass.
+            p.shafts.x = float(usePomShadows());
             p.shafts.w = _pbr && _heightCount ? pomScale[_pom] : 0.f;
             p.shafts.y = mipBias();
             p.shafts.z = materialAnisotropy;
@@ -1783,7 +1794,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool needsSurfaceData() const
         {
-            // Wind motion reads the foliage bit even when forward shading has no other MRT consumers.
+            // Wind motion reads the material class even when forward shading has no other MRT consumers.
             return usesGBuffer() || useSSR() || useGTAO() || (_pbr && (_contacts || _gi.enabled)) ||
                    (useWind() && (_taa || _blur.enabled));
         }
@@ -2184,6 +2195,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
                     std::printf("Bistro POM %s | %u height maps | %u bakes\n",
                                 pomModes[_pbr && _heightCount ? _pom : 0], _heightCount, _heightBakes);
+                    std::printf("Bistro POM shadows %s\n", usePomShadows() ? "on" : "off");
                     std::printf("Bistro filtering | AF %.2fx requested %u | bias %s effective %.4f\n",
                                 materialAnisotropy, _requestedAF, biasModes[_biasMode], mipBias());
                     std::printf("Bistro specular AA %s\n", specularModes[_pbr ? _specularAA : 0]);
@@ -2441,6 +2453,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && _pbr && _heightCount && _pom && ImGui::IsKeyPressed(ImGuiKey_8, false))
+            {
+                _pomShadows = !_pomShadows;
                 restart();
             }
             if (shortcuts && _pbr && _heightCount && ImGui::IsKeyPressed(ImGuiKey_9, false))
@@ -2984,8 +3001,8 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::TextDisabled("Opacity micromaps unavailable");
                         static constexpr const char* views[] = {
                             "Lit", "Albedo", "Shading normal", "Geometric normal", "Roughness / metal",
-                            "Emission", "Foliage / glass", "Sun visibility", "Raw shadow rays",
-                            "Reconstructed mask"};
+                            "Emission", "Foliage / glass", "Sun visibility", "Parallax visibility",
+                            "Raw shadow rays", "Reconstructed mask"};
                         const int count = IM_ARRAYSIZE(views) - !softShadows() - !checkerboardShadows();
                         if (ImGui::Combo("G-Buffer", &_inspect, views, count))
                             _meshletView = 0;
@@ -3144,6 +3161,8 @@ namespace Eugenix::Vulkan::Tutorial
                         restart();
                     if (_pbr && _heightCount && ImGui::Combo("Parallax occlusion (9)", &_pom, pomModes,
                                                             IM_ARRAYSIZE(pomModes)))
+                        restart();
+                    if (_pbr && _heightCount && _pom && ImGui::Checkbox("Parallax self-shadowing (8)", &_pomShadows))
                         restart();
                     if (_pbr && ImGui::Combo("Specular AA (Page Down)", &_specularAA, specularModes,
                                              IM_ARRAYSIZE(specularModes)))
@@ -5445,7 +5464,7 @@ namespace Eugenix::Vulkan::Tutorial
                 auto view = p;
                 view.settings.w = float(_inspect);
                 view.material.w = phase;
-                const auto inputs = lightingInputs(view, _inspect == 8 || _inspect == 9);
+                const auto inputs = lightingInputs(view, _inspect == 9 || _inspect == 10);
                 EX_TRY(screenPass(_inspector, view, _targets->sceneColor, inputs));
             }
             else
@@ -5623,6 +5642,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr const char* pomModes[] = {"off", "low", "on", "high"};
         static constexpr float pomScale[] = {0.f, .5f, 1.f, 1.5f};
         int _pom = 2;
+        bool _pomShadows = true;
         uint32_t _heightCount{}, _heightBakes{};
         bool _heightReady{};
         static constexpr const char* biasModes[] = {"auto", "0", "-0.5", "-1", "0.5", "1"};
