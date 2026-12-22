@@ -959,6 +959,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!aa.empty() && aa != "fxaa" && aa != "taa")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
             _taa = aa.empty() ? _pbr : aa == "taa";
+            const auto stability = Bistro::environment("EUGENIX_BISTRO_STABILITY");
+            if (!stability.empty() && stability != "on" && stability != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_STABILITY must be on or off");
+            _stability = stability != "off";
             const auto tsr = Bistro::environment("EUGENIX_BISTRO_TSR");
             if (!tsr.empty() && tsr != "off" && tsr != "85" && tsr != "75" && tsr != "67")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TSR must be off, 85, 75 or 67");
@@ -2094,6 +2098,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro temporal stability %s\n", useTAA() && _stability ? "on" : "off");
                     std::printf("Bistro TSR %u%% | render %ux%u | output %ux%u\n", renderScale(),
                                 _renderExtent.width, _renderExtent.height, extent.width, extent.height);
                     if (_drs.enabled && _taa)
@@ -2347,6 +2352,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_PageUp, false))
+            {
+                _stability = !_stability;
                 restart();
             }
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Home, false))
@@ -3085,6 +3095,8 @@ namespace Eugenix::Vulkan::Tutorial
                             targetsDirty = true;
                         ImGui::Text("Render %u x %u  ->  %u x %u", _renderExtent.width, _renderExtent.height,
                                     extent.width, extent.height);
+                        if (ImGui::Checkbox("Temporal stability (Page Up)", &_stability))
+                            restart();
                         ImGui::SliderFloat("TAA sharpening", &_taaSharpen, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Checkbox("Motion vectors (U)", &_motionView);
@@ -4819,6 +4831,7 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 planes;
             mat4 inverseVP, previousVP;
             vec4 wind, previousWind;
+            vec4 jitter;
         };
 
         struct MotionTest
@@ -4863,7 +4876,8 @@ namespace Eugenix::Vulkan::Tutorial
             // A stationary camera still projects moving foliage. Keep clip.w = 1 for
             // points expressed relative to their current view depth.
             MotionFrame frame{mat4(clip), vec4(cameraNear, cameraFar, float(_motionFrame != 0), float(stationary)),
-                              p.inverseVP, _previousMotionVP, p.wind, _previousWind};
+                              p.inverseVP, _previousMotionVP, p.wind, _previousWind,
+                              vec4(_stability ? _jitterUV : vec2(0), 0, 0)};
             if (_motionFrame && !stationary)
                 frame.reprojection = mat4(dmat4(_previousMotionVP) * inverse(dmat4(_stableVP)) * clip);
             EX_TRY(screenPass(_motion, frame, velocity, {_targets->depth, useWind() ? _targets->gbuffer[2] : _targets->depth}));
@@ -4878,6 +4892,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct TemporalFrame
         {
             vec4 jitter;
+            vec4 history; // Valid frame count, stability enabled, reserved.
         };
 
         // Native post effects borrow the consumed scene targets. With TSR these are
@@ -4911,7 +4926,8 @@ namespace Eugenix::Vulkan::Tutorial
             // Graphics submissions are ordered, regardless of the swapchain image or frame slot.
             auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : _targets->sceneColor;
             result = _taaHistory[_taaFrame & 1];
-            const TemporalFrame frame{vec4(_jitterUV, extent.width, extent.height)};
+            const TemporalFrame frame{vec4(_jitterUV, extent.width, extent.height),
+                                      vec4(float(_taaFrame), float(_stability), 0, 0)};
             if (useTSR() && (useDepthOfField() || useMotionBlur() || _motionView))
             {
                 // Export the same unjittered surface sample for full-resolution lens effects.
@@ -5469,7 +5485,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};
         Pass<TemporalFrame> _tsrResolve{{"screen.vert", "BistroTSR.frag"}};
         Pass<TemporalFrame> _tsrMotion{{"screen.vert", "BistroTSRMotion.frag"}};
-        bool _taa = true;
+        bool _taa = true, _stability = true;
         float _taaSharpen = .35f;
         Bistro::MotionBlur _blur;
         Pass<ShutterFrame> _motionTiles{{"screen.vert", "BistroMotionTiles.frag"}};

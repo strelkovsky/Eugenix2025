@@ -29,7 +29,7 @@ def parse_case(value):
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
                 motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None, clouds=None,
-                god_rays=None, droplets=None, wind=None, shadow_cache=None, tsr=None, drs=None):
+                god_rays=None, droplets=None, wind=None, shadow_cache=None, tsr=None, drs=None, stability=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -48,6 +48,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_AO"] = ao
     if aa:
         env["EUGENIX_BISTRO_AA"] = aa
+    if stability:
+        env["EUGENIX_BISTRO_STABILITY"] = stability
     if drs:
         env["EUGENIX_BISTRO_DRS"] = str(drs)
     if tsr:
@@ -126,7 +128,7 @@ def resolution_stats(tour, tsr, drs):
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
               volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather, clouds,
-              god_rays, droplets, wind, shadow_cache, tsr="off", drs=None):
+              god_rays, droplets, wind, shadow_cache, tsr="off", drs=None, stability="on"):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -194,6 +196,9 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if actual_volume != volumetrics:
             raise RuntimeError(f"Expected volumetrics {volumetrics}, got {actual_volume}")
         actual_aa = extract(r"Bistro AA (fxaa|taa) ", tour)[1]
+        active = extract(r"Bistro temporal stability (on|off)", tour)[1]
+        if active != (stability if aa == "taa" else "off"):
+            raise RuntimeError(f"Unexpected temporal stability setting {active}")
         resolution = resolution_stats(tour, tsr, drs)
         if actual_aa != aa:
             raise RuntimeError(f"Expected AA {aa}, got {actual_aa}")
@@ -297,7 +302,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
                          grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
                          god_rays=shafts[1], cloud_shadow=int(shafts[2]), cloud_shadow_builds=int(shafts[3]),
-                         tsr="auto" if drs else tsr, **resolution,
+                         tsr="auto" if drs else tsr, stability=active, **resolution,
                          wind=wind, wind_amplitude=amplitude, wind_margin=float(foliage[3]),
                          clouds=clouds, weather=weather, droplets=lens[1], drops=drops, shelter=shelter,
                          local_shadows=local[1], local_atlas=local[2], local_builds=int(local[3]),
@@ -323,13 +328,13 @@ def measure(case, args):
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
                           args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm,
                           args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind,
-                          args.shadow_cache, args.tsr, args.drs)
+                          args.shadow_cache, args.tsr, args.drs, args.stability)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
                      args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi,
                      args.shadows, args.csm, args.local_shadows, args.weather, args.clouds, args.god_rays,
-                     args.droplets, args.wind, args.shadow_cache, args.tsr, args.drs)
+                     args.droplets, args.wind, args.shadow_cache, args.tsr, args.drs, args.stability)
 
 
 def main():
@@ -343,6 +348,8 @@ def main():
     parser.add_argument("--ssr", choices=("on", "off"), help="Default on with IBL")
     parser.add_argument("--temporal-ssr", choices=("on", "off"), help="Default on with SSR")
     parser.add_argument("--ao", choices=("ssao", "gtao", "temporal"), help="Default temporal for PBR, SSAO for legacy")
+    parser.add_argument("--stability", choices=("on", "off"), default="on",
+                        help="Temporal stability and anti-ghosting for TAA and TSR")
     parser.add_argument("--drs", type=int, metavar="FPS", help="Dynamic resolution GPU target, 30 to 360 FPS")
     parser.add_argument("--tsr", choices=("off", "85", "75", "67"), default="off")
     parser.add_argument("--aa", choices=("fxaa", "taa"), help="Default TAA for PBR, FXAA for legacy")
@@ -446,7 +453,8 @@ def main():
     results = []
     for case in args.cases:
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
-              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, TSR {args.tsr}, DRS {args.drs}, contacts {args.contacts}, "
+              f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, TSR {args.tsr}, DRS {args.drs}, "
+              f"stability {args.stability}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, god rays {args.god_rays}, sky {args.sky}, clouds {args.clouds}, weather {args.weather}, "
               f"wind {args.wind}, shadow cache {args.shadow_cache}, droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
               f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows}, CSM {args.csm}, local shadows {args.local_shadows})", flush=True)

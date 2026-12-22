@@ -9,6 +9,7 @@ layout(std140, binding = 0) uniform MotionFrame
     mat4 previousVP;   // Stable camera, applied to displacement vectors only.
     vec4 wind;
     vec4 previousWind;
+    vec4 jitter;
 };
 layout(binding = 5) uniform sampler2D depthMap;
 layout(binding = 6) uniform sampler2D emissionMetal;
@@ -39,13 +40,14 @@ void main()
         return;
     }
 
-    // Both grids are stable. Depth comes from the jittered raster sample, but
-    // jitter is part of the colour reconstruction kernel, never the velocity.
-    vec2 ndc = gl_FragCoord.xy * (2.0 / size) - 1.0;
+    // The depth sample belongs to an offset ray on the stable grid. Use that
+    // ray for both ends of the velocity, and raster NDC for the jittered inverse.
+    vec2 raster = gl_FragCoord.xy * (2.0 / size) - 1.0;
+    vec2 ndc = raster - 2.0 * jitter.xy;
     vec4 old = reprojection * vec4(ndc, 1, sky ? 0.0 : invDepth);
     if (moving)
     {
-        vec4 h = inverseVP * vec4(ndc, z, 1);
+        vec4 h = inverseVP * vec4(raster, z, 1);
         vec3 world = h.xyz / h.w;
         // Approximate the rest point. Difference the two fields at that same
         // point so inversion error cannot generate motion on a paused frame.

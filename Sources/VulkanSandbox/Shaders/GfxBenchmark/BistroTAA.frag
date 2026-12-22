@@ -3,6 +3,7 @@
 layout(std140, binding = 0) uniform TemporalFrame
 {
     vec4 jitter; // XY projection shift in render UV, ZW display size in pixels.
+    vec4 temporal; // Valid frame count, stability enabled, reserved.
 };
 layout(binding = 5) uniform sampler2D scene;
 layout(binding = 6) uniform sampler2D velocity;
@@ -58,12 +59,19 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     vec3 sum = vec3(0), squares = vec3(0), filtered = vec3(0);
     float kernel = 0.0;
 #ifdef TSR
+    vec4 spatial = vec4(0);
+#endif
+#ifdef TSR
     // At fast silhouettes the depth test can reject the entire history.
     // Widen the current footprint there to antialias wires and railings.
     float soften = motion.w < 0.0 ? 1.0 : smoothstep(.5, 4.0, length(motion.xy));
 #endif
     historyDepth = motion.z;
+    bool stable = temporal.y > 0.0;
+    bool dynamicSurface = motion.z < 0.0;
     vec4 nearest = motion;
+    float movingCoverage = 0.0;
+    float depthEdge = 0.0;
     float divergence = 0.0;
     for (int y = -1; y <= 1; ++y)
     for (int x = -1; x <= 1; ++x)
@@ -77,7 +85,9 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         float r2 = dot(delta, delta);
         float a = max(1.0 - .25 * r2, 0.0);
         float sharp = (1.0 - r2) * a * a * a * a * a;
-        float w = mix(sharp, exp2(-3.1 * r2), .75 * soften);
+        float smoothWeight = exp2(-3.1 * r2);
+        spatial += vec4(tap, 1.0) * smoothWeight;
+        float w = mix(sharp, smoothWeight, .75 * soften);
 #else
         float w = exp2(-3.1 * dot(delta, delta));
 #endif
@@ -88,15 +98,24 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         sum += tap;
         squares += tap * tap;
 
-        // Dilate velocities at moving silhouettes. Only the cross is needed,
-        // so a diagonal foreground sample cannot pull a full pixel of history.
-        if (abs(x) + abs(y) == 1)
+        // Use the cross for velocity divergence. The wider colour filter
+        // also needs coverage from the diagonal taps near moving silhouettes.
+        bool crossTap = abs(x) + abs(y) == 1;
+        if (crossTap || (stable && x != 0 && y != 0))
         {
             vec4 v = readMotion(at);
-            // The reconstruction kernel can mix a moving sample into a static
-            // neighbour. Mark that footprint as well, including on the first frame.
-            if (v.z < 0.0 && motion.z >= 0.0)
-                historyDepth = mixedCoverage;
+            if ((v.z < 0.0) != dynamicSurface)
+            {
+                // A moving silhouette can contaminate the opposite layer even
+                // through a diagonal tap. Never carry that footprint forward.
+                movingCoverage += abs(w);
+                if (!dynamicSurface && (crossTap || abs(w) > .01))
+                    historyDepth = mixedCoverage;
+            }
+            if (!crossTap)
+                continue;
+            float dz = abs(abs(v.z) - abs(motion.z));
+            depthEdge = max(depthEdge, smoothstep(.02, .10, dz / max(abs(motion.z), .1)));
             if (v.w < 0.0)
                 continue;
             vec2 diff = v.xy - motion.xy;
@@ -109,14 +128,15 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
 #ifdef TSR
     value = clipHistory(value, lo, hi);
 #endif
-    if (motion.w < 0.0)
+    // Colour history can reset independently of velocity (for example after
+    // editing fog). The fallback binding then has render dimensions, not display dimensions.
+    if (temporal.x < 1.0 || motion.w < 0.0)
         return decodeColor(value);
 
-    // A large velocity jump often means a disocclusion. Keep the centre
-    // surface classification even when borrowing a foreground vector.
-    bool dynamicSurface = motion.z < 0.0;
+    // At disocclusions the closest neighbour may belong to a different
+    // object. Follow the centre surface and test its own expected depth.
     float edge = smoothstep(.25, 2.0, sqrt(divergence));
-    if (length(nearest.xy - motion.xy) > .5)
+    if (!stable && length(nearest.xy - motion.xy) > .5)
         motion = nearest;
     // History always lives on the stable display grid, even on a camera cut
     // when the fallback binding is the smaller current frame.
@@ -143,10 +163,23 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         // A stationary silhouette can alternate between foreground and background
         // solely because of jitter. Keep partial coverage there, reject moving disocclusions.
         if (!match)
-            w *= .6 * (1.0 - smoothstep(.1, 1.0, speedPx)) * (1.0 - edge);
+        {
+            float stationary = 1.0 - smoothstep(.1, 1.0, speedPx);
+            // Thin static geometry can cross a sample even in camera motion.
+            // Keep partial coverage only when both sides move together.
+            if (stable && !dynamicSurface && movingCoverage == 0.0)
+                stationary = max(stationary, .45 * depthEdge);
+            w *= .6 * stationary * (1.0 - edge);
+        }
         history += w * encodeColor(old.rgb);
         weight += w;
     }
+#ifdef TSR
+    // A newly exposed background has no temporal antialiasing yet. Use a
+    // positive spatial kernel there to avoid ringing until history recovers.
+    if (stable && !dynamicSurface)
+        value = mix(spatial.rgb / spatial.a, value, smoothstep(.1, .7, weight));
+#endif
     if (weight < .08)
         return decodeColor(value);
     history /= weight;
@@ -159,6 +192,12 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     // neighbourhood a little headroom without relaxing moving silhouettes.
     vec3 radius = mix(1.85, 1.1, max(speed, edge)) * sigma + .002;
     vec3 margin = still * (.006 + .2 * sigma);
+    if (stable && !dynamicSurface)
+    {
+        // Thin static features can disappear from the jittered input for a phase.
+        // Leave a small colour margin only where motion and depth agree.
+        margin += still * (.006 + .12 * sigma);
+    }
     lo -= margin;
     hi += margin;
     radius += margin;
@@ -170,7 +209,26 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     float proximity = exp2(-8.0 * dot(shift, shift));
     trust = mix(min(trust + .04, .98), trust - .10, proximity);
 #endif
-    trust *= smoothstep(.08, .53, weight) * (1.0 - .65 * edge);
+    if (stable)
+    {
+        float mixed = smoothstep(.01, .28, movingCoverage / kernel);
+        // Keep matching subpixel samples on static geometry. At a moving
+        // silhouette prefer this frame, including on surfaces with equal luma.
+        float reactive = max(mixed, dynamicSurface ? edge : 0.0);
+        vec3 change = abs(value - history);
+        vec3 excess = max(change - sigma, vec3(0));
+        float residual = max(excess.x, max(excess.y, excess.z));
+        reactive = max(reactive, smoothstep(.025, .16, residual));
+        float quiet = still * (1.0 - reactive);
+        trust = mix(trust, .98, quiet);
+        float reject = mix(.65 - .15 * depthEdge, .85, reactive);
+        trust *= smoothstep(.08, .53, weight) * (1.0 - reject * edge);
+        trust *= 1.0 - .82 * reactive;
+        // Limit the influence of a single unfiltered sample immediately after a cut.
+        trust = min(trust, temporal.x / (temporal.x + 1.0));
+    }
+    else
+        trust *= smoothstep(.08, .53, weight) * (1.0 - .65 * edge);
     trust *= 1.0 - .65 * smoothstep(.04, .25, abs(history.x - bounded.x));
     return decodeColor(mix(value, bounded, trust));
 }
