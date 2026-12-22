@@ -52,6 +52,7 @@ layout(binding = 11) uniform sampler2D lampAtlas;
 #endif
 #include "BistroRain.glsl"
 #include "BistroWet.glsl"
+#include "BistroParallax.glsl"
 #include "BistroWindows.glsl"
 
 vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
@@ -63,13 +64,20 @@ vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
 }
 
 // Cotangent frame from world-space derivatives, including mirrored UVs.
-vec3 mappedNormal(vec3 n, bool bc5, out float variance)
+vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out float variance)
 {
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     vec3 a = cross(dFdy(world), n);
+    float area = dot(dFdx(world), a);
     vec3 b = cross(n, dFdx(world));
     vec3 t = a * dx.x + b * dy.x;
     vec3 bit = a * dx.y + b * dy.y;
+    st = uv;
+    if (thickness > 0.0)
+    {
+        float footprint = max(length(dx), length(dy)) * float(textureSize(emission, 0).x);
+        st = parallaxUV(view, n, t, bit, area, footprint, thickness);
+    }
     float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
     mat3 frame = mat3(t * scale, bit * scale, n);
     // Use the same footprint for all normal modes. A negative colour bias
@@ -89,7 +97,7 @@ vec3 mappedNormal(vec3 n, bool bc5, out float variance)
     lod += max(0.0, mipBias);
     variance = 0.0;
     if (specularAA < 1.5)
-        return decodeMapped(frame, textureLod(normals, uv, lod).xyz, bc5);
+        return decodeMapped(frame, textureLod(normals, st, lod).xyz, bc5);
 
     // Overlap the four footprints to limit shimmer under projection jitter.
     vec2 p = .375 * dx + .125 * dy;
@@ -99,8 +107,8 @@ vec3 mappedNormal(vec3 n, bool bc5, out float variance)
     for (int i = 0; i < 4; ++i)
     {
         vec2 offset = i < 2 ? p : q;
-        vec2 st = uv + ((i & 1) == 0 ? offset : -offset);
-        vec3 texel = textureLod(normals, st, lod).xyz;
+        vec2 tap = st + ((i & 1) == 0 ? offset : -offset);
+        vec3 texel = textureLod(normals, tap, lod).xyz;
         mean += decodeMapped(frame, texel, bc5);
     }
     mean *= .25;
@@ -148,9 +156,26 @@ void main()
     bool bc5 = flags.x >= 2.0;
     if (bc5)
         flags.x -= 2.0;
+    float thickness = max(0.0, -flags.z) * shafts.w;
+    flags.z = max(0.0, flags.z);
+    if (pavement)
+        thickness *= 1.0 - .65 * weather.x * smoothstep(.5, .95, g.y);
+
     float normalVariance;
-    vec3 n = mappedNormal(g, bc5, normalVariance);
-    vec2 rm = mix(vec2(.72, 0), texture(properties, uv, max(0.0, mipBias)).gb, float(flags.w > 0.0));
+    vec2 st;
+    vec3 n = mappedNormal(g, v, bc5, thickness, st, normalVariance);
+    vec2 packedRM = texture(properties, uv, max(0.0, mipBias)).gb;
+    vec2 dxUV = dFdx(uv), dyUV = dFdy(uv);
+    if (any(notEqual(st, uv)))
+    {
+        // Original gradients keep the mip stable across ray intersections.
+        // Preserve the original alpha for exact agreement with the depth pass.
+        float bias = exp2(mipBias);
+        base.rgb = textureGrad(albedo, st, dxUV * bias, dyUV * bias).rgb;
+        float propertyBias = max(1.0, bias);
+        packedRM = textureGrad(properties, st, dxUV * propertyBias, dyUV * propertyBias).gb;
+    }
+    vec2 rm = mix(vec2(.72, 0), packedRM, float(flags.w > 0.0));
     if (usePBR())
     {
         if (flags.w > 0.0)

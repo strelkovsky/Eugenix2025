@@ -77,6 +77,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool foliage{}, glass{}, doubleSided{};
         float roughnessScale = 1.f;
         bool window{}, pavement{};
+        Texture* depthMap{};
+        float reliefMetres{};
         bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
     };
 
@@ -364,6 +366,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             target.roughnessScale = roughnessScale(files.properties);
             // Resolve after cache load too. Glass on the scooter and bottles stays unlit.
             target.pavement = files.albedo.contains("Pavement_");
+            // Derive this after cache load as well. Smooth stone, covers and painted plaster stay flat.
+            if (files.normal.contains("Pavement_Cobble"))
+                target.reliefMetres = .032f;
+            else if (files.normal.contains("Pavement_Brick") || files.normal.contains("MASTER_Brick_"))
+                target.reliefMetres = .018f;
+            else if (files.normal.contains("Pavement_Curbstones"))
+                target.reliefMetres = .012f;
             target.window = files.albedo.contains("MASTER_Glass_Exterior") ||
                             files.albedo.contains("MASTER_Glass_Dirty") || files.albedo.contains("MASTER_Frosted_Glass");
             if (!files.properties.empty())

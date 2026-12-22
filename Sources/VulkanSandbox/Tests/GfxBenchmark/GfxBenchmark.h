@@ -72,6 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (Bistro::environment("EUGENIX_BISTRO_LOCAL_SHADOWS") != "off")
                 maxDraws += 132 * localFaces;
             maxDraws += 132; // Optional rain shelter projection.
+            maxDraws += 132; // At most one height bake per material during warmup.
             uniformBytesPerDraw = sizeof(Params);
         }
 
@@ -249,8 +250,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const uint32_t albedo = append(m.albedo);
                 const uint32_t normal = append(m.normal);
                 const uint32_t properties = m.properties ? append(m.properties) : normal;
-                const uint32_t emission = m.emission ? append(m.emission) : albedo;
-                materials.push_back({{albedo, normal, properties, emission}, Bistro::materialFlags(m)});
+                const uint32_t detail = m.depthMap ? append(m.depthMap) : m.emission ? append(m.emission) : albedo;
+                materials.push_back({{albedo, normal, properties, detail}, Bistro::materialFlags(m)});
             }
             if (textures.size() > capacity)
                 return {};
@@ -550,7 +551,7 @@ namespace Eugenix::Vulkan::Tutorial
             _canClas = _canTrace && _config.vulkan.clusterAcceleration;
             // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
             const size_t materialPasses = 2 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
-            const auto bakeDraws = _groups.size() + _rayLod.ranges.size();
+            const auto bakeDraws = _groups.size() + _rayLod.ranges.size() + _heightCount;
             _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
                       materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
             if (_omm && !_canOmm)
@@ -794,8 +795,46 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> prepareHeightMaps(Bistro::Model& model)
+        {
+            constexpr VkFormat format = VK_FORMAT_R8_UNORM;
+            constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+            VkFormatProperties props{};
+            vkGetPhysicalDeviceFormatProperties(_physicalDevice, format, &props);
+            if ((props.optimalTilingFeatures & required) != required)
+            {
+                std::puts("Bistro R8 height targets unavailable, disabling parallax");
+                return {};
+            }
+
+            // The fourth texture binding is free on non-emissive materials.
+            // Exclude alpha-tested surfaces so shadow and Hi-Z coverage stay unchanged.
+            for (auto& m : model.materials)
+            {
+                if (!m.reliefMetres || !m.opaqueAlbedo || m.emission || m.foliage || m.glass || m.window)
+                    continue;
+                m.depthMap = &images.emplace_back();
+                EX_TRY(m.depthMap->init(_device, _deviceMemoryProperties, {512, 512}, format, 1,
+                                        VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Synchronization2,
+                                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
+                m.depthMap->repeat = true;
+                _profiler.memory.maps += m.depthMap->allocationBytes();
+                ++_heightCount;
+            }
+            return {};
+        }
+
         Result<> prepareSample() override
         {
+            const auto pom = Bistro::environment("EUGENIX_BISTRO_POM");
+            if (!pom.empty())
+            {
+                const auto found = std::find(std::begin(pomModes), std::end(pomModes), pom);
+                if (found == std::end(pomModes))
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_POM must be off, low, on or high");
+                _pom = int(found - std::begin(pomModes));
+            }
             if (!_requestedAF)
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ANISOTROPY must be 1, 2, 4, 8 or 16");
             const auto bias = Bistro::environment("EUGENIX_BISTRO_MIP_BIAS");
@@ -1315,6 +1354,7 @@ namespace Eugenix::Vulkan::Tutorial
                         model.primitives.size(), model.groups.size(), maps.size());
             EX_TRY(prepareGeometry(cooked));
             EX_TRY(prepareTextures(maps, directory));
+            EX_TRY(prepareHeightMaps(model));
             for (const auto& map : maps)
                 _profiler.memory.maps += (*map.destination)->allocationBytes();
             _primitives = std::move(model.primitives);
@@ -1432,6 +1472,7 @@ namespace Eugenix::Vulkan::Tutorial
         void cameraFiltering(Params& p) const
         {
             // The light-space projection is only needed by the later volumetric pass.
+            p.shafts.w = _pbr && _heightCount ? pomScale[_pom] : 0.f;
             p.shafts.y = mipBias();
             p.shafts.z = materialAnisotropy;
         }
@@ -2141,6 +2182,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro POM %s | %u height maps | %u bakes\n",
+                                pomModes[_pbr && _heightCount ? _pom : 0], _heightCount, _heightBakes);
                     std::printf("Bistro filtering | AF %.2fx requested %u | bias %s effective %.4f\n",
                                 materialAnisotropy, _requestedAF, biasModes[_biasMode], mipBias());
                     std::printf("Bistro specular AA %s\n", specularModes[_pbr ? _specularAA : 0]);
@@ -2398,6 +2441,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && _pbr && _heightCount && ImGui::IsKeyPressed(ImGuiKey_9, false))
+            {
+                _pom = _pom ? 0 : 2;
                 restart();
             }
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_F7, false))
@@ -2689,6 +2737,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _lutReady = false;
             if (affected(_shadowBake.program))
                 _shadowCenter.reset();
+            if (affected(_heightBake.program))
+                _heightReady = false;
             if (affected(_noiseBake.program))
                 _noiseReady = _lightingReady = false;
             if (affected(_skyBake.program))
@@ -3091,6 +3141,9 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Material AF %.2fx (requested %ux)   LOD bias %+.3f",
                                 materialAnisotropy, _requestedAF, mipBias());
                     if (ImGui::Combo("Mip LOD bias (F7)", &_biasMode, biasModes, IM_ARRAYSIZE(biasModes)))
+                        restart();
+                    if (_pbr && _heightCount && ImGui::Combo("Parallax occlusion (9)", &_pom, pomModes,
+                                                            IM_ARRAYSIZE(pomModes)))
                         restart();
                     if (_pbr && ImGui::Combo("Specular AA (Page Down)", &_specularAA, specularModes,
                                              IM_ARRAYSIZE(specularModes)))
@@ -3581,7 +3634,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = m.albedo;
             bindings.textures[1] = m.normal;
             bindings.textures[2] = m.properties ? m.properties : m.normal;
-            bindings.textures[3] = m.emission ? m.emission : m.albedo;
+            bindings.textures[3] = m.depthMap ? m.depthMap : m.emission ? m.emission : m.albedo;
             bindings.textures[4] = _shadow;
             return bindDraw();
         }
@@ -3688,6 +3741,7 @@ namespace Eugenix::Vulkan::Tutorial
             // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
             bindings = {};
             p.eye = origin;
+            p.shafts.w = 0.f; // Probe captures retain native, view-independent materials.
             p.shafts.y = 0.f;
             p.shafts.z = materialAnisotropy;
             // The probe is static. Capture the settled film without animated ripples.
@@ -5316,6 +5370,15 @@ namespace Eugenix::Vulkan::Tutorial
             else
                 _weather.seconds = float(_run.submitted) / 60.f;
             const auto p = camera(cursor);
+            // Complete the static table before any bindless draw, including when POM is disabled.
+            if (!_heightReady)
+            {
+                for (const auto& m : _materials)
+                    if (m.depthMap)
+                        EX_TRY(screenPass(_heightBake, p, m.depthMap, {m.normal}));
+                _heightReady = true;
+                _heightBakes += _heightCount;
+            }
             // Capture the phase before denoiseShadows advances the history for the next frame.
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
@@ -5556,6 +5619,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<TemporalFrame> _tsrMotion{{"screen.vert", "BistroTSRMotion.frag"}};
         static constexpr const char* specularModes[] = {"off", "classic", "filtered"};
         int _specularAA = 2;
+        Pass<Params> _heightBake{{"screen.vert", "BistroHeight.frag"}};
+        static constexpr const char* pomModes[] = {"off", "low", "on", "high"};
+        static constexpr float pomScale[] = {0.f, .5f, 1.f, 1.5f};
+        int _pom = 2;
+        uint32_t _heightCount{}, _heightBakes{};
+        bool _heightReady{};
         static constexpr const char* biasModes[] = {"auto", "0", "-0.5", "-1", "0.5", "1"};
         static constexpr float biasValues[] = {0.f, -.5f, -1.f, .5f, 1.f};
         static_assert(IM_ARRAYSIZE(biasModes) == IM_ARRAYSIZE(biasValues) + 1);
