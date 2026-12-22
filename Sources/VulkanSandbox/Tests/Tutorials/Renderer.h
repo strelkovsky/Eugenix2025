@@ -115,6 +115,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* auxiliary{};
         Buffer* camera{};
         uint32_t compareMask{};
+        uint32_t materialMask{}; // Repeat textures eligible for material filtering.
         std::array<Texture*, 6> textures{};
         Texture* cube{};
         Texture* output{};
@@ -196,7 +197,14 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t maxDraws = 512;
         VkDeviceSize uniformBytesPerDraw = 256;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
-            nearestRepeatSampler{};
+            nearestRepeatSampler{}, anisotropicSampler{};
+        float materialAnisotropy = 1.f;
+
+        VkSampler materialSampler() const
+        {
+            return anisotropicSampler ? anisotropicSampler : repeatSampler;
+        }
+
         Buffer* uniforms{};
         Program pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};

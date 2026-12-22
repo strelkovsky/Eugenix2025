@@ -14,7 +14,10 @@ namespace Eugenix::Vulkan::Tutorial
     {
         static constexpr uint32_t rayBase = 512, tlasSlot = rayBase + 256, firstRow = tlasSlot + 1;
         static constexpr uint32_t rowSize = 18; // 15 bindings, binding 13 has four images.
-        static constexpr uint32_t samplerCount = 6;
+      public:
+        static constexpr uint32_t materialSlot = 6, samplerCount = materialSlot + 1;
+
+      private:
         struct Indices
         {
             uint32_t row;
@@ -111,8 +114,8 @@ namespace Eugenix::Vulkan::Tutorial
             maps.source = VK_DESCRIPTOR_MAPPING_SOURCE_HEAP_WITH_CONSTANT_OFFSET_EXT;
             maps.sourceData.constantOffset.heapOffset = compute ? rayBase * stride : 0;
             maps.sourceData.constantOffset.heapArrayStride = stride;
-            // All elements share the repeat sampler (slot 1, sampler array stride zero).
-            maps.sourceData.constantOffset.samplerHeapOffset = samplerStride;
+            // Ray alpha tests keep their original repeat sampler and explicit LOD.
+            maps.sourceData.constantOffset.samplerHeapOffset = (compute ? 1u : materialSlot) * samplerStride;
             if (compute)
             {
                 auto& scene = add(1, 1);

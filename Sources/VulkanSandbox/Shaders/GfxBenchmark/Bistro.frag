@@ -21,13 +21,17 @@ layout(binding = 6) uniform sampler2D normals;
 layout(binding = 7) uniform sampler2D properties;
 layout(binding = 8) uniform sampler2D emission;
 #endif
+// Material passes reuse the light projection fields. Depth and colour must
+// sample the same alpha mip, while static probe captures have zero bias.
+#define mipBias shafts.y
+
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 geometric;
 layout(location = 2) in vec2 uv;
 #ifdef DEPTH_ONLY
 void main()
 {
-    if (texture(albedo, uv).a < .38)
+    if (texture(albedo, uv, mipBias).a < .38)
         discard;
 }
 #else
@@ -68,15 +72,29 @@ vec3 mappedNormal(vec3 n, bool bc5, out float variance)
     vec3 bit = a * dx.y + b * dy.y;
     float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
     mat3 frame = mat3(t * scale, bit * scale, n);
+    // Use the same footprint for all normal modes. A negative colour bias
+    // should not turn into unstable specular detail on wet stone.
+    float lod;
+    if (shafts.z > 1.0)
+    {
+        // With AF the hardware LOD can follow the short axis. Use the longer
+        // texel gradient to prevent subpixel normal detail from flashing.
+        vec2 size = vec2(textureSize(normals, 0));
+        vec2 x = dx * size, y = dy * size;
+        float footprint = max(dot(x, x), dot(y, y));
+        lod = .5 * log2(max(footprint, 1e-8));
+    }
+    else
+        lod = textureQueryLod(normals, uv).y;
+    lod += max(0.0, mipBias);
     variance = 0.0;
     if (specularAA < 1.5)
-        return decodeMapped(frame, texture(normals, uv).xyz, bc5);
+        return decodeMapped(frame, textureLod(normals, uv, lod).xyz, bc5);
 
     // Overlap the four footprints to limit shimmer under projection jitter.
-    // The four samples use one common mip from the original UV derivatives.
     vec2 p = .375 * dx + .125 * dy;
     vec2 q = .375 * dy - .125 * dx;
-    float lod = textureQueryLod(normals, uv).y + log2(.85);
+    lod += log2(.85);
     vec3 mean = vec3(0);
     for (int i = 0; i < 4; ++i)
     {
@@ -104,7 +122,7 @@ void main()
 #else
     vec4 flags = material;
 #endif
-    vec4 base = texture(albedo, uv);
+    vec4 base = texture(albedo, uv, mipBias);
 #ifdef BINDLESS
     // Only the mesh paths set settings.w. All vertices of the meshlet carry the same color.
     if (settings.w != 0.0)
@@ -132,7 +150,7 @@ void main()
         flags.x -= 2.0;
     float normalVariance;
     vec3 n = mappedNormal(g, bc5, normalVariance);
-    vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, float(flags.w > 0.0));
+    vec2 rm = mix(vec2(.72, 0), texture(properties, uv, max(0.0, mipBias)).gb, float(flags.w > 0.0));
     if (usePBR())
     {
         if (flags.w > 0.0)
@@ -153,7 +171,7 @@ void main()
             rm.x = sqrt(sqrt(min(1.0, alpha * alpha + min(.12, screen + detail))));
         }
     }
-    vec3 emissive = texture(emission, uv).rgb * flags.z;
+    vec3 emissive = texture(emission, uv, mipBias).rgb * flags.z;
     if (flags.y > 1.0)
     {
         flags.y = 1.0;

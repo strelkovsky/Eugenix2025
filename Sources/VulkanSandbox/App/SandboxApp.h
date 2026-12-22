@@ -97,6 +97,7 @@ namespace Eugenix::Vulkan
 		bool demoteToHelper{};
 		bool optionalMultiDrawIndirect{};
 		bool optionalTextureCompressionBC{};
+		bool optionalSamplerAnisotropy{};
 		bool drawIndirectCount{};
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
@@ -509,7 +510,7 @@ namespace Eugenix::Vulkan
 
 				// Optional features negotiated on one adapter must not affect the next candidate.
 				auto config = _config.vulkan;
-				if (config.optionalMultiDrawIndirect || config.optionalTextureCompressionBC)
+				if (config.optionalMultiDrawIndirect || config.optionalTextureCompressionBC || config.optionalSamplerAnisotropy)
 				{
 					VkPhysicalDeviceFeatures supported{};
 					if (config.optionalMultiDrawIndirect && config.apiVersion >= VK_API_VERSION_1_2)
@@ -523,6 +524,8 @@ namespace Eugenix::Vulkan
 					}
 					else
 						vkGetPhysicalDeviceFeatures(device, &supported);
+					if (config.optionalSamplerAnisotropy)
+						config.enableSamplerAnisotropy = supported.samplerAnisotropy;
 					if (config.optionalTextureCompressionBC)
 						config.features.textureCompressionBC = supported.textureCompressionBC;
 					if (config.optionalMultiDrawIndirect)

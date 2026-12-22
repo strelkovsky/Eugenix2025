@@ -14,6 +14,7 @@
 #include "LocalShadows.h"
 #include "Weather.h"
 #include "Engine/Math/Cubemap.h"
+#include <bit>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -44,6 +45,17 @@ namespace Eugenix::Vulkan::Tutorial
             if (_textureMode.empty())
                 _textureMode = "rgba";
             _config.vulkan.optionalTextureCompressionBC = _textureMode != "rgba";
+            const auto af = Bistro::environment("EUGENIX_BISTRO_ANISOTROPY");
+            if (!af.empty())
+            {
+                const auto end = af.data() + af.size();
+                const auto parsed = std::from_chars(af.data(), end, _requestedAF);
+                if (parsed.ec != std::errc{} || parsed.ptr != end || !std::has_single_bit(_requestedAF) ||
+                    _requestedAF > 16)
+                    _requestedAF = 0;
+            }
+            _config.vulkan.optionalSamplerAnisotropy = _requestedAF > 1;
+            materialAnisotropy = float(_requestedAF);
             _config.vulkan.optionalMultiDrawIndirect = true;
             _config.vulkan.descriptorIndexing = true;
             _config.vulkan.meshShader = Bistro::environment("EUGENIX_BISTRO_MESH_SHADER") != "off";
@@ -251,7 +263,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else
                 EX_TRY(textureTable.init(_device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
-                                         repeatSampler, textures, capacity));
+                                         materialSampler(), textures, capacity));
             _bindless.program.usesTextureTable = true;
             _depthOnly.program.usesTextureTable = true;
             std::printf("Bistro texture table | %u / %u maps | %zu materials\n", textureTable.size, capacity,
@@ -784,6 +796,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            if (!_requestedAF)
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ANISOTROPY must be 1, 2, 4, 8 or 16");
+            const auto bias = Bistro::environment("EUGENIX_BISTRO_MIP_BIAS");
+            if (!bias.empty())
+            {
+                const auto found = std::find(std::begin(biasModes), std::end(biasModes), bias);
+                if (found == std::end(biasModes))
+                    return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MIP_BIAS must be auto, 0, -0.5, -1, 0.5 or 1");
+                _biasMode = int(found - std::begin(biasModes));
+            }
             const auto preset = Bistro::environment("EUGENIX_BISTRO_PROFILE");
             if (!preset.empty() && preset != "default" && preset != "performance")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PROFILE must be default or performance");
@@ -1397,6 +1419,21 @@ namespace Eugenix::Vulkan::Tutorial
         unsigned renderScale() const
         {
             return Resolution::scales[_activeLevel];
+        }
+
+        float mipBias() const
+        {
+            // Recover some detail lost at reduced resolution without fully undoing prefiltering.
+            if (!_biasMode)
+                return .5f * std::log2(float(renderScale()) / 100.f);
+            return biasValues[_biasMode - 1];
+        }
+
+        void cameraFiltering(Params& p) const
+        {
+            // The light-space projection is only needed by the later volumetric pass.
+            p.shafts.y = mipBias();
+            p.shafts.z = materialAnisotropy;
         }
 
         int requestedLevel() const
@@ -2104,6 +2141,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro filtering | AF %.2fx requested %u | bias %s effective %.4f\n",
+                                materialAnisotropy, _requestedAF, biasModes[_biasMode], mipBias());
                     std::printf("Bistro specular AA %s\n", specularModes[_pbr ? _specularAA : 0]);
                     std::printf("Bistro temporal stability %s\n", useTAA() && _stability ? "on" : "off");
                     std::printf("Bistro TSR %u%% | render %ux%u | output %ux%u\n", renderScale(),
@@ -2359,6 +2398,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _ssr = !_ssr;
                 _ssrMask = false;
+                restart();
+            }
+            if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_F7, false))
+            {
+                _biasMode = (_biasMode + 1) % IM_ARRAYSIZE(biasModes);
                 restart();
             }
             if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_PageDown, false))
@@ -3044,6 +3088,10 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (ImGui::Checkbox("Physically based lighting (B)", &_pbr))
                         changeLighting();
+                    ImGui::Text("Material AF %.2fx (requested %ux)   LOD bias %+.3f",
+                                materialAnisotropy, _requestedAF, mipBias());
+                    if (ImGui::Combo("Mip LOD bias (F7)", &_biasMode, biasModes, IM_ARRAYSIZE(biasModes)))
+                        restart();
                     if (_pbr && ImGui::Combo("Specular AA (Page Down)", &_specularAA, specularModes,
                                              IM_ARRAYSIZE(specularModes)))
                         changeLighting();
@@ -3529,6 +3577,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& m = _materials[material];
             pass.params.material = Bistro::materialFlags(m);
             // Binding 10 belongs to the lighting pass and survives material switches.
+            bindings.materialMask = 0xf; // Only the four material maps, never depth or lighting LUTs.
             bindings.textures[0] = m.albedo;
             bindings.textures[1] = m.normal;
             bindings.textures[2] = m.properties ? m.properties : m.normal;
@@ -3639,6 +3688,8 @@ namespace Eugenix::Vulkan::Tutorial
             // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
             bindings = {};
             p.eye = origin;
+            p.shafts.y = 0.f;
+            p.shafts.z = materialAnisotropy;
             // The probe is static. Capture the settled film without animated ripples.
             if (useWeather())
                 p.weather.x = 1.f;
@@ -3754,6 +3805,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                                   : _surface;
             use(surface);
             surface.params = p;
+            cameraFiltering(surface.params);
             if (useContacts() && !usesGBuffer())
                 surface.params.sun.w = -1.f;
             // Bindless shading gets material flags from the table. The task stage uses these
@@ -3840,6 +3892,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.vertices = _gpuMaterials};
             use(_depthOnly);
             _depthOnly.params = p;
+            cameraFiltering(_depthOnly.params);
             EX_TRY(bindDraw());
             vkCmdDrawIndexedIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
                                      sizeof(VkDrawIndexedIndirectCommand));
@@ -5503,6 +5556,11 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<TemporalFrame> _tsrMotion{{"screen.vert", "BistroTSRMotion.frag"}};
         static constexpr const char* specularModes[] = {"off", "classic", "filtered"};
         int _specularAA = 2;
+        static constexpr const char* biasModes[] = {"auto", "0", "-0.5", "-1", "0.5", "1"};
+        static constexpr float biasValues[] = {0.f, -.5f, -1.f, .5f, 1.f};
+        static_assert(IM_ARRAYSIZE(biasModes) == IM_ARRAYSIZE(biasValues) + 1);
+        unsigned _requestedAF = 4;
+        int _biasMode{};
         bool _taa = true, _stability = true;
         float _taaSharpen = .35f;
         Bistro::MotionBlur _blur;

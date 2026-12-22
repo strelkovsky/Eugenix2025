@@ -66,6 +66,7 @@ void releaseResources() final
     heaps.reset();
     vkDestroyPipelineLayout(_device, layout, nullptr);
     vkDestroyDescriptorSetLayout(_device, bindings, nullptr);
+    vkDestroySampler(_device, anisotropicSampler, nullptr);
     vkDestroySampler(_device, repeatSampler, nullptr);
     vkDestroySampler(_device, panoramaSampler, nullptr);
     vkDestroySampler(_device, sampler, nullptr);

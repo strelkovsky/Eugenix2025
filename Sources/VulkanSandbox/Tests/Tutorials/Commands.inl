@@ -53,7 +53,7 @@ Result<> createSetBindings()
 
 Result<> createBindings()
 {
-    std::array<VkSamplerCreateInfo, 6> filters{};
+    std::array<VkSamplerCreateInfo, DescriptorHeaps::samplerCount> filters{};
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = si.minFilter = VK_FILTER_LINEAR;
     si.maxLod = VK_LOD_CLAMP_NONE;
@@ -63,6 +63,20 @@ Result<> createBindings()
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &sampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     filters[1] = si;
+    auto& material = filters[DescriptorHeaps::materialSlot];
+    material = si;
+    if (_config.vulkan.enableSamplerAnisotropy && materialAnisotropy > 1.f)
+    {
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+        materialAnisotropy = std::min(materialAnisotropy, props.limits.maxSamplerAnisotropy);
+        material.anisotropyEnable = VK_TRUE;
+        material.maxAnisotropy = materialAnisotropy;
+        EX_TRY(checkResult(vkCreateSampler(_device, &material, nullptr, &anisotropicSampler),
+                           "vkCreateSampler (material)"));
+    }
+    else
+        materialAnisotropy = 1.f;
     EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
     si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     filters[2] = si;
@@ -87,7 +101,7 @@ Result<> createBindings()
         auto status = heaps->init(_device, _physicalDevice, _deviceMemoryProperties, frameCount(), maxDraws,
                                   sizeof(Push), cacheHeapDescriptors, preferLocalHeaps,
                                   {sampler, repeatSampler, panoramaSampler, nearestSampler,
-                                   nearestRepeatSampler, compareSampler}, filters);
+                                   nearestRepeatSampler, compareSampler, materialSampler()}, filters);
         if (!status)
         {
             if (status.error().result == VK_ERROR_DEVICE_LOST)
@@ -161,6 +175,8 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
         if (i != 12)
             ++sampledImages;
         auto filter = t->repeat ? repeatSampler : sampler;
+        if (t->repeat && (in.materialMask & (1u << (i - 5))))
+            filter = materialSampler();
         if (t->panorama)
             filter = panoramaSampler;
         if (t->nearest)
