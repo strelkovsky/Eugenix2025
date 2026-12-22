@@ -87,7 +87,7 @@ float sunVisibility(vec3 dir, float path, float tau, float jitter, float farPath
     float slope = material.z * (max(0.0, eye.y + dir.y * path) - max(0.0, eye.y));
     float opacity = 1.0 - exp(-tau);
     float densityChange = 1.0 - exp(-slope);
-    vec3 start = (lightVP * eye).xyz;
+    vec3 start = (lightVP * vec4(eye, 1)).xyz;
     vec3 delta = (lightVP * vec4(dir * path, 0)).xyz;
     float sum = 0.0;
     for (int i = 0; i < count; ++i)
@@ -181,7 +181,7 @@ void main()
         return;
     }
 
-    vec3 start = (lightVP * eye).xyz;
+    vec3 start = (lightVP * vec4(eye, 1)).xyz;
     vec3 stepSize = (lightVP * vec4(ray * (path / (dist * 24.0)), 0)).xyz;
     float lit = 0.0;
     for (int i = 0; i < 24; ++i)

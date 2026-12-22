@@ -29,7 +29,7 @@ def parse_case(value):
 def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_ssr=None, ao=None, aa=None,
                 contacts=None, volumetrics=None, sky=None, exposure=None, bloom=None, grade=None, dof=None,
                 motion_blur=None, ssgi=None, shadows=None, csm=None, local_shadows=None, weather=None, clouds=None,
-                god_rays=None, droplets=None, wind=None, shadow_cache=None, tsr=None, drs=None, stability=None):
+                god_rays=None, droplets=None, wind=None, shadow_cache=None, tsr=None, drs=None, stability=None, specular_aa=None):
     # Retain asset paths but isolate the comparison from previous experiments in this shell.
     paths = ("EUGENIX_BISTRO_DDS", "EUGENIX_BISTRO_GEOMETRY_DIR")
     env = {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_") or k in paths}
@@ -48,6 +48,8 @@ def environment(case, lighting=None, ibl=None, probes=None, ssr=None, temporal_s
         env["EUGENIX_BISTRO_AO"] = ao
     if aa:
         env["EUGENIX_BISTRO_AA"] = aa
+    if specular_aa:
+        env["EUGENIX_BISTRO_SPECULAR_AA"] = specular_aa
     if stability:
         env["EUGENIX_BISTRO_STABILITY"] = stability
     if drs:
@@ -128,7 +130,7 @@ def resolution_stats(tour, tsr, drs):
 
 def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr, ao, aa, contacts,
               volumetrics, sky, exposure, bloom, grade, dof, motion_blur, ssgi, shadows, csm, local_shadows, weather, clouds,
-              god_rays, droplets, wind, shadow_cache, tsr="off", drs=None, stability="on"):
+              god_rays, droplets, wind, shadow_cache, tsr="off", drs=None, stability="on", specular_aa=None):
     header, *tours = log.split("Bistro camera run | tour")
     if "Bistro GPU passes: N/A" in log and " queries)" not in log:
         print("GPU timestamps unavailable")
@@ -200,6 +202,10 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
         if active != (stability if aa == "taa" else "off"):
             raise RuntimeError(f"Unexpected temporal stability setting {active}")
         resolution = resolution_stats(tour, tsr, drs)
+        actual_specular = extract(r"Bistro specular AA (off|classic|filtered)", tour)[1]
+        expected = specular_aa or ("filtered" if lighting == "pbr" else "off")
+        if actual_specular != expected:
+            raise RuntimeError(f"Expected specular AA {expected}, got {actual_specular}")
         if actual_aa != aa:
             raise RuntimeError(f"Expected AA {aa}, got {actual_aa}")
         required = (f"Bistro lighting model {lighting} |", "Bistro camera LOD budget | 1 px", "Bistro LOD auto |",
@@ -302,7 +308,7 @@ def parse_log(log, case, warmup, runs, lighting, ibl, probes, ssr, temporal_ssr,
                          volumetrics=actual_volume, sky=actual_sky, exposure=actual_exposure, bloom=actual_bloom,
                          grade=actual_grade, dof=actual_dof, motion_blur=actual_blur, ssgi=gi[1],
                          god_rays=shafts[1], cloud_shadow=int(shafts[2]), cloud_shadow_builds=int(shafts[3]),
-                         tsr="auto" if drs else tsr, stability=active, **resolution,
+                         tsr="auto" if drs else tsr, stability=active, specular_aa=actual_specular, **resolution,
                          wind=wind, wind_amplitude=amplitude, wind_margin=float(foliage[3]),
                          clouds=clouds, weather=weather, droplets=lens[1], drops=drops, shelter=shelter,
                          local_shadows=local[1], local_atlas=local[2], local_builds=int(local[3]),
@@ -328,13 +334,13 @@ def measure(case, args):
                           args.ao, args.aa, args.contacts, args.volumetrics, args.sky, args.exposure, args.bloom,
                           args.grade, args.dof, args.motion_blur, args.ssgi, args.shadows, args.csm,
                           args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind,
-                          args.shadow_cache, args.tsr, args.drs, args.stability)
+                          args.shadow_cache, args.tsr, args.drs, args.stability, args.specular_aa)
         log = run_window(args.exe, Path(folder), env, repeat)
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
                      args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi,
                      args.shadows, args.csm, args.local_shadows, args.weather, args.clouds, args.god_rays,
-                     args.droplets, args.wind, args.shadow_cache, args.tsr, args.drs, args.stability)
+                     args.droplets, args.wind, args.shadow_cache, args.tsr, args.drs, args.stability, args.specular_aa)
 
 
 def main():
@@ -348,6 +354,8 @@ def main():
     parser.add_argument("--ssr", choices=("on", "off"), help="Default on with IBL")
     parser.add_argument("--temporal-ssr", choices=("on", "off"), help="Default on with SSR")
     parser.add_argument("--ao", choices=("ssao", "gtao", "temporal"), help="Default temporal for PBR, SSAO for legacy")
+    parser.add_argument("--specular-aa", choices=("off", "classic", "filtered"),
+                        help="Specular filtering, default filtered for PBR and off for legacy")
     parser.add_argument("--stability", choices=("on", "off"), default="on",
                         help="Temporal stability and anti-ghosting for TAA and TSR")
     parser.add_argument("--drs", type=int, metavar="FPS", help="Dynamic resolution GPU target, 30 to 360 FPS")
@@ -382,6 +390,9 @@ def main():
     parser.add_argument("--runs", type=int, choices=range(1, 16), default=5)
     parser.add_argument("--csv", type=Path, help="New CSV file including warmup tours")
     args = parser.parse_args()
+    if args.lighting == "legacy" and args.specular_aa not in (None, "off"):
+        parser.error("--specular-aa classic/filtered requires --lighting pbr")
+    args.specular_aa = args.specular_aa or ("filtered" if args.lighting == "pbr" else "off")
     if args.ibl == "on" and args.lighting == "legacy":
         parser.error("--ibl on requires --lighting pbr")
     args.ibl = args.ibl or ("on" if args.lighting == "pbr" else "off")
@@ -454,7 +465,7 @@ def main():
     for case in args.cases:
         print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, TSR {args.tsr}, DRS {args.drs}, "
-              f"stability {args.stability}, contacts {args.contacts}, "
+              f"stability {args.stability}, specular AA {args.specular_aa}, contacts {args.contacts}, "
               f"volumetrics {args.volumetrics}, god rays {args.god_rays}, sky {args.sky}, clouds {args.clouds}, weather {args.weather}, "
               f"wind {args.wind}, shadow cache {args.shadow_cache}, droplets {args.droplets}, exposure {args.exposure}, bloom {args.bloom}, "
               f"grade {args.grade}, DOF {args.dof}, motion blur {args.motion_blur}, SSGI {args.ssgi}, shadows {args.shadows}, CSM {args.csm}, local shadows {args.local_shadows})", flush=True)

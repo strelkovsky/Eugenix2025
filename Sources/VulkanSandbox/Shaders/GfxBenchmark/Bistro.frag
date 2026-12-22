@@ -50,18 +50,46 @@ layout(binding = 11) uniform sampler2D lampAtlas;
 #include "BistroWet.glsl"
 #include "BistroWindows.glsl"
 
-// Cotangent frame from world-space derivatives, including mirrored UVs.
-vec3 mappedNormal(vec3 n, bool bc5)
+vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
 {
-    vec3 a = cross(dFdy(world), n);
-    vec3 b = cross(n, dFdx(world));
-    vec3 t = a * dFdx(uv).x + b * dFdy(uv).x;
-    vec3 bit = a * dFdx(uv).y + b * dFdy(uv).y;
-    float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
-    vec3 m = texture(normals, uv).xyz * 2.0 - 1.0;
+    vec3 m = texel * 2.0 - 1.0;
     if (bc5)
         m.z = sqrt(max(0.0, 1.0 - dot(m.xy, m.xy)));
-    return normalize((t * m.x + bit * m.y) * scale + n * max(.08, m.z));
+    return normalize(frame * vec3(m.xy, max(.08, m.z)));
+}
+
+// Cotangent frame from world-space derivatives, including mirrored UVs.
+vec3 mappedNormal(vec3 n, bool bc5, out float variance)
+{
+    vec2 dx = dFdx(uv), dy = dFdy(uv);
+    vec3 a = cross(dFdy(world), n);
+    vec3 b = cross(n, dFdx(world));
+    vec3 t = a * dx.x + b * dy.x;
+    vec3 bit = a * dx.y + b * dy.y;
+    float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
+    mat3 frame = mat3(t * scale, bit * scale, n);
+    variance = 0.0;
+    if (specularAA < 1.5)
+        return decodeMapped(frame, texture(normals, uv).xyz, bc5);
+
+    // Overlap the four footprints to limit shimmer under projection jitter.
+    // The four samples use one common mip from the original UV derivatives.
+    vec2 p = .375 * dx + .125 * dy;
+    vec2 q = .375 * dy - .125 * dx;
+    float lod = textureQueryLod(normals, uv).y + log2(.85);
+    vec3 mean = vec3(0);
+    for (int i = 0; i < 4; ++i)
+    {
+        vec2 offset = i < 2 ? p : q;
+        vec2 st = uv + ((i & 1) == 0 ? offset : -offset);
+        vec3 texel = textureLod(normals, st, lod).xyz;
+        mean += decodeMapped(frame, texel, bc5);
+    }
+    mean *= .25;
+    // E[|N|²] - |E[N]|² for unit vectors. Reconstruct BC5 Z before averaging.
+    float length2 = dot(mean, mean);
+    variance = max(0.0, 1.0 - length2);
+    return length2 > 1e-8 ? mean * inversesqrt(length2) : n;
 }
 
 void main()
@@ -102,21 +130,28 @@ void main()
     bool bc5 = flags.x >= 2.0;
     if (bc5)
         flags.x -= 2.0;
-    vec3 n = mappedNormal(g, bc5);
+    float normalVariance;
+    vec3 n = mappedNormal(g, bc5, normalVariance);
     vec2 rm = mix(vec2(.72, 0), texture(properties, uv).gb, float(flags.w > 0.0));
     if (usePBR())
     {
         if (flags.w > 0.0)
             rm.x *= flags.w;
 
+        float amplitude = 1.0;
         if (weather.x > 0.0 && flags.x == 0.0 && flags.y == 0.0 && flags.z == 0.0)
-            wetSurface(world, g, pavement, base.rgb, n, rm.x);
+            amplitude = wetSurface(world, g, pavement, base.rgb, n, rm.x);
 
-        // Widen subpixel highlights before the forward/G-buffer split.
-        vec3 dx = dFdx(n), dy = dFdy(n);
-        float variance = min(.12, .15 * (dot(dx, dx) + dot(dy, dy)));
-        float alpha = rm.x * rm.x;
-        rm.x = sqrt(sqrt(min(1.0, alpha * alpha + variance)));
+        if (specularAA > .5)
+        {
+            // Inter-pixel gradients include curvature and rain ripples. Add
+            // intra-pixel normal variance in GGX alpha² space before packing.
+            vec3 dx = dFdx(n), dy = dFdy(n);
+            float screen = .15 * (dot(dx, dx) + dot(dy, dy));
+            float detail = .55 * normalVariance * amplitude * amplitude;
+            float alpha = rm.x * rm.x;
+            rm.x = sqrt(sqrt(min(1.0, alpha * alpha + min(.12, screen + detail))));
+        }
     }
     vec3 emissive = texture(emission, uv).rgb * flags.z;
     if (flags.y > 1.0)

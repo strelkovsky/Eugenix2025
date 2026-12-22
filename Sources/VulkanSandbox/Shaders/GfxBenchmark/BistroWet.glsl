@@ -28,11 +28,12 @@ vec2 rippleSlope(vec2 p, float time)
     return d * (sin(wave * 100.0) * envelope / max(r, .005));
 }
 
-void wetSurface(vec3 point, vec3 g, bool pavement, inout vec3 base, inout vec3 n, inout float roughness)
+// Return the surviving normal-map amplitude for specular variance filtering.
+float wetSurface(vec3 point, vec3 g, bool pavement, inout vec3 base, inout vec3 n, inout float roughness)
 {
     float wet = weather.x * smoothstep(.04, .85, g.y);
     if (wet <= 0.0 || rainExposure(lampAtlas, point) == 0.0)
-        return;
+        return 1.0;
 
     float pool = 0.0;
     vec2 slope = vec2(0);
@@ -56,5 +57,7 @@ void wetSurface(vec3 point, vec3 g, bool pavement, inout vec3 base, inout vec3 n
     base *= 1.0 - .29 * wet - .23 * pool;
     float film = min(roughness, .12 + .22 * roughness);
     roughness = mix(mix(roughness, film, wet), .085, pool);
-    n = normalize(mix(n, g, .18 * wet + .81 * pool) + vec3(slope.x, 0, slope.y));
+    float flatten = .18 * wet + .81 * pool;
+    n = normalize(mix(n, g, flatten) + vec3(slope.x, 0, slope.y));
+    return 1.0 - flatten;
 }

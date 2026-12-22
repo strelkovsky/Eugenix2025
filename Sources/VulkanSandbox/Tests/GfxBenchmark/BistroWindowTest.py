@@ -29,6 +29,8 @@ def run_window(exe, folder, env, exercise):
             # Integer arguments are function keys F1-F10. GLFW also needs a scan code.
             if isinstance(button, int):
                 key, scan = 0x6f + button, 0x3a + button
+            elif button == "PageDown":
+                key, scan = 0x22, 0x151
             elif button == "PageUp":
                 key, scan = 0x21, 0x149
             elif button in ("Home", "End"):

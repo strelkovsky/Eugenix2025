@@ -86,7 +86,9 @@ namespace Eugenix::Vulkan::Tutorial
         struct alignas(16) Params
         {
             mat4 vp, inverseVP, lightVP;
-            vec4 eye, sun, settings, material, positionStep;
+            vec3 eye;
+            float specularAA;
+            vec4 sun, settings, material, positionStep;
             vec4 probeFrame;
             std::array<ReflectionProbe, localProbeCount> probes;
             vec4 shadowFilter;
@@ -96,7 +98,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
         };
-        static_assert(sizeof(Params) == 768);
+        static_assert(offsetof(Params, specularAA) == 204 && sizeof(Params) == 768);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -955,6 +957,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (!lighting.empty() && lighting != "legacy" && lighting != "pbr")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LIGHTING must be legacy or pbr");
             _pbr = lighting != "legacy";
+            const auto specular = Bistro::environment("EUGENIX_BISTRO_SPECULAR_AA");
+            if (!specular.empty() && specular != "off" && specular != "classic" && specular != "filtered")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SPECULAR_AA must be off, classic or filtered");
+            _specularAA = specular == "off" ? 0 : specular == "classic" ? 1 : 2;
             const auto aa = Bistro::environment("EUGENIX_BISTRO_AA");
             if (!aa.empty() && aa != "fxaa" && aa != "taa")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_AA must be fxaa or taa");
@@ -2098,6 +2104,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 _contactLength, _contactStrength);
                     std::printf("Bistro AA %s | frames since cut %u | sharpen %.2f\n",
                                 useTAA() ? "taa" : "fxaa", _taaFrame, useTAA() ? _taaSharpen : 0.f);
+                    std::printf("Bistro specular AA %s\n", specularModes[_pbr ? _specularAA : 0]);
                     std::printf("Bistro temporal stability %s\n", useTAA() && _stability ? "on" : "off");
                     std::printf("Bistro TSR %u%% | render %ux%u | output %ux%u\n", renderScale(),
                                 _renderExtent.width, _renderExtent.height, extent.width, extent.height);
@@ -2353,6 +2360,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _ssr = !_ssr;
                 _ssrMask = false;
                 restart();
+            }
+            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_PageDown, false))
+            {
+                _specularAA = _specularAA ? _specularAA - 1 : 2;
+                changeLighting();
             }
             if (shortcuts && useTAA() && ImGui::IsKeyPressed(ImGuiKey_PageUp, false))
             {
@@ -3032,6 +3044,9 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (ImGui::Checkbox("Physically based lighting (B)", &_pbr))
                         changeLighting();
+                    if (_pbr && ImGui::Combo("Specular AA (Page Down)", &_specularAA, specularModes,
+                                             IM_ARRAYSIZE(specularModes)))
+                        changeLighting();
                     if (_pbr && _maxLightGroup)
                     {
                         if (ImGui::Checkbox("Image-based lighting (I)", &_ibl))
@@ -3489,7 +3504,8 @@ namespace Eugenix::Vulkan::Tutorial
                 p.cascades = Bistro::CascadedShadows::fit(p.lightVP, eye, forward,
                                                           std::tan(.5f * radians(verticalFov)), aspect);
             }
-            p.eye = vec4(eye, 1);
+            p.eye = eye;
+            p.specularAA = _pbr ? float(_specularAA) : 0.f;
             // Zero for legacy, negative for analytic PBR, positive for IBL intensity.
             p.positionStep = vec4(_positionStep, useIBL() ? _iblIntensity : (_pbr ? -1.f : 0.f));
             p.sun = vec4(sun, 0);
@@ -3622,7 +3638,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
             bindings = {};
-            p.eye = vec4(origin, 1);
+            p.eye = origin;
             // The probe is static. Capture the settled film without animated ripples.
             if (useWeather())
                 p.weather.x = 1.f;
@@ -5485,6 +5501,8 @@ namespace Eugenix::Vulkan::Tutorial
         Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};
         Pass<TemporalFrame> _tsrResolve{{"screen.vert", "BistroTSR.frag"}};
         Pass<TemporalFrame> _tsrMotion{{"screen.vert", "BistroTSRMotion.frag"}};
+        static constexpr const char* specularModes[] = {"off", "classic", "filtered"};
+        int _specularAA = 2;
         bool _taa = true, _stability = true;
         float _taaSharpen = .35f;
         Bistro::MotionBlur _blur;

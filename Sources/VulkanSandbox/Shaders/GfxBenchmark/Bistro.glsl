@@ -17,7 +17,8 @@ layout(std140, binding = 0) uniform Frame
     mat4 vp;
     mat4 inverseVP;
     mat4 lightVP;
-    vec4 eye;
+    vec3 eye;
+    float specularAA; // 0: material only, 1: derivatives, 2: filtered normals and variance.
     vec4 sun;
     vec4 settings; // Exposure, bloom, haze, first downsample.
     vec4 material; // Foliage, glass, emissive map, roughness scale (zero without a map).
