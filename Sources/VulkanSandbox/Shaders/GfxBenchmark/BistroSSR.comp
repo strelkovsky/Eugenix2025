@@ -17,7 +17,7 @@ vec3 projectPixel(vec4 clip, vec2 size)
 
 // Traverse a projected segment in pixel coordinates. Level zero is the final
 // depth buffer. Higher levels contain minimum depth for conservative skipping.
-float traceReflection(vec3 origin, vec3 ray, out vec2 hitUV, out float footprint)
+float traceReflection(vec3 origin, vec3 ray, vec2 offset, out vec2 hitUV, out float footprint)
 {
     vec4 start = vp * vec4(origin, 1);
     vec4 direction = vp * vec4(ray, 0);
@@ -31,6 +31,7 @@ float traceReflection(vec3 origin, vec3 ray, out vec2 hitUV, out float footprint
     vec2 size = vec2(extent);
     vec3 a = projectPixel(start, size);
     vec3 delta = projectPixel(start + direction * lengthLimit, size) - a;
+    a.xy += offset;
     float span = max(abs(delta.x), abs(delta.y));
     if (span < 2.0)
         return 0.0;
@@ -130,12 +131,32 @@ vec4 resolveReflection(ivec2 pixel)
 
     vec2 hitUV;
     float footprint;
-    float weight = traceReflection(world + g * .035, r, hitUV, footprint);
+#ifdef SSR_REFERENCE
+    // Capture only. Supersample the projected ray over one pixel on the same depth hierarchy.
+    float weight = 0.0;
+    vec3 weightedHit = vec3(0);
+    for (int i = 0; i < 16; ++i)
+    {
+        vec2 shift = (vec2(i % 4, i / 4) + .5) * .25 - .5;
+        float w = traceReflection(world + g * .035, r, shift, hitUV, footprint);
+        if (w > 0.0)
+        {
+            weight += w;
+            weightedHit += w * filteredHit(hitUV, min(5.0, rough * rough * footprint * .25));
+        }
+    }
+    if (weight <= 0.0)
+        return vec4(0);
+    vec3 hit = weightedHit / weight;
+    weight /= 16.0;
+#else
+    float weight = traceReflection(world + g * .035, r, vec2(0), hitUV, footprint);
     if (weight <= 0.0)
         return vec4(color, 0);
 
-    weight *= 1.0 - smoothstep(.26, .54, rough);
     vec3 hit = filteredHit(hitUV, min(5.0, rough * rough * footprint * .25));
+#endif
+    weight *= 1.0 - smoothstep(.26, .54, rough);
     vec3 f0 = materialF0(base, rm.y, flags.y);
     vec3 response = specularResponse(brdfLut, f0, clamp(nv, .001, 1.0), rough);
     // The shaded HDR input already contains the probes. Replace only their

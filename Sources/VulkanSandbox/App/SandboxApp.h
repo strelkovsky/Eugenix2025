@@ -108,6 +108,8 @@ namespace Eugenix::Vulkan
 		bool descriptorIndexing{};
 		bool shaderFloat16{};
 		uint32_t fp16VectorWidth{};
+		VkShaderStageFlagBits fp16VectorStage = VK_SHADER_STAGE_COMPUTE_BIT;
+		bool vectorDeviceScope{};
 		bool meshShader{};
 		bool taskShader{};
 		bool meshShaderQueries{};
@@ -864,14 +866,19 @@ namespace Eugenix::Vulkan
 				}
 
 				if (config.shaderFloat16 && vectors.cooperativeVector && support.vulkanMemoryModel &&
-					supportsFp16Product(_instance, _physicalDevice, config.fp16VectorWidth))
+					(!config.vectorDeviceScope || support.vulkanMemoryModelDeviceScope) &&
+					supportsFp16Product(_instance, _physicalDevice, config.fp16VectorWidth, config.fp16VectorStage))
 				{
 					// glslc emits OpMemoryModel Logical Vulkan for cooperative vector operations.
 					if (config.drawIndirectCount)
+					{
 						v12.vulkanMemoryModel = VK_TRUE;
+						v12.vulkanMemoryModelDeviceScope = config.vectorDeviceScope;
+					}
 					else
 					{
 						memoryModel.vulkanMemoryModel = VK_TRUE;
+						memoryModel.vulkanMemoryModelDeviceScope = config.vectorDeviceScope;
 						chain(&memoryModel);
 					}
 					vectors.cooperativeVectorTraining = VK_FALSE;

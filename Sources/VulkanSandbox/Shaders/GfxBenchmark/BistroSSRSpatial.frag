@@ -1,8 +1,13 @@
 #version 460
+#ifdef SSR_NV
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_NV_cooperative_vector : require
+#endif
 #include "Bistro.glsl"
 #define SSR_FILTER
 #include "BistroGBuffer.glsl"
 #include "BistroSSRFilter.glsl"
+#include "BistroSSRNetwork.glsl"
 
 layout(binding = 7) uniform sampler2D sceneColor;
 layout(location = 0) out vec4 resolved;
@@ -18,6 +23,10 @@ vec4 filterReflection(ivec2 pixel, vec4 center)
     vec3 normal = octDecode(center.yz);
     vec4 sum = value;
     float weights = 1.0;
+#ifdef SSR_ADAPTIVE
+    float support = 0.0, spread = 0.0, confidenceSpread = 0.0, peak = 0.0;
+    vec4 neighbors = vec4(0);
+#endif
     float strength = mix(.18, .8, smoothstep(.1, .42, center.w));
     for (int y = -1; y <= 1; ++y)
     for (int x = -1; x <= 1; ++x)
@@ -34,10 +43,48 @@ vec4 filterReflection(ivec2 pixel, vec4 center)
         vec4 neighbor = texelFetch(reflections, at, 0);
         float delta = neighbor.a - value.a;
         w *= strength * (x * y == 0 ? 1.0 : .5) / (1.0 + 8.0 * delta * delta);
+#ifdef SSR_ADAPTIVE
+        support += w;
+        neighbors += w * neighbor;
+        float distanceRGB = length(neighbor.rgb - value.rgb);
+        spread += w * distanceRGB;
+        confidenceSpread += w * abs(delta);
+        peak = max(peak, w * distanceRGB);
+#endif
         sum += w * neighbor;
         weights += w;
     }
-    return sum / weights;
+    vec4 classic = sum / weights;
+#ifdef SSR_ADAPTIVE
+    if (support > 1e-4)
+    {
+        vec4 mean = neighbors / support;
+        vec4 raw = texelFetch(rawSSR, pixel, 0);
+        float c = length(value.rgb);
+        float m = length(mean.rgb);
+        float r = length(raw.rgb);
+        float temporalDelta = length(raw.rgb - value.rgb);
+        float spatialDelta = length(mean.rgb - value.rgb);
+        float norm = 1.0 / (.002 + c + m + r);
+        float features[16] = float[16](
+            center.w * 2.0, value.a, raw.a, abs(raw.a - value.a),
+            support / weights, confidenceSpread / support, c * norm, r * norm,
+            spatialDelta * norm, min(2.0, spread / support * norm), min(2.0, peak * norm), c / (.05 + c),
+            temporalDelta * norm, length(raw.rgb - mean.rgb) * norm,
+            temporalDelta / (.005 + temporalDelta), 1.0);
+        vec3 prediction = classic.rgb;
+#if defined(SSR_NV) || defined(SSR_SCALAR)
+        // The network controls only the RGB blend. Never feed predictions back into history.
+        float amount = ssrAmount(features) * min(1.0, (support / weights) / .15);
+        prediction = mix(value.rgb, mean.rgb, amount);
+#endif
+#ifdef SSR_CAPTURE
+        collectSSR(pixel, features, raw, classic, value.rgb, prediction);
+#endif
+        classic.rgb = prediction;
+    }
+#endif
+    return classic;
 }
 
 void main()

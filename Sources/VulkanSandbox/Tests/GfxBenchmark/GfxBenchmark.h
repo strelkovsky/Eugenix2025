@@ -10,6 +10,8 @@
 #include "MotionBlur.h"
 #include "DynamicResolution.h"
 #include "ScreenSpaceGI.h"
+#include "SSRCapture.h"
+#include "SSRWeights.h"
 #include "CascadedShadows.h"
 #include "LocalShadows.h"
 #include "Weather.h"
@@ -32,6 +34,16 @@ namespace Eugenix::Vulkan::Tutorial
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
             _config.vulkan.memoryBudget = true;
+            if (_ssrMode == "neural")
+            {
+                _config.vulkan.shaderFloat16 = true;
+                _config.vulkan.fp16VectorWidth = 16;
+                _config.vulkan.fp16VectorStage = VK_SHADER_STAGE_FRAGMENT_BIT;
+                // Existing Bistro shaders use device-scope atomics alongside the NV shader.
+                _config.vulkan.vectorDeviceScope = true;
+            }
+            if (_ssrCapture.enabled())
+                _config.vulkan.features.fragmentStoresAndAtomics = VK_TRUE;
             _config.vulkan.descriptorHeap =
                 Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP") == "on" &&
                 Bistro::environment("EUGENIX_BISTRO_DESCRIPTOR_HEAP_EXTENSION") != "off";
@@ -1144,6 +1156,21 @@ namespace Eugenix::Vulkan::Tutorial
             if (!temporalSSR.empty() && temporalSSR != "on" && temporalSSR != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_TEMPORAL_SSR must be on or off");
             _temporalSSR = temporalSSR != "off";
+            if (!_ssrMode.empty() && _ssrMode != "classic" && _ssrMode != "neural" && _ssrMode != "scalar")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_SSR_DENOISER must be classic, neural or scalar");
+            _neuralSSR = _ssrMode == "neural" || _ssrMode == "scalar";
+            if (_neuralSSR)
+            {
+                // Both paths decode the same FP16 weights. Only the NV path requires shaderFloat16.
+                std::vector<uint32_t> packed(Bistro::ssrWeights.begin(), Bistro::ssrWeights.end());
+                EX_ASSIGN(_ssrWeights, geometryBuffer(packed, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
+                if (_ssrMode == "neural" && !_config.vulkan.fp16VectorWidth)
+                    std::puts("Bistro cooperative vectors unavailable, using scalar SSR");
+            }
+            if (_ssrCapture.enabled())
+                EX_ASSIGN(_ssrCapture.records, storage(Bistro::SSRCapture::bytes));
+            std::printf("Bistro SSR denoiser | %s | capture %s\n", ssrFilterName(),
+                        _ssrCapture.enabled() ? "on" : "off");
 
             const auto probes = Bistro::environment("EUGENIX_BISTRO_PROBES");
             if (!probes.empty() && probes != "global" && probes != "local" && probes != "corrected")
@@ -1451,7 +1478,7 @@ namespace Eugenix::Vulkan::Tutorial
             Texture *sceneColor{}, *depth{}, *hdr{}, *air{}, *lens{};
             std::array<Texture*, 6> bloom{};
             std::array<Texture*, 3> gbuffer{};
-            Texture *pyramid{}, *atlas{}, *ssrColor{}, *ssrReceiver{}, *aoRaw{};
+            Texture *pyramid{}, *atlas{}, *ssrColor{}, *ssrReceiver{}, *ssrReference{}, *aoRaw{};
             Texture *sunMask{}, *filteredMask{};
             std::array<Texture*, 2> shadowHistory{}, ssrHistory{}, giHistory{}, aoHistory{};
 
@@ -1817,6 +1844,11 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 EX_ASSIGN(_targets->ssrReceiver, texture(_renderExtent));
                 _profiler.memory.targets += _targets->ssrReceiver->allocationBytes();
+                if (_ssrCapture.enabled())
+                {
+                    EX_ASSIGN(_targets->ssrReference, texture(_renderExtent));
+                    _profiler.memory.targets += _targets->ssrReference->allocationBytes();
+                }
             }
             if (!needsSurfaceData() || _targets->gbuffer.front())
                 return {};
@@ -3219,6 +3251,12 @@ namespace Eugenix::Vulkan::Tutorial
                             {
                                 if (ImGui::Checkbox("Temporal SSR + denoising (N)", &_temporalSSR))
                                     restart();
+                                if (_temporalSSR)
+                                {
+                                    if (_ssrWeights)
+                                        ImGui::Checkbox("Neural spatial SSR", &_neuralSSR);
+                                    ImGui::Text("SSR filter: %s", ssrFilterName());
+                                }
                                 if (ImGui::Checkbox("SSR confidence (V)", &_ssrMask))
                                     _contactView = _aoView = false;
                                 if (ImGui::SliderFloat("SSR distance", &_ssrDistance, 2.f, 60.f, "%.1f",
@@ -4947,7 +4985,14 @@ namespace Eugenix::Vulkan::Tutorial
                                useGodRays() && useClouds() ? _cloudShadow : _shadow});
         }
 
-        Result<> denoiseReflections(const Params& p)
+        const char* ssrFilterName() const
+        {
+            if (!_neuralSSR)
+                return "CLASSIC";
+            return _config.vulkan.fp16VectorWidth ? "NV" : "SCALAR";
+        }
+
+        Result<> denoiseReflections(const Params& p, bool capture)
         {
             // Ordered on the graphics queue, independently of shadow history and frame slots.
             // On a cut the zero matrix rejects history. Bind valid images even on frame zero.
@@ -4964,15 +5009,29 @@ namespace Eugenix::Vulkan::Tutorial
             sample(current);
             EX_TRY(gpuCheckpoint(cmd));
 
-            // Keep the temporal result unblurred for the next frame. The raw trace is
-            // dead now, so reuse it for the final HDR and refresh the receiver metadata.
+            // After reprojection the previous history is dead. Reuse it for composition
+            // when the spatial shader needs both the raw trace and the temporal result.
+            auto* raw = _neuralSSR || capture ? _targets->ssrColor : nullptr;
+            if (raw)
+                std::swap(_targets->ssrColor, _targets->ssrHistory[(_ssrFrame & 1) ^ 1]);
             begin({_targets->ssrColor, _targets->ssrReceiver});
-            bindings = {.textures = {_targets->gbuffer[0], _targets->gbuffer[1], _targets->hdr, _targets->depth, current}};
+            bindings = {.vertices = _neuralSSR ? _ssrWeights : nullptr,
+                        .instances = capture ? _ssrCapture.records : nullptr,
+                        .textures = {_targets->gbuffer[0], _targets->gbuffer[1], _targets->hdr,
+                                     _targets->depth, current, capture ? _targets->ssrReference : nullptr},
+                        .cube = raw};
+            _ssrSpatial.program.fragment = capture ? std::format("BistroSSR_{}_capture.frag", ssrFilterName()) :
+                _neuralSSR ? std::format("BistroSSR_{}.frag", ssrFilterName()) : "BistroSSRSpatial.frag";
+            if (_neuralSSR)
+                _fault.mark(cmd, "Neural spatial SSR");
             select(_quad);
             use(_ssrSpatial);
             _ssrSpatial.params = p;
             EX_TRY(vertices(3));
             end();
+            if (capture)
+                barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             sample(_targets->ssrColor);
             sample(_targets->ssrReceiver);
             _previousSSRVP = p.vp;
@@ -4993,11 +5052,22 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.cube = _targets->pyramid;
             p.settings = vec4(_ssrDistance, cameraNear, useTemporalSSR() ? 1.f : 0.f, 0);
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
+            const bool capture = useTemporalSSR() &&
+                _ssrCapture.scheduled(_run.submitted, _run.warmup, _run.samples);
+            if (capture)
+            {
+                EX_TRY(_ssrCapture.begin(_frameIndex, _run.submitted, unsigned(_lastShot)));
+                _targets->ssrReference->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+                bindings.output = _targets->ssrReference;
+                EX_TRY(run(Kernel<Params>{"BistroSSRReference.comp", p}, grid.width, grid.height));
+                sample(_targets->ssrReference);
+                bindings.output = _targets->ssrColor;
+            }
             EX_TRY(run(Kernel<Params>{"BistroSSR.comp", p}, grid.width, grid.height));
             sample(_targets->ssrColor);
             EX_TRY(gpuCheckpoint(cmd));
             if (useTemporalSSR())
-                EX_TRY(denoiseReflections(p));
+                EX_TRY(denoiseReflections(p, capture));
             return {};
         }
 
@@ -5393,6 +5463,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            EX_TRY(_ssrCapture.complete(_frameIndex));
             // VulkanSampleApp supplies the global F10 switch each frame. Record only the
             // effective frustum test in the queue, independently of Hi-Z and task cones.
             if (_masterCulling != _stats.queue.frustumCulling)
@@ -5630,6 +5701,10 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canDepthPyramid{}, _ssr = true, _ssrMask{};
         float _ssrDistance = 36.f;
         bool _temporalSSR = true;
+        const std::string _ssrMode = Bistro::environment("EUGENIX_BISTRO_SSR_DENOISER");
+        Bistro::SSRCapture _ssrCapture;
+        bool _neuralSSR{};
+        Buffer* _ssrWeights{};
         static constexpr const char* volumeModes[] = {"on", "scatter", "transmittance"};
         Bistro::DepthOfField _dof;
         float _focus = 15.f;

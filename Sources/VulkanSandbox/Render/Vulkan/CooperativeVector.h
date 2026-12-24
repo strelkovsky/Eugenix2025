@@ -8,7 +8,8 @@
 namespace Eugenix::Vulkan
 {
     // A cooperativeVector feature bit alone says nothing about the supported arithmetic.
-    inline bool supportsFp16Product(VkInstance instance, VkPhysicalDevice gpu, uint32_t width)
+    inline bool supportsFp16Product(VkInstance instance, VkPhysicalDevice gpu, uint32_t width,
+                                    VkShaderStageFlagBits stage)
     {
         VkPhysicalDeviceCooperativeVectorPropertiesNV limits{
             VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_PROPERTIES_NV};
@@ -35,9 +36,10 @@ namespace Eugenix::Vulkan
             return format.inputType == half && format.inputInterpretation == half &&
                    format.matrixInterpretation == half && format.resultType == half;
         });
-        const bool compute = (limits.cooperativeVectorSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
-        std::printf("Cooperative vector | %u formats | compute %s | max width %u | FP16 product %s\n",
-                    count, compute ? "yes" : "no", limits.maxCooperativeVectorComponents, fp16 ? "yes" : "no");
-        return compute && limits.maxCooperativeVectorComponents >= width && fp16;
+        const bool supported = (limits.cooperativeVectorSupportedStages & stage) != 0;
+        std::printf("Cooperative vector | %u formats | %s %s | max width %u | FP16 product %s\n",
+                    count, stage == VK_SHADER_STAGE_FRAGMENT_BIT ? "fragment" : "compute", supported ? "yes" : "no",
+                    limits.maxCooperativeVectorComponents, fp16 ? "yes" : "no");
+        return supported && limits.maxCooperativeVectorComponents >= width && fp16;
     }
 } // namespace Eugenix::Vulkan
