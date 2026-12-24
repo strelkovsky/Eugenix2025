@@ -48,7 +48,7 @@ add_subdirectory("${deps}/freetype" freetype)
 set(imgui "${deps}/imgui")
 file(GLOB_RECURSE headers CONFIGURE_DEPENDS App/*.h Render/*.h Tests/*.h Tests/*.inl)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
-add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp ${headers}
+add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
     ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
@@ -65,6 +65,7 @@ if(IS_DIRECTORY "${assetRoot}")
     set_property(TARGET VulkanSandbox PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${assetRoot}")
 endif()
 if(MSVC)
+    target_link_options(VulkanSandbox PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
     target_compile_options(VulkanSandbox PRIVATE /bigobj /MP /wd4819)
 endif()
 # Each source has its own output so editing one shader only rebuilds that stage.
@@ -1043,6 +1044,13 @@ if(BUILD_TESTING)
 
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
+        if(Python3_Interpreter_FOUND)
+            add_test(NAME SampleCapture COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CaptureChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(SampleCapture PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+        endif()
         get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
         if(Python3_Interpreter_FOUND AND EXISTS "${sdkBin}/VkLayer_screenshot.json")
             add_test(NAME SampleBrowserResize COMMAND Python3::Interpreter

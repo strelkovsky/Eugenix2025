@@ -146,7 +146,7 @@ namespace Eugenix::Vulkan
 				auto deltaTime = std::chrono::duration<float>(currentTime - previousTime).count();
 				previousTime = currentTime;
 
-				onUpdate(deltaTime);
+				onUpdate(_fixedStep > 0 ? _fixedStep : deltaTime);
 				EX_TRY(onRender());
 				
 				if (_config.vulkan.waitIdlePerFrame)
@@ -171,7 +171,12 @@ namespace Eugenix::Vulkan
 						status = checkResult(idle, "vkDeviceWaitIdle (shutdown)");
 				}
 
-				if (clientStarted) onCleanup();
+				if (clientStarted)
+				{
+					auto cleanup = onCleanup(idle == VK_SUCCESS && !_fault.lost());
+					if (status && !cleanup)
+						status = std::move(cleanup);
+				}
 				_pipelineCache.destroy(idle == VK_SUCCESS && !_fault.lost() && clientStarted);
 				_swapchain.Destroy(_device, _allocator);
 				vkDestroyDevice(_device, _allocator);
@@ -184,7 +189,8 @@ namespace Eugenix::Vulkan
 
 	protected:
 		virtual Result<> onInit() = 0;
-		virtual void onCleanup() {};
+		float _fixedStep{};
+		virtual Result<> onCleanup(bool) { return {}; }
 		virtual void onUpdate(float deltaTime) {};
 		virtual Result<> onRender() { return {}; }
 

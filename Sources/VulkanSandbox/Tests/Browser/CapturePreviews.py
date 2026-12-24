@@ -1,6 +1,5 @@
-"""Regenerate the sample browser contact sheet using the Vulkan SDK and FFmpeg."""
+"""Regenerate the sample browser contact sheet using built-in PNG capture and FFmpeg."""
 import argparse
-import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -13,13 +12,11 @@ def slot(key):
 
 def capture(exe, key, folder):
     frame = {"81": 83, "82": 145}.get(key, 18)
-    env = dict(os.environ, VK_INSTANCE_LAYERS="VK_LAYER_LUNARG_screenshot",
-               VK_SCREENSHOT_FRAMES=str(frame), VK_SCREENSHOT_DIR=str(folder) + os.sep)
+    image = folder / f"{key}.png"
     # The vector benchmark itself is an ImGui chart.
     options = [] if key == "82" else ["--no-ui"]
-    result = subprocess.run([exe, key, *options, "--frames", str(frame + 4)], env=env,
+    result = subprocess.run([exe, key, *options, "--screenshot", image, "--shot-frame", str(frame)],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
-    image = folder / f"{frame}.ppm"
     if result.returncode or not image.exists():
         raise RuntimeError(f"Capture failed for {key}\n{result.stdout[-1400:]!r}")
     return image

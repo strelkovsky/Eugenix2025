@@ -56,6 +56,8 @@ namespace Eugenix::Vulkan
 		// кол-во кадров, которые мы можем обрабатывать одновременно.
 		//  оличество кадров Ђв полЄтеї Ч сколько кадров мы можем готовить параллельно,
 		// прежде чем GPU закончит предыдущие. ƒва Ч хороша€ базова€ величина.
+		bool CanCapture() const { return _canCapture; }
+
 		static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
 		Result<> Create(
@@ -110,7 +112,8 @@ namespace Eugenix::Vulkan
 				.imageColorSpace = format.colorSpace,
 				.imageExtent = _extent,
 				.imageArrayLayers = 1,
-				.imageUsage = forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT),
+				.imageUsage = forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+				              (surfaceCaps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
 				.preTransform = surfaceCaps.currentTransform,
 				.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
 				.presentMode = forcedPresentMode.value_or(presentMode),
@@ -135,6 +138,7 @@ namespace Eugenix::Vulkan
 			}
 
 			VkSwapchainKHR swapchain{};
+			_canCapture = (swapchainInfo.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
 			EX_TRY(checkResult(vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &swapchain), "vkCreateSwapchainKHR"));
 			_swapchain = swapchain;
 			EX_TRY(checkResult(vkGetSwapchainImagesKHR(device, _swapchain, &imageCount, nullptr), "vkGetSwapchainImagesKHR"));
@@ -221,6 +225,7 @@ namespace Eugenix::Vulkan
 	private:
 		VkSwapchainKHR _swapchain{ VK_NULL_HANDLE };
 
+		bool _canCapture{};
 		VkExtent2D _extent{};
 
 		VkFormat _imageFormat;

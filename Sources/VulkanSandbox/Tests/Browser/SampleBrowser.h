@@ -177,6 +177,13 @@ namespace Eugenix::Vulkan::Browser
                 text({width - 46, y + 12}, 15, active ? accent : muted, std::to_string(count).c_str());
             }
 
+            if (height >= 696)
+            {
+                text({22, height - 157}, 13, muted, "CAPTURE");
+                text({22, height - 133}, 15, ink, "Ctrl+F11    Record video");
+                text({22, height - 112}, 15, ink, "Ctrl+F12    Save PNG");
+            }
+
             if (height >= 604)
             {
                 const auto& gpu = _inspector.properties();

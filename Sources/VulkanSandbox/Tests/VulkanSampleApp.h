@@ -8,6 +8,7 @@
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Render/Vulkan/GpuTimestamps.h"
+#include "Render/Capture/FrameCapture.h"
 #include "ImGuiLayer.h"
 #include "RenderStatsPanel.h"
 
@@ -36,6 +37,13 @@ namespace Eugenix::Vulkan
         const VulkanConfig& requestedVulkan() const { return _config.vulkan; }
 
         void hideUi() { _ui.visible = false; }
+
+        void configureCapture(const Capture::Options& options, std::string_view key)
+        {
+            _capture.configure(options, key);
+            if (_capture.offline())
+                _fixedStep = 1.f / options.fps;
+        }
 
         void setFrameLimit(int count)
         {
@@ -109,6 +117,17 @@ namespace Eugenix::Vulkan
                 [this]() -> Result<>
                 {
                     EX_TRY(controls());
+                    if (ImGui::GetIO().KeyCtrl)
+                    {
+                        if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
+                            _capture.requestScreenshot();
+                        if (ImGui::IsKeyPressed(ImGuiKey_F11, false) && !_capture.offline())
+                        {
+                            _capture.toggleVideo();
+                            const auto title = (_capture.recording() ? "[REC] " : "") + _config.window.title;
+                            glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
+                        }
+                    }
                     _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache);
                     return {};
                 });
@@ -141,6 +160,7 @@ namespace Eugenix::Vulkan
         GpuTimestamps _timestamps;
         CommandState _commandState;
         RenderStatsPanel _panel;
+        Capture::FrameCapture _capture;
         int _frameLimit{};
         bool _firstPresent = true;
         std::deque<FrameContext> _frames;
@@ -224,6 +244,19 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+        Result<> checkCapture(Result<> status)
+        {
+            if (status || _capture.automated() || status.error().result != VK_SUCCESS)
+                return status;
+
+            // An interactive file or codec error must not terminate the sample.
+            _capture.cancel();
+            std::fprintf(stderr, "Capture stopped: %s\n", status.error().message.c_str());
+            const auto title = "[Capture failed - see console] " + _config.window.title;
+            glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
+            return {};
+        }
+
         Result<> onRender() final
         {
             if (_window.ShouldClose())
@@ -240,6 +273,7 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
+            EX_TRY(checkCapture(_capture.complete(_frameIndex)));
             if (frame.submitted)
             {
                 GpuTiming timing;
@@ -284,6 +318,8 @@ namespace Eugenix::Vulkan
             _fault.mark(frame.commands, "Frame end");
             _stats.bindings = _commandState.stats;
             _timestamps.end(frame.commands, _frameIndex);
+            EX_TRY(checkCapture(_capture.record(frame.commands, _frameIndex, _swapchain, imageIndex,
+                                                _device, _deviceMemoryProperties)));
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
             _stats.cpuMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -292,6 +328,7 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
             EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
             _fault.submitted();
+            _capture.submitted(_frameIndex);
             frame.submitted = _stats;
             const auto presented =
                 _swapchain.Present(_device, _presentQueue, {_renderFinished[imageIndex]}, imageIndex);
@@ -350,8 +387,9 @@ namespace Eugenix::Vulkan
             return checkResult(vkQueueSubmit(_graphicsQueue, 1, &submit, frame.completed), "vkQueueSubmit");
         }
 
-        void onCleanup() final
+        Result<> onCleanup(bool idle) final
         {
+            auto result = _capture.finish(idle);
             vkDestroyCommandPool(_device, _commandPool, _allocator);
             for (auto& frame : _frames)
             {
@@ -365,6 +403,7 @@ namespace Eugenix::Vulkan
             _ui.shutdown();
             _timestamps.shutdown(_device);
             releaseResources();
+            return result;
         }
     };
 } // namespace Eugenix::Vulkan

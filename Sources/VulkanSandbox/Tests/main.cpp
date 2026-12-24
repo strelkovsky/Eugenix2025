@@ -214,6 +214,8 @@ namespace
     class TestRunner
     {
       public:
+        inline static Capture::Options capture;
+
         static void List(bool tutorialsOnly)
         {
             for (const auto& test : tests)
@@ -233,6 +235,7 @@ namespace
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
+            app->configureCapture(capture, test.key);
             if (hideUi)
                 app->hideUi();
             if (inFlight == 1)
@@ -255,6 +258,7 @@ namespace
                     Browser::SampleBrowser browser(catalog, directory.empty() ? std::filesystem::path{} : path, inspector);
                     inspector = false;
                     browser.setFrameLimit(frames);
+                    browser.configureCapture(capture, "browser");
                     if (inFlight == 1)
                         browser.useSingleFrame();
                     if (const int result = browser.Run("Sample Browser"))
@@ -336,6 +340,8 @@ int main(int argc, char** argv)
             return 2;
         }
     }
+    auto& capture = TestRunner::capture;
+    bool hasShotFrame = false, hasStartFrame = false;
     while (next < argc)
     {
         std::string_view key = argv[next++];
@@ -344,14 +350,62 @@ int main(int argc, char** argv)
             hideUi = true;
             continue;
         }
-        if (next == argc || (key != "--frames" && key != "--frames-in-flight"))
+        if (next == argc)
             return 2;
         std::string_view value = argv[next++];
-        int& count = key == "--frames" ? frames : inFlight;
+        if (key == "--screenshot" || key == "--video" || key == "--capture-dir")
+        {
+            // Resolve relative paths before switching to the assets directory.
+            std::error_code ec;
+            const auto path = std::filesystem::absolute(value, ec);
+            if (ec || value.empty())
+                return 2;
+            if (key == "--capture-dir")
+                capture.directory = path;
+            else if (key == "--screenshot" && path.extension() == ".png")
+                capture.screenshot = path;
+            else if (key == "--video" && path.extension() == ".mp4")
+                capture.video = path;
+            else
+            {
+                std::cerr << "Use --screenshot file.png or --video file.mp4.\n";
+                return 2;
+            }
+            continue;
+        }
+
+        int count{};
         auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
-        if (error != std::errc{} || end != value.data() + value.size() || count < 1 ||
-            (key == "--frames-in-flight" && count > Swapchain::MAX_FRAMES_IN_FLIGHT))
+        if (error != std::errc{} || end != value.data() + value.size() || count < 0)
             return 2;
+        if (key == "--frames" && count > 0)
+            frames = count;
+        else if (key == "--frames-in-flight" && count > 0 && count <= Swapchain::MAX_FRAMES_IN_FLIGHT)
+            inFlight = count;
+        else if (key == "--fps" && count > 0 && count <= 120)
+            capture.fps = count;
+        else if (key == "--shot-frame")
+        {
+            capture.shotFrame = count;
+            hasShotFrame = true;
+        }
+        else if (key == "--start-frame")
+        {
+            capture.startFrame = count;
+            hasStartFrame = true;
+        }
+        else
+            return 2;
+    }
+
+    const bool video = !capture.video.empty(), shot = !capture.screenshot.empty();
+    if (shot && !video && !frames && capture.shotFrame < INT_MAX)
+        frames = capture.shotFrame + 1;
+    if (((video || shot) && !test) || (hasShotFrame && !shot) || (hasStartFrame && !video) ||
+        (video && capture.startFrame >= frames) || (shot && capture.shotFrame >= frames))
+    {
+        std::cerr << "Capture needs a sample key, --frames for video and frame indices in [0, frames).\n";
+        return 2;
     }
 
     std::error_code ec;
