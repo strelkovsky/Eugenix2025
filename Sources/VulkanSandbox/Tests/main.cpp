@@ -97,7 +97,8 @@ namespace
 
     template <class App>
     constexpr TestEntry RegisterTest(std::string_view key, const char* title, Browser::Collection group,
-                                     Browser::Topic topic, const char* label)
+                                     Browser::Topic topic, const char* label,
+                                     Browser::Workgroup first = {}, Browser::Workgroup second = {})
     {
         return {key, title,
                 [](const char* name, int frames) -> std::shared_ptr<VulkanSampleApp>
@@ -111,11 +112,11 @@ namespace
                         return app;
                     }
                 },
-                std::is_base_of_v<SampleApp, App>, group, topic, label};
+                std::is_base_of_v<SampleApp, App>, group, topic, label, {first, second}};
     }
 
-#define REGISTER_TEST(KEY, TITLE, TYPE, GROUP, TOPIC, LABEL) \
-    RegisterTest<TYPE>(KEY, TITLE, Browser::GROUP, Browser::Topic::TOPIC, LABEL)
+#define REGISTER_TEST(KEY, TITLE, TYPE, GROUP, TOPIC, ...) \
+    RegisterTest<TYPE>(KEY, TITLE, Browser::GROUP, Browser::Topic::TOPIC, __VA_ARGS__)
 
     constexpr TestEntry tests[] = {
         REGISTER_TEST("1", "Clear", ClearAreaApp, Basics, Basics, "Clear color"),
@@ -156,13 +157,13 @@ namespace
         REGISTER_TEST("33", "LearnOpenGL - normal mapping", LearnOpenGLNormalMappingApp, LearnOpenGL, Materials, "Normal mapping"),
         REGISTER_TEST("34", "LearnOpenGL - parallax mapping", LearnOpenGLParallaxMappingApp, LearnOpenGL, Materials, "Parallax mapping"),
         REGISTER_TEST("35", "LearnOpenGL - PBR lighting", LearnOpenGLPBRLightingApp, LearnOpenGL, Lighting, "PBR lighting"),
-        REGISTER_TEST("36", "LearnOpenGL - PBR image-based lighting", LearnOpenGLPBRIBLApp, LearnOpenGL, Lighting, "PBR image-based lighting"),
+        REGISTER_TEST("36", "LearnOpenGL - PBR image-based lighting", LearnOpenGLPBRIBLApp, LearnOpenGL, Lighting, "PBR image-based lighting", {8, 8}),
         REGISTER_TEST("37", "LearnOpenGL - text rendering", LearnOpenGLTextRenderingApp, LearnOpenGL, Diagnostics, "Text rendering"),
         REGISTER_TEST("38", "LearnOpenGL - Breakout", LearnOpenGLBreakoutApp, LearnOpenGL, Games, "Breakout"),
         REGISTER_TEST("39", "LearnOpenGL - weighted OIT", LearnOpenGLWeightedOITApp, LearnOpenGL, Materials, "Weighted OIT"),
         REGISTER_TEST("74", "LearnOpenGL - scene graph and frustum culling", LearnOpenGLSceneGraphApp, LearnOpenGL, Scenes, "Scene graph and frustum culling"),
         REGISTER_TEST("75", "LearnOpenGL - CPU heightmap", LearnOpenGLHeightmapApp, LearnOpenGL, Geometry, "CPU heightmap"),
-        REGISTER_TEST("76", "LearnOpenGL - compute image", LearnOpenGLComputeImageApp, LearnOpenGL, Compute, "Compute image"),
+        REGISTER_TEST("76", "LearnOpenGL - compute image", LearnOpenGLComputeImageApp, LearnOpenGL, Compute, "Compute image", {8, 8}),
         REGISTER_TEST("77", "LearnOpenGL - physically based bloom", LearnOpenGLPhysBloomApp, LearnOpenGL, Post, "Physically based bloom"),
         REGISTER_TEST("78", "LearnOpenGL - LTC area lights", LearnOpenGLAreaLightsApp, LearnOpenGL, Lighting, "LTC area lights"),
         REGISTER_TEST("79", "LearnOpenGL - skeletal animation", LearnOpenGLSkeletalAnimationApp, LearnOpenGL, Animation, "Skeletal animation"),
@@ -189,13 +190,13 @@ namespace
         REGISTER_TEST("59", "OGLDev video 54 - endless grid", OGLDevEndlessGrid54App, OGLDev, Geometry, "Endless grid"),
         REGISTER_TEST("60", "OGLDev video 55 - GLM camera", OGLDevGLMCamera55App, OGLDev, Basics, "GLM camera"),
         REGISTER_TEST("61", "OGLDev video 56 - panorama to cubemap", OGLDevCubemap56App, OGLDev, Materials, "Panorama to cubemap"),
-        REGISTER_TEST("62", "OGLDev video 57 - compute particles", OGLDevComputeParticles57App, OGLDev, Compute, "Compute particles"),
+        REGISTER_TEST("62", "OGLDev video 57 - compute particles", OGLDevComputeParticles57App, OGLDev, Compute, "Compute particles", {128, 1}),
         REGISTER_TEST("63", "OGLDev video 58 - indirect rendering", OGLDevIndirectRendering58App, OGLDev, Geometry, "Indirect rendering"),
         REGISTER_TEST("64", "OGLDev video 59 - bindless textures", OGLDevBindlessTextures59App, OGLDev, Materials, "Bindless textures"),
         REGISTER_TEST("65", "OGLDev video 60 - Fresnel environment", OGLDevFresnel60App, OGLDev, Materials, "Fresnel environment"),
-        REGISTER_TEST("66", "OGLDev video 61 - compute cloth", OGLDevComputeCloth61App, OGLDev, Compute, "Compute cloth"),
+        REGISTER_TEST("66", "OGLDev video 61 - compute cloth", OGLDevComputeCloth61App, OGLDev, Compute, "Compute cloth", {8, 8}),
         REGISTER_TEST("67", "OGLDev video 62 - SSAO", OGLDevSSAOVideo62App, OGLDev, Shadows, "SSAO"),
-        REGISTER_TEST("68", "OGLDev video 63 - HDR tone mapping", OGLDevHDR63App, OGLDev, Post, "HDR tone mapping"),
+        REGISTER_TEST("68", "OGLDev video 63 - HDR tone mapping", OGLDevHDR63App, OGLDev, Post, "HDR tone mapping", {256, 1}, {16, 16}),
         REGISTER_TEST("69", "OGLDev video 64 - PBR glTF", OGLDevPBR64App, OGLDev, Materials, "PBR glTF"),
         REGISTER_TEST("70", "OGLDev video 65 - clearcoat", OGLDevClearcoat65App, OGLDev, Materials, "Clearcoat"),
         REGISTER_TEST("72", "OGLDev video 66 - bloom", OGLDevBloom66App, OGLDev, Post, "Bloom"),
@@ -206,7 +207,7 @@ namespace
         REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp, Original, Games, "Spidex Engine"),
         REGISTER_TEST("80", "DebugDraw", DebugDrawApp, Tools, Diagnostics, "Debug draw"),
         REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark, Tools, Scenes, "Bistro benchmark"),
-        REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector"),
+        REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector", {64, 1}),
     };
 #undef REGISTER_TEST
 
@@ -239,7 +240,7 @@ namespace
             return app->Run(std::format("{} - {}", test.key, test.title));
         }
 
-        static int Browse(int frames, int inFlight, bool hideUi)
+        static int Browse(int frames, int inFlight, bool hideUi, bool inspector)
         {
             Browser::Catalog catalog(tests);
             const auto directory = environmentVariable(L"LOCALAPPDATA");
@@ -251,7 +252,8 @@ namespace
             {
                 const TestEntry* chosen{};
                 {
-                    Browser::SampleBrowser browser(catalog, directory.empty() ? std::filesystem::path{} : path);
+                    Browser::SampleBrowser browser(catalog, directory.empty() ? std::filesystem::path{} : path, inspector);
+                    inspector = false;
                     browser.setFrameLimit(frames);
                     if (inFlight == 1)
                         browser.useSingleFrame();
@@ -320,8 +322,9 @@ int main(int argc, char** argv)
     int next = 1;
     const TestEntry* test = nullptr;
     const std::string_view first = argc > 1 ? argv[1] : "";
-    const bool browser = argc == 1 || first == "--browser";
-    if (first == "--browser" || first == "--console")
+    const bool inspector = first == "--gpu";
+    const bool browser = argc == 1 || first == "--browser" || inspector;
+    if (first == "--browser" || first == "--console" || inspector)
         ++next;
     else if (next < argc && first != "--frames" && first != "--frames-in-flight" && first != "--no-ui")
     {
@@ -360,5 +363,5 @@ int main(int argc, char** argv)
     }
     if (test)
         return TestRunner::Run(*test, frames, inFlight, hideUi);
-    return browser ? TestRunner::Browse(frames, inFlight, hideUi) : TestRunner::Menu(frames, inFlight, hideUi);
+    return browser ? TestRunner::Browse(frames, inFlight, hideUi, inspector) : TestRunner::Menu(frames, inFlight, hideUi);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <filesystem>
 #include <fstream>
@@ -26,6 +27,11 @@ namespace Eugenix::Vulkan
         enum Collection { All, Favorites, Basics, Original, LearnOpenGL, OGLDev, Tools };
         enum class Topic { All, Basics, Geometry, Materials, Lighting, Shadows, Post, Animation, Compute, Scenes, Games, Diagnostics };
 
+        struct Workgroup
+        {
+            unsigned x{}, y{};
+        };
+
         struct TestEntry
         {
             std::string_view key;
@@ -35,6 +41,7 @@ namespace Eugenix::Vulkan
             Collection collection;
             Topic topic;
             const char* label;
+            std::array<Workgroup, 2> compute{}; // Mandatory local sizes, independent of the UI category.
         };
 
         // Keep this mapping independent of the order of registrations.

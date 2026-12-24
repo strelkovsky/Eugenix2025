@@ -10,6 +10,7 @@
 #include "Render/Vulkan/PipelineCache.h"
 #include "Render/Vulkan/DeviceFault.h"
 #include "Render/Vulkan/CooperativeVector.h"
+#include "Render/Vulkan/VulkanConfig.h"
 #include "Render/Vulkan/Environment.h"
 #include "Render/Vulkan/Swapchain.h"
 #include "Render/Vulkan/Vulkan.h"
@@ -85,46 +86,6 @@ namespace Eugenix::Vulkan
 	struct VulkanVersion
 	{
 
-	};
-
-	// TODO : move to another header
-	struct VulkanConfig
-	{
-		uint32_t apiVersion = VK_API_VERSION_1_0;
-		
-		// TODO : возможно переделать в вектор FulkanFeatures
-		bool enableSamplerAnisotropy{ false };
-		bool useTimelineSemaphore{ false };
-		bool enableDynamicRendering{ false };
-		bool synchronization2{};
-		bool drawParameters{};
-		bool demoteToHelper{};
-		bool optionalMultiDrawIndirect{};
-		bool optionalTextureCompressionBC{};
-		bool optionalSamplerAnisotropy{};
-		bool drawIndirectCount{};
-		bool waitIdlePerFrame{ true };
-		bool cleanupPartialInit{};
-		bool descriptorIndexing{};
-		bool shaderFloat16{};
-		uint32_t fp16VectorWidth{};
-		VkShaderStageFlagBits fp16VectorStage = VK_SHADER_STAGE_COMPUTE_BIT;
-		bool vectorDeviceScope{};
-		bool meshShader{};
-		bool taskShader{};
-		bool meshShaderQueries{};
-		bool meshShaderNarrowStorage{};
-		bool memoryBudget{};
-		bool rayQuery{};
-		bool opacityMicromap{};
-		bool clusterAcceleration{};
-		bool descriptorHeap{};
-		bool pipelineFeedback{};
-		VkPhysicalDeviceFeatures features{};
-
-		// swapchain overriders
-		std::optional<VkImageUsageFlags> forcedImageUsage = std::nullopt;
-		std::optional<VkPresentModeKHR> forcedPresentMode = std::nullopt;
 	};
 
 	struct DebugConfig

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Catalog.h"
+#include "GpuInspector.h"
 #include "../LegacySampleApp.h"
 #include "Render/Vulkan/ImageData.h"
 
@@ -9,9 +9,10 @@ namespace Eugenix::Vulkan::Browser
     class SampleBrowser final : public LegacySampleApp
     {
       public:
-        SampleBrowser(Catalog& catalog, std::filesystem::path favorites)
+        SampleBrowser(Catalog& catalog, std::filesystem::path favorites, bool inspector)
             : _catalog(catalog), _favorites(std::move(favorites))
         {
+            _inspector.open = inspector;
             _config.window = {"Eugenix  /  Vulkan Sandbox", 1300, 820};
             _config.debug.showRenderStats = false;
             _config.vulkan.forcedPresentMode = VK_PRESENT_MODE_FIFO_KHR;
@@ -23,9 +24,7 @@ namespace Eugenix::Vulkan::Browser
         Catalog& _catalog;
         std::filesystem::path _favorites;
         const TestEntry* _selected{};
-        const TestEntry* _inspected{};
-        VulkanConfig _requirements{};
-        VkPhysicalDeviceProperties _gpu{};
+        GpuInspector _inspector;
         std::optional<Texture> _atlas;
         VkSampler _sampler{};
         VkDescriptorSet _previews{};
@@ -33,7 +32,8 @@ namespace Eugenix::Vulkan::Browser
 
         Result<> prepareSample() override
         {
-            vkGetPhysicalDeviceProperties(_physicalDevice, &_gpu);
+            EX_TRY(_inspector.initialize(_instance, _physicalDevice, _surface, *_queueFamilyIndices.graphics,
+                                         *_queueFamilyIndices.present, _properties2KHR, _catalog));
             auto& style = ImGui::GetStyle();
             style.WindowPadding = {0, 0};
             style.FramePadding = {12, 10};
@@ -179,45 +179,15 @@ namespace Eugenix::Vulkan::Browser
 
             if (height >= 604)
             {
+                const auto& gpu = _inspector.properties();
                 draw->AddLine({20, height - 90}, {width - 20, height - 90}, line);
                 text({22, height - 70}, 14, accent,
-                     std::format("Vulkan {}.{}", VK_API_VERSION_MAJOR(_gpu.apiVersion),
-                                 VK_API_VERSION_MINOR(_gpu.apiVersion)).c_str());
+                     std::format("Vulkan {}.{}", VK_API_VERSION_MAJOR(gpu.apiVersion),
+                                 VK_API_VERSION_MINOR(gpu.apiVersion)).c_str());
                 draw->PushClipRect({20, height - 48}, {width - 12, height}, true);
-                text({22, height - 46}, 15, ink, _gpu.deviceName);
+                text({22, height - 46}, 15, ink, gpu.deviceName);
                 draw->PopClipRect();
             }
-        }
-
-        void details(const TestEntry& test)
-        {
-            if (_inspected != &test)
-            {
-                // Constructors describe the sample. Run() is the only entry to device initialization.
-                _requirements = test.make(test.title, 0)->requestedVulkan();
-                _inspected = &test;
-            }
-            const auto& vk = _requirements;
-            const auto& f = vk.features;
-            ImGui::BeginTooltip();
-            ImGui::TextUnformatted(test.title);
-            ImGui::Separator();
-            ImGui::Text("Vulkan %u.%u%s", VK_API_VERSION_MAJOR(vk.apiVersion), VK_API_VERSION_MINOR(vk.apiVersion),
-                        vk.enableDynamicRendering ? "   /   Dynamic rendering" : "");
-            if (f.geometryShader) ImGui::TextUnformatted("Geometry shader");
-            if (f.tessellationShader) ImGui::TextUnformatted("Tessellation shader");
-            if (f.wideLines) ImGui::TextUnformatted("Wide lines");
-            if (f.largePoints) ImGui::TextUnformatted("Large points");
-            if (f.fillModeNonSolid) ImGui::TextUnformatted("Non-solid fill");
-            if (f.multiDrawIndirect) ImGui::TextUnformatted("Multi-draw indirect");
-            if (f.independentBlend) ImGui::TextUnformatted("Independent blending");
-            if (f.depthClamp) ImGui::TextUnformatted("Depth clamp");
-            if (vk.demoteToHelper) ImGui::TextUnformatted("Demote to helper invocation");
-            if (vk.enableSamplerAnisotropy) ImGui::TextUnformatted("Sampler anisotropy");
-            if (vk.descriptorIndexing) ImGui::TextUnformatted("Descriptor indexing (optional)");
-            if (vk.fp16VectorWidth) ImGui::TextUnformatted("Cooperative Vector (optional)");
-            if (vk.rayQuery) ImGui::TextUnformatted("Ray queries (optional)");
-            ImGui::EndTooltip();
         }
 
         void card(const TestEntry& test, float width, float imageHeight)
@@ -259,8 +229,15 @@ namespace Eugenix::Vulkan::Browser
             text({p.x + 17, p.y + 15}, 16, ink, std::format("#{}", test.key).c_str());
             draw->AddCircleFilled(starPos, 16, IM_COL32(1, 2, 4, 245));
             star(starPos, _catalog.favorite(test), pin);
+            const auto& report = _inspector.report(test);
+            const auto status = GpuInspector::label(report);
+            const float statusWidth = ImGui::CalcTextSize(status).x;
+            const auto statusColor = ImGui::ColorConvertFloat4ToU32(GpuInspector::color(report));
+            text({end.x - statusWidth - 12, end.y - 30}, 15, statusColor, status);
             draw->PushClipRect({p.x, p.y}, {end.x - 9, end.y}, true);
             text({p.x + 16, end.y - 58}, 19, ink, test.label);
+            draw->PopClipRect();
+            draw->PushClipRect({p.x, p.y}, {end.x - statusWidth - 19, end.y}, true);
             text({p.x + 16, end.y - 30}, 15, muted,
                  std::format("{}   /   {}", collections[test.collection], topics[int(test.topic)]).c_str());
             draw->PopClipRect();
@@ -270,7 +247,7 @@ namespace Eugenix::Vulkan::Browser
                 if (pin)
                     ImGui::SetTooltip("%s", _catalog.favorite(test) ? "Remove from favorites" : "Add to favorites");
                 else
-                    details(test);
+                    GpuInspector::tooltip(report);
             }
         }
 
@@ -286,6 +263,15 @@ namespace Eugenix::Vulkan::Browser
             ImGui::SetNextWindowSize(size);
             ImGui::Begin("##Browser", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                                               ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoScrollWithMouse);
+            if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
+                _inspector.open = !_inspector.open;
+            if (_inspector.open)
+            {
+                _inspector.draw(_catalog);
+                ImGui::End();
+                return {};
+            }
+
             bool reset = false;
             if (!compact)
                 sidebar(sidebarWidth, size.y, reset);
@@ -322,18 +308,26 @@ namespace Eugenix::Vulkan::Browser
             if (enter && !items.empty() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
                 _selected = items.front();
 
+            const bool small = available < 490;
+            const float button = small ? 85.f : 168.f;
+            ImGui::SetCursorPos({left + available - button, filters + 44});
+            if (ImGui::Button(small ? "GPU  F2" : "GPU Inspector    F2", {button, 30}))
+                _inspector.open = true;
             ImGui::SetCursorPos({left, filters + 51});
             if (_catalog.message.empty())
             {
                 ImGui::TextDisabled("%zu %s    /    %s", items.size(), items.size() == 1 ? "sample" : "samples",
-                                    available < 470 ? "Click to launch" : "Click to launch    /    Hover for GPU requirements");
+                                    available < 315 ? "Click to run" :
+                                    available < 610 ? "Click to launch" : "Click to launch    /    Hover for GPU requirements");
             }
             else
             {
-                ImGui::TextColored({1, .52f, .18f, 1}, "%s", _catalog.message.c_str());
-                ImGui::SameLine();
                 if (ImGui::SmallButton("Dismiss"))
                     _catalog.message.clear();
+                ImGui::SameLine();
+                ImGui::PushClipRect({left, filters + 44}, {left + available - button - 5, filters + 82}, true);
+                ImGui::TextColored({1, .52f, .18f, 1}, "%s", _catalog.message.c_str());
+                ImGui::PopClipRect();
             }
             ImGui::PopStyleVar();
 

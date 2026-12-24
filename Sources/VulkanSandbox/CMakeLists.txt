@@ -1063,6 +1063,15 @@ if(BUILD_TESTING)
         endif()
     endif()
 
+    add_executable(GpuCapabilityChecks Tests/Browser/GpuCapabilityChecks.cpp)
+    target_compile_features(GpuCapabilityChecks PRIVATE cxx_std_23)
+    target_include_directories(GpuCapabilityChecks PRIVATE .)
+    target_link_libraries(GpuCapabilityChecks PRIVATE Vulkan::Headers)
+    add_test(NAME GpuCapabilities COMMAND GpuCapabilityChecks)
+    add_test(NAME GpuInspector COMMAND VulkanSandbox --gpu --frames 8)
+    set_tests_properties(GpuInspector PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
+
     add_executable(SampleCatalogChecks Tests/Browser/CatalogChecks.cpp)
     target_compile_features(SampleCatalogChecks PRIVATE cxx_std_23)
     add_test(NAME SampleCatalog COMMAND SampleCatalogChecks)
