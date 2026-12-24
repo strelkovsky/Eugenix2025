@@ -348,7 +348,6 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<VkPipeline> createGraphics(const Program& p, const fs::path& directory)
         {
-            VkPipeline result{};
             std::vector<VkPipelineShaderStageCreateInfo> stages;
             stages.reserve(5);
             std::deque<ShaderModule> modules;
@@ -513,9 +512,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
             if (heaps)
                 heaps->configure(flags, ci, stages);
-            auto status = vkCreateGraphicsPipelines(_device, {}, 1, &ci, nullptr, &result);
-            EX_TRY(checkResult(status, "vkCreateGraphicsPipelines"));
-            return result;
+            return _pipelineCache.create(ci);
         }
 
 #include "Commands.inl"

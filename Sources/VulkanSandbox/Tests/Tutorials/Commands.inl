@@ -261,7 +261,6 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
 
 Result<VkPipeline> createCompute(const std::string& name, const TextureTable* table, const fs::path& directory)
 {
-    VkPipeline pipeline{};
     VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
     ci.layout = table ? table->layout : layout;
     ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -273,9 +272,7 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
     if (heaps)
         heaps->configure(flags, ci, {&ci.stage, 1});
-    auto result = vkCreateComputePipelines(_device, {}, 1, &ci, nullptr, &pipeline);
-    EX_TRY(checkResult(result, "vkCreateComputePipelines"));
-    return pipeline;
+    return _pipelineCache.create(ci);
 }
 
 Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,

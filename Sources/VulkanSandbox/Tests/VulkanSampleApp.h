@@ -96,7 +96,7 @@ namespace Eugenix::Vulkan
         {
             return _ui.attach(_instance, _physicalDevice, _device, *_queueFamilyIndices.graphics,
                               _graphicsQueue, _swapchain.ImageFormat(), _swapchain.ImageCount(),
-                              _config.vulkan.apiVersion, pass);
+                              _config.vulkan.apiVersion, pass, _pipelineCache.handle());
         }
 
         Result<> updateUi()
@@ -105,7 +105,7 @@ namespace Eugenix::Vulkan
                 [this]() -> Result<>
                 {
                     EX_TRY(controls());
-                    _panel.draw(_timestamps.supported(), _queueDebug);
+                    _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache);
                     return {};
                 });
         }
@@ -138,6 +138,7 @@ namespace Eugenix::Vulkan
         CommandState _commandState;
         RenderStatsPanel _panel;
         int _frameLimit{};
+        bool _firstPresent = true;
         std::deque<FrameContext> _frames;
         // Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
         std::vector<VkSemaphore> _renderFinished;
@@ -288,6 +289,12 @@ namespace Eugenix::Vulkan
             if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
                 EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
 
+            if (_firstPresent && presented != VK_ERROR_OUT_OF_DATE_KHR)
+            {
+                _firstPresent = false;
+                const auto elapsed = std::chrono::steady_clock::now() - _runStart;
+                std::printf("Startup first present %.3f ms\n", std::chrono::duration<double, std::milli>(elapsed).count());
+            }
             if (presented != VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR)
                 EX_TRY(recreateSwapchain());
 

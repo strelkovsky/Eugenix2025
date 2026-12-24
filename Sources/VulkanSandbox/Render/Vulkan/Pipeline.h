@@ -3,6 +3,7 @@
 #include <array>
 #include "ShaderModule.h"
 #include "Result.h"
+#include "PipelineCache.h"
 
 #include <glm/glm.hpp>
 
@@ -56,8 +57,7 @@ namespace Eugenix::Vulkan
 	}
 
 	[[nodiscard]] inline Result<VkPipeline> CreatePipeline(
-		VkDevice device,
-		const VkAllocationCallbacks* allocator,
+		PipelineCache& cache,
 		std::vector<ShaderStageDesc> shaderStageDescs,
 		// TODO : лучше передавать тип вершины может?
 		const std::vector<VkVertexInputBindingDescription>& bindings,
@@ -223,9 +223,6 @@ namespace Eugenix::Vulkan
 			.basePipelineIndex = 0
 		};
 
-		VkPipeline pipeline{};
-		EX_TRY(checkResult(vkCreateGraphicsPipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, allocator, &pipeline), "vkCreateGraphicsPipelines"));
-
-		return pipeline;
+		return cache.create(pipelineInfo);
 	}
 } // namespace Eugenix::Vulkan

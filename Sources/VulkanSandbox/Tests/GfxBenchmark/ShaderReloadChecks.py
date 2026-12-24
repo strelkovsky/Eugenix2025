@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -110,6 +111,13 @@ def exercise(exe, folder, groups):
             wait(" | 600 frames ", 4)
 
     data = run_window(exe, folder, env, reload)
+    # Only successfully swapped pipelines belong to the reload snapshot.
+    graphics = re.findall(r"Pipeline reload graphics \| (\d+) creates", data)
+    compute = re.findall(r"Pipeline reload compute \| (\d+) creates", data)
+    totals = [int(g) + int(c) for g, c in zip(graphics, compute)]
+    print("\n".join(line for line in data.splitlines() if line.startswith("Pipeline reload")))
+    if len(graphics) != len(compute) or totals != ([1, 1] if groups else [9, 4, 1]):
+        raise RuntimeError(f"Unexpected pipeline creation counts on reload: {totals}")
     if groups and ("Bistro task shader | 64 lanes" not in data or
                    "Bistro mesh shader | VK_EXT_mesh_shader | 32 lanes" not in data or
                    data.count("Bistro task payload packed | 256 bytes/group | 64 lanes") != 3 or

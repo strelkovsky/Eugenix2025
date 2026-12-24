@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CookedScene.h"
+#include "Render/CacheDigest.h"
 #include <assimp/version.h>
 #include <chrono>
 #include <cstring>
@@ -19,24 +20,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             uint64_t options{}, source{}, checksum{};
         };
 
-        // Word-wise checksum for detecting stale inputs and accidental file corruption.
-        inline uint64_t digest(const void* data, size_t bytes, uint64_t hash = 14695981039346656037ull)
-        {
-            const auto* p = static_cast<const uint8_t*>(data);
-            constexpr uint64_t prime = 1099511628211ull;
-            while (bytes >= 8)
-            {
-                uint64_t word;
-                std::memcpy(&word, p, sizeof(word));
-                hash = (hash ^ word) * prime;
-                p += 8;
-                bytes -= 8;
-            }
-            for (size_t i = 0; i < bytes; ++i)
-                hash = (hash ^ p[i]) * prime;
-            return hash;
-        }
-
         // This Bistro export stores all geometry in one external binary. Textures
         // have a separate cache and are resolved again on every run.
         inline bool fingerprint(const fs::path& directory, uint64_t& hash)
@@ -50,12 +33,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 uint64_t length = 0;
                 while (input.read(buffer.data(), buffer.size()) || input.gcount())
                 {
-                    hash = digest(buffer.data(), size_t(input.gcount()), hash);
+                    hash = cacheDigest(buffer.data(), size_t(input.gcount()), hash);
                     length += input.gcount();
                 }
                 if (!input.eof() || input.bad() || !length)
                     return false;
-                hash = digest(&length, sizeof(length), hash);
+                hash = cacheDigest(&length, sizeof(length), hash);
             }
             return true;
         }
@@ -340,7 +323,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return false;
             std::vector<uint8_t> payload(size_t(size - sizeof(h)));
             if (!file.read(reinterpret_cast<char*>(payload.data()), payload.size()) ||
-                digest(payload.data(), payload.size()) != h.checksum)
+                cacheDigest(payload.data(), payload.size()) != h.checksum)
                 return false;
             Reader reader{payload};
             CookedScene decoded;
@@ -365,7 +348,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Writer writer;
             if (!transfer(writer, scene))
                 return false;
-            h.checksum = digest(writer.data.data(), writer.data.size());
+            h.checksum = cacheDigest(writer.data.data(), writer.data.size());
             auto temp = path;
             temp +=
                 "." + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".tmp";

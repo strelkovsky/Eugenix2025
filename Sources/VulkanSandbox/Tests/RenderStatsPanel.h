@@ -2,6 +2,7 @@
 
 #include <imgui.h>
 #include "RenderStats.h"
+#include "Render/Vulkan/PipelineCache.h"
 #include "SandboxCommon/UI/RenderQueuePanel.h"
 
 namespace Eugenix::Vulkan
@@ -61,7 +62,7 @@ namespace Eugenix::Vulkan
             }
         }
 
-        void draw(bool timestamps, Render::QueueDebug& debug)
+        void draw(bool timestamps, Render::QueueDebug& debug, const PipelineCache& cache)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 visible = !visible;
@@ -95,6 +96,15 @@ namespace Eugenix::Vulkan
 
                 const auto fps = ImGui::GetIO().Framerate;
                 ImGui::Text("%5.0f FPS     %7.2f ms", fps, fps > 0 ? 1000.f / fps : 0.f);
+                const auto& g = cache.stats().graphics;
+                const auto& c = cache.stats().compute;
+                ImGui::Text("PSO %s   %u G / %u C   %.2f ms CPU",
+                            cache.mode(), g.count, c.count, g.cpuMs + c.cpuMs);
+                if (g.valid + c.valid)
+                    ImGui::Text("Cache hits %u/%u   %.2f ms driver", g.hits + c.hits,
+                                g.valid + c.valid, g.driverMs + c.driverMs);
+                else
+                    ImGui::TextDisabled("Pipeline feedback N/A");
                 if (!_latest)
                     ImGui::TextDisabled("Waiting for frame...");
                 else

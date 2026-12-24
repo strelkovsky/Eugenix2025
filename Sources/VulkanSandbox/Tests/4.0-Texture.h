@@ -137,8 +137,7 @@ namespace Eugenix::Vulkan
 			std::vector attributes = { Render::VertexUV::getAttributeDescriptions() };
 
 			EX_ASSIGN(_pipeline, CreatePipeline(
-				_device,
-				_allocator,
+				_pipelineCache,
 				{
 					{ vertShaderModule.Get(), VK_SHADER_STAGE_VERTEX_BIT,   "main" },
 					{ fragShaderModule.Get(), VK_SHADER_STAGE_FRAGMENT_BIT, "main" },

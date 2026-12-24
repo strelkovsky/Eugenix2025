@@ -304,6 +304,11 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroOcclusionScope BistroOcclusionScopeIndexed PROPERTIES
                     TIMEOUT 360 RUN_SERIAL TRUE ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
+                add_test(NAME BistroPipelineCache COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PipelineCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                set_tests_properties(BistroPipelineCache PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+                    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
                 add_test(NAME BistroLighting COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/LightingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 set_tests_properties(BistroLighting PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE

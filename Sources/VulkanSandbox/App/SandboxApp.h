@@ -7,6 +7,7 @@
 #include <chrono>
 
 #include "Render/Vulkan/Debug.h"
+#include "Render/Vulkan/PipelineCache.h"
 #include "Render/Vulkan/Swapchain.h"
 #include "Render/Vulkan/Vulkan.h"
 
@@ -111,6 +112,7 @@ namespace Eugenix::Vulkan
 		bool opacityMicromap{};
 		bool clusterAcceleration{};
 		bool descriptorHeap{};
+		bool pipelineFeedback{};
 		VkPhysicalDeviceFeatures features{};
 
 		// swapchain overriders
@@ -140,6 +142,7 @@ namespace Eugenix::Vulkan
 
 		int Run()
 		{
+			_runStart = std::chrono::steady_clock::now();
 			auto status = initRuntime();
 			bool cleanup = false;
 			if (status)
@@ -188,8 +191,9 @@ namespace Eugenix::Vulkan
 		{
 			if (_device)
 			{
-				vkDeviceWaitIdle(_device);
+				const bool idle = vkDeviceWaitIdle(_device) == VK_SUCCESS;
 				if (clientStarted) onCleanup();
+				_pipelineCache.destroy(idle && clientStarted);
 				_swapchain.Destroy(_device, _allocator);
 				vkDestroyDevice(_device, _allocator);
 			}
@@ -208,6 +212,7 @@ namespace Eugenix::Vulkan
 	//private:
 	protected:
 		AppConfig _config{};
+		std::chrono::steady_clock::time_point _runStart{};
 
 		Window _window{};
 
@@ -223,6 +228,7 @@ namespace Eugenix::Vulkan
 		QueueFamilyIndices _queueFamilyIndices{};
 
 		VkDevice _device{ VK_NULL_HANDLE };
+		PipelineCache _pipelineCache;
 		VkQueue _graphicsQueue;
 		VkQueue _presentQueue;
 
@@ -241,6 +247,7 @@ namespace Eugenix::Vulkan
 			if (!selectGpuDevice())
 				return fail(ErrorKind::Unsupported, "No suitable Vulkan device");
 
+			EX_TRY(_pipelineCache.init(_device, properties, _config.vulkan.pipelineFeedback, _allocator));
 			return _swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
 				_allocator, _config.vulkan.forcedImageUsage, _config.vulkan.forcedPresentMode);
 		}
@@ -556,6 +563,8 @@ namespace Eugenix::Vulkan
 #else
 				config.descriptorHeap = false;
 #endif
+				config.pipelineFeedback = config.apiVersion >= VK_API_VERSION_1_3 ||
+					extensionSupported2(extensions, VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
 				config.memoryBudget = config.memoryBudget &&
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
@@ -664,6 +673,8 @@ namespace Eugenix::Vulkan
 			{
 				VK_KHR_SWAPCHAIN_EXTENSION_NAME
 			};
+			if (config.pipelineFeedback && config.apiVersion < VK_API_VERSION_1_3)
+				deviceExtensions.push_back(VK_EXT_PIPELINE_CREATION_FEEDBACK_EXTENSION_NAME);
 			if (config.memoryBudget)
 				deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 

@@ -2052,6 +2052,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.finished)
                 {
                     refreshMemory();
+                    _pipelineCache.stats().print("tour");
                     if (heaps)
                     {
                         std::printf("Bistro descriptor heap peak | %u / %u rows\n", heaps->peakRows(),
@@ -2710,6 +2711,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (changed.empty())
                 return 0;
 
+            const auto before = _pipelineCache.stats();
             // Stage replacements before touching a live handle. On failure release the
             // candidates, on success release the old handles after both fences signal.
             struct Replacements
@@ -2774,8 +2776,39 @@ namespace Eugenix::Vulkan::Tutorial
                     break;
                 }
             }
+            const auto& after = _pipelineCache.stats();
+            _lastReload = PipelineStats{after.graphics - before.graphics, after.compute - before.compute};
+            _lastReload->print("reload");
             restart();
             return pending.items.size();
+        }
+
+        void drawPipelineStats() const
+        {
+            if (!ImGui::TreeNode("Pipeline creation"))
+                return;
+
+            ImGui::Text("Cache %s   |   loaded %.1f KiB   |   init %.2f ms",
+                        _pipelineCache.mode(), double(_pipelineCache.loadedBytes()) / 1024, _pipelineCache.initMs());
+            auto row = [](const char* name, const PipelineMetrics& m)
+            {
+                ImGui::Text("%s   %u created   |   CPU %.3f ms", name, m.count, m.cpuMs);
+                if (m.valid)
+                    ImGui::Text("  Driver %.3f ms   |   cache hits %u / %u valid", m.driverMs, m.hits, m.valid);
+                else if (m.count)
+                    ImGui::TextDisabled("  No valid driver feedback");
+            };
+            ImGui::TextDisabled("Session totals, excluding ImGui   |   feedback %s",
+                                _pipelineCache.feedback() ? "on" : "off");
+            row("Graphics", _pipelineCache.stats().graphics);
+            row("Compute", _pipelineCache.stats().compute);
+            if (_lastReload)
+            {
+                ImGui::TextDisabled("Last shader reload");
+                row("Graphics", _lastReload->graphics);
+                row("Compute", _lastReload->compute);
+            }
+            ImGui::TreePop();
         }
 
         Result<> drawGui() override
@@ -2802,6 +2835,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_performanceProfile)
                     ImGui::TextDisabled("Performance preset   |   %s / %s",
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
+                drawPipelineStats();
                 if (!_reload.status.empty())
                 {
                     ImGui::PushTextWrapPos(420.f);
@@ -5763,6 +5797,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::Viewpoint _viewpoint;
         std::optional<Eugenix::Scene::Camera> _fixedCamera;
         Bistro::ShaderReload _reload;
+        std::optional<PipelineStats> _lastReload;
         Bistro::GpuProfiler _profiler;
         double _nextMemoryUpdate{};
         std::vector<std::optional<Bistro::Visibility>> _pending;

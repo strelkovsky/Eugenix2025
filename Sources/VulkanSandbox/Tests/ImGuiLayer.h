@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan
 
         Result<> attach(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, uint32_t family,
                         VkQueue queue, VkFormat format, uint32_t imageCount, uint32_t apiVersion,
-                        VkRenderPass pass)
+                        VkRenderPass pass, VkPipelineCache cache)
         {
             if (imageCount < 2)
                 return fail(ErrorKind::Unsupported, "ImGui requires at least two swapchain images");
@@ -37,6 +37,7 @@ namespace Eugenix::Vulkan
             info.Instance = instance;
             info.PhysicalDevice = gpu;
             info.Device = device;
+            info.PipelineCache = cache;
             info.QueueFamily = family;
             info.Queue = queue;
             info.MinImageCount = 2;
