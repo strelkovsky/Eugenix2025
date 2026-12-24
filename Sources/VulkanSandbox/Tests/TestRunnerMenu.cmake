@@ -14,7 +14,12 @@ if(EXISTS "${original}")
         endif()
     endforeach()
     execute_process(COMMAND "${APP}" --list OUTPUT_VARIABLE listed COMMAND_ERROR_IS_FATAL ANY)
-    string(APPEND expected "80 - DebugDraw\n81 - GfxBenchmark - Bistro\n")
+    string(APPEND expected "80 - DebugDraw\n81 - GfxBenchmark - Bistro\n82 - Compute - Cooperative Vector\n")
+    execute_process(COMMAND "${APP}" --list-all OUTPUT_VARIABLE full COMMAND_ERROR_IS_FATAL ANY)
+    set(legacy "1 - Clear\n2 - Triangle\n3 - Dynamic rendering\n4 - UBO\n5 - Texture\n")
+    if(NOT full STREQUAL "${legacy}${expected}")
+        message(FATAL_ERROR "VulkanSandbox --list-all differs from the browser registry")
+    endif()
     if(NOT listed STREQUAL expected)
         message(FATAL_ERROR "VulkanSandbox --list differs from the active tests in ${original}\n${listed}")
     endif()
@@ -23,7 +28,7 @@ endif()
 # Exercise the interactive loop and resource teardown in a single process.
 set(input "${CMAKE_CURRENT_BINARY_DIR}/menu-input.txt")
 file(WRITE "${input}" "\n 21 \ninvalid\n\n66\n79\n1\ngl1\n71\n50\n80\nQ\n")
-execute_process(COMMAND "${APP}" --frames 4 INPUT_FILE "${input}"
+execute_process(COMMAND "${APP}" --console --frames 4 INPUT_FILE "${input}"
     OUTPUT_VARIABLE output ERROR_VARIABLE errors RESULT_VARIABLE result TIMEOUT 50)
 file(REMOVE "${input}")
 

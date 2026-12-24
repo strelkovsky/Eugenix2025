@@ -71,9 +71,13 @@ namespace Eugenix::Vulkan
             return result;
         }
 
+        // Preview captures still run controls, since some samples update simulation there.
+        bool visible = true;
+
         void draw(VkCommandBuffer cmd)
         {
-            ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
+            if (visible)
+                ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd);
         }
 
         void detach()

@@ -1045,6 +1045,10 @@ if(BUILD_TESTING)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         get_filename_component(sdkBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
         if(Python3_Interpreter_FOUND AND EXISTS "${sdkBin}/VkLayer_screenshot.json")
+            add_test(NAME SampleBrowserResize COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/LegacyWindowTest.py" "$<TARGET_FILE:VulkanSandbox>" --browser)
+            set_tests_properties(SampleBrowserResize PROPERTIES TIMEOUT 45 RUN_SERIAL TRUE
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
             foreach(id IN ITEMS 1 2 3 4 5 37 80)
                 if(id EQUAL 37 OR id EQUAL 80)
                     set(windowTest TutorialWindow)
@@ -1058,6 +1062,13 @@ if(BUILD_TESTING)
             endforeach()
         endif()
     endif()
+
+    add_executable(SampleCatalogChecks Tests/Browser/CatalogChecks.cpp)
+    target_compile_features(SampleCatalogChecks PRIVATE cxx_std_23)
+    add_test(NAME SampleCatalog COMMAND SampleCatalogChecks)
+    add_test(NAME SampleBrowser COMMAND VulkanSandbox --browser --frames 8)
+    set_tests_properties(SampleBrowser PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_test(NAME TestRunnerMenu COMMAND "${CMAKE_COMMAND}"
         "-DAPP=$<TARGET_FILE:VulkanSandbox>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestRunnerMenu.cmake")

@@ -80,6 +80,8 @@
 #include "66-BloomApp.h"
 #include "67-ProjectedTextureApp.h"
 
+#include "Browser/SampleBrowser.h"
+
 #include <charconv>
 #include <format>
 #include <memory>
@@ -91,15 +93,11 @@ namespace
     using namespace Eugenix::Vulkan;
     using namespace Eugenix::Vulkan::Tutorial;
 
-    struct TestEntry
-    {
-        std::string_view key;
-        const char* title;
-        std::shared_ptr<VulkanSampleApp> (*make)(const char*, int);
-        bool tutorial;
-    };
+    using Browser::TestEntry;
 
-    template <class App> constexpr TestEntry RegisterTest(std::string_view key, const char* title)
+    template <class App>
+    constexpr TestEntry RegisterTest(std::string_view key, const char* title, Browser::Collection group,
+                                     Browser::Topic topic, const char* label)
     {
         return {key, title,
                 [](const char* name, int frames) -> std::shared_ptr<VulkanSampleApp>
@@ -113,101 +111,102 @@ namespace
                         return app;
                     }
                 },
-                std::is_base_of_v<SampleApp, App>};
+                std::is_base_of_v<SampleApp, App>, group, topic, label};
     }
 
-#define REGISTER_TEST(KEY, TITLE, TYPE) RegisterTest<TYPE>(KEY, TITLE)
+#define REGISTER_TEST(KEY, TITLE, TYPE, GROUP, TOPIC, LABEL) \
+    RegisterTest<TYPE>(KEY, TITLE, Browser::GROUP, Browser::Topic::TOPIC, LABEL)
 
     constexpr TestEntry tests[] = {
-        REGISTER_TEST("1", "Clear", ClearAreaApp),
-        REGISTER_TEST("2", "Triangle", TriangleApp),
-        REGISTER_TEST("3", "Dynamic rendering", TriangleDynRenderApp),
-        REGISTER_TEST("4", "UBO", UBOApp),
-        REGISTER_TEST("5", "Texture", TexturedApp),
+        REGISTER_TEST("1", "Clear", ClearAreaApp, Basics, Basics, "Clear color"),
+        REGISTER_TEST("2", "Triangle", TriangleApp, Basics, Basics, "Triangle"),
+        REGISTER_TEST("3", "Dynamic rendering", TriangleDynRenderApp, Basics, Basics, "Dynamic rendering"),
+        REGISTER_TEST("4", "UBO", UBOApp, Basics, Basics, "Uniform buffer (UBO)"),
+        REGISTER_TEST("5", "Texture", TexturedApp, Basics, Materials, "Texture sampling"),
 
-        REGISTER_TEST("gl1", "TriangleApp", Original::TriangleApp),
-        REGISTER_TEST("gl2", "SquareApp", Original::SquareApp<false>),
-        REGISTER_TEST("gl3", "SimpleCameraApp", Original::PrimitiveScene<Original::SceneKind::Camera>),
-        REGISTER_TEST("gl4", "TextureApp", Original::PrimitiveScene<Original::SceneKind::Texture>),
-        REGISTER_TEST("gl5", "TinyObjLoader", Original::LoaderApp<true>),
-        REGISTER_TEST("6", "AssimpLoader", Original::LoaderApp<false>),
-        REGISTER_TEST("7", "SceneSystem", Original::SceneSystemApp),
-        REGISTER_TEST("8", "Skybox", Original::PrimitiveScene<Original::SceneKind::Skybox>),
-        REGISTER_TEST("9", "BinaryShadersSquad", Original::SquareApp<true>),
-        REGISTER_TEST("10", "MainSandbox", Original::PrimitiveScene<Original::SceneKind::Sandbox>),
-        REGISTER_TEST("11", "ShaderEnv", Original::ShaderEnvApp),
-        REGISTER_TEST("12", "UBOTestApp", Original::PrimitiveScene<Original::SceneKind::Uniforms>),
-        REGISTER_TEST("13", "LearnOpenGLCurrent", LearnOpenGLCurrentApp),
-        REGISTER_TEST("14", "LearnOpenGLBlending", LearnOpenGLColorBlendingApp),
-        REGISTER_TEST("15", "LearnOpenGLCullFace", LearnOpenGLCullFaceApp),
-        REGISTER_TEST("16", "LearnOpenGLFramebuffers", LearnOpenGLFramebuffersApp),
-        REGISTER_TEST("17", "LearnOpenGLLighting", LearnOpenGLLightingApp),
-        REGISTER_TEST("18", "LearnOpenGLSkybox", LearnOpenGLSkyboxApp),
-        REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp),
-        REGISTER_TEST("20", "LearnOpenGL - environment mapping", LearnOpenGLEnvironmentApp),
-        REGISTER_TEST("21", "LearnOpenGL - advanced data", LearnOpenGLAdvancedDataApp),
-        REGISTER_TEST("22", "LearnOpenGL - advanced GLSL", LearnOpenGLAdvancedGLSLApp),
-        REGISTER_TEST("23", "LearnOpenGL - geometry shader", LearnOpenGLGeometryShaderApp),
-        REGISTER_TEST("24", "LearnOpenGL - instancing", LearnOpenGLInstancingApp),
-        REGISTER_TEST("25", "LearnOpenGL - anti aliasing", LearnOpenGLAntiAliasingApp),
-        REGISTER_TEST("26", "LearnOpenGL - advanced lighting", LearnOpenGLAdvancedLightingApp),
-        REGISTER_TEST("27", "LearnOpenGL - gamma correction", LearnOpenGLGammaCorrectionApp),
-        REGISTER_TEST("28", "LearnOpenGL - shadow mapping", LearnOpenGLShadowMappingApp),
-        REGISTER_TEST("29", "LearnOpenGL - point shadows", LearnOpenGLPointShadowsApp),
-        REGISTER_TEST("33", "LearnOpenGL - normal mapping", LearnOpenGLNormalMappingApp),
-        REGISTER_TEST("34", "LearnOpenGL - parallax mapping", LearnOpenGLParallaxMappingApp),
-        REGISTER_TEST("35", "LearnOpenGL - PBR lighting", LearnOpenGLPBRLightingApp),
-        REGISTER_TEST("36", "LearnOpenGL - PBR image-based lighting", LearnOpenGLPBRIBLApp),
-        REGISTER_TEST("37", "LearnOpenGL - text rendering", LearnOpenGLTextRenderingApp),
-        REGISTER_TEST("38", "LearnOpenGL - Breakout", LearnOpenGLBreakoutApp),
-        REGISTER_TEST("39", "LearnOpenGL - weighted OIT", LearnOpenGLWeightedOITApp),
-        REGISTER_TEST("74", "LearnOpenGL - scene graph and frustum culling", LearnOpenGLSceneGraphApp),
-        REGISTER_TEST("75", "LearnOpenGL - CPU heightmap", LearnOpenGLHeightmapApp),
-        REGISTER_TEST("76", "LearnOpenGL - compute image", LearnOpenGLComputeImageApp),
-        REGISTER_TEST("77", "LearnOpenGL - physically based bloom", LearnOpenGLPhysBloomApp),
-        REGISTER_TEST("78", "LearnOpenGL - LTC area lights", LearnOpenGLAreaLightsApp),
-        REGISTER_TEST("79", "LearnOpenGL - skeletal animation", LearnOpenGLSkeletalAnimationApp),
+        REGISTER_TEST("gl1", "TriangleApp", Original::TriangleApp, Original, Basics, "Triangle"),
+        REGISTER_TEST("gl2", "SquareApp", Original::SquareApp<false>, Original, Basics, "Square"),
+        REGISTER_TEST("gl3", "SimpleCameraApp", Original::PrimitiveScene<Original::SceneKind::Camera>, Original, Basics, "Simple camera"),
+        REGISTER_TEST("gl4", "TextureApp", Original::PrimitiveScene<Original::SceneKind::Texture>, Original, Materials, "Texture mapping"),
+        REGISTER_TEST("gl5", "TinyObjLoader", Original::LoaderApp<true>, Original, Geometry, "TinyObj model loader"),
+        REGISTER_TEST("6", "AssimpLoader", Original::LoaderApp<false>, Original, Geometry, "Assimp model loader"),
+        REGISTER_TEST("7", "SceneSystem", Original::SceneSystemApp, Original, Scenes, "Scene system"),
+        REGISTER_TEST("8", "Skybox", Original::PrimitiveScene<Original::SceneKind::Skybox>, Original, Scenes, "Skybox"),
+        REGISTER_TEST("9", "BinaryShadersSquad", Original::SquareApp<true>, Original, Basics, "Shader binaries"),
+        REGISTER_TEST("10", "MainSandbox", Original::PrimitiveScene<Original::SceneKind::Sandbox>, Original, Scenes, "Main sandbox"),
+        REGISTER_TEST("11", "ShaderEnv", Original::ShaderEnvApp, Original, Materials, "Shader environment"),
+        REGISTER_TEST("12", "UBOTestApp", Original::PrimitiveScene<Original::SceneKind::Uniforms>, Original, Basics, "Uniform buffers"),
+        REGISTER_TEST("13", "LearnOpenGLCurrent", LearnOpenGLCurrentApp, LearnOpenGL, Basics, "Camera and lighting"),
+        REGISTER_TEST("14", "LearnOpenGLBlending", LearnOpenGLColorBlendingApp, LearnOpenGL, Materials, "Color blending"),
+        REGISTER_TEST("15", "LearnOpenGLCullFace", LearnOpenGLCullFaceApp, LearnOpenGL, Geometry, "Face culling"),
+        REGISTER_TEST("16", "LearnOpenGLFramebuffers", LearnOpenGLFramebuffersApp, LearnOpenGL, Post, "Framebuffers"),
+        REGISTER_TEST("17", "LearnOpenGLLighting", LearnOpenGLLightingApp, LearnOpenGL, Lighting, "Lighting"),
+        REGISTER_TEST("18", "LearnOpenGLSkybox", LearnOpenGLSkyboxApp, LearnOpenGL, Scenes, "Skybox"),
+        REGISTER_TEST("19", "LearnOpenGLStencil", LearnOpenGLStencilApp, LearnOpenGL, Geometry, "Stencil testing"),
+        REGISTER_TEST("20", "LearnOpenGL - environment mapping", LearnOpenGLEnvironmentApp, LearnOpenGL, Materials, "Environment mapping"),
+        REGISTER_TEST("21", "LearnOpenGL - advanced data", LearnOpenGLAdvancedDataApp, LearnOpenGL, Basics, "Advanced data"),
+        REGISTER_TEST("22", "LearnOpenGL - advanced GLSL", LearnOpenGLAdvancedGLSLApp, LearnOpenGL, Basics, "Advanced GLSL"),
+        REGISTER_TEST("23", "LearnOpenGL - geometry shader", LearnOpenGLGeometryShaderApp, LearnOpenGL, Geometry, "Geometry shader"),
+        REGISTER_TEST("24", "LearnOpenGL - instancing", LearnOpenGLInstancingApp, LearnOpenGL, Geometry, "Instancing"),
+        REGISTER_TEST("25", "LearnOpenGL - anti aliasing", LearnOpenGLAntiAliasingApp, LearnOpenGL, Post, "Anti-aliasing (MSAA)"),
+        REGISTER_TEST("26", "LearnOpenGL - advanced lighting", LearnOpenGLAdvancedLightingApp, LearnOpenGL, Lighting, "Advanced lighting"),
+        REGISTER_TEST("27", "LearnOpenGL - gamma correction", LearnOpenGLGammaCorrectionApp, LearnOpenGL, Lighting, "Gamma correction"),
+        REGISTER_TEST("28", "LearnOpenGL - shadow mapping", LearnOpenGLShadowMappingApp, LearnOpenGL, Shadows, "Shadow mapping"),
+        REGISTER_TEST("29", "LearnOpenGL - point shadows", LearnOpenGLPointShadowsApp, LearnOpenGL, Shadows, "Point shadows"),
+        REGISTER_TEST("33", "LearnOpenGL - normal mapping", LearnOpenGLNormalMappingApp, LearnOpenGL, Materials, "Normal mapping"),
+        REGISTER_TEST("34", "LearnOpenGL - parallax mapping", LearnOpenGLParallaxMappingApp, LearnOpenGL, Materials, "Parallax mapping"),
+        REGISTER_TEST("35", "LearnOpenGL - PBR lighting", LearnOpenGLPBRLightingApp, LearnOpenGL, Lighting, "PBR lighting"),
+        REGISTER_TEST("36", "LearnOpenGL - PBR image-based lighting", LearnOpenGLPBRIBLApp, LearnOpenGL, Lighting, "PBR image-based lighting"),
+        REGISTER_TEST("37", "LearnOpenGL - text rendering", LearnOpenGLTextRenderingApp, LearnOpenGL, Diagnostics, "Text rendering"),
+        REGISTER_TEST("38", "LearnOpenGL - Breakout", LearnOpenGLBreakoutApp, LearnOpenGL, Games, "Breakout"),
+        REGISTER_TEST("39", "LearnOpenGL - weighted OIT", LearnOpenGLWeightedOITApp, LearnOpenGL, Materials, "Weighted OIT"),
+        REGISTER_TEST("74", "LearnOpenGL - scene graph and frustum culling", LearnOpenGLSceneGraphApp, LearnOpenGL, Scenes, "Scene graph and frustum culling"),
+        REGISTER_TEST("75", "LearnOpenGL - CPU heightmap", LearnOpenGLHeightmapApp, LearnOpenGL, Geometry, "CPU heightmap"),
+        REGISTER_TEST("76", "LearnOpenGL - compute image", LearnOpenGLComputeImageApp, LearnOpenGL, Compute, "Compute image"),
+        REGISTER_TEST("77", "LearnOpenGL - physically based bloom", LearnOpenGLPhysBloomApp, LearnOpenGL, Post, "Physically based bloom"),
+        REGISTER_TEST("78", "LearnOpenGL - LTC area lights", LearnOpenGLAreaLightsApp, LearnOpenGL, Lighting, "LTC area lights"),
+        REGISTER_TEST("79", "LearnOpenGL - skeletal animation", LearnOpenGLSkeletalAnimationApp, LearnOpenGL, Animation, "Skeletal animation"),
 
-        REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase),
-        REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp),
-        REGISTER_TEST("32", "OGLDev 39 - silhouette detection", OGLDevSilhouetteApp),
-        REGISTER_TEST("40", "OGLDev 30 - basic tessellation", OGLDevTessellationApp),
-        REGISTER_TEST("41", "OGLDev 31 - PN triangles", OGLDevPNTrianglesApp),
-        REGISTER_TEST("42", "OGLDev 33 - instanced rendering", OGLDevInstancingApp),
-        REGISTER_TEST("43", "OGLDev 35 - deferred G-buffer", OGLDevDeferred35App),
-        REGISTER_TEST("44", "OGLDev 36 - deferred lighting", OGLDevDeferred36App),
-        REGISTER_TEST("45", "OGLDev 37 - stencil light volumes", OGLDevDeferred37App),
-        REGISTER_TEST("46", "OGLDev 41 - object motion blur", OGLDevMotionBlur41App),
-        REGISTER_TEST("47", "OGLDev 42 - shadow PCF", OGLDevPCF42App),
-        REGISTER_TEST("48", "OGLDev 43 - point light shadows", OGLDevPointShadow43App),
-        REGISTER_TEST("49", "OGLDev 45 - screen space ambient occlusion", OGLDevSSAO45App),
-        REGISTER_TEST("53", "OGLDev 46 - SSAO depth reconstruction", OGLDevSSAO46App),
-        REGISTER_TEST("54", "OGLDev 47 - directional shadow mapping", OGLDevDirectionalShadow47App),
-        REGISTER_TEST("55", "OGLDev 48 - scene controls", OGLDevTweakUI48App),
-        REGISTER_TEST("56", "OGLDev 49 - cascaded shadow mapping", OGLDevCascadedShadow49App),
-        REGISTER_TEST("57", "OGLDev video 51 - quad tessellation", OGLDevQuadTessellation51App),
-        REGISTER_TEST("58", "OGLDev video 53 - vertex pulling", OGLDevVertexPulling53App),
-        REGISTER_TEST("59", "OGLDev video 54 - endless grid", OGLDevEndlessGrid54App),
-        REGISTER_TEST("60", "OGLDev video 55 - GLM camera", OGLDevGLMCamera55App),
-        REGISTER_TEST("61", "OGLDev video 56 - panorama to cubemap", OGLDevCubemap56App),
-        REGISTER_TEST("62", "OGLDev video 57 - compute particles", OGLDevComputeParticles57App),
-        REGISTER_TEST("63", "OGLDev video 58 - indirect rendering", OGLDevIndirectRendering58App),
-        REGISTER_TEST("64", "OGLDev video 59 - bindless textures", OGLDevBindlessTextures59App),
-        REGISTER_TEST("65", "OGLDev video 60 - Fresnel environment", OGLDevFresnel60App),
-        REGISTER_TEST("66", "OGLDev video 61 - compute cloth", OGLDevComputeCloth61App),
-        REGISTER_TEST("67", "OGLDev video 62 - SSAO", OGLDevSSAOVideo62App),
-        REGISTER_TEST("68", "OGLDev video 63 - HDR tone mapping", OGLDevHDR63App),
-        REGISTER_TEST("69", "OGLDev video 64 - PBR glTF", OGLDevPBR64App),
-        REGISTER_TEST("70", "OGLDev video 65 - clearcoat", OGLDevClearcoat65App),
-        REGISTER_TEST("72", "OGLDev video 66 - bloom", OGLDevBloom66App),
-        REGISTER_TEST("73", "OGLDev video 67 - projected textures", OGLDevProjectedTexture67App),
-        REGISTER_TEST("50", "TicTacToe", Original::TicTacToeApp),
-        REGISTER_TEST("51", "Match2", Original::Match2App),
-        REGISTER_TEST("52", "Isometric", Original::IsometricApp),
-        REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp),
-        REGISTER_TEST("80", "DebugDraw", DebugDrawApp),
-        REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark),
-        REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp),
+        REGISTER_TEST("30", "OGLDevAppBase", OGLDevAppBase, OGLDev, Basics, "OGLDev base scene"),
+        REGISTER_TEST("31", "OGLDev skeletal animation", OGLDevSkeletalApp, OGLDev, Animation, "Skeletal animation"),
+        REGISTER_TEST("32", "OGLDev 39 - silhouette detection", OGLDevSilhouetteApp, OGLDev, Geometry, "Silhouette detection"),
+        REGISTER_TEST("40", "OGLDev 30 - basic tessellation", OGLDevTessellationApp, OGLDev, Geometry, "Basic tessellation"),
+        REGISTER_TEST("41", "OGLDev 31 - PN triangles", OGLDevPNTrianglesApp, OGLDev, Geometry, "PN triangles"),
+        REGISTER_TEST("42", "OGLDev 33 - instanced rendering", OGLDevInstancingApp, OGLDev, Geometry, "Instanced rendering"),
+        REGISTER_TEST("43", "OGLDev 35 - deferred G-buffer", OGLDevDeferred35App, OGLDev, Lighting, "Deferred G-buffer"),
+        REGISTER_TEST("44", "OGLDev 36 - deferred lighting", OGLDevDeferred36App, OGLDev, Lighting, "Deferred lighting"),
+        REGISTER_TEST("45", "OGLDev 37 - stencil light volumes", OGLDevDeferred37App, OGLDev, Lighting, "Stencil light volumes"),
+        REGISTER_TEST("46", "OGLDev 41 - object motion blur", OGLDevMotionBlur41App, OGLDev, Post, "Object motion blur"),
+        REGISTER_TEST("47", "OGLDev 42 - shadow PCF", OGLDevPCF42App, OGLDev, Shadows, "Shadow PCF"),
+        REGISTER_TEST("48", "OGLDev 43 - point light shadows", OGLDevPointShadow43App, OGLDev, Shadows, "Point light shadows"),
+        REGISTER_TEST("49", "OGLDev 45 - screen space ambient occlusion", OGLDevSSAO45App, OGLDev, Shadows, "SSAO"),
+        REGISTER_TEST("53", "OGLDev 46 - SSAO depth reconstruction", OGLDevSSAO46App, OGLDev, Shadows, "SSAO depth reconstruction"),
+        REGISTER_TEST("54", "OGLDev 47 - directional shadow mapping", OGLDevDirectionalShadow47App, OGLDev, Shadows, "Directional shadow mapping"),
+        REGISTER_TEST("55", "OGLDev 48 - scene controls", OGLDevTweakUI48App, OGLDev, Basics, "Scene controls"),
+        REGISTER_TEST("56", "OGLDev 49 - cascaded shadow mapping", OGLDevCascadedShadow49App, OGLDev, Shadows, "Cascaded shadow maps"),
+        REGISTER_TEST("57", "OGLDev video 51 - quad tessellation", OGLDevQuadTessellation51App, OGLDev, Geometry, "Quad tessellation"),
+        REGISTER_TEST("58", "OGLDev video 53 - vertex pulling", OGLDevVertexPulling53App, OGLDev, Geometry, "Vertex pulling"),
+        REGISTER_TEST("59", "OGLDev video 54 - endless grid", OGLDevEndlessGrid54App, OGLDev, Geometry, "Endless grid"),
+        REGISTER_TEST("60", "OGLDev video 55 - GLM camera", OGLDevGLMCamera55App, OGLDev, Basics, "GLM camera"),
+        REGISTER_TEST("61", "OGLDev video 56 - panorama to cubemap", OGLDevCubemap56App, OGLDev, Materials, "Panorama to cubemap"),
+        REGISTER_TEST("62", "OGLDev video 57 - compute particles", OGLDevComputeParticles57App, OGLDev, Compute, "Compute particles"),
+        REGISTER_TEST("63", "OGLDev video 58 - indirect rendering", OGLDevIndirectRendering58App, OGLDev, Geometry, "Indirect rendering"),
+        REGISTER_TEST("64", "OGLDev video 59 - bindless textures", OGLDevBindlessTextures59App, OGLDev, Materials, "Bindless textures"),
+        REGISTER_TEST("65", "OGLDev video 60 - Fresnel environment", OGLDevFresnel60App, OGLDev, Materials, "Fresnel environment"),
+        REGISTER_TEST("66", "OGLDev video 61 - compute cloth", OGLDevComputeCloth61App, OGLDev, Compute, "Compute cloth"),
+        REGISTER_TEST("67", "OGLDev video 62 - SSAO", OGLDevSSAOVideo62App, OGLDev, Shadows, "SSAO"),
+        REGISTER_TEST("68", "OGLDev video 63 - HDR tone mapping", OGLDevHDR63App, OGLDev, Post, "HDR tone mapping"),
+        REGISTER_TEST("69", "OGLDev video 64 - PBR glTF", OGLDevPBR64App, OGLDev, Materials, "PBR glTF"),
+        REGISTER_TEST("70", "OGLDev video 65 - clearcoat", OGLDevClearcoat65App, OGLDev, Materials, "Clearcoat"),
+        REGISTER_TEST("72", "OGLDev video 66 - bloom", OGLDevBloom66App, OGLDev, Post, "Bloom"),
+        REGISTER_TEST("73", "OGLDev video 67 - projected textures", OGLDevProjectedTexture67App, OGLDev, Materials, "Projected textures"),
+        REGISTER_TEST("50", "TicTacToe", Original::TicTacToeApp, Original, Games, "Tic-tac-toe"),
+        REGISTER_TEST("51", "Match2", Original::Match2App, Original, Games, "Match 2"),
+        REGISTER_TEST("52", "Isometric", Original::IsometricApp, Original, Scenes, "Isometric scene"),
+        REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp, Original, Games, "Spidex Engine"),
+        REGISTER_TEST("80", "DebugDraw", DebugDrawApp, Tools, Diagnostics, "Debug draw"),
+        REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark, Tools, Scenes, "Bistro benchmark"),
+        REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector"),
     };
 #undef REGISTER_TEST
 
@@ -229,16 +228,48 @@ namespace
             return nullptr;
         }
 
-        static int Run(const TestEntry& test, int frames, int inFlight)
+        static int Run(const TestEntry& test, int frames, int inFlight, bool hideUi)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
+            if (hideUi)
+                app->hideUi();
             if (inFlight == 1)
                 app->useSingleFrame();
             return app->Run(std::format("{} - {}", test.key, test.title));
         }
 
-        static int Menu(int frames, int inFlight)
+        static int Browse(int frames, int inFlight, bool hideUi)
+        {
+            Browser::Catalog catalog(tests);
+            const auto directory = environmentVariable(L"LOCALAPPDATA");
+            const auto path = std::filesystem::path(directory) / "Eugenix" / "VulkanSandbox" / "favorites.txt";
+            if (!directory.empty())
+                catalog.load(path);
+
+            for (;;)
+            {
+                const TestEntry* chosen{};
+                {
+                    Browser::SampleBrowser browser(catalog, directory.empty() ? std::filesystem::path{} : path);
+                    browser.setFrameLimit(frames);
+                    if (inFlight == 1)
+                        browser.useSingleFrame();
+                    if (const int result = browser.Run("Sample Browser"))
+                        return result;
+                    chosen = browser.selection();
+                }
+                if (!chosen)
+                    return 0;
+
+                // Only one window, ImGui context and Vulkan device exist at a time.
+                catalog.message.clear();
+                if (Run(*chosen, frames, inFlight, hideUi))
+                    catalog.message = std::format("Could not run {}. See console for details.", chosen->label);
+            }
+        }
+
+        static int Menu(int frames, int inFlight, bool hideUi)
         {
             const TestEntry* last = nullptr;
             for (;;)
@@ -268,7 +299,7 @@ namespace
                     continue;
 
                 last = chosen;
-                int result = Run(*chosen, frames, inFlight);
+                int result = Run(*chosen, frames, inFlight, hideUi);
                 std::cout << "\nApp exit with code - " << result << "\n\n";
             }
         }
@@ -277,30 +308,39 @@ namespace
 
 int main(int argc, char** argv)
 {
-    if (argc == 2 && std::string_view(argv[1]) == "--list")
+    if (argc == 2 && (std::string_view(argv[1]) == "--list" || std::string_view(argv[1]) == "--list-all"))
     {
-        TestRunner::List(true);
+        TestRunner::List(std::string_view(argv[1]) == "--list");
         return 0;
     }
 
+    bool hideUi = false;
     int frames = 0;
     int inFlight = Swapchain::MAX_FRAMES_IN_FLIGHT;
     int next = 1;
     const TestEntry* test = nullptr;
-    if (next < argc && std::string_view(argv[next]) != "--frames" &&
-        std::string_view(argv[next]) != "--frames-in-flight")
+    const std::string_view first = argc > 1 ? argv[1] : "";
+    const bool browser = argc == 1 || first == "--browser";
+    if (first == "--browser" || first == "--console")
+        ++next;
+    else if (next < argc && first != "--frames" && first != "--frames-in-flight" && first != "--no-ui")
     {
         if (std::string_view(argv[next]) == "--sample")
             ++next;
         if (next == argc || !(test = TestRunner::Find(argv[next++])))
         {
-            std::cerr << "Missing or unknown test. Use --list.\n";
+            std::cerr << "Missing or unknown test. Use --list-all.\n";
             return 2;
         }
     }
     while (next < argc)
     {
         std::string_view key = argv[next++];
+        if (key == "--no-ui")
+        {
+            hideUi = true;
+            continue;
+        }
         if (next == argc || (key != "--frames" && key != "--frames-in-flight"))
             return 2;
         std::string_view value = argv[next++];
@@ -318,5 +358,7 @@ int main(int argc, char** argv)
         std::cerr << "Cannot open assets directory " << SANDBOX_ASSETS << ": " << ec.message() << '\n';
         return EXIT_FAILURE;
     }
-    return test ? TestRunner::Run(*test, frames, inFlight) : TestRunner::Menu(frames, inFlight);
+    if (test)
+        return TestRunner::Run(*test, frames, inFlight, hideUi);
+    return browser ? TestRunner::Browse(frames, inFlight, hideUi) : TestRunner::Menu(frames, inFlight, hideUi);
 }

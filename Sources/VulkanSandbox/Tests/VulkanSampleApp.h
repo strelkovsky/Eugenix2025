@@ -33,6 +33,10 @@ namespace Eugenix::Vulkan
                 _frames.resize(1);
         }
 
+        const VulkanConfig& requestedVulkan() const { return _config.vulkan; }
+
+        void hideUi() { _ui.visible = false; }
+
         void setFrameLimit(int count)
         {
             _frameLimit = count;

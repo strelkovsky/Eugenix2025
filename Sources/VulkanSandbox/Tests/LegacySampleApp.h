@@ -18,6 +18,7 @@ namespace Eugenix::Vulkan
 		{
 		}
 
+		virtual void onUiAttached() {}
 		virtual Result<> prepareSample() { return {}; }
 		virtual Result<> createPipeline() { return {}; }
 		virtual Result<> updateFrame(uint32_t frameIndex) { return {}; }
@@ -56,7 +57,9 @@ namespace Eugenix::Vulkan
 				EX_TRY(createFormatResources());
 			}
 			EX_TRY(createImageResources());
-			return attachUi(_renderPass);
+			EX_TRY(attachUi(_renderPass));
+			onUiAttached();
+			return {};
 		}
 
 		Result<> createFormatResources()
