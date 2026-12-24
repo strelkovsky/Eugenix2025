@@ -1,0 +1,15 @@
+[
+  {
+    "name": "bistro-pbr",
+    "sample": "81",
+    "camera": "Bistro.cam",
+    "frames": 600,
+    "warmup": 60,
+    "env": {
+      "EUGENIX_BISTRO_PROFILE": "performance",
+      "EUGENIX_BISTRO_LIGHTING": "pbr",
+      "EUGENIX_BISTRO_WEATHER": "wet",
+      "EUGENIX_BISTRO_STOCHASTIC_SSR": "on"
+    }
+  }
+]

@@ -56,6 +56,7 @@ namespace Eugenix::Vulkan
 		// кол-во кадров, которые мы можем обрабатывать одновременно.
 		//  оличество кадров Ђв полЄтеї Ч сколько кадров мы можем готовить параллельно,
 		// прежде чем GPU закончит предыдущие. ƒва Ч хороша€ базова€ величина.
+		VkPresentModeKHR PresentMode() const { return _presentMode; }
 		bool CanCapture() const { return _canCapture; }
 
 		static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
@@ -138,6 +139,7 @@ namespace Eugenix::Vulkan
 			}
 
 			VkSwapchainKHR swapchain{};
+			_presentMode = swapchainInfo.presentMode;
 			_canCapture = (swapchainInfo.imageUsage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
 			EX_TRY(checkResult(vkCreateSwapchainKHR(device, &swapchainInfo, allocator, &swapchain), "vkCreateSwapchainKHR"));
 			_swapchain = swapchain;
@@ -225,6 +227,7 @@ namespace Eugenix::Vulkan
 	private:
 		VkSwapchainKHR _swapchain{ VK_NULL_HANDLE };
 
+		VkPresentModeKHR _presentMode{};
 		bool _canCapture{};
 		VkExtent2D _extent{};
 

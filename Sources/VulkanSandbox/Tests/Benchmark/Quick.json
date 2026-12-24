@@ -1,0 +1,5 @@
+[
+  {"name": "triangle", "sample": "3", "frames": 300},
+  {"name": "pbr-ibl", "sample": "36", "camera": "PBR.cam"},
+  {"name": "deferred", "sample": "43", "camera": "Deferred.cam"}
+]

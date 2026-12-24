@@ -15,6 +15,7 @@ namespace Eugenix
 		std::string title{ "Eugenix Vulkan" };
 		int width{ 1920 };
 		int height{ 1080 };
+		bool benchmark{};
 	};
 
 	// TODO : use Platform name instead of window. Platfowm will be incapsulate window & input.
@@ -36,7 +37,9 @@ namespace Eugenix
 			}
 
 			glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-			glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
+			glfwWindowHint(GLFW_RESIZABLE, !config.benchmark);
+			glfwWindowHint(GLFW_FOCUSED, !config.benchmark);
+			glfwWindowHint(GLFW_FOCUS_ON_SHOW, !config.benchmark);
 
 			GLFWmonitor* monitor = glfwGetPrimaryMonitor();
 			if (monitor == nullptr)

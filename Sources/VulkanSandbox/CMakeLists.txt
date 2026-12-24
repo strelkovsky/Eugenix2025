@@ -1051,6 +1051,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME BenchmarkSuite COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Benchmark/Checks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(BenchmarkSuite PROPERTIES TIMEOUT 120 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME CameraPlayback COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CameraPlaybackChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(CameraPlayback PROPERTIES TIMEOUT 100 RUN_SERIAL TRUE

@@ -216,6 +216,7 @@ namespace
       public:
         inline static Capture::Options capture;
         inline static Capture::CameraOptions camera;
+        inline static Benchmark::Options benchmark;
 
         static void List(bool tutorialsOnly)
         {
@@ -237,6 +238,8 @@ namespace
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
             app->configureCapture(capture, test.key);
+            if (!benchmark.csv.empty())
+                app->configureBenchmark(benchmark, capture.fps);
             if (auto status = app->configureCamera(camera, test.key, capture.fps); !status)
             {
                 std::cerr << status.error().message << '\n';
@@ -348,6 +351,8 @@ int main(int argc, char** argv)
     }
     auto& capture = TestRunner::capture;
     auto& camera = TestRunner::camera;
+    auto& benchmark = TestRunner::benchmark;
+    bool hasWarmup = false;
     bool hasShotFrame = false, hasStartFrame = false;
     while (next < argc)
     {
@@ -366,14 +371,16 @@ int main(int argc, char** argv)
             return 2;
         std::string_view value = argv[next++];
         if (key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
-            key == "--camera-record" || key == "--camera-play")
+            key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
             // Resolve relative paths before switching to the assets directory.
             std::error_code ec;
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--camera-record")
+            if (key == "--benchmark-csv")
+                benchmark.csv = path;
+            else if (key == "--camera-record")
                 camera.record = path;
             else if (key == "--camera-play")
                 camera.play = path;
@@ -401,6 +408,11 @@ int main(int argc, char** argv)
             inFlight = count;
         else if (key == "--fps" && count > 0 && count <= 120)
             capture.fps = count;
+        else if (key == "--warmup")
+        {
+            benchmark.warmup = count;
+            hasWarmup = true;
+        }
         else if (key == "--camera-warmup")
             camera.warmup = count;
         else if (key == "--shot-frame")
@@ -418,6 +430,14 @@ int main(int argc, char** argv)
     }
 
     const bool video = !capture.video.empty(), shot = !capture.screenshot.empty();
+    if ((hasWarmup && benchmark.csv.empty()) ||
+        (!benchmark.csv.empty() && (!test || frames > 1000000 || !benchmark.warmup ||
+                                    benchmark.warmup >= unsigned(frames) || video || shot || !camera.record.empty())))
+    {
+        std::cerr << "Use SAMPLE --benchmark-csv file.csv --frames N --warmup W (1 <= W < N <= 1000000)"
+                     " without video, screenshots or camera recording.\n";
+        return 2;
+    }
     if (shot && !video && !frames && capture.shotFrame < INT_MAX)
         frames = capture.shotFrame + 1;
     if ((!camera.record.empty() && (!frames || !camera.play.empty())) ||

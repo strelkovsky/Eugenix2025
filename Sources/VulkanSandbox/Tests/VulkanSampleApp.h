@@ -12,6 +12,7 @@
 #include "Render/Capture/CameraRecorder.h"
 #include "ImGuiLayer.h"
 #include "RenderStatsPanel.h"
+#include "Benchmark/Recorder.h"
 
 namespace Eugenix::Vulkan
 {
@@ -52,6 +53,14 @@ namespace Eugenix::Vulkan
             if (_cameraRecorder.automated())
                 _fixedStep = 1.f / fps;
             return {};
+        }
+
+        void configureBenchmark(const Benchmark::Options& options, unsigned fps)
+        {
+            _benchmark.emplace(options, _frameLimit);
+            _config.window.benchmark = true;
+            _fixedStep = 1.f / fps;
+            hideUi();
         }
 
         void setFrameLimit(int count)
@@ -173,6 +182,7 @@ namespace Eugenix::Vulkan
         CommandState _commandState;
         RenderStatsPanel _panel;
         Capture::FrameCapture _capture;
+        std::optional<Benchmark::Recorder> _benchmark;
         int _frameLimit{};
         bool _firstPresent = true;
         std::deque<FrameContext> _frames;
@@ -230,6 +240,8 @@ namespace Eugenix::Vulkan
 
         Result<> recreateSwapchain()
         {
+            if (_benchmark)
+                return fail(ErrorKind::InvalidState, "Swapchain changed during benchmark");
             while (!_window.ShouldClose())
             {
                 int width{}, height{};
@@ -300,6 +312,39 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+        Result<> resolveFrame()
+        {
+            auto& submitted = _frames[_frameIndex].submitted;
+            if (!submitted)
+                return {};
+
+            GpuTiming timing;
+            EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
+            submitted->gpuMs = timing.frameMs;
+            // Resolve GPU-written counters for this slot before publishing the completed frame.
+            onFrameComplete(*submitted, timing.intervals);
+            if (_benchmark)
+                _benchmark->completed(*submitted);
+            _panel.publish(*submitted);
+            submitted.reset();
+            return {};
+        }
+
+        Result<> finishBenchmark()
+        {
+            if (!_benchmark->allPresented())
+                return fail(ErrorKind::InvalidState, "Benchmark interrupted before the last frame");
+
+            // The device is idle. Start at the oldest slot so GPU results match their present intervals.
+            for (unsigned i = 0; i < frameCount(); ++i)
+            {
+                EX_TRY(resolveFrame());
+                _frameIndex = (_frameIndex + 1) % frameCount();
+            }
+            return _benchmark->save(properties, _swapchain.Extent(), _swapchain.PresentMode(),
+                                    frameCount(), enableValidationLayers);
+        }
+
         Result<> onRender() final
         {
             if (_window.ShouldClose())
@@ -317,16 +362,7 @@ namespace Eugenix::Vulkan
                                "vkWaitForFences"));
 
             EX_TRY(checkCapture(_capture.complete(_frameIndex)));
-            if (frame.submitted)
-            {
-                GpuTiming timing;
-                EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
-                frame.submitted->gpuMs = timing.frameMs;
-                // Resolve GPU-written counters for this slot before publishing the completed frame.
-                onFrameComplete(*frame.submitted, timing.intervals);
-                _panel.publish(*frame.submitted);
-                frame.submitted.reset();
-            }
+            EX_TRY(resolveFrame());
             frame.uploads.clear();
 
             uint32_t imageIndex{};
@@ -378,6 +414,8 @@ namespace Eugenix::Vulkan
             if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
                 EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
 
+            if (_benchmark && presented == VK_SUCCESS)
+                _benchmark->presented();
             if (presented != VK_ERROR_OUT_OF_DATE_KHR)
                 _fault.presented();
             if (_firstPresent && presented != VK_ERROR_OUT_OF_DATE_KHR)
@@ -434,6 +472,8 @@ namespace Eugenix::Vulkan
         Result<> onCleanup(bool idle) final
         {
             auto result = _capture.finish(idle);
+            if (_benchmark && idle && result)
+                result = finishBenchmark();
             auto camera = _cameraRecorder.stop();
             if (result && !camera)
                 result = std::move(camera);
