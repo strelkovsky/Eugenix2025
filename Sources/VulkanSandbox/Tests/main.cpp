@@ -80,6 +80,7 @@
 #include "67-ProjectedTextureApp.h"
 
 #include <charconv>
+#include <format>
 #include <memory>
 #include <string_view>
 #include <type_traits>
@@ -232,7 +233,7 @@ namespace
             auto app = test.make(test.title, frames);
             if (inFlight == 1)
                 app->useSingleFrame();
-            return app->Run();
+            return app->Run(std::format("{} - {}", test.key, test.title));
         }
 
         static int Menu(int frames, int inFlight)

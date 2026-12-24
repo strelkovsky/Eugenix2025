@@ -8,6 +8,8 @@
 
 #include "Render/Vulkan/Debug.h"
 #include "Render/Vulkan/PipelineCache.h"
+#include "Render/Vulkan/DeviceFault.h"
+#include "Render/Vulkan/Environment.h"
 #include "Render/Vulkan/Swapchain.h"
 #include "Render/Vulkan/Vulkan.h"
 
@@ -140,7 +142,7 @@ namespace Eugenix::Vulkan
 		{
 		}
 
-		int Run()
+		int Run(std::string_view sample = {})
 		{
 			_runStart = std::chrono::steady_clock::now();
 			auto status = initRuntime();
@@ -153,7 +155,7 @@ namespace Eugenix::Vulkan
 			if (status)
 				status = runLoop();
 
-			shutdown(cleanup);
+			shutdown(cleanup, status, sample.empty() ? std::string_view(_config.window.title) : sample);
 			if (!status)
 			{
 				const auto& error = status.error();
@@ -187,13 +189,24 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		void shutdown(bool clientStarted)
+		void shutdown(bool clientStarted, Result<>& status, std::string_view sample)
 		{
 			if (_device)
 			{
-				const bool idle = vkDeviceWaitIdle(_device) == VK_SUCCESS;
+				// Capture the original operation before a second failure during shutdown can mask it.
+				if (!status)
+					_fault.capture(status.error().result, status.error().message, sample, properties, _faultDirectory);
+
+				const auto idle = vkDeviceWaitIdle(_device);
+				if (idle != VK_SUCCESS && !_fault.lost())
+				{
+					_fault.capture(idle, "vkDeviceWaitIdle (shutdown)", sample, properties, _faultDirectory);
+					if (status || idle == VK_ERROR_DEVICE_LOST)
+						status = checkResult(idle, "vkDeviceWaitIdle (shutdown)");
+				}
+
 				if (clientStarted) onCleanup();
-				_pipelineCache.destroy(idle && clientStarted);
+				_pipelineCache.destroy(idle == VK_SUCCESS && !_fault.lost() && clientStarted);
 				_swapchain.Destroy(_device, _allocator);
 				vkDestroyDevice(_device, _allocator);
 			}
@@ -229,6 +242,9 @@ namespace Eugenix::Vulkan
 
 		VkDevice _device{ VK_NULL_HANDLE };
 		PipelineCache _pipelineCache;
+		DeviceFault _fault;
+		std::filesystem::path _faultDirectory;
+		bool _diagnostics{}, _checkpoints{}, _properties2KHR{};
 		VkQueue _graphicsQueue;
 		VkQueue _presentQueue;
 
@@ -238,6 +254,22 @@ namespace Eugenix::Vulkan
 
 		Result<> initRuntime()
 		{
+			const auto mode = environmentVariable(L"EUGENIX_VK_DEVICE_FAULT");
+			if (!mode.empty() && mode != L"off" && mode != L"on" && mode != L"checkpoints")
+				return fail(ErrorKind::Initialization, "EUGENIX_VK_DEVICE_FAULT must be off, on or checkpoints");
+			_diagnostics = mode != L"off";
+			_checkpoints = mode == L"checkpoints";
+			if (_diagnostics)
+			{
+				_faultDirectory = environmentVariable(L"EUGENIX_VK_DEVICE_FAULT_DIR");
+				if (_faultDirectory.empty())
+				{
+					_faultDirectory = environmentVariable(L"LOCALAPPDATA");
+					if (!_faultDirectory.empty())
+						_faultDirectory /= L"Eugenix/VulkanSandbox/DeviceFaults";
+				}
+			}
+
 			if (!_window.Init(_config.window))
 				return fail(ErrorKind::Initialization, "Window initialization failed");
 			if (!createInstance(_config.vulkan))
@@ -373,8 +405,6 @@ namespace Eugenix::Vulkan
 				.apiVersion = config.apiVersion
 			};
 
-
-
 			bool hasDebugUtils = extensionSupported(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
 
 			if (enableValidationLayers)
@@ -390,7 +420,10 @@ namespace Eugenix::Vulkan
 			}
 
 			if (extensionSupported(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
+			{
 				instanceExtensions.push_back(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+				_properties2KHR = config.apiVersion < VK_API_VERSION_1_1;
+			}
 
 			std::vector<const char*> instanceLayers;
 			if (enableValidationLayers)
@@ -569,7 +602,7 @@ namespace Eugenix::Vulkan
 					extensionSupported2(extensions, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 				_physicalDevice = device;
 				_queueFamilyIndices = families;
-				if (!createDevice(config))
+				if (!createDevice(config, extensions))
 					continue;
 
 				_config.vulkan = config;
@@ -583,7 +616,7 @@ namespace Eugenix::Vulkan
 			return false;
 		}
 
-		bool createDevice(VulkanConfig& config)
+		bool createDevice(VulkanConfig& config, const std::vector<VkExtensionProperties>& extensions)
 		{
 			std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
 			std::set<uint32_t> uniqueQueueFamilies = { *_queueFamilyIndices.graphics, *_queueFamilyIndices.present };
@@ -807,10 +840,41 @@ namespace Eugenix::Vulkan
 				}
 			}
 
+			// Append diagnostics last so a driver rejecting the optional features can retry
+			// the original creation request without changing the renderer feature chain.
+			const auto baseCount = deviceExtensions.size();
+			auto* baseChain = deviceFeatures.pNext;
+			VkPhysicalDeviceFaultFeaturesEXT fault{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT};
+			const bool canQuery = config.apiVersion >= VK_API_VERSION_1_1 || _properties2KHR;
+			if (_diagnostics && canQuery && extensionSupported2(extensions, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
+			{
+				VkPhysicalDeviceFeatures2 available{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+				available.pNext = &fault;
+				if (_properties2KHR)
+				{
+					auto query = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2KHR>(
+						vkGetInstanceProcAddr(_instance, "vkGetPhysicalDeviceFeatures2KHR"));
+					if (query)
+						query(_physicalDevice, &available);
+				}
+				else
+					vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
+
+				if (fault.deviceFault)
+				{
+					deviceExtensions.push_back(VK_EXT_DEVICE_FAULT_EXTENSION_NAME);
+					chain(&fault);
+				}
+			}
+			bool checkpoints = _checkpoints && canQuery &&
+				extensionSupported2(extensions, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+			if (checkpoints)
+				deviceExtensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
+
 			auto createInfo = VkDeviceCreateInfo
 			{
 				.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO,
-				.pNext = config.apiVersion >= VK_API_VERSION_1_1 ? &deviceFeatures : nullptr,
+				.pNext = config.apiVersion >= VK_API_VERSION_1_1 ? static_cast<void*>(&deviceFeatures) : (fault.deviceFault ? &fault : nullptr),
 				.queueCreateInfoCount = static_cast<uint32_t>(queueCreateInfos.size()),
 				.pQueueCreateInfos = queueCreateInfos.data(),
 				.enabledLayerCount = 0,
@@ -821,7 +885,19 @@ namespace Eugenix::Vulkan
 			};
 
 			VkDevice device{};
-			const auto result = vkCreateDevice(_physicalDevice, &createInfo, _allocator, &device);
+			auto result = vkCreateDevice(_physicalDevice, &createInfo, _allocator, &device);
+			if (deviceExtensions.size() != baseCount && (result == VK_ERROR_FEATURE_NOT_PRESENT ||
+				result == VK_ERROR_EXTENSION_NOT_PRESENT || result == VK_ERROR_INITIALIZATION_FAILED))
+			{
+				LogWarn("Retrying device creation without optional fault diagnostics ({})", int(result));
+				deviceFeatures.pNext = baseChain;
+				if (config.apiVersion < VK_API_VERSION_1_1)
+					createInfo.pNext = nullptr;
+				createInfo.enabledExtensionCount = uint32_t(baseCount);
+				fault.deviceFault = VK_FALSE;
+				checkpoints = false;
+				result = vkCreateDevice(_physicalDevice, &createInfo, _allocator, &device);
+			}
 			if (result != VK_SUCCESS)
 			{
 				LogWarn("vkCreateDevice failed on {} with VkResult {}", properties.deviceName, int(result));
@@ -831,6 +907,22 @@ namespace Eugenix::Vulkan
 
 			vkGetDeviceQueue(_device, *_queueFamilyIndices.graphics, 0, &_graphicsQueue);
 			vkGetDeviceQueue(_device, *_queueFamilyIndices.present, 0, &_presentQueue);
+
+			DeviceFault::Functions api;
+			if (fault.deviceFault)
+				api.query = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(vkGetDeviceProcAddr(_device, "vkGetDeviceFaultInfoEXT"));
+			if (checkpoints)
+			{
+				api.mark = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(_device, "vkCmdSetCheckpointNV"));
+				api.checkpoints = reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(
+					vkGetDeviceProcAddr(_device, "vkGetQueueCheckpointDataNV"));
+				if (!api.mark || !api.checkpoints)
+				{
+					api.mark = nullptr;
+					api.checkpoints = nullptr;
+				}
+			}
+			_fault.attach(_device, _graphicsQueue, api, api.query && fault.deviceFaultVendorBinary);
 
 			return true;
 		}

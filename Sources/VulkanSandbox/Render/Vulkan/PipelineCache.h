@@ -10,6 +10,7 @@
 #include <process.h>
 #include <vector>
 #include "Result.h"
+#include "Environment.h"
 #include "Render/CacheDigest.h"
 
 namespace Eugenix::Vulkan
@@ -69,7 +70,7 @@ namespace Eugenix::Vulkan
             _allocator = allocator;
             _feedback = feedback;
             const auto start = Clock::now();
-            const auto setting = variable(L"EUGENIX_VK_PIPELINE_CACHE");
+            const auto setting = environmentVariable(L"EUGENIX_VK_PIPELINE_CACHE");
             if (!setting.empty() && setting != L"off" && setting != L"disk" && setting != L"memory")
                 return fail(ErrorKind::Initialization, "EUGENIX_VK_PIPELINE_CACHE must be off, memory or disk");
 
@@ -179,23 +180,12 @@ namespace Eugenix::Vulkan
             return pipeline;
         }
 
-        static std::wstring variable(const wchar_t* name)
-        {
-            wchar_t* value{};
-            size_t length{};
-            if (_wdupenv_s(&value, &length, name) || !value)
-                return {};
-            std::wstring result(value);
-            std::free(value);
-            return result;
-        }
-
         static Path cachePath(const VkPhysicalDeviceProperties& gpu)
         {
-            Path dir = variable(L"EUGENIX_VK_PIPELINE_CACHE_DIR");
+            Path dir = environmentVariable(L"EUGENIX_VK_PIPELINE_CACHE_DIR");
             if (dir.empty())
             {
-                dir = variable(L"LOCALAPPDATA");
+                dir = environmentVariable(L"LOCALAPPDATA");
                 if (dir.empty())
                     return {};
                 dir /= L"Eugenix/VulkanSandbox/Pipelines";

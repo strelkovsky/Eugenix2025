@@ -5405,6 +5405,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _stats.queue.frustumCulling = _masterCulling && _frustumEnabled;
 
+            _fault.mark(cmd, "Bistro setup");
             EX_TRY(selectResolution());
             result = _targets->sceneColor;
             // Start each shot in the original draw order. A cut has no useful temporal coherence.
@@ -5436,38 +5437,48 @@ namespace Eugenix::Vulkan::Tutorial
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
+            _fault.mark(cmd, "City geometry and raster shadows");
             EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
             if (usesGBuffer())
             {
                 if (_rayEnabled)
                 {
+                    _fault.mark(cmd, "Ray shadows");
                     EX_TRY(traceShadows(p, phase));
                     EX_TRY(gpuCheckpoint(cmd));
                     if (softShadows())
                     {
+                        _fault.mark(cmd, "Shadow denoising");
                         EX_TRY(denoiseShadows(p));
                         EX_TRY(gpuCheckpoint(cmd));
                     }
                 }
+                _fault.mark(cmd, "Deferred lighting");
                 EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useContacts())
             {
+                _fault.mark(cmd, "Contact shadows");
                 EX_TRY(drawContactShadows(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useSSR())
+            {
+                _fault.mark(cmd, "SSR");
                 EX_TRY(reflectScreen(p));
+            }
             auto* sceneColor = useSSR() ? _targets->ssrColor : _targets->hdr;
             if (useSSGI())
             {
+                _fault.mark(cmd, "SSGI");
                 EX_TRY(drawSSGI(p, sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             else
                 _giFrame = 0;
+            _fault.mark(cmd, "Atmosphere");
             EX_TRY(drawAtmosphere(p));
             EX_TRY(gpuCheckpoint(cmd));
             if (drawSkyBackground())
@@ -5482,6 +5493,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (useAutoExposure())
             {
+                _fault.mark(cmd, "Exposure");
                 EX_TRY(meterExposure(sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
@@ -5492,7 +5504,9 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(drawRainStreaks(p, sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
+            _fault.mark(cmd, "Bloom");
             EX_TRY(drawBloom(sceneColor, p));
+            _fault.mark(cmd, "Composite");
             if (usesGBuffer() && _run.finished && _inspect)
             {
                 auto view = p;
@@ -5540,21 +5554,25 @@ namespace Eugenix::Vulkan::Tutorial
             if (useMotionVectors())
             {
                 // All lighting consumers are done. Reuse the HDR target for velocity and depth.
+                _fault.mark(cmd, "Motion vectors");
                 EX_TRY(motionVectors(_targets->hdr, p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useTAA())
             {
+                _fault.mark(cmd, "Temporal resolve");
                 EX_TRY(resolveTAA());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useDepthOfField())
             {
+                _fault.mark(cmd, "Depth of field");
                 EX_TRY(depthOfField());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useMotionBlur())
             {
+                _fault.mark(cmd, "Motion blur");
                 EX_TRY(motionBlur());
                 EX_TRY(gpuCheckpoint(cmd));
             }

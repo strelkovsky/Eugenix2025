@@ -26,10 +26,7 @@ namespace Eugenix::Vulkan
 		fenceInfo.flags = flags;
 
 		VkFence fence{};
-		if (vkCreateFence(device, &fenceInfo, allocator, &fence) != VK_SUCCESS)
-		{
-			return fail(ErrorKind::InvalidState, "Failed to create fence.");
-		}
+		EX_TRY(checkResult(vkCreateFence(device, &fenceInfo, allocator, &fence), "vkCreateFence"));
 
 		return fence;
 	}

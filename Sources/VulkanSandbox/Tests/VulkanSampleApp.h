@@ -231,6 +231,7 @@ namespace Eugenix::Vulkan
                 return {};
             }
 
+            _fault.beginFrame(_frameIndex);
             auto& frame = _frames[_frameIndex];
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
@@ -271,9 +272,12 @@ namespace Eugenix::Vulkan
             _commandState = {};
             _commandState.stats.enabled = _panel.cacheEnabled;
             _timestamps.begin(frame.commands, _frameIndex);
+            _fault.mark(frame.commands, "Uploads");
             frame.uploads.swap(_uploads);
             EX_TRY(frame.uploads.record(frame.commands));
+            _fault.mark(frame.commands, "Sample");
             EX_TRY(recordFrame(frame, imageIndex));
+            _fault.mark(frame.commands, "Frame end");
             _stats.bindings = _commandState.stats;
             _timestamps.end(frame.commands, _frameIndex);
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
@@ -283,12 +287,15 @@ namespace Eugenix::Vulkan
             // A skipped acquire must leave the fence signaled.
             EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
             EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
+            _fault.submitted();
             frame.submitted = _stats;
             const auto presented =
                 _swapchain.Present(_device, _presentQueue, {_renderFinished[imageIndex]}, imageIndex);
             if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
                 EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
 
+            if (presented != VK_ERROR_OUT_OF_DATE_KHR)
+                _fault.presented();
             if (_firstPresent && presented != VK_ERROR_OUT_OF_DATE_KHR)
             {
                 _firstPresent = false;
