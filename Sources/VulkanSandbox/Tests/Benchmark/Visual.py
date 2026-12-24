@@ -9,8 +9,9 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from Workloads import HERE, ROOT, fingerprint, revision, run_sample, sample_environment, workloads
+from Workloads import HERE, ROOT, fingerprint, revision, run_sample, sample_environment, screenshot_options, workloads
 from VisualReport import write_report
+from RegressionCapture import add_capture_options, capture_regressions, validate_capture_options
 
 
 def read_manifest(folder):
@@ -25,6 +26,7 @@ def read_manifest(folder):
 
 def capture(args, output):
     env = sample_environment()
+    sources = {}
     data = dict(version=1, revision=revision(), executable_sha256=fingerprint(args.exe),
                 created=datetime.datetime.now(datetime.timezone.utc).isoformat(), images={})
     for case, camera in workloads(None if args.all else args.suite.resolve(), args.exe, args.timeout):
@@ -34,14 +36,14 @@ def capture(args, output):
             default = {"81": 83, "82": 145}.get(sample, 18)
         for frame in args.shots or [default]:
             key = f"{case['name']}-f{frame:06}"
+            sources[key] = (case, camera)
             print("Capture", key, flush=True)
             image = output / "frames" / (key + ".png")
             log = output / (key + ".log")
-            options = ["--visual-test", "--screenshot", image, "--shot-frame", str(frame)]
             # The matrix preview in sample 82 is itself an ImGui visualization.
-            if sample != "82":
-                options.append("--no-ui")
-            config = dict(case, shot=frame, ui=sample == "82", vector=env.get("EUGENIX_VK_VECTOR", "") if sample == "82" else "")
+            config = dict(case, shot=frame, ui=sample == "82",
+                          vector=env.get("EUGENIX_VK_VECTOR", "") if sample == "82" else "")
+            options = screenshot_options(image, frame, visual=True, ui=config["ui"])
             item = data["images"][key] = dict(config=config)
             try:
                 item["title"] = run_sample(args.exe, case, camera, options, log, args.timeout, env)
@@ -50,7 +52,7 @@ def capture(args, output):
                 item["gpu"] = gpu[1].decode(errors="replace") if gpu else "unknown"
             except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 item["error"] = str(exc)
-    return data
+    return data, sources
 
 
 def verified_image(folder, key, item):
@@ -125,7 +127,9 @@ def main():
     parser.add_argument("--max-percent", type=float, default=.01, help="Allowed percentage above tolerance")
     parser.add_argument("--max-mae", type=float, default=.1, help="Allowed mean absolute RGB error, 0 to 255")
     parser.add_argument("--strict", action="store_true", help="Require identical RGB values")
+    add_capture_options(parser)
     args = parser.parse_args()
+    validate_capture_options(parser, args)
     if args.current and (args.record or args.shots):
         parser.error("--current requires --baseline and uses the existing shot selection")
     if args.shots and (min(args.shots) < 0 or max(args.shots) >= 1000000 or len(set(args.shots)) != len(args.shots)):
@@ -145,9 +149,12 @@ def main():
     if baseline:
         (args.out / "reference").mkdir()
         (args.out / "diff").mkdir()
+    sources = {}
     if not data:
-        data = capture(args, args.out)
+        data, sources = capture(args, args.out)
     rows = evaluate(args, data, baseline)
+    if args.renderdoc_on_regression:
+        capture_regressions(args, rows, data, sources, difference)
     write_report(args, data, baseline, rows)
     for row in rows:
         if row["status"] in ("error", "regression"):

@@ -4,6 +4,8 @@ import csv
 from html import escape
 import json
 
+from RegressionCapture import capture_panel
+
 
 def preview(path, label):
     return (f'<a href="{path}"><img loading="lazy" src="{path}" alt="{label}">'
@@ -44,7 +46,7 @@ def card(row):
   <div><dt>RMSE</dt><dd>{row['rmse']:.5f}</dd></div>
   <div><dt>Peak</dt><dd>{row['peak']}</dd></div>
   <div><dt>Bounds · {row['width']} × {row['height']}</dt><dd>{box}</dd></div>
-</dl></article>"""
+</dl>{capture_panel(row)}</article>"""
 
 
 def write_report(args, data, baseline, rows):

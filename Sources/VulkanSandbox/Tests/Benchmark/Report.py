@@ -5,6 +5,8 @@ import json
 import math
 from statistics import fmean, median
 
+from RegressionCapture import capture_panel
+
 TIMES = ("frame_ms", "cpu_ms", "gpu_ms")
 COUNTERS = ("draw_calls", "draws", "triangles", "instances", "dispatches", "passes")
 DEVICE = ("width", "height", "in_flight", "present_mode", "gpu", "vendor_id", "device_id",
@@ -82,6 +84,7 @@ def compare(current, baseline, percent, floor_ms):
             row.update(status="incompatible", detail=", ".join(mismatches))
             continue
         slower, faster = [], []
+        largest_increase = 0
         for key in (*GATES, "frame_ms", "fps"):
             before, after = ref["metrics"][key], row[key]
             row[key + "_baseline"] = before
@@ -91,6 +94,9 @@ def compare(current, baseline, percent, floor_ms):
             row[key + "_pct"] = 100 * delta / before if before else None
             if key in GATES and abs(delta) > max(floor_ms, before * percent / 100):
                 (slower if delta > 0 else faster).append(f"{key} {delta:+.3f} ms")
+                if delta > largest_increase:
+                    largest_increase = delta
+                    row["regression_metric"] = key
         status = "regression" if slower else "improved" if faster else "stable"
         row.update(status=status, detail=", ".join(slower + faster))
     return rows
@@ -156,7 +162,8 @@ def write_report(folder, report, rows, baseline, percent, floor_ms):
         cards.append(f"""<section>{head}<p>{escape(description).replace('&amp;nbsp;', '&nbsp;')}</p>
             <strong>{row['fps']:.1f} FPS{reference}</strong><p>Runs &nbsp; {fps}</p>
             <table><thead><tr><th>Time, ms</th><th>Mean</th><th>P50</th><th>P95</th><th>P99</th></tr></thead>
-            <tbody>{''.join(table)}</tbody></table><p>{counters}</p>{detail}<a href="#overview">Back to overview ↑</a></section>""")
+            <tbody>{''.join(table)}</tbody></table><p>{counters}</p>{detail}
+            {capture_panel(row)}<a href="#overview">Back to overview ↑</a></section>""")
 
     label = escape(report["label"])
     subtitle = f"Against {escape(baseline['label'])}" if baseline else "Standalone run"

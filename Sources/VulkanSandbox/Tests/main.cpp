@@ -468,9 +468,13 @@ int main(int argc, char** argv)
                      " without video, screenshots or camera recording.\n";
         return 2;
     }
-    if (renderDoc.enabled && (TestRunner::visualTest || !benchmark.csv.empty()))
+    // A diagnostic replay needs the same input, seeds and overlay settings as the original PNG.
+    // Keep interactive captures and the timed benchmark path separate.
+    if (renderDoc.enabled && (!benchmark.csv.empty() ||
+        (TestRunner::visualTest && (renderDoc.frame < 0 || renderDoc.frame != capture.shotFrame))))
     {
-        std::cerr << "Run RenderDoc separately from benchmarks and visual regression tests.\n";
+        std::cerr << "RenderDoc requires a separate run from --benchmark-csv and matching "
+                     "--renderdoc-frame and --shot-frame for --visual-test.\n";
         return 2;
     }
     if (renderDoc.frame >= 0 && (!test || (frames && renderDoc.frame >= frames)))

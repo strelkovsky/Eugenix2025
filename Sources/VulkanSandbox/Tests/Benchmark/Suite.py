@@ -11,6 +11,7 @@ import sys
 
 sys.dont_write_bytecode = True
 from Report import aggregate, compare, read_frames, write_report
+from RegressionCapture import add_capture_options, capture_regressions, validate_capture_options
 from Workloads import HERE, ROOT, fingerprint, revision, run_sample, sample_environment, workloads
 
 
@@ -50,7 +51,7 @@ def execute(args, folder):
         except (ValueError, KeyError, csv.Error, OSError, subprocess.TimeoutExpired) as error:
             item["error"] = str(error)
             print(f"FAILED {case['name']}  {error}", file=sys.stderr)
-    return report
+    return report, {case["name"]: (case, camera) for case, camera in cases}
 
 
 def load_report(path):
@@ -75,7 +76,9 @@ def main():
     parser.add_argument("--percent", type=float, default=5)
     parser.add_argument("--ms", type=float, default=.05)
     parser.add_argument("--fail-on-regression", action="store_true")
+    add_capture_options(parser)
     args = parser.parse_args()
+    validate_capture_options(parser, args)
     if args.all:
         args.suite = None
     if args.repeat < 1 or args.timeout < 1 or any(not math.isfinite(x) or x < 0 for x in (args.percent, args.ms)):
@@ -84,14 +87,20 @@ def main():
         parser.error("--fail-on-regression requires --baseline")
 
     baseline = load_report(args.baseline) if args.baseline else None
-    folder = args.out.resolve()
-    folder.mkdir(parents=True, exist_ok=False)
-    report = load_report(args.current) if args.current else execute(args, folder)
+    args.out = args.out.resolve()
+    args.out.mkdir(parents=True, exist_ok=False)
+    sources = {}
+    if args.current:
+        report = load_report(args.current)
+    else:
+        report, sources = execute(args, args.out)
     rows = compare(report, baseline, args.percent, args.ms)
-    write_report(folder, report, rows, baseline, args.percent, args.ms)
+    if args.renderdoc_on_regression:
+        capture_regressions(args, rows, report, sources)
+    write_report(args.out, report, rows, baseline, args.percent, args.ms)
     for row in rows:
         print(f"{row['name']:24} {row['status']:14} {row['detail']}")
-    print(folder / "report.html")
+    print(args.out / "report.html")
     if any(row["status"] in ("failed", "incompatible") for row in rows):
         return 1
     if args.fail_on_regression and any(row["status"] == "regression" for row in rows):

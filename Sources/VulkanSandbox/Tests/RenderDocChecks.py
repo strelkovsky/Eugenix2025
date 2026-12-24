@@ -27,6 +27,8 @@ with tempfile.TemporaryDirectory(prefix="Eugenix RenderDoc ") as temp:
     run("3", "--renderdoc-frame", "-1", expected=2)
     run("3", "--renderdoc-frame", "3", "--frames", "3", expected=2)
     run("3", "--renderdoc", "--visual-test", "--screenshot", root / "test.png", expected=2)
+    run("3", "--renderdoc-frame", "1", "--visual-test", "--shot-frame", "2",
+        "--screenshot", root / "test.png", expected=2)
     run("3", "--renderdoc", "--benchmark-csv", root / "test.csv", "--frames", "5", "--warmup", "1",
         expected=2)
 

@@ -73,6 +73,15 @@ def sample_environment():
     return {k: v for k, v in os.environ.items() if not k.startswith("EUGENIX_BISTRO_")}
 
 
+def screenshot_options(image, frame, *, visual, ui):
+    options = ["--screenshot", image, "--shot-frame", str(frame)]
+    if visual:
+        options.append("--visual-test")
+    if not ui:
+        options.append("--no-ui")
+    return options
+
+
 def run_sample(exe, case, camera, options, log, timeout, env):
     command = [exe, case["sample"], *options, "--frames-in-flight", str(case["in_flight"]),
                "--fps", str(case["fps"])]
