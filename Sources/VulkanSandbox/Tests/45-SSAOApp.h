@@ -41,6 +41,14 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<FinalParams> _final{{"SSAO_final.vert", "SSAO_final.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_raw{}, *_filtered{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.gbuffer(_normal, _albedo, _position);
+            list.add("SSAO raw", _raw);
+            list.add("SSAO filtered", _filtered);
+        }
+
         Result<> resizeSample() override
         {
 

@@ -202,6 +202,12 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
+		void resources(ResourceCatalog& list) override
+		{
+			LegacySampleApp::resources(list);
+			list.add("Frame uniforms", &_uniformBuffers[_frameIndex]);
+		}
+
 		VkBuffer _vertexBuffer{};
 		VkBuffer _indexBuffer{};
 

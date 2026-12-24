@@ -130,6 +130,12 @@ namespace Eugenix::Vulkan::Tutorial
         Camera _camera{glm::vec3(7, 5.5f, 11), glm::vec3(0, 1, 0), -122.0f, -20.0f, 4.0f, 0.12f};
         Texture* _shadowCube{};
 
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.add("Point shadow cube", _shadowCube);
+        }
+
+
         Mesh _meshVao, _screenVao;
 
         uint32_t _indexCount{};

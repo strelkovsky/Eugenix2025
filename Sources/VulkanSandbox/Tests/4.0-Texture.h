@@ -267,6 +267,13 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
+		void resources(ResourceCatalog& list) override
+		{
+			LegacySampleApp::resources(list);
+			list.add("Frame uniforms", &_uniformBuffers[_frameIndex]);
+			list.add("Wood", &*_texture);
+		}
+
 		VkBuffer _vertexBuffer{};
 		VkBuffer _indexBuffer{};
 

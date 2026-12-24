@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan
 
         void draw(bool timestamps, Render::QueueDebug& debug, const PipelineCache& cache, bool shaderShortcuts)
         {
-            if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
+            if (!ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 visible = !visible;
             if (_latest && _latest->queue.queues && !ImGui::GetIO().KeyCtrl &&
                 ImGui::IsKeyPressed(ImGuiKey_F6, false))
@@ -96,6 +96,7 @@ namespace Eugenix::Vulkan
                 ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER STATS");
                 ImGui::SameLine(158);
                 ImGui::TextDisabled("[F3]");
+                ImGui::TextDisabled("Resources  Ctrl+F3");
                 if (shaderShortcuts)
                     ImGui::TextDisabled("GLSL  Ctrl+F5 reload / Ctrl+F6 watch");
                 ImGui::Separator();

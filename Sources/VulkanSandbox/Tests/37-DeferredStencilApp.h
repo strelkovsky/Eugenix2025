@@ -62,6 +62,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<PresentProgramParams> _presentProgram{
             {"DeferredStencil_presentProgram.vert", "DeferredStencil_presentProgram.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_uv{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.gbuffer(_normal, _albedo, _position, _uv);
+        }
+
         Result<> resizeSample() override
         {
 

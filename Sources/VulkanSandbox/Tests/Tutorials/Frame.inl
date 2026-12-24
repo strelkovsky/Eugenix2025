@@ -47,6 +47,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     _ui.draw(cmd);
     end();
     screen.transition(cmd, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    inspectFrame(cmd);
     for (auto [current, next] : frameBuffers)
         current->swap(*next);
     return {};

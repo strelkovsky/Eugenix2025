@@ -25,6 +25,12 @@ namespace Eugenix::Vulkan
 			return std::chrono::duration<float>(std::chrono::steady_clock::now() - _animationStart).count();
 		}
 
+		void resources(ResourceCatalog& list) override
+		{
+			for (auto& buffer : _geometry)
+				list.add(std::format("{} geometry", ResourceCatalog::type(buffer)), &buffer);
+		}
+
 		virtual void onUiAttached() {}
 		virtual Result<> prepareSample() { return {}; }
 		virtual Result<> createPipeline(VkPipeline&, const fs::path&) { return {}; }
@@ -147,7 +153,9 @@ namespace Eugenix::Vulkan
 				_animationStart = std::chrono::steady_clock::now();
 			EX_TRY(updateFrame(_frameIndex));
 			++_animationFrame;
-			return recordCommandBuffers(frame.commands, imageIndex);
+			EX_TRY(recordCommandBuffers(frame.commands, imageIndex));
+			inspectFrame(frame.commands);
+			return {};
 		}
 
 		void releaseResources() final

@@ -1499,6 +1499,48 @@ namespace Eugenix::Vulkan::Tutorial
             }
         };
 
+        void sampleResources(ResourceCatalog& list) override
+        {
+            if (!_targets)
+                return;
+            const auto& targets = *_targets;
+            list.add("Bistro color", targets.sceneColor);
+            list.add("Bistro depth", targets.depth);
+            list.add("G-Buffer base + roughness", targets.gbuffer[0]);
+            list.add("G-Buffer packed normals", targets.gbuffer[1]);
+            list.add("G-Buffer emission + metal", targets.gbuffer[2]);
+            list.add("HDR lighting", targets.hdr);
+            list.add("Depth pyramid", targets.pyramid);
+            list.add("Shadow atlas", targets.atlas);
+            list.add("Sun mask", targets.sunMask);
+            list.add("Filtered shadow", targets.filteredMask);
+            list.add("SSR color", targets.ssrColor);
+            list.add("SSR receiver", targets.ssrReceiver);
+            list.add("SSR reference", targets.ssrReference);
+            list.add("GTAO raw", targets.aoRaw);
+            list.add("Atmosphere", targets.air);
+            list.add("Lens", targets.lens);
+            for (size_t i = 0; i < targets.bloom.size(); ++i)
+                list.add(std::format("Bloom {}", i), targets.bloom[i]);
+            for (size_t i = 0; i < targets.shadowHistory.size(); ++i)
+            {
+                list.add(std::format("Shadow history {}", i), targets.shadowHistory[i]);
+                list.add(std::format("SSR history {}", i), targets.ssrHistory[i]);
+                list.add(std::format("GI history {}", i), targets.giHistory[i]);
+                list.add(std::format("AO history {}", i), targets.aoHistory[i]);
+            }
+            list.add("Bistro vertices", _city.streams[0]);
+            list.add("Bistro indices", _city.indices);
+            list.add("Materials", _gpuMaterials);
+            list.add("Primitives", _gpuPrimitives);
+            list.add("Meshlets", _meshlets);
+            list.add("Meshlet groups", _meshletGroups);
+            list.add("Meshlet data", _meshData);
+            list.add("SSR weights", _ssrWeights[0]);
+            list.add("Stochastic SSR weights", _ssrWeights[1]);
+            list.add("Color grading LUT", _gradeLut);
+        }
+
         unsigned renderScale() const
         {
             return Resolution::scales[_activeLevel];

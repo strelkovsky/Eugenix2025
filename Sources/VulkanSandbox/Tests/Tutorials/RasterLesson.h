@@ -57,7 +57,11 @@ namespace Eugenix::Vulkan::Tutorial
     class RasterLesson : public SampleApp
     {
       protected:
-        RasterLesson(const char* title, int frames) : SampleApp(title, 0, frames) {}
+        RasterLesson(const char* title, int frames) : SampleApp(title, 0, frames)
+        {
+            // Match the Y conversion in lessonPresent.frag.
+            flipTargetPreviews = true;
+        }
         bool encodedOutput{};
         virtual void update(float dt) {}
 

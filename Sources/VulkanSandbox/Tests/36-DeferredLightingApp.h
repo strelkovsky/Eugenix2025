@@ -46,6 +46,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<PointProgramParams> _pointProgram{
             {"DeferredLighting_pointProgram.vert", "DeferredLighting_pointProgram.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_uv{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.gbuffer(_normal, _albedo, _position, _uv);
+        }
+
         Result<> resizeSample() override
         {
 

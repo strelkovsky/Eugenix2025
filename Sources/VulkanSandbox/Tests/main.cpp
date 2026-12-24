@@ -220,6 +220,7 @@ namespace
         inline static Capture::CameraOptions camera;
         inline static Benchmark::Options benchmark;
         inline static bool visualTest{};
+        inline static ResourceInspector::Selection resource;
 
         static void List(bool tutorialsOnly)
         {
@@ -241,6 +242,7 @@ namespace
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
             app->configureCapture(capture, test.key, renderDoc);
+            app->inspect(resource);
             if (visualTest)
                 app->configureVisualTest(capture.fps);
             if (!benchmark.csv.empty())
@@ -390,6 +392,11 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--inspect" && !value.empty())
+        {
+            TestRunner::resource.name = value;
+            continue;
+        }
         if (key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
@@ -422,7 +429,11 @@ int main(int argc, char** argv)
         auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), count);
         if (error != std::errc{} || end != value.data() + value.size() || count < 0)
             return 2;
-        if (key == "--frames" && count > 0)
+        if (key == "--inspect-mip")
+            TestRunner::resource.mip = count;
+        else if (key == "--inspect-layer")
+            TestRunner::resource.layer = count;
+        else if (key == "--frames" && count > 0)
             frames = count;
         else if (key == "--frames-in-flight" && count > 0 && count <= Swapchain::MAX_FRAMES_IN_FLIGHT)
             inFlight = count;
@@ -453,6 +464,11 @@ int main(int argc, char** argv)
         else
             return 2;
     }
+
+    const auto& resource = TestRunner::resource;
+    if (resource.name.empty() ? (resource.mip || resource.layer) :
+        (!test || hideUi || TestRunner::visualTest || !benchmark.csv.empty() || renderDoc.enabled))
+        return 2;
 
     const bool video = !capture.video.empty(), shot = !capture.screenshot.empty();
     if (TestRunner::visualTest && (!test || !shot || video || !camera.record.empty()))

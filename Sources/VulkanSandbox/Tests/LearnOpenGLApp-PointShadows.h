@@ -152,6 +152,12 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh _screenArray;
 
         Texture* _depthCube{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.add("Point shadow cube", _depthCube);
+        }
+
         Sandbox::UI::PointShadowsSettings _settings;
         uint32_t _indexCount{};
         float _time{};

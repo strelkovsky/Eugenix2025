@@ -77,6 +77,9 @@ namespace Eugenix::Vulkan
                 ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
             if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
                 ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+            // Allow on-demand snapshots of individual mips, layers and depth planes.
+            if (samples == VK_SAMPLE_COUNT_1_BIT)
+                ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             ci.usage |= extraUsage;
             EX_TRY(createImage(properties, ci));
             auto viewInfo = viewDescription();
@@ -106,7 +109,7 @@ namespace Eugenix::Vulkan
 
         // A storage volume is one image layer. Its depth belongs to the extent, including during upload.
         static constexpr auto volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
-                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+                                            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         Result<> initVolume(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent3D size,
                             VkFormat format = hdr)
@@ -130,6 +133,8 @@ namespace Eugenix::Vulkan
             ci.usage = volumeUsage;
             return createImage(properties, ci);
         }
+
+        uint32_t slices() const { return depthSlices; }
 
         VkImage handle() const
         {

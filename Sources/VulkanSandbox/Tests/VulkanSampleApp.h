@@ -14,6 +14,7 @@
 #include "Render/Capture/CameraRecorder.h"
 #include "ImGuiLayer.h"
 #include "ShaderReload.h"
+#include "ResourceInspector.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -40,6 +41,12 @@ namespace Eugenix::Vulkan
         }
 
         const VulkanConfig& requestedVulkan() const { return _config.vulkan; }
+
+        void inspect(ResourceInspector::Selection selection)
+        {
+            _inspector.open = !selection.name.empty();
+            _inspector.selected = std::move(selection);
+        }
 
         void hideUi() { _ui.visible = false; }
 
@@ -215,6 +222,19 @@ namespace Eugenix::Vulkan
 
         virtual void showShaderError() {}
 
+        virtual void resources(ResourceCatalog&) {}
+
+        void inspectFrame(VkCommandBuffer cmd)
+        {
+            if (_inspector.requested())
+            {
+                // A sample may rebuild its targets during render. Resolve the name against the new objects.
+                ResourceCatalog list;
+                resources(list);
+                _inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
+            }
+        }
+
         Result<> updateUi()
         {
             return _ui.update(
@@ -239,6 +259,18 @@ namespace Eugenix::Vulkan
                     }
                     _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache,
                                 reloadEnabled() && !_reload.bistro);
+                    if (_ui.visible && !_benchmark && !_visualTest && !_renderDoc.automated())
+                    {
+                        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F3, false))
+                            _inspector.open = !_inspector.open;
+                        if (_inspector.open)
+                        {
+                            ResourceCatalog list;
+                            resources(list);
+                            _inspector.draw(list, _device, _deviceMemoryProperties,
+                                            _frames[_frameIndex].commands, _frameIndex);
+                        }
+                    }
                     return {};
                 });
         }
@@ -254,6 +286,8 @@ namespace Eugenix::Vulkan
         }
 
       private:
+        ResourceInspector _inspector;
+
         virtual Result<> controls()
         {
             return {};
@@ -347,6 +381,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _inspector.detach(_device);
             _ui.detach();
             releasePresentation();
             for (auto semaphore : _renderFinished)
@@ -490,6 +525,7 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
+            _inspector.complete(_device, _frameIndex);
             EX_TRY(checkCapture(_capture.complete(_frameIndex)));
             EX_TRY(resolveFrame());
             frame.uploads.clear();

@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             return {};
         }
-        bool targetsDirty{};
+        bool targetsDirty{}, flipTargetPreviews{};
         Result<> refreshTargets()
         {
             if (targetsDirty)
@@ -162,6 +162,34 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        virtual void sampleResources(ResourceCatalog&) {}
+
+        void resources(ResourceCatalog& list) final
+        {
+            sampleResources(list);
+            list.add("Scene color", color);
+            list.add("Scene depth", depth);
+            list.add("Scene uniforms", uniforms);
+            list.add("Draw uniforms", &drawUniforms[_frameIndex].buffer());
+            size_t i = 0;
+            for (auto& image : images)
+            {
+                if (flipTargetPreviews && i >= permanentImages && image.layers == 1 && image.slices() == 1)
+                    list.flipped.insert(&image);
+                const auto kind = i < permanentImages ? "Texture" : "Target";
+                list.add(std::format("{} {}", kind, i++), &image);
+            }
+            // The partner in each pair is reserved for the other frame in flight.
+            for (auto [current, next] : frameBuffers)
+                list.known.insert(next);
+            i = 0;
+            for (auto& buffer : buffers)
+                list.add(std::format("{} {}", ResourceCatalog::type(buffer), i++), &buffer);
+            i = 0;
+            for (auto& buffer : targetBuffers)
+                list.add(std::format("Target buffer {}", i++), &buffer);
+        }
+
         const int shaderVariant;
         size_t permanentImages{};
 

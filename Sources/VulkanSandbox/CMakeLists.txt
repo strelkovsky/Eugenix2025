@@ -1051,6 +1051,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME ResourceInspector COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ResourceInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(ResourceInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME SampleShaderReload COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${assetRoot}")
             set_tests_properties(SampleShaderReload PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE

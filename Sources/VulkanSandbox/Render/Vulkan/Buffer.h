@@ -25,7 +25,9 @@ namespace Eugenix::Vulkan
             this->bytes = bytes;
             VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
             info.size = bytes;
-            info.usage = usage;
+            // The inspector reads a page even when the original data is device-local.
+            info.usage = usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            _usage = usage;
             VkBuffer buffer{};
             EX_TRY(checkResult(vkCreateBuffer(device, &info, nullptr, &buffer), "vkCreateBuffer"));
             this->buffer = buffer;
@@ -70,7 +72,10 @@ namespace Eugenix::Vulkan
             std::swap(buffer, other.buffer);
             std::swap(memory, other.memory);
             std::swap(data, other.data);
+            std::swap(_usage, other._usage);
         }
+
+        VkBufferUsageFlags usage() const { return _usage; }
 
         VkBuffer handle() const
         {
@@ -127,6 +132,7 @@ namespace Eugenix::Vulkan
       private:
         VkDevice device{};
         size_t bytes{};
+        VkBufferUsageFlags _usage{};
         VkBuffer buffer{};
         VkDeviceMemory memory{};
         void* data{};

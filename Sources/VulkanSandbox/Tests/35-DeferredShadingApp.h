@@ -26,6 +26,12 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<DisplayProgramParams> _displayProgram{
             {"DeferredShading_displayProgram.vert", "DeferredShading_displayProgram.frag"}};
         Texture *_position{}, *_normal{}, *_albedo{}, *_uv{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.gbuffer(_normal, _albedo, _position, _uv);
+        }
+
         Result<> resizeSample() override
         {
 

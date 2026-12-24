@@ -40,6 +40,14 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<BrdfIntegrationParams> _brdfIntegration{"PBRIBL_brdfIntegration.comp"};
         Texture *_diffuse{}, *_specular{}, *_brdf{};
         bool _ready{};
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.add("IBL specular", _specular);
+            list.add("IBL diffuse", _diffuse);
+            list.add("BRDF lookup", _brdf);
+        }
+
         Result<> precomputeEnvironment()
         {
             _diffuse->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);

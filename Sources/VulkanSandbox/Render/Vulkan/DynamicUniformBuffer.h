@@ -110,6 +110,8 @@ namespace Eugenix::Vulkan
             return DynamicUniformSlice{{_buffer.handle(), 0, bytes}, offset};
         }
 
+        const Buffer& buffer() const { return _buffer; }
+
         const DynamicUniformStats& stats() const
         {
             return _layout.stats();
