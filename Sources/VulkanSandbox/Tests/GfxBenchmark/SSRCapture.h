@@ -18,6 +18,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Buffer* records{};
         uint32_t pendingSlot = UINT32_MAX;
         unsigned frame{}, shot{};
+        bool stochastic{};
 
         bool enabled() const { return !directory.empty(); }
 
@@ -27,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (submitted - warmup) % 15 == 7;
         }
 
-        Result<> begin(uint32_t slot, unsigned index, unsigned view)
+        Result<> begin(uint32_t slot, unsigned index, unsigned view, bool ggx)
         {
             if (pendingSlot != UINT32_MAX)
                 return fail(ErrorKind::InvalidState, "SSR capture still pending");
@@ -36,6 +37,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             pendingSlot = slot;
             frame = index;
             shot = view;
+            stochastic = ggx;
             return {};
         }
 
@@ -53,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             std::filesystem::create_directories(directory, ec);
             if (ec)
                 return fail(ErrorKind::Asset, "Cannot create SSR capture directory");
-            const auto path = directory / std::format("shot{}-{:04}.ssr", shot, frame);
+            const auto path = directory / std::format("{}shot{}-{:04}.ssr", stochastic ? "ggx-" : "", shot, frame);
             std::ofstream out(path, std::ios::binary | std::ios::noreplace);
             out.write(reinterpret_cast<const char*>(data.data() + 4), size_t(data.front()) * stride);
             out.close();

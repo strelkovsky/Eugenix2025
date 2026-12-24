@@ -327,7 +327,9 @@ if(BUILD_TESTING)
 
                 add_test(NAME BistroNeuralSSR COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/NeuralSSRChecks.py" "$<TARGET_FILE:VulkanSandbox>")
-                set_tests_properties(BistroNeuralSSR PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                add_test(NAME BistroStochasticSSR COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/NeuralSSRChecks.py" "$<TARGET_FILE:VulkanSandbox>" --stochastic)
+                set_tests_properties(BistroNeuralSSR BistroStochasticSSR PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
                     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" SKIP_RETURN_CODE 77)
 
                 add_test(NAME BistroPipelineCache COMMAND Python3::Interpreter

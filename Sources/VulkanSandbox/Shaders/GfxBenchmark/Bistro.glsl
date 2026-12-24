@@ -1,3 +1,11 @@
+#if defined(SSR_CAPTURE) || (defined(SSR_REFERENCE) && defined(SSR_STOCHASTIC))
+bool ssrTrainingPixel(ivec2 pixel)
+{
+    uint key = uint(pixel.x) * 1664525u + uint(pixel.y) * 1013904223u;
+    return ((key ^ (key >> 16)) & 31u) == 0u;
+}
+#endif
+
 // The two stages must agree on the task payload even when their local sizes differ.
 #ifdef BISTRO_TASK_PAYLOAD
 layout(constant_id = 2) const uint taskEntryWords = 2u;

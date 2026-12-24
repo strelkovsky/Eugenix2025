@@ -108,6 +108,82 @@ vec3 filteredHit(vec2 uv, float radius)
     return color;
 }
 
+#ifdef SSR_STOCHASTIC
+// Per-pixel rotation of a two-dimensional R2 sequence. Integer steps wrap exactly.
+// The capture uses an independent rotation and subsequence, never the displayed ray.
+vec2 sampleSequence(ivec2 pixel, uint index)
+{
+    uvec2 seed = uvec2(pixel);
+    seed = seed * 1664525u + 1013904223u;
+    seed.x += seed.y * 2246822519u;
+    seed.y += seed.x * 3266489917u;
+    seed ^= seed >> 16;
+    seed *= uvec2(2246822519u, 3266489917u);
+    seed ^= seed >> 13;
+#ifdef SSR_REFERENCE
+    seed ^= uvec2(0x9e3779b9u, 0x85ebca6bu);
+#endif
+    uvec2 point = seed + index * uvec2(3242174889u, 2447445414u);
+    return (vec2(point >> 9) + .5) * exp2(-23.0);
+}
+
+// Isotropic GGX VNDF via spherical caps (Dupuy and Benyoub). Stretch the view,
+// sample a cap around the local normal, then unstretch the halfway vector.
+vec3 visibleHalfVector(vec3 localView, float alpha, vec2 xi)
+{
+    vec3 stretched = normalize(vec3(alpha * localView.xy, localView.z));
+    float z = mix(-stretched.z, 1.0, xi.y);
+    float phi = 6.28318530718 * xi.x;
+    vec2 xy = sqrt(max(0.0, 1.0 - z * z)) * vec2(cos(phi), sin(phi));
+    vec3 bisector = stretched + vec3(xy, z);
+    return normalize(vec3(alpha * bisector.xy, max(bisector.z, 1e-7)));
+}
+
+vec4 stochasticReflection(ivec2 pixel, vec3 world, vec3 n, vec3 g, vec3 v, float rough, vec3 f0)
+{
+    float nv = dot(n, v);
+    vec3 tangent = normalize(cross(abs(n.z) < .999 ? vec3(0, 0, 1) : vec3(1, 0, 0), n));
+    mat3 basis = mat3(tangent, cross(n, tangent), n);
+    vec3 localView = transpose(basis) * v;
+    float alpha = rough * rough;
+    float alpha2 = alpha * alpha;
+    float smithV = sqrt(mix(nv * nv, 1.0, alpha2));
+    vec3 mirror = reflect(-v, n);
+    vec3 probe = streetReflection(world, mirror, rough * float(textureQueryLevels(iblMaps[1]) - 1));
+    vec4 sum = vec4(0);
+#ifdef SSR_REFERENCE
+    const uint count = 32u;
+#else
+    const uint count = 1u;
+#endif
+    uint first = uint(settings.w) * count;
+    for (uint i = 0u; i < count; ++i)
+    {
+        vec3 h = basis * visibleHalfVector(localView, alpha, sampleSequence(pixel, first + i));
+        vec3 ray = reflect(-v, h);
+        float nl = dot(n, ray);
+        if (nl <= 0.0 || dot(g, ray) <= .015)
+            continue;
+
+        vec2 uv;
+        float footprint;
+        float confidence = traceReflection(world + g * .035, ray, vec2(0), uv, footprint);
+        if (confidence <= 0.0)
+            continue;
+
+        // VNDF sampling cancels D and the reflection Jacobian. Remaining throughput
+        // is Schlick Fresnel times the height-correlated Smith ratio G2 / G1(V).
+        float smithL = sqrt(mix(nl * nl, 1.0, alpha2));
+        float visibility = nl * (nv + smithV) / max(nl * smithV + nv * smithL, 1e-7);
+        vec3 fresnel = mix(f0, vec3(1), pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0));
+        vec3 hit = textureLod(sceneColor, uv, 0.0).rgb;
+        sum += confidence * vec4(fresnel * visibility * (hit - probe) * positionStep.w, 1.0);
+    }
+    // A miss contributes zero correction: keep the IBL already present in HDR.
+    return sum * ((1.0 - smoothstep(.26, .54, rough)) / float(count));
+}
+#endif
+
 vec4 resolveReflection(ivec2 pixel)
 {
     // Temporal mode carries only the signed, confidence-weighted correction.
@@ -124,6 +200,12 @@ vec4 resolveReflection(ivec2 pixel)
     vec2 uv = (vec2(pixel) + .5) / vec2(textureSize(depthMap, 0));
     vec3 world = worldPosition(uv, z);
     vec3 v = normalize(eye.xyz - world);
+#ifdef SSR_STOCHASTIC
+    if (dot(n, v) <= 0.0)
+        return vec4(color, 0);
+    vec4 delta = stochasticReflection(pixel, world, n, g, v, rough, materialF0(base, rm.y, flags.y));
+    return settings.z > 0.0 ? delta : vec4(max(color + delta.rgb, vec3(0)), delta.a);
+#else
     vec3 r = reflect(-v, n);
     float nv = dot(n, v);
     if (nv <= 0.0 || dot(g, r) <= .015)
@@ -164,11 +246,17 @@ vec4 resolveReflection(ivec2 pixel)
     vec3 probe = streetReflection(world, r, rough * float(textureQueryLevels(iblMaps[1]) - 1));
     color += weight * response * positionStep.w * (hit - probe);
     return vec4(settings.z > 0.0 ? color : max(color, vec3(0)), weight);
+#endif
 }
 
 void main()
 {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+#if defined(SSR_REFERENCE) && defined(SSR_STOCHASTIC)
+    // Only the sparse training pass reads this texture, with the same selection.
+    if (!ssrTrainingPixel(pixel))
+        return;
+#endif
     if (all(lessThan(pixel, imageSize(resolved))))
         imageStore(resolved, pixel, resolveReflection(pixel));
 }

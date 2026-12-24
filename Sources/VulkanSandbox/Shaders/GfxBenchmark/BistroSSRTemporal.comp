@@ -73,6 +73,11 @@ vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
     vec4 clipped = clamp(history, max(low, mean - 1.5 * sigma), min(high, mean + 1.5 * sigma));
     float motion = length(pos - vec2(pixel));
     float trust = mix(.86, .38, smoothstep(1.0, 22.0, motion)) * smoothstep(.12, .75, weight);
+#ifdef SSR_STOCHASTIC
+    // A single missed ray is not a disocclusion. Keep more of a validated,
+    // reprojected estimate when the reflection changes direction every frame.
+    trust = mix(.93, .57, smoothstep(1.0, 22.0, motion)) * smoothstep(.12, .75, weight);
+#endif
     return mix(value, clipped, trust);
 }
 

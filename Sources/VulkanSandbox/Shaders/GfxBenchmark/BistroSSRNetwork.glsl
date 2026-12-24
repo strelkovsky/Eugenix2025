@@ -47,8 +47,7 @@ layout(std430, binding = 2) buffer SSRRecords
 void collectSSR(ivec2 pixel, float features[16], vec4 raw, vec4 classic, vec3 temporal, vec3 prediction)
 {
     // One in 32 eligible receivers, distributed over the entire image.
-    uint key = uint(pixel.x) * 1664525u + uint(pixel.y) * 1013904223u;
-    if (((key ^ (key >> 16)) & 31u) != 0u || gl_HelperInvocation)
+    if (!ssrTrainingPixel(pixel) || gl_HelperInvocation)
         return;
     uint row = atomicAdd(recordCount, 1u);
     if (row >= samples.length() / 9)

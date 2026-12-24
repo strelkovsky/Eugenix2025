@@ -12,17 +12,25 @@ sys.dont_write_bytecode = True
 from PerformanceTuning import environment
 
 
-def load_weights():
-    text = Path(__file__).with_name("SSRWeights.h").read_text(encoding="ascii")
+def load_weights(stochastic):
+    name = "SSRStochasticWeights.h" if stochastic else "SSRWeights.h"
+    text = Path(__file__).with_name(name).read_text(encoding="ascii")
     words = [int(x, 16) for x in re.findall(r"0x([0-9a-f]{8})u", text)]
     return struct.unpack("<272e", struct.pack("<136I", *words))
 
 
-def check(exe, mode, weights):
+def check(exe, mode, weights, stochastic):
     env = environment("performance", lighting="pbr", ibl="on", ssr="on", temporal_ssr="on")
     with tempfile.TemporaryDirectory(prefix="SSR-") as directory:
-        env.update(EUGENIX_BISTRO_SSR_DENOISER=mode, EUGENIX_BISTRO_SSR_DATA=directory)
-        app = subprocess.run([exe, "81", "--frames", "72"], env=env, text=True, errors="replace",
+        env.update(EUGENIX_BISTRO_SSR_DENOISER=mode, EUGENIX_BISTRO_SSR_DATA=directory,
+                   EUGENIX_BISTRO_STOCHASTIC_SSR="on" if stochastic else "off")
+        if stochastic:
+            # With a fixed camera and no TAA jitter, confidence can only change with the ray.
+            (Path(directory) / "bistro.camera").write_text("BistroCamera 1\n-9 3.6 12 -72 0.9\n")
+            env.update(EUGENIX_BISTRO_CAMERA="saved", EUGENIX_BISTRO_CAMERA_DIR=directory,
+                       EUGENIX_BISTRO_AA="fxaa", EUGENIX_BISTRO_WEATHER="wet")
+        app = subprocess.run([exe, "81", "--frames", "88" if stochastic else "72"],
+                             env=env, text=True, errors="replace",
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         log = app.stdout
         if app.returncode or any(s in log for s in ("[Error]", "VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
@@ -32,7 +40,19 @@ def check(exe, mode, weights):
         active = re.search(r"Bistro SSR denoiser [|] (NV|SCALAR) ", log)
         if not active or (mode == "scalar" and active[1] != "SCALAR"):
             raise RuntimeError(log[-3000:])
-        rows = (Path(directory) / "shot0-0067.ssr").read_bytes()
+        tracing = "stochastic GGX" if stochastic else "mirror"
+        if f"Bistro SSR tracing | {tracing}" not in log:
+            raise RuntimeError("Unexpected SSR trace shader")
+        prefix = "ggx-" if stochastic else ""
+        rows = (Path(directory) / (prefix + "shot0-0067.ssr")).read_bytes()
+        if stochastic:
+            later = (Path(directory) / "ggx-shot0-0082.ssr").read_bytes()
+            first = {(r[31], r[35]): r[19] for r in struct.iter_unpack("<36f", rows)}
+            changes = sum(abs(first.get((r[31], r[35]), r[19]) - r[19]) > .05
+                          for r in struct.iter_unpack("<36f", later))
+            if changes < 32:
+                raise ValueError("SSR ray confidence did not vary at a fixed viewpoint")
+            print(f"GGX ray confidence changed on {changes} receivers")
     checked, changed = 0, 0
     for row in struct.iter_unpack("<36f", rows):
         if not all(map(math.isfinite, row)):
@@ -59,5 +79,6 @@ def check(exe, mode, weights):
 
 
 if __name__ == "__main__":
+    stochastic = "--stochastic" in sys.argv[2:]
     for variant in ("scalar", "neural"):
-        check(sys.argv[1], variant, load_weights())
+        check(sys.argv[1], variant, load_weights(stochastic), stochastic)
