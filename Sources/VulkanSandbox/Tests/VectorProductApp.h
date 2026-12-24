@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr uint32_t warmup = 16, samples = 120;
         const std::wstring _mode = environmentVariable(L"EUGENIX_VK_VECTOR");
         bool _cooperative{}, _verified{};
-        uint32_t _recorded{}, _completed{};
+        uint32_t _recorded{}, _completed{}, _readbackSlot{}, _stale{};
         const char* _baseline{};
         Buffer *_weights{}, *_inputs{};
         struct Kernel
@@ -50,6 +50,53 @@ namespace Eugenix::Vulkan::Tutorial
             return &target;
         }
 
+        void makeInputs(std::array<uint32_t, width * pairs>& weights, std::vector<uint32_t>& inputs)
+        {
+            // Multiples of 1/8 in [-0.5, 0.5]. Even the largest partial sum is exactly
+            // representable in half precision, irrespective of the GPU reduction order.
+            uint32_t seed = 82;
+            auto next = [&]()
+            {
+                seed = 1664525u * seed + 1013904223u;
+                return float(int((seed >> 16) % 9) - 4) / 8.f;
+            };
+            for (float& value : _matrix)
+                value = next();
+            for (size_t i = 0; i < weights.size(); ++i)
+                weights[i] = packHalf2x16(vec2(_matrix[2 * i], _matrix[2 * i + 1]));
+
+            inputs.resize(batch * pairs);
+            _expected.assign(batch * width, 0.f);
+            for (uint32_t i = 0; i < batch; ++i)
+            {
+                std::array<float, width> x;
+                for (auto& value : x)
+                    value = next();
+                for (uint32_t k = 0; k < pairs; ++k)
+                    inputs[i * pairs + k] = packHalf2x16(vec2(x[2 * k], x[2 * k + 1]));
+                for (uint32_t row = 0; row < width; ++row)
+                    for (uint32_t k = 0; k < width; ++k)
+                        _expected[i * width + row] += _matrix[row * width + k] * x[k];
+            }
+        }
+
+        void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
+        {
+            if (!changed.contains(_baseline) && !changed.contains("VectorProduct_COOPERATIVE.comp"))
+                return;
+
+            // The input buffers are immutable. Rebuild only the discarded CPU reference.
+            std::array<uint32_t, width * pairs> weights;
+            std::vector<uint32_t> inputs;
+            makeInputs(weights, inputs);
+            _verified = false;
+            _recorded = _completed = 0;
+            _stale = frameCount() - 1;
+            _readbackSlot = _frameIndex;
+            _plain.median = _nv.median = 0;
+            _plain.preview = _nv.preview = {};
+        }
+
         Result<> prepareSample() override
         {
             if (!_mode.empty() && _mode != L"auto" && _mode != L"compute" && _mode != L"portable")
@@ -67,33 +114,9 @@ namespace Eugenix::Vulkan::Tutorial
             std::printf("Vector product | %ux%u | batch %u | baseline %s | NV %s\n", width, width, batch,
                         _config.vulkan.shaderFloat16 ? "FP16" : "FP32", _cooperative ? "on" : "off");
 
-            // Multiples of 1/8 in [-0.5, 0.5]. Even the largest partial sum is exactly
-            // representable in half precision, irrespective of the GPU reduction order.
-            uint32_t seed = 82;
-            auto next = [&]()
-            {
-                seed = 1664525u * seed + 1013904223u;
-                return float(int((seed >> 16) % 9) - 4) / 8.f;
-            };
             std::array<uint32_t, width * pairs> weights;
-            for (float& value : _matrix)
-                value = next();
-            for (size_t i = 0; i < weights.size(); ++i)
-                weights[i] = packHalf2x16(vec2(_matrix[2 * i], _matrix[2 * i + 1]));
-
-            std::vector<uint32_t> inputs(batch * pairs);
-            _expected.resize(batch * width);
-            for (uint32_t i = 0; i < batch; ++i)
-            {
-                std::array<float, width> x;
-                for (auto& value : x)
-                    value = next();
-                for (uint32_t k = 0; k < pairs; ++k)
-                    inputs[i * pairs + k] = packHalf2x16(vec2(x[2 * k], x[2 * k + 1]));
-                for (uint32_t row = 0; row < width; ++row)
-                    for (uint32_t k = 0; k < width; ++k)
-                        _expected[i * width + row] += _matrix[row * width + k] * x[k];
-            }
+            std::vector<uint32_t> inputs;
+            makeInputs(weights, inputs);
 
             constexpr auto bytes = batch * pairs * sizeof(uint32_t);
             EX_ASSIGN(_weights, local(sizeof(weights), weights.data()));
@@ -139,8 +162,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
-            // The first slot's fence has signaled. Read back once, outside the measured intervals.
-            if (!_verified && _recorded && _frameIndex == 0)
+            // The readback slot's fence has signaled. Read back once, outside the measured intervals.
+            if (!_verified && _recorded && _frameIndex == _readbackSlot)
             {
                 EX_TRY(verify(_plain, "compute"));
                 if (_cooperative)
@@ -172,6 +195,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         void onFrameComplete(RenderStats&, std::span<const double> intervals) override
         {
+            // Older slots can still publish statistics after the pipeline swap.
+            if (_stale)
+            {
+                --_stale;
+                return;
+            }
             const auto frame = _completed++;
             if (frame < warmup)
                 return;

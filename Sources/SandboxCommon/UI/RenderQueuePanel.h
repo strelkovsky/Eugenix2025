@@ -32,7 +32,7 @@ namespace Eugenix::Sandbox::UI
             row(index, stats.index);
     }
 
-    inline void DrawQueueInspector(Render::QueueDebug& debug)
+    inline void DrawQueueInspector(Render::QueueDebug& debug, bool allowFreezeKey = true)
     {
         if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
         {
@@ -41,7 +41,7 @@ namespace Eugenix::Sandbox::UI
             else
                 debug.enabled = true;
         }
-        if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
+        if (allowFreezeKey && ImGui::IsKeyPressed(ImGuiKey_F5, false))
         {
             debug.enabled = true;
             debug.freeze = !debug.freeze;

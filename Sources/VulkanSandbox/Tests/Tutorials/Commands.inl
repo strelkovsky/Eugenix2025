@@ -267,7 +267,7 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.pName = "main";
     ShaderModule module;
-    EX_TRY(module.load(_device, nullptr, shaderPath(name, directory)));
+    EX_TRY(module.load(_device, nullptr, _reload.shaderPath(name, directory)));
     ci.stage.module = module.Get();
     VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
     if (heaps)
@@ -283,7 +283,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
 {
     auto& pipeline = kernels[name];
     if (!pipeline)
-        EX_ASSIGN(pipeline, createCompute(name, table, shaderDirectory));
+        EX_ASSIGN(pipeline, createCompute(name, table, _reload.directory()));
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     if (table && !heaps)

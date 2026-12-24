@@ -3,7 +3,6 @@
 #include "GeometryCache.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
-#include "ShaderReload.h"
 #include "Viewpoint.h"
 #include "ColorGrading.h"
 #include "DepthOfField.h"
@@ -30,6 +29,7 @@ namespace Eugenix::Vulkan::Tutorial
       public:
         GfxBenchmark(const char* title, int frames) : RasterLesson(title, frames)
         {
+            _reload.bistro = true;
             _byMaterial = Bistro::environment("EUGENIX_BISTRO_CULLING") == "material";
             _config.window = {title, 1920, 1080};
             _config.debug.showRenderStats = false;
@@ -872,7 +872,6 @@ namespace Eugenix::Vulkan::Tutorial
             _performanceProfile = preset == "performance";
             std::printf("Bistro startup profile %s\n", _performanceProfile ? "performance" : "default");
 
-            EX_TRY(_reload.init());
             const auto view = Bistro::environment("EUGENIX_BISTRO_CAMERA");
             if (view == "saved")
             {
@@ -2764,66 +2763,29 @@ namespace Eugenix::Vulkan::Tutorial
             _rays.reset();
         }
 
-        Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed)
+        const TextureTable* computeTable(const std::string& name) const override
         {
-            if (changed.empty())
-                return 0;
+            return _rays && name == rayKernel() ? &_rays->table : nullptr;
+        }
 
-            const auto before = _pipelineCache.stats();
-            // Stage replacements before touching a live handle. On failure release the
-            // candidates, on success release the old handles after both fences signal.
-            struct Replacements
-            {
-                VkDevice device;
-                std::vector<std::pair<VkPipeline*, VkPipeline>> items;
-
-                ~Replacements()
-                {
-                    for (auto& item : items)
-                        vkDestroyPipeline(device, item.second, nullptr);
-                }
-            } pending{_device, {}};
-            auto affected = [&](const Program& p)
-            {
-                return changed.contains(p.vertex) || changed.contains(p.fragment) ||
-                       changed.contains(p.task) || changed.contains(p.geometry);
-            };
-            for (auto& [program, pipeline] : pipelines)
-            {
-                if (pipeline && affected(program))
-                {
-                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
-                    EX_ASSIGN(item.second, createGraphics(program, directory));
-                }
-            }
-            for (auto& [name, pipeline] : kernels)
-            {
-                if (pipeline && changed.contains(name))
-                {
-                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
-                    const auto* table = _rays && name == rayKernel() ? &_rays->table : nullptr;
-                    EX_ASSIGN(item.second, createCompute(name, table, directory));
-                }
-            }
-            EX_TRY(waitForFrames());
-            for (auto& [live, replacement] : pending.items)
-                std::swap(*live, replacement);
+        void shadersReloaded(const std::set<std::string>& changed, const PipelineStats& before) override
+        {
             if (changed.contains("BistroGrade.comp"))
                 _grade.dirty = true;
             if (changed.contains("BistroBRDF.comp"))
                 _lutReady = false;
-            if (affected(_shadowBake.program))
+            if (affected(_shadowBake.program, changed))
                 _shadowCenter.reset();
-            if (affected(_heightBake.program))
+            if (affected(_heightBake.program, changed))
                 _heightReady = false;
-            if (affected(_noiseBake.program))
+            if (affected(_noiseBake.program, changed))
                 _noiseReady = _lightingReady = false;
-            if (affected(_skyBake.program))
+            if (affected(_skyBake.program, changed))
                 _skySunY.reset();
-            if (affected(_sunPass.program))
+            if (affected(_sunPass.program, changed))
                 _local.ready = false;
-            if (affected(_skyBake.program) || affected(_sky.program) || affected(_capture.program) ||
-                affected(_sunPass.program) || changed.contains("BistroIBL.comp") ||
+            if (affected(_skyBake.program, changed) || affected(_sky.program, changed) || affected(_capture.program, changed) ||
+                affected(_sunPass.program, changed) || changed.contains("BistroIBL.comp") ||
                 changed.contains("BistroBRDF.comp"))
                 _lightingReady = false;
             for (const auto& name : changed)
@@ -2838,7 +2800,6 @@ namespace Eugenix::Vulkan::Tutorial
             _lastReload = PipelineStats{after.graphics - before.graphics, after.compute - before.compute};
             _lastReload->print("reload");
             restart();
-            return pending.items.size();
         }
 
         void drawPipelineStats() const
@@ -2869,19 +2830,10 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TreePop();
         }
 
+        void showShaderError() override { _panelVisible = true; }
+
         Result<> drawGui() override
         {
-            if (ImGui::IsKeyPressed(ImGuiKey_F5, false))
-                _reload.request();
-            if (ImGui::IsKeyPressed(ImGuiKey_F6, false))
-                _reload.watch = !_reload.watch;
-            const bool failed = _reload.failed;
-            EX_TRY(_reload.update(glfwGetTime(), shaderDirectory, [this](const auto& path, const auto& changed)
-            {
-                return applyShaders(path, changed);
-            }));
-            if (!failed && _reload.failed)
-                _panelVisible = true;
             if (!_panelVisible)
                 return {};
             ImGui::SetNextWindowPos({24, 24}, ImGuiCond_FirstUseEver);
@@ -5948,7 +5900,6 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::Measurement _run;
         Bistro::Viewpoint _viewpoint;
         std::optional<Eugenix::Scene::Camera> _fixedCamera;
-        Bistro::ShaderReload _reload;
         std::optional<PipelineStats> _lastReload;
         Bistro::GpuProfiler _profiler;
         double _nextMemoryUpdate{};

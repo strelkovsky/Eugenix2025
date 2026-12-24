@@ -124,16 +124,16 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createPipeline() override
+		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
-			EX_TRY(vertShaderModule.load(_device, _allocator, "Shaders/Vulkan/UBO/main_ubo_textured.vert.spv"));
-			EX_TRY(fragShaderModule.load(_device, _allocator, "Shaders/Vulkan/UBO/main_ubo_textured.frag.spv"));
+			EX_TRY(vertShaderModule.load(_device, _allocator, _reload.shaderPath("UBO/main_ubo_textured.vert", directory)));
+			EX_TRY(fragShaderModule.load(_device, _allocator, _reload.shaderPath("UBO/main_ubo_textured.frag", directory)));
 
 			std::vector bindings = { Render::VertexUV::getBindingDescription() };
 			std::vector attributes = { Render::VertexUV::getAttributeDescriptions() };
 
-			EX_ASSIGN(_pipeline, CreatePipeline(
+			EX_ASSIGN(pipeline, CreatePipeline(
 				_pipelineCache,
 				{
 					{ vertShaderModule.Get(), VK_SHADER_STAGE_VERTEX_BIT,   "main" },

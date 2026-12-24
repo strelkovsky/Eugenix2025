@@ -69,6 +69,12 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
+        void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
+        {
+            if (changed.contains("PBRIBL_convolution.comp") || changed.contains("PBRIBL_brdfIntegration.comp"))
+                _ready = false;
+        }
+
         Result<> prepareSample() override
         {
 

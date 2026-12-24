@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan
 
 		virtual void onUiAttached() {}
 		virtual Result<> prepareSample() { return {}; }
-		virtual Result<> createPipeline() { return {}; }
+		virtual Result<> createPipeline(VkPipeline&, const fs::path&) { return {}; }
 		virtual Result<> updateFrame(uint32_t frameIndex) { return {}; }
 		virtual Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
 		virtual void destroySample() {}
@@ -78,10 +78,28 @@ namespace Eugenix::Vulkan
 			if (!_config.vulkan.enableDynamicRendering)
 				EX_ASSIGN(_renderPass, DefaultRenderPass(_device, _allocator, _swapchain.ImageFormat()));
 
-			EX_TRY(createPipeline());
+			EX_TRY(createPipeline(_pipeline, _reload.directory()));
 			_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
 			_debug.name(VK_OBJECT_TYPE_RENDER_PASS, _renderPass, "Main render pass");
 			return {};
+		}
+
+		Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) final
+		{
+			if (!_pipeline || changed.empty())
+				return 0;
+
+			VkPipeline replacement{};
+			EX_TRY(createPipeline(replacement, directory));
+			auto ready = waitForFrames();
+			if (ready)
+			{
+				std::swap(_pipeline, replacement);
+				_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
+			}
+			vkDestroyPipeline(_device, replacement, _allocator);
+			EX_TRY(ready);
+			return 1;
 		}
 
 		void destroyFormatResources()

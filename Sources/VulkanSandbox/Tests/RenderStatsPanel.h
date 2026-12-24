@@ -62,11 +62,12 @@ namespace Eugenix::Vulkan
             }
         }
 
-        void draw(bool timestamps, Render::QueueDebug& debug, const PipelineCache& cache)
+        void draw(bool timestamps, Render::QueueDebug& debug, const PipelineCache& cache, bool shaderShortcuts)
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F3, false))
                 visible = !visible;
-            if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F6, false))
+            if (_latest && _latest->queue.queues && !ImGui::GetIO().KeyCtrl &&
+                ImGui::IsKeyPressed(ImGuiKey_F6, false))
                 sortOpaque = !sortOpaque;
             if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
                 cacheEnabled = !cacheEnabled;
@@ -80,7 +81,7 @@ namespace Eugenix::Vulkan
                 ImGui::IsKeyPressed(ImGuiKey_F10, false))
                 frustumCulling = !frustumCulling;
             if (_latest && _latest->queue.queues)
-                Sandbox::UI::DrawQueueInspector(debug);
+                Sandbox::UI::DrawQueueInspector(debug, !ImGui::GetIO().KeyCtrl);
             if (!visible)
                 return;
 
@@ -95,6 +96,8 @@ namespace Eugenix::Vulkan
                 ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER STATS");
                 ImGui::SameLine(158);
                 ImGui::TextDisabled("[F3]");
+                if (shaderShortcuts)
+                    ImGui::TextDisabled("GLSL  Ctrl+F5 reload / Ctrl+F6 watch");
                 ImGui::Separator();
 
                 const auto fps = ImGui::GetIO().Framerate;

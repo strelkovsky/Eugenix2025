@@ -166,21 +166,6 @@ namespace Eugenix::Vulkan::Tutorial
                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage()));
             return &item;
         }
-        // Optional per-sample shader snapshot. All other stages keep their build outputs.
-        fs::path shaderDirectory;
-
-        static fs::path shaderPath(const std::string& name, const fs::path& directory)
-        {
-            const auto file = name + ".spv";
-            if (!directory.empty())
-            {
-                std::error_code ec;
-                if (fs::is_regular_file(directory / file, ec))
-                    return directory / file;
-            }
-            return fs::path(TUTORIAL_SPV) / file;
-        }
-
         std::map<Program, VkPipeline> pipelines;
         std::map<std::string, VkPipeline> kernels;
         VkPipelineLayout layout{};
@@ -334,6 +319,58 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdEndRendering(cmd);
         }
 
+        static bool affected(const Program& p, const std::set<std::string>& changed)
+        {
+            return changed.contains(p.vertex) || changed.contains(p.fragment) ||
+                   changed.contains(p.task) || changed.contains(p.geometry) ||
+                   (!p.patch.empty() && (changed.contains(p.patch + ".tesc") || changed.contains(p.patch + ".tese")));
+        }
+
+        virtual const TextureTable* computeTable(const std::string&) const { return nullptr; }
+        virtual void shadersReloaded(const std::set<std::string>&, const PipelineStats&) {}
+
+        Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) final
+        {
+            if (changed.empty())
+                return 0;
+
+            const auto before = _pipelineCache.stats();
+            // Stage replacements before touching a live handle. On failure release the
+            // candidates, on success release the old handles after both fences signal.
+            struct Replacements
+            {
+                VkDevice device;
+                std::vector<std::pair<VkPipeline*, VkPipeline>> items;
+
+                ~Replacements()
+                {
+                    for (auto& item : items)
+                        vkDestroyPipeline(device, item.second, nullptr);
+                }
+            } pending{_device, {}};
+            for (auto& [program, pipeline] : pipelines)
+            {
+                if (pipeline && affected(program, changed))
+                {
+                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
+                    EX_ASSIGN(item.second, createGraphics(program, directory));
+                }
+            }
+            for (auto& [name, pipeline] : kernels)
+            {
+                if (pipeline && changed.contains(name))
+                {
+                    auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
+                    EX_ASSIGN(item.second, createCompute(name, computeTable(name), directory));
+                }
+            }
+            EX_TRY(waitForFrames());
+            for (auto& [live, replacement] : pending.items)
+                std::swap(*live, replacement);
+            shadersReloaded(changed, before);
+            return pending.items.size();
+        }
+
         Result<VkPipeline> graphics(Program p)
         {
             p.formats = pass.formats;
@@ -342,7 +379,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& result = pipelines[p];
             if (result)
                 return result;
-            EX_ASSIGN(result, createGraphics(p, shaderDirectory));
+            EX_ASSIGN(result, createGraphics(p, _reload.directory()));
             return result;
         }
 
@@ -357,7 +394,7 @@ namespace Eugenix::Vulkan::Tutorial
                 stage.stage = type;
                 stage.pName = "main";
                 auto& module = modules.emplace_back();
-                EX_TRY(module.load(_device, nullptr, shaderPath(name, directory)));
+                EX_TRY(module.load(_device, nullptr, _reload.shaderPath(name, directory)));
                 stage.module = module.Get();
                 stages.push_back(stage);
                 return {};

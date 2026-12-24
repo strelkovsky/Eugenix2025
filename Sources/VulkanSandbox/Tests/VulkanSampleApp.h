@@ -13,6 +13,7 @@
 #include "Render/Vulkan/DebugUtils.h"
 #include "Render/Capture/CameraRecorder.h"
 #include "ImGuiLayer.h"
+#include "ShaderReload.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -154,6 +155,66 @@ namespace Eugenix::Vulkan
                               _config.vulkan.apiVersion, pass, _pipelineCache.handle());
         }
 
+        ShaderReload _reload;
+        virtual Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) = 0;
+
+        bool reloadEnabled() const
+        {
+            return _reload.supported() && !_benchmark && !_visualTest && !_renderDoc.automated();
+        }
+
+        Result<> updateShaders()
+        {
+            if (!reloadEnabled())
+                return {};
+
+            const bool shortcut = ImGui::GetIO().KeyCtrl || _reload.bistro;
+            if (shortcut && ImGui::IsKeyPressed(ImGuiKey_F5, false))
+                _reload.request();
+            if (shortcut && ImGui::IsKeyPressed(ImGuiKey_F6, false))
+                _reload.watch = !_reload.watch;
+
+            const bool failed = _reload.failed;
+            EX_TRY(_reload.update(glfwGetTime(), [this](const auto& path, const auto& changed)
+            {
+                return applyShaders(path, changed);
+            }));
+            if (_reload.bistro)
+            {
+                if (!failed && _reload.failed)
+                    showShaderError();
+                return {};
+            }
+
+            if (_reload.panelVisible || _reload.watch)
+            {
+                const auto size = ImGui::GetIO().DisplaySize;
+                ImGui::SetNextWindowPos({size.x * .5f, size.y - 12}, ImGuiCond_Appearing, {.5f, 1.f});
+                ImGui::SetNextWindowSizeConstraints({0, 0}, {std::max(320.f, size.x - 24), size.y * .45f});
+                ImGui::SetNextWindowBgAlpha(.94f);
+                if (ImGui::Begin("GLSL##ShaderReload", _reload.watch ? nullptr : &_reload.panelVisible,
+                                 ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                 ImGuiWindowFlags_NoSavedSettings))
+                {
+                    if (ImGui::Button("Ctrl+F5  Reload"))
+                        _reload.request();
+                    ImGui::SameLine();
+                    ImGui::Checkbox("Ctrl+F6  Watch", &_reload.watch);
+                    if (!_reload.status.empty())
+                    {
+                        ImGui::PushTextWrapPos(420.f);
+                        ImGui::TextColored(_reload.failed ? ImVec4(1, .4f, .3f, 1) : ImVec4(.6f, .9f, .7f, 1),
+                                           "%s", _reload.status.c_str());
+                        ImGui::PopTextWrapPos();
+                    }
+                }
+                ImGui::End();
+            }
+            return {};
+        }
+
+        virtual void showShaderError() {}
+
         Result<> updateUi()
         {
             return _ui.update(
@@ -162,6 +223,7 @@ namespace Eugenix::Vulkan
                     const bool ctrl = ImGui::GetIO().KeyCtrl;
                     EX_TRY(cameraStatus(_cameraRecorder.beginFrame(ctrl && ImGui::IsKeyPressed(ImGuiKey_F9, false),
                                                                   ctrl && ImGui::IsKeyPressed(ImGuiKey_F10, false))));
+                    EX_TRY(updateShaders());
                     EX_TRY(controls());
                     if (ImGui::GetIO().KeyCtrl)
                     {
@@ -175,7 +237,8 @@ namespace Eugenix::Vulkan
                             updateCaptureTitle();
                         }
                     }
-                    _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache);
+                    _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache,
+                                reloadEnabled() && !_reload.bistro);
                     return {};
                 });
         }
@@ -218,6 +281,7 @@ namespace Eugenix::Vulkan
 
         Result<> onInit() final
         {
+            EX_TRY(_reload.init());
             EX_TRY(_renderDoc.initialize(_instance));
             if (_debugUtilsEnabled && GetModuleHandleW(L"renderdoc.dll"))
                 _debug.initialize(_instance, _device);
