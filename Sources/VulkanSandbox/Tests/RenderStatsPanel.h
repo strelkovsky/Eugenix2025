@@ -72,9 +72,11 @@ namespace Eugenix::Vulkan
                 cacheEnabled = !cacheEnabled;
             if (_latest && _latest->setAllocations && ImGui::IsKeyPressed(ImGuiKey_F8, false))
                 descriptorCacheEnabled = !descriptorCacheEnabled;
-            if (_latest && _latest->queue.supportsInstancing && ImGui::IsKeyPressed(ImGuiKey_F9, false))
+            if (_latest && _latest->queue.supportsInstancing && !ImGui::GetIO().KeyCtrl &&
+                ImGui::IsKeyPressed(ImGuiKey_F9, false))
                 autoInstance = !autoInstance;
-            if (_latest && _latest->queue.queues && ImGui::IsKeyPressed(ImGuiKey_F10, false))
+            if (_latest && _latest->queue.queues && !ImGui::GetIO().KeyCtrl &&
+                ImGui::IsKeyPressed(ImGuiKey_F10, false))
                 frustumCulling = !frustumCulling;
             if (_latest && _latest->queue.queues)
                 Sandbox::UI::DrawQueueInspector(debug);

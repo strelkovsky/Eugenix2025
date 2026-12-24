@@ -9,6 +9,7 @@
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "Render/Capture/FrameCapture.h"
+#include "Render/Capture/CameraRecorder.h"
 #include "ImGuiLayer.h"
 #include "RenderStatsPanel.h"
 
@@ -43,6 +44,14 @@ namespace Eugenix::Vulkan
             _capture.configure(options, key);
             if (_capture.offline())
                 _fixedStep = 1.f / options.fps;
+        }
+
+        Result<> configureCamera(const Capture::CameraOptions& options, std::string_view key, unsigned fps)
+        {
+            EX_TRY(_cameraRecorder.configure(options, key, _capture.directory(), fps, _frameLimit > 0));
+            if (_cameraRecorder.automated())
+                _fixedStep = 1.f / fps;
+            return {};
         }
 
         void setFrameLimit(int count)
@@ -85,6 +94,7 @@ namespace Eugenix::Vulkan
         RenderStats _stats;
         Render::QueueDebug _queueDebug;
         ImGuiLayer _ui;
+        Capture::CameraRecorder _cameraRecorder;
 
         void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
         {
@@ -116,6 +126,9 @@ namespace Eugenix::Vulkan
             return _ui.update(
                 [this]() -> Result<>
                 {
+                    const bool ctrl = ImGui::GetIO().KeyCtrl;
+                    EX_TRY(cameraStatus(_cameraRecorder.beginFrame(ctrl && ImGui::IsKeyPressed(ImGuiKey_F9, false),
+                                                                  ctrl && ImGui::IsKeyPressed(ImGuiKey_F10, false))));
                     EX_TRY(controls());
                     if (ImGui::GetIO().KeyCtrl)
                     {
@@ -124,8 +137,7 @@ namespace Eugenix::Vulkan
                         if (ImGui::IsKeyPressed(ImGuiKey_F11, false) && !_capture.offline())
                         {
                             _capture.toggleVideo();
-                            const auto title = (_capture.recording() ? "[REC] " : "") + _config.window.title;
-                            glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
+                            updateCaptureTitle();
                         }
                     }
                     _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache);
@@ -244,6 +256,37 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+        bool _cameraActive{};
+
+        void updateCaptureTitle()
+        {
+            std::string title = _capture.recording() ? "[REC] " : "";
+            if (_cameraRecorder.active())
+                title += _cameraRecorder.playing() ? "[Camera PLAY] " : "[Camera REC] ";
+            title += _config.window.title;
+            glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
+        }
+
+        Result<> cameraStatus(Result<> status)
+        {
+            if (!status)
+            {
+                _cameraRecorder.cancel();
+                if (_cameraRecorder.automated())
+                    return status;
+                std::fprintf(stderr, "Camera: %s\n", status.error().message.c_str());
+                _cameraActive = false;
+                const auto title = "[Camera unavailable - see console] " + _config.window.title;
+                glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
+            }
+            else if (_cameraActive != _cameraRecorder.active())
+            {
+                _cameraActive = _cameraRecorder.active();
+                updateCaptureTitle();
+            }
+            return {};
+        }
+
         Result<> checkCapture(Result<> status)
         {
             if (status || _capture.automated() || status.error().result != VK_SUCCESS)
@@ -347,7 +390,8 @@ namespace Eugenix::Vulkan
                 EX_TRY(recreateSwapchain());
 
             _frameIndex = (_frameIndex + 1) % frameCount();
-            if (_frameLimit > 0 && --_frameLimit == 0)
+            EX_TRY(cameraStatus(_cameraRecorder.submitted()));
+            if (_cameraRecorder.finished() || (_frameLimit > 0 && --_frameLimit == 0))
                 glfwSetWindowShouldClose(_window.GetGLFWWindow(), true);
             return {};
         }
@@ -390,6 +434,9 @@ namespace Eugenix::Vulkan
         Result<> onCleanup(bool idle) final
         {
             auto result = _capture.finish(idle);
+            auto camera = _cameraRecorder.stop();
+            if (result && !camera)
+                result = std::move(camera);
             vkDestroyCommandPool(_device, _commandPool, _allocator);
             for (auto& frame : _frames)
             {

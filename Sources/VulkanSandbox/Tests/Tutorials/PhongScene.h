@@ -56,6 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _time{};
         void update(float dt) override
         {
+            _lessonCamera = &_camera;
             auto& io = ImGui::GetIO();
             if (!io.WantCaptureKeyboard)
             {

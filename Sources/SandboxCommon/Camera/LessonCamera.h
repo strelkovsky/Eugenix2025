@@ -33,6 +33,7 @@ namespace Eugenix::Sandbox
                 _controller.Rotate(_camera, deltaX, deltaY);
         }
 
+        Scene::Camera& Pose() { return _camera; }
         glm::vec3 getCameraPosition() const { return _camera.Position(); }
         glm::vec3 getCameraDirection() const { return _camera.Forward(); }
         glm::mat4 CalculateViewMatrix() const { return _camera.View(); }

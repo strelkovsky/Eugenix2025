@@ -43,10 +43,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float deltaTime) override
         {
+            // Only the asteroid exercise has a 3D camera.
+            if (_cameraRecorder.active())
+                _settings.exercise = 1;
             if (_settings.exercise == 1)
             {
-                _camera.keyControl(getKeys(), deltaTime);
-                _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+                moveCamera(_camera, deltaTime);
             }
         }
 

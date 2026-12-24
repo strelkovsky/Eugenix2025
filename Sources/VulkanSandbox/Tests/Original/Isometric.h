@@ -46,6 +46,12 @@ namespace Eugenix::Vulkan::Tutorial::Original
         {
             const auto* key = getKeys();
             pan += vec2(key[GLFW_KEY_A] - key[GLFW_KEY_D], key[GLFW_KEY_W] - key[GLFW_KEY_S]) * (Map::panSpeed * dt);
+            if (_cameraRecorder.active())
+            {
+                Eugenix::Scene::Camera offset(vec3(pan, 0));
+                _cameraRecorder.apply(offset);
+                pan = vec2(offset.Position());
+            }
         }
 
         Result<> drawSample() override

@@ -102,6 +102,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!io.WantCaptureKeyboard)
                 controller.Move(camera, Sandbox::ReadWASD(window), io.DeltaTime);
 
+            _cameraRecorder.apply(camera);
             return camera;
         }
 

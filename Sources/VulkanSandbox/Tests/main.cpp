@@ -215,6 +215,7 @@ namespace
     {
       public:
         inline static Capture::Options capture;
+        inline static Capture::CameraOptions camera;
 
         static void List(bool tutorialsOnly)
         {
@@ -236,6 +237,11 @@ namespace
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
             app->configureCapture(capture, test.key);
+            if (auto status = app->configureCamera(camera, test.key, capture.fps); !status)
+            {
+                std::cerr << status.error().message << '\n';
+                return EXIT_FAILURE;
+            }
             if (hideUi)
                 app->hideUi();
             if (inFlight == 1)
@@ -341,10 +347,16 @@ int main(int argc, char** argv)
         }
     }
     auto& capture = TestRunner::capture;
+    auto& camera = TestRunner::camera;
     bool hasShotFrame = false, hasStartFrame = false;
     while (next < argc)
     {
         std::string_view key = argv[next++];
+        if (key == "--camera-loop")
+        {
+            camera.loop = true;
+            continue;
+        }
         if (key == "--no-ui")
         {
             hideUi = true;
@@ -353,14 +365,19 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
-        if (key == "--screenshot" || key == "--video" || key == "--capture-dir")
+        if (key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
+            key == "--camera-record" || key == "--camera-play")
         {
             // Resolve relative paths before switching to the assets directory.
             std::error_code ec;
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--capture-dir")
+            if (key == "--camera-record")
+                camera.record = path;
+            else if (key == "--camera-play")
+                camera.play = path;
+            else if (key == "--capture-dir")
                 capture.directory = path;
             else if (key == "--screenshot" && path.extension() == ".png")
                 capture.screenshot = path;
@@ -384,6 +401,8 @@ int main(int argc, char** argv)
             inFlight = count;
         else if (key == "--fps" && count > 0 && count <= 120)
             capture.fps = count;
+        else if (key == "--camera-warmup")
+            camera.warmup = count;
         else if (key == "--shot-frame")
         {
             capture.shotFrame = count;
@@ -401,6 +420,13 @@ int main(int argc, char** argv)
     const bool video = !capture.video.empty(), shot = !capture.screenshot.empty();
     if (shot && !video && !frames && capture.shotFrame < INT_MAX)
         frames = capture.shotFrame + 1;
+    if ((!camera.record.empty() && (!frames || !camera.play.empty())) ||
+        ((!camera.record.empty() || !camera.play.empty()) && !test) ||
+        ((camera.loop || camera.warmup) && camera.play.empty()))
+    {
+        std::cerr << "Select a sample and use --camera-record path --frames N or --camera-play path [--camera-loop] [--camera-warmup N].\n";
+        return 2;
+    }
     if (((video || shot) && !test) || (hasShotFrame && !shot) || (hasStartFrame && !video) ||
         (video && capture.startFrame >= frames) || (shot && capture.shotFrame >= frames))
     {

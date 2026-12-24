@@ -37,6 +37,7 @@ namespace Eugenix::Sandbox
             _camera.SetPosition(_camera.Position() + _velocity * dt);
         }
 
+        Scene::Camera& Pose() { return _camera; }
         const Scene::Camera& Pose() const { return _camera; }
         glm::vec3 Velocity() const { return _velocity; }
         float Yaw() const { return -90.0f - _camera.Yaw(); }

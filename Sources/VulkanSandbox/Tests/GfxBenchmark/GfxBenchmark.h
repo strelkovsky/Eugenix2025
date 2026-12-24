@@ -1939,6 +1939,7 @@ namespace Eugenix::Vulkan::Tutorial
             _inspect = 0;
             _run = {};
             _run.shading = _shading;
+            _measuredTrack = false;
             resetHistory();
             _csm.updates = {};
             _csm.staticUpdates = {};
@@ -2076,7 +2077,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_run.awaitingFirstFrame())
                 {
                     const auto& view = *_pending[_frameIndex];
-                    if (_fixedCamera)
+                    if (_measuredTrack)
+                        std::puts("Bistro camera run | playback");
+                    else if (_fixedCamera)
                     {
                         const auto p = _fixedCamera->Position();
                         std::printf("Bistro camera run | fixed | %.9g %.9g %.9g %.9g %.9g\n",
@@ -2695,7 +2698,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
             }
-            if (!_run.finished)
+            if (!_run.finished || _cameraRecorder.playing())
                 return;
 
             if (shortcuts)
@@ -2898,7 +2901,8 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("GPU %.2f ms    P95 %.2f    P99 %.2f", _run.gpu, _run.percentile(95),
                                     _run.percentile(99));
                     ImGui::Text("CPU record %.2f ms   |   %.0f draws", _run.cpu, _run.draws);
-                    ImGui::Text("Measured view   %s", _fixedCamera ? "Fixed" : "Tour");
+                    ImGui::Text("Measured view   %s", _measuredTrack ? "Playback" : _fixedCamera ? "Fixed" : "Tour");
+                    ImGui::BeginDisabled(_cameraRecorder.playing());
                     if (ImGui::Button(_viewpoint.active ? "F4   Return to tour" : "F4   Free camera"))
                         toggleCamera();
                     ImGui::SameLine();
@@ -2920,6 +2924,7 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::SliderFloat("Tour", &_preview, 0.f, .99999f))
                             resetHistory();
                     }
+                    ImGui::EndDisabled();
                     if (_viewpoint.status)
                         ImGui::Text("Camera: %s", _viewpoint.status);
                     ImGui::Text("Measured culling   Frustum %s   Hi-Z %s",
@@ -3666,11 +3671,33 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& shot = shots[size_t(cursor)];
             const auto* pose = _run.finished ? (_viewpoint.active ? &_viewpoint.camera : nullptr)
                                              : (_fixedCamera ? &*_fixedCamera : nullptr);
-            const auto eye = pose ? pose->Position() : mix(shot.from, shot.to, fract(cursor));
+            auto eye = pose ? pose->Position() : mix(shot.from, shot.to, fract(cursor));
             if (!_dof.follow)
                 _focus = _dof.distance;
             else if (!pose)
                 _focus = length(shot.focus - eye);
+
+            // Resolve the camera before jitter, frustum culling, cascades and motion vectors.
+            // A recorded path owns its cuts independently of the benchmark's four tour shots.
+            bool cut = _lastShot != size_t(cursor);
+            _lastShot = size_t(cursor);
+            Eugenix::Scene::Camera tracked;
+            if (_cameraRecorder.active())
+            {
+                if (pose)
+                    tracked = *pose;
+                else if (!_cameraRecorder.playing())
+                    tracked = Bistro::Viewpoint::lookAt(eye, shot.focus);
+
+                cut = _cameraRecorder.apply(tracked, cut, &_focus);
+                pose = &tracked;
+                eye = tracked.Position();
+            }
+            if (cut || _playingTrack != _cameraRecorder.playing())
+                resetHistory();
+            _playingTrack = _cameraRecorder.playing();
+            if (!_run.finished && _playingTrack)
+                _measuredTrack = true;
             // Preserve the original daytime direction. The low sun looks down the third street.
             vec3 sun = normalize(vec3(0.f, 1.25f, 1.f));
             if (night())
@@ -5507,9 +5534,6 @@ namespace Eugenix::Vulkan::Tutorial
             // A fixed view has no cuts at the tour's quarter points.
             const float cursor = _run.finished ? _preview * std::size(shots)
                                                : _fixedCamera ? 0.f : _run.position() * std::size(shots);
-            if (_lastShot != size_t(cursor))
-                resetHistory();
-            _lastShot = size_t(cursor);
             if (!useTAA())
                 _taaFrame = 0;
             if (!useMotionVectors())
@@ -5711,6 +5735,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _packedPayload{}, _canSwitchPayload{};
         bool _canCompact{}, _canHiZ{}, _historyValid{}, _packedHistory{};
         size_t _lastShot{};
+        bool _playingTrack{}, _measuredTrack{};
         uint32_t _maxIndirectCount{};
         Buffer *_meshletGroups{}, *_meshlets{}, *_meshData{};
         Bistro::MeshPrimitiveQueries _meshQueries;

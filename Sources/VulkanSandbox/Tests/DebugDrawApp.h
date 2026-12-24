@@ -46,8 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
                 overlay = !overlay;
             if (getKeys()[GLFW_KEY_R])
                 camera = home();
-            camera.keyControl(getKeys(), dt);
-            camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(camera, dt);
             if (animate)
                 time += dt;
         }

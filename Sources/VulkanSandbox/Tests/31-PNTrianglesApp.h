@@ -61,8 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsKeyPressed(ImGuiKey_Z, false))
                     _settings.wireframe = !_settings.wireframe;
             }
-            _camera.keyControl(getKeys(), deltaTime);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, deltaTime);
             if (_settings.rotate)
                 _angle += deltaTime * 0.35f;
         }

@@ -19,15 +19,18 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool active{};
         const char* status{};
 
+        static Eugenix::Scene::Camera lookAt(vec3 eye, vec3 focus)
+        {
+            const vec3 direction = focus - eye;
+            const float yaw = std::atan2(direction.z, direction.x);
+            const float pitch = std::atan2(direction.y, std::hypot(direction.x, direction.z));
+            return Eugenix::Scene::Camera(eye, degrees(yaw), degrees(pitch));
+        }
+
         void toggle(vec3 eye, vec3 focus)
         {
             if (!active)
-            {
-                const vec3 direction = focus - eye;
-                const float yaw = std::atan2(direction.z, direction.x);
-                const float pitch = std::atan2(direction.y, std::hypot(direction.x, direction.z));
-                camera = Eugenix::Scene::Camera(eye, degrees(yaw), degrees(pitch));
-            }
+                camera = lookAt(eye, focus);
             active = !active;
             report(active ? "free" : "tour");
         }

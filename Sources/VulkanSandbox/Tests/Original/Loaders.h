@@ -131,8 +131,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         {
             if (getKeys()[GLFW_KEY_F])
                 eye.camera = Camera({0, 1, 2.5f}, {0, 1, 0}, -90, -3, 2, .1f);
-            eye.camera.keyControl(getKeys(), dt);
-            eye.camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(eye.camera, dt);
         }
 
         Result<> drawGui() override

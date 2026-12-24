@@ -60,6 +60,21 @@ namespace Eugenix::Vulkan::Tutorial
         RasterLesson(const char* title, int frames) : SampleApp(title, 0, frames) {}
         bool encodedOutput{};
         virtual void update(float dt) {}
+
+        void moveCamera(Camera& camera, float dt)
+        {
+            if (!_cameraRecorder.playing())
+            {
+                camera.keyControl(getKeys(), dt);
+                camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            }
+            _lessonCamera = &camera.Pose();
+        }
+
+        // A sample may use a custom controller, or have no camera in its current mode.
+        Eugenix::Scene::Camera* _lessonCamera{};
+        bool _cameraCut{};
+
         Result<> controls() final
         {
             auto& io = ImGui::GetIO();
@@ -68,8 +83,10 @@ namespace Eugenix::Vulkan::Tutorial
                 for (int key = GLFW_KEY_SPACE; key <= GLFW_KEY_LAST; ++key)
                     keys[key] = glfwGetKey(_window.GetGLFWWindow(), key) == GLFW_PRESS;
             buttons[GLFW_MOUSE_BUTTON_RIGHT] = !io.WantCaptureMouse && ImGui::IsMouseDown(1);
+            _lessonCamera = nullptr;
             update(delta);
             EX_TRY(drawGui());
+            _cameraCut = _lessonCamera && _cameraRecorder.apply(*_lessonCamera);
             EX_TRY(refreshTargets());
             instanceCursor = 0;
             bindings = {};

@@ -72,8 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         void update(float dt) override
         {
-            _camera.keyControl(getKeys(), dt);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, dt);
             if (_settings.animate)
                 _time += dt;
         }

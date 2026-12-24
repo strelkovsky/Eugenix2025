@@ -67,8 +67,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))
                     _settings.displacement = std::max(0.f, _settings.displacement - .1f);
             }
-            _camera.keyControl(getKeys(), deltaTime);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, deltaTime);
         }
 
         Result<> drawSample() override

@@ -31,6 +31,7 @@ namespace Eugenix::Vulkan::Capture
                                      "Videos" / "Eugenix" / "VulkanSandbox";
         }
 
+        const std::filesystem::path& directory() const { return _options.directory; }
         bool offline() const { return !_options.video.empty(); }
         bool recording() const { return !_live.empty() || (offline() && _frame >= _options.startFrame); }
 

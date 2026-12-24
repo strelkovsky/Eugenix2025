@@ -178,8 +178,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         void update(float dt) override
         {
-            eye.camera.keyControl(getKeys(), dt);
-            eye.camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(eye.camera, dt);
             if constexpr (Kind == SceneKind::Sandbox)
                 if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
                     program.program.wire = !program.program.wire;

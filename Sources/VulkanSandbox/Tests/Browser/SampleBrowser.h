@@ -177,6 +177,13 @@ namespace Eugenix::Vulkan::Browser
                 text({width - 46, y + 12}, 15, active ? accent : muted, std::to_string(count).c_str());
             }
 
+            if (height >= 780)
+            {
+                text({22, height - 236}, 13, muted, "SAMPLE CAMERA");
+                text({22, height - 212}, 15, ink, "Ctrl+F9      Record path");
+                text({22, height - 191}, 15, ink, "Ctrl+F10    Play latest");
+            }
+
             if (height >= 696)
             {
                 text({22, height - 157}, 13, muted, "CAPTURE");

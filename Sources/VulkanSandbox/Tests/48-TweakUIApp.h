@@ -53,8 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         void update(float dt) override
         {
-            _camera.keyControl(getKeys(), dt);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, dt);
             if (_settings.autoRotate)
                 _autoAngle = std::fmod(_autoAngle + dt * _settings.speed * 360.0f, 360.0f);
         }

@@ -55,8 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         void update(float dt) override
         {
-            _camera.keyControl(getKeys(), dt);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, dt);
             _frameTime = dt;
             if (_settings.animate)
                 _time += dt;
@@ -71,7 +70,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto model = glm::translate(glm::mat4(1), glm::vec3(0, 0.8f * std::sin(_time * 2.0f), 0));
             const auto bone = glm::rotate(glm::mat4(1), 0.9f * std::sin(_time * 3.2f), glm::vec3(0, 0, 1));
             const auto currentMVP = viewProjection * model;
-            if (!_historyValid)
+            if (!_historyValid || _cameraCut)
             {
                 _previousMVP = currentMVP;
                 _previousBone = bone;

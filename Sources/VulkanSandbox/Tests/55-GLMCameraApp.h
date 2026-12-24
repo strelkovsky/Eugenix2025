@@ -40,7 +40,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float deltaTime) override
         {
-            _camera.Update(getKeys(), getMouseButtons(), getXChange(), getYChange(), deltaTime);
+            if (!_cameraRecorder.playing())
+                _camera.Update(getKeys(), getMouseButtons(), getXChange(), getYChange(), deltaTime);
+            _lessonCamera = &_camera.Pose();
         }
 
         Result<> drawSample() override

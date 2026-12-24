@@ -228,6 +228,12 @@ if(BUILD_TESTING)
     target_link_libraries(CameraChecks PRIVATE glfw)
     add_test(NAME CameraControls COMMAND CameraChecks)
 
+    add_executable(CameraTrackChecks Tests/CameraTrackChecks.cpp)
+    target_compile_features(CameraTrackChecks PRIVATE cxx_std_23)
+    target_include_directories(CameraTrackChecks PRIVATE . .. ${deps}/glm)
+    target_link_libraries(CameraTrackChecks PRIVATE Vulkan::Vulkan)
+    add_test(NAME CameraTrack COMMAND CameraTrackChecks)
+
     add_executable(GeometryChecks ../Engine/Geometry/Tests/PrimitivesChecks.cpp)
     target_compile_features(GeometryChecks PRIVATE cxx_std_23)
     target_include_directories(GeometryChecks PRIVATE .. ${deps}/glm)
@@ -1045,6 +1051,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME CameraPlayback COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CameraPlaybackChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(CameraPlayback PROPERTIES TIMEOUT 100 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME SampleCapture COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CaptureChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(SampleCapture PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE

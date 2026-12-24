@@ -43,8 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsKeyPressed(ImGuiKey_I, false))
                     _settings.instanced = !_settings.instanced;
             }
-            _camera.keyControl(getKeys(), deltaTime);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, deltaTime);
             if (_settings.animate)
                 _time += deltaTime;
             Sandbox::Simulation::Instancing::UpdateGrid(_matrices, _settings.gridSide, _time);

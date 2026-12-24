@@ -46,8 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float deltaTime) override
         {
-            _camera.keyControl(getKeys(), deltaTime);
-            _camera.mouseControl(getMouseButtons(), getXChange(), getYChange());
+            moveCamera(_camera, deltaTime);
             if (_settings.rotate)
                 _angle += deltaTime * 0.3f;
         }
