@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             const float hw = dirt->extent.width * .5f, hh = dirt->extent.height * .5f;
             const auto data = rectangle(hw, hh);
             EX_TRY(tile.init(upload(data.vertices), upload(data.indices), true));
-            map.Generate(hw, hh, Sandbox::Games::RandomSeed());
+            map.Generate(hw, hh, _visualTest ? 42u : Sandbox::Games::RandomSeed());
             origin = {-(Map::side - 1) * hw, 0.0f};
             return {};
         }

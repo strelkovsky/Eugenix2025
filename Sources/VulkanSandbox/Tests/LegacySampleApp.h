@@ -18,6 +18,13 @@ namespace Eugenix::Vulkan
 		{
 		}
 
+		float animationTime() const
+		{
+			if (_fixedStep > 0)
+				return _fixedStep * _animationFrame;
+			return std::chrono::duration<float>(std::chrono::steady_clock::now() - _animationStart).count();
+		}
+
 		virtual void onUiAttached() {}
 		virtual Result<> prepareSample() { return {}; }
 		virtual Result<> createPipeline() { return {}; }
@@ -43,6 +50,8 @@ namespace Eugenix::Vulkan
 
 	private:
 		std::deque<Buffer> _geometry;
+		std::chrono::steady_clock::time_point _animationStart;
+		uint64_t _animationFrame{};
 
 		Result<> initializeResources() final
 		{
@@ -112,7 +121,10 @@ namespace Eugenix::Vulkan
 		Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) final
 		{
 			EX_TRY(updateUi());
+			if (!_animationFrame)
+				_animationStart = std::chrono::steady_clock::now();
 			EX_TRY(updateFrame(_frameIndex));
+			++_animationFrame;
 			return recordCommandBuffers(frame.commands, imageIndex);
 		}
 

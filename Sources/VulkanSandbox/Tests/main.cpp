@@ -81,6 +81,7 @@
 #include "67-ProjectedTextureApp.h"
 
 #include "Browser/SampleBrowser.h"
+#include "Benchmark/VisualDiff.h"
 
 #include <charconv>
 #include <format>
@@ -217,6 +218,7 @@ namespace
         inline static Capture::Options capture;
         inline static Capture::CameraOptions camera;
         inline static Benchmark::Options benchmark;
+        inline static bool visualTest{};
 
         static void List(bool tutorialsOnly)
         {
@@ -238,6 +240,8 @@ namespace
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
             app->configureCapture(capture, test.key);
+            if (visualTest)
+                app->configureVisualTest(capture.fps);
             if (!benchmark.csv.empty())
                 app->configureBenchmark(benchmark, capture.fps);
             if (auto status = app->configureCamera(camera, test.key, capture.fps); !status)
@@ -323,6 +327,8 @@ namespace
 
 int main(int argc, char** argv)
 {
+    if (argc > 1 && std::string_view(argv[1]) == "--compare-png")
+        return Visual::compareFiles(argc, argv);
     if (argc == 2 && (std::string_view(argv[1]) == "--list" || std::string_view(argv[1]) == "--list-all"))
     {
         TestRunner::List(std::string_view(argv[1]) == "--list");
@@ -357,6 +363,11 @@ int main(int argc, char** argv)
     while (next < argc)
     {
         std::string_view key = argv[next++];
+        if (key == "--visual-test")
+        {
+            TestRunner::visualTest = true;
+            continue;
+        }
         if (key == "--camera-loop")
         {
             camera.loop = true;
@@ -430,6 +441,11 @@ int main(int argc, char** argv)
     }
 
     const bool video = !capture.video.empty(), shot = !capture.screenshot.empty();
+    if (TestRunner::visualTest && (!test || !shot || video || !camera.record.empty()))
+    {
+        std::cerr << "Use SAMPLE --visual-test --screenshot file.png [--shot-frame N].\n";
+        return 2;
+    }
     if ((hasWarmup && benchmark.csv.empty()) ||
         (!benchmark.csv.empty() && (!test || frames > 1000000 || !benchmark.warmup ||
                                     benchmark.warmup >= unsigned(frames) || video || shot || !camera.record.empty())))

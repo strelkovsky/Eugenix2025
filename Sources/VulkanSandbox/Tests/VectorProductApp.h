@@ -281,7 +281,9 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextColored({.55f, .9f, .63f, 1}, "CPU reference matched     /     1,048,576 values per kernel");
                 else
                     ImGui::TextUnformatted("Waiting for GPU readback...");
-                if (_plain.median > 0)
+                if (_visualTest)
+                    ImGui::TextDisabled("GPU timing hidden during visual testing");
+                else if (_plain.median > 0)
                 {
                     ImGui::Spacing();
                     ImGui::TextDisabled("Median GPU time over %u frames", samples);

@@ -31,6 +31,8 @@ namespace Eugenix::Vulkan::Tutorial::Original
             std::vector<Geometry> shapes;
             EX_ASSIGN(shapes, loadShapes("Models/card.obj", 1));
             EX_TRY(card.init(upload(shapes[0].vertices), upload(shapes[0].indices)));
+            if (_visualTest)
+                random.seed(42);
             game.Deal(random);
             return {};
         }

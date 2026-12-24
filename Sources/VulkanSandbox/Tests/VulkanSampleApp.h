@@ -58,9 +58,16 @@ namespace Eugenix::Vulkan
         void configureBenchmark(const Benchmark::Options& options, unsigned fps)
         {
             _benchmark.emplace(options, _frameLimit);
-            _config.window.benchmark = true;
+            _config.window.automated = true;
             _fixedStep = 1.f / fps;
             hideUi();
+        }
+
+        void configureVisualTest(unsigned fps)
+        {
+            _visualTest = true;
+            _config.window.automated = true;
+            _fixedStep = 1.f / fps;
         }
 
         void setFrameLimit(int count)
@@ -101,6 +108,7 @@ namespace Eugenix::Vulkan
 
         uint32_t _frameIndex{};
         RenderStats _stats;
+        bool _visualTest{};
         Render::QueueDebug _queueDebug;
         ImGuiLayer _ui;
         Capture::CameraRecorder _cameraRecorder;
@@ -214,8 +222,10 @@ namespace Eugenix::Vulkan
 
             EX_TRY(_timestamps.initialize(_physicalDevice, _device, *_queueFamilyIndices.graphics,
                                           frameCount(), _maxGpuCheckpoints));
-            _panel.visible = _config.debug.showRenderStats;
+            _panel.visible = !_visualTest && _config.debug.showRenderStats;
             EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
+            if (_visualTest)
+                ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoKeyboard;
             EX_TRY(initializeResources());
             return initPresentation(true);
         }
@@ -240,8 +250,8 @@ namespace Eugenix::Vulkan
 
         Result<> recreateSwapchain()
         {
-            if (_benchmark)
-                return fail(ErrorKind::InvalidState, "Swapchain changed during benchmark");
+            if (_config.window.automated)
+                return fail(ErrorKind::InvalidState, "Swapchain changed during automated capture");
             while (!_window.ShouldClose())
             {
                 int width{}, height{};
