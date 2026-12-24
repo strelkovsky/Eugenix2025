@@ -70,7 +70,8 @@ namespace Eugenix::Vulkan
                 sortOpaque = !sortOpaque;
             if (ImGui::IsKeyPressed(ImGuiKey_F7, false))
                 cacheEnabled = !cacheEnabled;
-            if (_latest && _latest->setAllocations && ImGui::IsKeyPressed(ImGuiKey_F8, false))
+            if (_latest && _latest->setAllocations && !ImGui::GetIO().KeyCtrl &&
+                ImGui::IsKeyPressed(ImGuiKey_F8, false))
                 descriptorCacheEnabled = !descriptorCacheEnabled;
             if (_latest && _latest->queue.supportsInstancing && !ImGui::GetIO().KeyCtrl &&
                 ImGui::IsKeyPressed(ImGuiKey_F9, false))

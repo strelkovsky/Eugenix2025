@@ -40,6 +40,8 @@ namespace Eugenix::Vulkan
 			EX_TRY(geometry.init(_device, _deviceMemoryProperties, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 				nullptr, BufferMemory::DeviceLocal));
 			EX_TRY(queueGeometry(geometry, data.data()));
+			_debug.name(VK_OBJECT_TYPE_BUFFER, geometry.handle(),
+				usage == VK_BUFFER_USAGE_INDEX_BUFFER_BIT ? "Geometry indices" : "Geometry vertices");
 			return geometry.handle();
 		}
 
@@ -77,6 +79,8 @@ namespace Eugenix::Vulkan
 				EX_ASSIGN(_renderPass, DefaultRenderPass(_device, _allocator, _swapchain.ImageFormat()));
 
 			EX_TRY(createPipeline());
+			_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
+			_debug.name(VK_OBJECT_TYPE_RENDER_PASS, _renderPass, "Main render pass");
 			return {};
 		}
 

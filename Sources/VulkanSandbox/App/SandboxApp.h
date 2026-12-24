@@ -204,6 +204,7 @@ namespace Eugenix::Vulkan
 		// TODO : separate to its own classes
 		VkInstance _instance{ VK_NULL_HANDLE };
 		VkDebugUtilsMessengerEXT _debugMessenger{};
+		bool _debugUtilsEnabled{};
 		VkSurfaceKHR _surface{ VK_NULL_HANDLE };
 
 		VkPhysicalDevice _physicalDevice{ VK_NULL_HANDLE };
@@ -377,19 +378,12 @@ namespace Eugenix::Vulkan
 				.apiVersion = config.apiVersion
 			};
 
-			bool hasDebugUtils = extensionSupported(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-
-			if (enableValidationLayers)
-			{
-				if (hasDebugUtils)
-				{
-					instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
-				}
-				else
-				{
-					LogWarn("VK_EXT_debug_utils extension not available");
-				}
-			}
+			// Capture tools use object names and command regions in Release builds too.
+			_debugUtilsEnabled = extensionSupported(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+			if (_debugUtilsEnabled)
+				instanceExtensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+			else if (enableValidationLayers)
+				LogWarn("VK_EXT_debug_utils extension not available");
 
 			if (extensionSupported(VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME))
 			{
@@ -430,7 +424,7 @@ namespace Eugenix::Vulkan
 			instanceInfo.ppEnabledExtensionNames = instanceExtensions.data();
 
 			VkDebugUtilsMessengerCreateInfoEXT debugInfo{};
-			if (enableValidationLayers && hasDebugUtils)
+			if (enableValidationLayers && _debugUtilsEnabled)
 			{
 				debugInfo = Vulkan::CreateDebugMessengerInfo();
 				instanceInfo.pNext = &debugInfo;
@@ -446,7 +440,7 @@ namespace Eugenix::Vulkan
 			auto result = vkCreateInstance(&instanceInfo, _allocator, &_instance);
 			if (result != VK_SUCCESS) return false;
 
-			if (enableValidationLayers && hasDebugUtils)
+			if (enableValidationLayers && _debugUtilsEnabled)
 			{
 				if (CreateDebugMessenger(_instance, &debugInfo, _allocator, &_debugMessenger) != VK_SUCCESS)
 				{

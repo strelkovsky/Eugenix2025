@@ -32,6 +32,7 @@ namespace Eugenix::Vulkan::Capture
         }
 
         const std::filesystem::path& directory() const { return _options.directory; }
+        int64_t frame() const { return _frame; }
         bool offline() const { return !_options.video.empty(); }
         bool recording() const { return !_live.empty() || (offline() && _frame >= _options.startFrame); }
 

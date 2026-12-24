@@ -1590,6 +1590,9 @@ namespace Eugenix::Vulkan::Tutorial
             }
             EX_ASSIGN(_targets->hdr, texture(_renderExtent));
             EX_ASSIGN(_targets->depth, texture(_renderExtent, VK_FORMAT_D32_SFLOAT));
+            _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->sceneColor->handle(), "Bistro scene color");
+            _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->hdr->handle(), "Bistro HDR");
+            _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->depth->handle(), "Bistro depth");
             if (_requestSpd && !_canSpd)
                 std::puts("Bistro spd unavailable, using mips");
             auto size = _renderExtent;
@@ -1845,6 +1848,7 @@ namespace Eugenix::Vulkan::Tutorial
             if ((useSSR() || blurScratch) && !_targets->ssrColor)
             {
                 EX_ASSIGN(_targets->ssrColor, texture(_renderExtent));
+                _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->ssrColor->handle(), "Bistro SSR / blur scratch");
                 _profiler.memory.targets += _targets->ssrColor->allocationBytes();
             }
             if (useTemporalSSR() && !_targets->ssrReceiver)
@@ -1871,6 +1875,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _profiler.memory.gbuffer += target->allocationBytes();
                 _profiler.memory.targets += target->allocationBytes();
             }
+            if (_debug.namesEnabled())
+                for (size_t i = 0; i < _targets->gbuffer.size(); ++i)
+                    _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->gbuffer[i]->handle(),
+                                std::format("Bistro G-Buffer [{}]", i).c_str());
             return {};
         }
 
@@ -5070,7 +5078,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ssrSpatial.program.fragment = capture ? std::format("BistroSSR_{}_capture.frag", ssrFilterName()) :
                 _neuralSSR ? std::format("BistroSSR_{}.frag", ssrFilterName()) : "BistroSSRSpatial.frag";
             if (_neuralSSR)
-                _fault.mark(cmd, "Neural spatial SSR");
+                markPass(cmd, "Neural spatial SSR");
             select(_quad);
             use(_ssrSpatial);
             _ssrSpatial.params = p;
@@ -5527,7 +5535,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _stats.queue.frustumCulling = _masterCulling && _frustumEnabled;
 
-            _fault.mark(cmd, "Bistro setup");
+            markPass(cmd, "Bistro setup");
             EX_TRY(selectResolution());
             result = _targets->sceneColor;
             // Start each shot in the original draw order. A cut has no useful temporal coherence.
@@ -5556,48 +5564,48 @@ namespace Eugenix::Vulkan::Tutorial
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
-            _fault.mark(cmd, "City geometry and raster shadows");
+            markPass(cmd, "City geometry and raster shadows");
             EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
             if (usesGBuffer())
             {
                 if (_rayEnabled)
                 {
-                    _fault.mark(cmd, "Ray shadows");
+                    markPass(cmd, "Ray shadows");
                     EX_TRY(traceShadows(p, phase));
                     EX_TRY(gpuCheckpoint(cmd));
                     if (softShadows())
                     {
-                        _fault.mark(cmd, "Shadow denoising");
+                        markPass(cmd, "Shadow denoising");
                         EX_TRY(denoiseShadows(p));
                         EX_TRY(gpuCheckpoint(cmd));
                     }
                 }
-                _fault.mark(cmd, "Deferred lighting");
+                markPass(cmd, "Deferred lighting");
                 EX_TRY(lightGBuffer(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useContacts())
             {
-                _fault.mark(cmd, "Contact shadows");
+                markPass(cmd, "Contact shadows");
                 EX_TRY(drawContactShadows(p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useSSR())
             {
-                _fault.mark(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
+                markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
                 EX_TRY(reflectScreen(p));
             }
             auto* sceneColor = useSSR() ? _targets->ssrColor : _targets->hdr;
             if (useSSGI())
             {
-                _fault.mark(cmd, "SSGI");
+                markPass(cmd, "SSGI");
                 EX_TRY(drawSSGI(p, sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             else
                 _giFrame = 0;
-            _fault.mark(cmd, "Atmosphere");
+            markPass(cmd, "Atmosphere");
             EX_TRY(drawAtmosphere(p));
             EX_TRY(gpuCheckpoint(cmd));
             if (drawSkyBackground())
@@ -5612,7 +5620,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (useAutoExposure())
             {
-                _fault.mark(cmd, "Exposure");
+                markPass(cmd, "Exposure");
                 EX_TRY(meterExposure(sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
@@ -5623,9 +5631,9 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(drawRainStreaks(p, sceneColor));
                 EX_TRY(gpuCheckpoint(cmd));
             }
-            _fault.mark(cmd, "Bloom");
+            markPass(cmd, "Bloom");
             EX_TRY(drawBloom(sceneColor, p));
-            _fault.mark(cmd, "Composite");
+            markPass(cmd, "Composite");
             if (usesGBuffer() && _run.finished && _inspect)
             {
                 auto view = p;
@@ -5673,25 +5681,25 @@ namespace Eugenix::Vulkan::Tutorial
             if (useMotionVectors())
             {
                 // All lighting consumers are done. Reuse the HDR target for velocity and depth.
-                _fault.mark(cmd, "Motion vectors");
+                markPass(cmd, "Motion vectors");
                 EX_TRY(motionVectors(_targets->hdr, p));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useTAA())
             {
-                _fault.mark(cmd, "Temporal resolve");
+                markPass(cmd, "Temporal resolve");
                 EX_TRY(resolveTAA());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useDepthOfField())
             {
-                _fault.mark(cmd, "Depth of field");
+                markPass(cmd, "Depth of field");
                 EX_TRY(depthOfField());
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useMotionBlur())
             {
-                _fault.mark(cmd, "Motion blur");
+                markPass(cmd, "Motion blur");
                 EX_TRY(motionBlur());
                 EX_TRY(gpuCheckpoint(cmd));
             }

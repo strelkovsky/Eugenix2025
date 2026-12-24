@@ -9,6 +9,8 @@
 #include "Render/Vulkan/Synchroniztion.h"
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "Render/Capture/FrameCapture.h"
+#include "Render/Capture/RenderDoc.h"
+#include "Render/Vulkan/DebugUtils.h"
 #include "Render/Capture/CameraRecorder.h"
 #include "ImGuiLayer.h"
 #include "RenderStatsPanel.h"
@@ -40,10 +42,14 @@ namespace Eugenix::Vulkan
 
         void hideUi() { _ui.visible = false; }
 
-        void configureCapture(const Capture::Options& options, std::string_view key)
+        void configureCapture(const Capture::Options& options, std::string_view key,
+                              Capture::RenderDocOptions renderDoc = {})
         {
             _capture.configure(options, key);
-            if (_capture.offline())
+            _renderDoc.configure(renderDoc, key, _capture.directory());
+            if (_renderDoc.automated())
+                _config.window.automated = true;
+            if (_capture.offline() || _renderDoc.automated())
                 _fixedStep = 1.f / options.fps;
         }
 
@@ -113,6 +119,16 @@ namespace Eugenix::Vulkan
         ImGuiLayer _ui;
         Capture::CameraRecorder _cameraRecorder;
 
+        DebugUtils _debug;
+
+        bool renderDocReady() const { return _renderDoc.ready(); }
+
+        void markPass(VkCommandBuffer cmd, const char* label)
+        {
+            _fault.mark(cmd, label);
+            _debug.pass(cmd, label);
+        }
+
         void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
         {
             if (_commandState.pipeline(point, pipeline))
@@ -149,6 +165,8 @@ namespace Eugenix::Vulkan
                     EX_TRY(controls());
                     if (ImGui::GetIO().KeyCtrl)
                     {
+                        if (ImGui::IsKeyPressed(ImGuiKey_F8, false))
+                            _renderDoc.request();
                         if (ImGui::IsKeyPressed(ImGuiKey_F12, false))
                             _capture.requestScreenshot();
                         if (ImGui::IsKeyPressed(ImGuiKey_F11, false) && !_capture.offline())
@@ -190,6 +208,7 @@ namespace Eugenix::Vulkan
         CommandState _commandState;
         RenderStatsPanel _panel;
         Capture::FrameCapture _capture;
+        Capture::RenderDoc _renderDoc;
         std::optional<Benchmark::Recorder> _benchmark;
         int _frameLimit{};
         bool _firstPresent = true;
@@ -199,6 +218,10 @@ namespace Eugenix::Vulkan
 
         Result<> onInit() final
         {
+            EX_TRY(_renderDoc.initialize(_instance));
+            if (_debugUtilsEnabled && GetModuleHandleW(L"renderdoc.dll"))
+                _debug.initialize(_instance, _device);
+
             VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
             poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
             poolInfo.queueFamilyIndex = *_queueFamilyIndices.graphics;
@@ -206,18 +229,26 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkCreateCommandPool(_device, &poolInfo, _allocator, &pool),
                                "vkCreateCommandPool"));
             _commandPool = pool;
+            _debug.name(VK_OBJECT_TYPE_COMMAND_POOL, pool, "Frame command pool");
 
             VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
             allocInfo.commandPool = _commandPool;
             allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
             allocInfo.commandBufferCount = 1;
 
-            for (auto& frame : _frames)
+            for (uint32_t slot = 0; slot < frameCount(); ++slot)
             {
+                auto& frame = _frames[slot];
                 EX_TRY(checkResult(vkAllocateCommandBuffers(_device, &allocInfo, &frame.commands),
                                    "vkAllocateCommandBuffers"));
                 EX_ASSIGN(frame.imageAvailable, CreateSemaphore(_device, _allocator));
                 EX_ASSIGN(frame.completed, CreateFence(_device, _allocator, VK_FENCE_CREATE_SIGNALED_BIT));
+                if (_debug.namesEnabled())
+                {
+                    _debug.name(VK_OBJECT_TYPE_COMMAND_BUFFER, frame.commands, std::format("Frame commands [{}]", slot).c_str());
+                    _debug.name(VK_OBJECT_TYPE_SEMAPHORE, frame.imageAvailable, std::format("Acquired [{}]", slot).c_str());
+                    _debug.name(VK_OBJECT_TYPE_FENCE, frame.completed, std::format("Completed [{}]", slot).c_str());
+                }
             }
 
             EX_TRY(_timestamps.initialize(_physicalDevice, _device, *_queueFamilyIndices.graphics,
@@ -236,6 +267,17 @@ namespace Eugenix::Vulkan
             for (auto& semaphore : _renderFinished)
                 EX_ASSIGN(semaphore, CreateSemaphore(_device, _allocator));
 
+            if (_debug.namesEnabled())
+            {
+                _debug.name(VK_OBJECT_TYPE_SWAPCHAIN_KHR, _swapchain.NativeHandle(), "Presentation");
+                for (uint32_t i = 0; i < _swapchain.ImageCount(); ++i)
+                {
+                    const auto name = std::format("Swapchain image [{}]", i);
+                    _debug.name(VK_OBJECT_TYPE_IMAGE, _swapchain.Images()[i], name.c_str());
+                    _debug.name(VK_OBJECT_TYPE_IMAGE_VIEW, _swapchain.ImageViews()[i], name.c_str());
+                    _debug.name(VK_OBJECT_TYPE_SEMAPHORE, _renderFinished[i], std::format("Rendered [{}]", i).c_str());
+                }
+            }
             return createPresentation(formatChanged);
         }
 
@@ -280,11 +322,13 @@ namespace Eugenix::Vulkan
 
         bool _cameraActive{};
 
-        void updateCaptureTitle()
+        void updateCaptureTitle(int64_t capturedFrame = -1)
         {
             std::string title = _capture.recording() ? "[REC] " : "";
             if (_cameraRecorder.active())
                 title += _cameraRecorder.playing() ? "[Camera PLAY] " : "[Camera REC] ";
+            if (capturedFrame >= 0)
+                title += std::format("[RenderDoc saved frame {}] ", capturedFrame);
             title += _config.window.title;
             glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
         }
@@ -306,6 +350,17 @@ namespace Eugenix::Vulkan
                 _cameraActive = _cameraRecorder.active();
                 updateCaptureTitle();
             }
+            return {};
+        }
+
+        Result<> checkRenderDoc(Result<> status)
+        {
+            if (status || _renderDoc.automated())
+                return status;
+
+            std::fprintf(stderr, "RenderDoc: %s\n", status.error().message.c_str());
+            const auto title = "[RenderDoc unavailable - see console] " + _config.window.title;
+            glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
             return {};
         }
 
@@ -375,11 +430,13 @@ namespace Eugenix::Vulkan
             EX_TRY(resolveFrame());
             frame.uploads.clear();
 
+            EX_TRY(checkRenderDoc(_renderDoc.begin(_capture.frame())));
             uint32_t imageIndex{};
             const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.NativeHandle(), UINT64_MAX,
                                                         frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
             if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
             {
+                _renderDoc.discard();
                 EX_TRY(recreateSwapchain());
                 return {};
             }
@@ -399,16 +456,17 @@ namespace Eugenix::Vulkan
             _commandState = {};
             _commandState.stats.enabled = _panel.cacheEnabled;
             _timestamps.begin(frame.commands, _frameIndex);
-            _fault.mark(frame.commands, "Uploads");
+            markPass(frame.commands, "Uploads");
             frame.uploads.swap(_uploads);
             EX_TRY(frame.uploads.record(frame.commands));
-            _fault.mark(frame.commands, "Sample");
+            markPass(frame.commands, "Sample");
             EX_TRY(recordFrame(frame, imageIndex));
-            _fault.mark(frame.commands, "Frame end");
+            markPass(frame.commands, "Frame end");
             _stats.bindings = _commandState.stats;
             _timestamps.end(frame.commands, _frameIndex);
             EX_TRY(checkCapture(_capture.record(frame.commands, _frameIndex, _swapchain, imageIndex,
                                                 _device, _deviceMemoryProperties)));
+            _debug.endPass(frame.commands);
             EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
             _stats.cpuMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -424,6 +482,13 @@ namespace Eugenix::Vulkan
             if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
                 EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
 
+            if (_renderDoc.active())
+            {
+                auto status = _renderDoc.end();
+                if (status && !_renderDoc.automated())
+                    updateCaptureTitle(_capture.frame() - 1);
+                EX_TRY(checkRenderDoc(std::move(status)));
+            }
             if (_benchmark && presented == VK_SUCCESS)
                 _benchmark->presented();
             if (presented != VK_ERROR_OUT_OF_DATE_KHR)
@@ -481,7 +546,10 @@ namespace Eugenix::Vulkan
 
         Result<> onCleanup(bool idle) final
         {
+            auto renderDoc = _renderDoc.finish();
             auto result = _capture.finish(idle);
+            if (result && !renderDoc)
+                result = std::move(renderDoc);
             if (_benchmark && idle && result)
                 result = finishBenchmark();
             auto camera = _cameraRecorder.stop();

@@ -512,7 +512,11 @@ namespace Eugenix::Vulkan::Tutorial
             VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
             if (heaps)
                 heaps->configure(flags, ci, stages);
-            return _pipelineCache.create(ci);
+            VkPipeline pipeline{};
+            EX_ASSIGN(pipeline, _pipelineCache.create(ci));
+            if (_debug.namesEnabled())
+                _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, (p.vertex + " + " + p.fragment).c_str());
+            return pipeline;
         }
 
 #include "Commands.inl"

@@ -132,7 +132,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> runKernel(Kernel& kernel, const char* name)
         {
-            _fault.mark(cmd, name);
+            markPass(cmd, name);
             EX_TRY(dispatch(name, {_weights, _inputs, kernel.output}, {}, batch / 64));
             return gpuCheckpoint(cmd);
         }

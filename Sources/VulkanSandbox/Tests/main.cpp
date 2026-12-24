@@ -216,6 +216,7 @@ namespace
     {
       public:
         inline static Capture::Options capture;
+        inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
         inline static Benchmark::Options benchmark;
         inline static bool visualTest{};
@@ -239,7 +240,7 @@ namespace
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.make(test.title, frames);
-            app->configureCapture(capture, test.key);
+            app->configureCapture(capture, test.key, renderDoc);
             if (visualTest)
                 app->configureVisualTest(capture.fps);
             if (!benchmark.csv.empty())
@@ -271,7 +272,7 @@ namespace
                     Browser::SampleBrowser browser(catalog, directory.empty() ? std::filesystem::path{} : path, inspector);
                     inspector = false;
                     browser.setFrameLimit(frames);
-                    browser.configureCapture(capture, "browser");
+                    browser.configureCapture(capture, "browser", renderDoc);
                     if (inFlight == 1)
                         browser.useSingleFrame();
                     if (const int result = browser.Run("Sample Browser"))
@@ -342,10 +343,11 @@ int main(int argc, char** argv)
     const TestEntry* test = nullptr;
     const std::string_view first = argc > 1 ? argv[1] : "";
     const bool inspector = first == "--gpu";
-    const bool browser = argc == 1 || first == "--browser" || inspector;
+    const bool browser = argc == 1 || first == "--browser" || inspector ||
+                         first == "--renderdoc" || first == "--renderdoc-open";
     if (first == "--browser" || first == "--console" || inspector)
         ++next;
-    else if (next < argc && first != "--frames" && first != "--frames-in-flight" && first != "--no-ui")
+    else if (!browser && next < argc && first != "--frames" && first != "--frames-in-flight" && first != "--no-ui")
     {
         if (std::string_view(argv[next]) == "--sample")
             ++next;
@@ -358,11 +360,18 @@ int main(int argc, char** argv)
     auto& capture = TestRunner::capture;
     auto& camera = TestRunner::camera;
     auto& benchmark = TestRunner::benchmark;
+    auto& renderDoc = TestRunner::renderDoc;
     bool hasWarmup = false;
     bool hasShotFrame = false, hasStartFrame = false;
     while (next < argc)
     {
         std::string_view key = argv[next++];
+        if (key == "--renderdoc" || key == "--renderdoc-open")
+        {
+            renderDoc.enabled = true;
+            renderDoc.open |= key == "--renderdoc-open";
+            continue;
+        }
         if (key == "--visual-test")
         {
             TestRunner::visualTest = true;
@@ -426,6 +435,11 @@ int main(int argc, char** argv)
         }
         else if (key == "--camera-warmup")
             camera.warmup = count;
+        else if (key == "--renderdoc-frame" && count < INT_MAX)
+        {
+            renderDoc.enabled = true;
+            renderDoc.frame = count;
+        }
         else if (key == "--shot-frame")
         {
             capture.shotFrame = count;
@@ -454,8 +468,22 @@ int main(int argc, char** argv)
                      " without video, screenshots or camera recording.\n";
         return 2;
     }
-    if (shot && !video && !frames && capture.shotFrame < INT_MAX)
-        frames = capture.shotFrame + 1;
+    if (renderDoc.enabled && (TestRunner::visualTest || !benchmark.csv.empty()))
+    {
+        std::cerr << "Run RenderDoc separately from benchmarks and visual regression tests.\n";
+        return 2;
+    }
+    if (renderDoc.frame >= 0 && (!test || (frames && renderDoc.frame >= frames)))
+    {
+        std::cerr << "Use SAMPLE --renderdoc-frame N with 0 <= N < frames.\n";
+        return 2;
+    }
+    if (!video && !frames)
+    {
+        if (shot && capture.shotFrame < INT_MAX)
+            frames = capture.shotFrame + 1;
+        frames = std::max(frames, renderDoc.frame + 1);
+    }
     if ((!camera.record.empty() && (!frames || !camera.play.empty())) ||
         ((!camera.record.empty() || !camera.play.empty()) && !test) ||
         ((camera.loop || camera.warmup) && camera.play.empty()))
@@ -471,6 +499,12 @@ int main(int argc, char** argv)
     }
 
     std::error_code ec;
+    // Enable the installed implicit layer only in this process, before GLFW probes Vulkan.
+    if (renderDoc.enabled && !SetEnvironmentVariableW(L"ENABLE_VULKAN_RENDERDOC_CAPTURE", L"1"))
+    {
+        std::cerr << "Cannot enable RenderDoc Vulkan layer.\n";
+        return EXIT_FAILURE;
+    }
     std::filesystem::current_path(SANDBOX_ASSETS, ec);
     if (ec)
     {

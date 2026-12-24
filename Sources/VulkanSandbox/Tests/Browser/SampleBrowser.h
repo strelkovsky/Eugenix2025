@@ -177,16 +177,19 @@ namespace Eugenix::Vulkan::Browser
                 text({width - 46, y + 12}, 15, active ? accent : muted, std::to_string(count).c_str());
             }
 
-            if (height >= 780)
+            const float extra = renderDocReady() ? 21.f : 0.f;
+            if (height >= 780 + extra)
             {
-                text({22, height - 236}, 13, muted, "SAMPLE CAMERA");
-                text({22, height - 212}, 15, ink, "Ctrl+F9      Record path");
-                text({22, height - 191}, 15, ink, "Ctrl+F10    Play latest");
+                text({22, height - 236 - extra}, 13, muted, "SAMPLE CAMERA");
+                text({22, height - 212 - extra}, 15, ink, "Ctrl+F9      Record path");
+                text({22, height - 191 - extra}, 15, ink, "Ctrl+F10    Play latest");
             }
 
-            if (height >= 696)
+            if (height >= 696 + extra)
             {
-                text({22, height - 157}, 13, muted, "CAPTURE");
+                text({22, height - 157 - extra}, 13, muted, "CAPTURE");
+                if (renderDocReady())
+                    text({22, height - 154}, 15, ink, "Ctrl+F8      RenderDoc");
                 text({22, height - 133}, 15, ink, "Ctrl+F11    Record video");
                 text({22, height - 112}, 15, ink, "Ctrl+F12    Save PNG");
             }

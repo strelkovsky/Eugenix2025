@@ -42,6 +42,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
         EX_TRY(gpuCheckpoint(cmd)); // Separate the final scene pass from the UI and present transition.
     _stats.dynamicUniforms = drawUniforms[_frameIndex].stats();
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
+    _debug.pass(cmd, "ImGui and presentation");
     beginRendering({&screen}, nullptr, true);
     _ui.draw(cmd);
     end();

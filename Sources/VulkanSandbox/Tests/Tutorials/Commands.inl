@@ -272,7 +272,10 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
     if (heaps)
         heaps->configure(flags, ci, {&ci.stage, 1});
-    return _pipelineCache.create(ci);
+    VkPipeline pipeline{};
+    EX_ASSIGN(pipeline, _pipelineCache.create(ci));
+    _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, name.c_str());
+    return pipeline;
 }
 
 Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
