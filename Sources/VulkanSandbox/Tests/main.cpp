@@ -8,6 +8,7 @@
 #include "Original/SpidexEngine.h"
 #include "Original/TicTacToe.h"
 #include "DebugDrawApp.h"
+#include "VectorProductApp.h"
 #include "GfxBenchmark/GfxBenchmark.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
@@ -206,6 +207,7 @@ namespace
         REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp),
         REGISTER_TEST("80", "DebugDraw", DebugDrawApp),
         REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark),
+        REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp),
     };
 #undef REGISTER_TEST
 

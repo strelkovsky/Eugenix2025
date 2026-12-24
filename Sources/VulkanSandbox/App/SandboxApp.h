@@ -9,6 +9,7 @@
 #include "Render/Vulkan/Debug.h"
 #include "Render/Vulkan/PipelineCache.h"
 #include "Render/Vulkan/DeviceFault.h"
+#include "Render/Vulkan/CooperativeVector.h"
 #include "Render/Vulkan/Environment.h"
 #include "Render/Vulkan/Swapchain.h"
 #include "Render/Vulkan/Vulkan.h"
@@ -105,6 +106,8 @@ namespace Eugenix::Vulkan
 		bool waitIdlePerFrame{ true };
 		bool cleanupPartialInit{};
 		bool descriptorIndexing{};
+		bool shaderFloat16{};
+		uint32_t fp16VectorWidth{};
 		bool meshShader{};
 		bool taskShader{};
 		bool meshShaderQueries{};
@@ -838,6 +841,50 @@ namespace Eugenix::Vulkan
 					chain(&mesh);
 					deviceExtensions.push_back(VK_EXT_MESH_SHADER_EXTENSION_NAME);
 				}
+			}
+
+			VkPhysicalDeviceShaderFloat16Int8Features halfMath{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT16_INT8_FEATURES };
+			VkPhysicalDeviceVulkanMemoryModelFeatures memoryModel{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_MEMORY_MODEL_FEATURES };
+			VkPhysicalDeviceCooperativeVectorFeaturesNV vectors{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_VECTOR_FEATURES_NV };
+			if (config.shaderFloat16 && config.apiVersion >= VK_API_VERSION_1_2)
+			{
+				VkPhysicalDeviceVulkan12Features support{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
+				VkPhysicalDeviceFeatures2 available{ VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &support };
+				if (config.fp16VectorWidth && extensionSupported2(extensions, VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME))
+					support.pNext = &vectors;
+				vkGetPhysicalDeviceFeatures2(_physicalDevice, &available);
+
+				config.shaderFloat16 = support.shaderFloat16 == VK_TRUE;
+				if (config.shaderFloat16 && config.drawIndirectCount)
+					v12.shaderFloat16 = VK_TRUE;
+				else if (config.shaderFloat16)
+				{
+					halfMath.shaderFloat16 = VK_TRUE;
+					chain(&halfMath);
+				}
+
+				if (config.shaderFloat16 && vectors.cooperativeVector && support.vulkanMemoryModel &&
+					supportsFp16Product(_instance, _physicalDevice, config.fp16VectorWidth))
+				{
+					// glslc emits OpMemoryModel Logical Vulkan for cooperative vector operations.
+					if (config.drawIndirectCount)
+						v12.vulkanMemoryModel = VK_TRUE;
+					else
+					{
+						memoryModel.vulkanMemoryModel = VK_TRUE;
+						chain(&memoryModel);
+					}
+					vectors.cooperativeVectorTraining = VK_FALSE;
+					chain(&vectors);
+					deviceExtensions.push_back(VK_NV_COOPERATIVE_VECTOR_EXTENSION_NAME);
+				}
+				else
+					config.fp16VectorWidth = 0;
+			}
+			else
+			{
+				config.shaderFloat16 = false;
+				config.fp16VectorWidth = 0;
 			}
 
 			// Append diagnostics last so a driver rejecting the optional features can retry

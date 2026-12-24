@@ -1,0 +1,56 @@
+#version 460
+
+#if defined(COOPERATIVE) || defined(HALF_MATH)
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
+#ifdef COOPERATIVE
+#extension GL_NV_cooperative_vector : require
+#else
+#extension GL_EXT_control_flow_attributes : require
+#endif
+
+// One invocation per vector. All variants read and write the same packed FP16 pairs.
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) readonly buffer Matrix { uint weights[]; };
+layout(std430, binding = 2) readonly buffer Batch { uint vectors[]; };
+layout(std430, binding = 3) writeonly buffer Product { uint products[]; };
+
+const uint width = 16;
+const uint pairs = width / 2;
+
+void main()
+{
+    uint base = gl_GlobalInvocationID.x * pairs;
+#ifdef COOPERATIVE
+    coopvecNV<float16_t, 16> x;
+    coopvecNV<float16_t, 16> y;
+    coopVecLoadNV(x, vectors, base * 4);
+    coopVecMatMulNV(y, x, gl_ComponentTypeFloat16NV, weights, 0,
+                    gl_ComponentTypeFloat16NV, width, width,
+                    gl_CooperativeVectorMatrixLayoutRowMajorNV, false, width * 2);
+    coopVecStoreNV(y, products, base * 4);
+#else
+#ifdef HALF_MATH
+    #define Pair f16vec2
+    #define loadPair unpackFloat2x16
+#else
+    #define Pair vec2
+    #define loadPair unpackHalf2x16
+#endif
+    Pair x[pairs];
+    [[unroll]] for (uint k = 0; k < pairs; ++k)
+        x[k] = loadPair(vectors[base + k]);
+
+    [[unroll]] for (uint r = 0; r < width; r += 2)
+    {
+        Pair a = Pair(0);
+        Pair b = Pair(0);
+        [[unroll]] for (uint k = 0; k < pairs; ++k)
+        {
+            a = fma(x[k], loadPair(weights[r * pairs + k]), a);
+            b = fma(x[k], loadPair(weights[(r + 1) * pairs + k]), b);
+        }
+        products[base + r / 2] = packHalf2x16(vec2(a.x + a.y, b.x + b.y));
+    }
+#endif
+}

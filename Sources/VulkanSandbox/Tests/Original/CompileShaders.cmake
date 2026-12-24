@@ -22,7 +22,7 @@ function(compile_stage name source)
     file(WRITE "${input}" "${source}")
     # With SPIR-V 1.6 glslc emits LocalSizeId for the mesh stage, requiring maintenance4.
     set(stageOptions)
-    if(name MATCHES "[.](mesh|task)$")
+    if(name MATCHES "[.](mesh|task)$" OR name MATCHES "^VectorProduct")
         set(stageOptions --target-spv=spv1.5)
     endif()
     execute_process(COMMAND "${GLSLC}" --target-env=vulkan1.3 ${stageOptions} -fauto-map-locations -O
@@ -109,6 +109,14 @@ else()
         endforeach()
         string(REPLACE "#version 460" "#version 460\n${inputs}" fragment "${fragment}")
         compile_stage("${output}" "${fragment}")
+    endforeach()
+
+    # Shared packed FP16 data, with portable FP32, ordinary FP16 and NV cooperative arithmetic.
+    file(READ "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/VectorProduct.comp" product)
+    compile_stage("VectorProduct.comp" "${product}")
+    foreach(mode IN ITEMS HALF_MATH COOPERATIVE)
+        string(REPLACE "#version 460" "#version 460\n#define ${mode}" variant "${product}")
+        compile_stage("VectorProduct_${mode}.comp" "${variant}")
     endforeach()
 
     set(bistro "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/GfxBenchmark")

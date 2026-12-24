@@ -122,6 +122,22 @@ add_dependencies(VulkanSandbox OriginalShaders)
 include(CTest)
 if(BUILD_TESTING)
     target_sources(VulkanSandbox PRIVATE Tests/RenderStatsChecks.cpp)
+    foreach(mode IN ITEMS auto compute portable)
+        add_test(NAME VectorProduct_${mode} COMMAND VulkanSandbox 82 --frames 146)
+        set_tests_properties(VectorProduct_${mode} PROPERTIES
+            ENVIRONMENT "EUGENIX_VK_VECTOR=${mode};VK_LAYER_VALIDATE_SYNC=1"
+            FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-;\\[Error\\];mismatch at vector"
+            PASS_REGULAR_EXPRESSION "Vector verified compute .*1048576 values"
+            RUN_SERIAL TRUE TIMEOUT 60)
+    endforeach()
+    set_tests_properties(VectorProduct_compute PROPERTIES
+        PASS_REGULAR_EXPRESSION "NV off.*Vector verified compute .*1048576 values")
+    set_tests_properties(VectorProduct_auto PROPERTIES
+        PASS_REGULAR_EXPRESSION "Vector verified NV .*1048576 values"
+        SKIP_REGULAR_EXPRESSION "Vector product .*NV off")
+    set_tests_properties(VectorProduct_portable PROPERTIES
+        PASS_REGULAR_EXPRESSION "baseline FP32 .*NV off.*Vector verified compute .*1048576 values")
+
     add_executable(DeviceFaultChecks Tests/DeviceFaultChecks.cpp)
     target_compile_features(DeviceFaultChecks PRIVATE cxx_std_23)
     target_link_libraries(DeviceFaultChecks PRIVATE Vulkan::Headers)
