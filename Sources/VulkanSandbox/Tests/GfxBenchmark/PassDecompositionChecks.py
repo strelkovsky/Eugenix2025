@@ -29,16 +29,22 @@ def compare(exe, folder, name, case, ssr, gi, ao, *, frame=83, alias=True, layou
         (shots / "bistro.camera").write_text("BistroCamera 1\n-9 3.6 12 -72 0.9\n")
         env.update(EUGENIX_BISTRO_CAMERA="saved", EUGENIX_BISTRO_CAMERA_DIR=str(shots),
                    EUGENIX_BISTRO_AA="fxaa", EUGENIX_BISTRO_WEATHER="wet")
+    delta = 2 * (ssr in ("classic", "neural")) + 2 * (gi != "off") + (ao != "ssao") + (ao == "temporal")
+    env["EUGENIX_BISTRO_CAMERA_PASSES"] = "grouped"
+    return compare_plans(exe, shots, env, name, frame, delta, ssr, "screen", "EUGENIX_BISTRO_PASSES")
+
+
+def compare_plans(exe, shots, env, name, frame, delta, ssr, label, variable):
     stats = {}
     for mode in ("grouped", "expanded"):
-        env["EUGENIX_BISTRO_PASSES"] = mode
+        env[variable] = mode
         options = screenshot_options(shots / (mode + ".png"), frame, visual=True, ui=False)
         log = run(exe, env, "--frames", "12", "--sync", "--lifetimes")
         if "Bistro SSR unavailable" in log and ssr != "off":
             return False
         if ssr == "neural" and ("Bistro SSR denoiser | SCALAR" not in log or "Bistro SSR tracing | stochastic GGX" not in log):
             raise RuntimeError("Missing stochastic SSR or neural filter")
-        if f"Bistro screen passes {mode}" not in log:
+        if f"Bistro {label} passes {mode}" not in log:
             raise RuntimeError(f"Wrong pass mode {mode}")
         plan, = records(log, "Bistro unified plan |")
         sync = counters(log, "GPU sync steady:")
@@ -51,7 +57,6 @@ def compare(exe, folder, name, case, ssr, gi, ao, *, frame=83, alias=True, layou
               "calls", sync["calls2"], "catalog", memory["catalog"], flush=True)
 
     (old, before, previous), (new, after, current) = stats["grouped"], stats["expanded"]
-    delta = 2 * (ssr in ("classic", "neural")) + 2 * (gi != "off") + (ao != "ssao") + (ao == "temporal")
     if new["passes"] != old["passes"] + delta or (delta and new["edges"] <= old["edges"]):
         raise RuntimeError(f"Missing effect dependencies {old} -> {new}")
     if current["catalog"] != previous["catalog"] or current["nodes"] != previous["nodes"]:

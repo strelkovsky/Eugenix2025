@@ -421,6 +421,49 @@ int main()
     CHECK(frame->intervals[F::PreviousGI].first != SIZE_MAX && frame->intervals[F::PreviousAO].first == SIZE_MAX);
     CHECK(frame->intervals[F::Trace].first == SIZE_MAX && frame->intervals[F::SSRHistory].first == SIZE_MAX);
     CHECK(FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens));
+    key.camera = {.expanded = true, .motionTest = true};
+    frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && !frame->culled && depends(Stage::MotionTest, Stage::Velocity));
+    CHECK(depends(Stage::Resolve, Stage::MotionTest) && depends(Stage::FocusPrefilter, Stage::Resolve));
+    CHECK(depends(Stage::Bokeh, Stage::FocusPrefilter) && depends(Stage::Focus, Stage::Bokeh));
+    CHECK(depends(Stage::Focus, Stage::Exposure) && depends(Stage::Blur, Stage::Exposure));
+    CHECK(depends(Stage::MotionNeighbors, Stage::MotionTiles) && depends(Stage::Blur, Stage::MotionNeighbors));
+    CHECK(depends(Stage::Blur, Stage::Focus) && depends(Stage::Drops, Stage::Blur));
+    CHECK(frame->intervals[F::PreviousTAA].first != SIZE_MAX && frame->intervals[F::Composite].exported);
+    layouts = FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens);
+    CHECK(layouts);
+    for (size_t i = 0; i < frame->steps.size(); ++i)
+    {
+        const auto& step = frame->steps[i];
+        const auto stage = step.pass.op.stage;
+        if (stage == Stage::MotionTest)
+        {
+            CHECK(step.load() && step.pass.output.image == Light::HDR);
+            const auto& before = layouts->steps[i].before;
+            CHECK(before.size() >= 2 && before.back().preserve && before[before.size() - 2].preserve);
+        }
+        if (stage == Stage::Bokeh)
+            CHECK(!step.load() && step.pass.output.image == F::Air && !step.pass.checkpoint);
+        if (stage == Stage::MotionTiles)
+            CHECK(!step.load() && step.pass.output.image == F::Glow + 2 && !step.pass.checkpoint);
+    }
+    for (bool scaled : {false, true})
+    {
+        key.camera = {.expanded = true, .tsr = true, .scaled = scaled};
+        frame = F::compile(key, *depth, *lighting, *lens);
+        CHECK(frame && !frame->culled && depends(Stage::Reconstruct, Stage::Velocity));
+        CHECK(depends(Stage::MotionTiles, Stage::Reconstruct) && depends(Stage::FocusPrefilter, Stage::Reconstruct));
+        CHECK(frame->intervals[scaled ? F::Display : F::Composite].exported);
+        CHECK(frame->intervals[F::Scratch].first != SIZE_MAX && frame->intervals[F::Packed].first != SIZE_MAX);
+        CHECK(FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens));
+    }
+    key.focus = false;
+    frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && frame->intervals[F::DisplayMotion].exported && depends(Stage::Drops, Stage::Blur));
+    CHECK(FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens));
+    key.camera.tsr = false;
+    CHECK(!F::compile(key, *depth, *lighting, *lens)); // Scaled output requires reconstruction.
+    key.camera = {};
     key.effects.sharedAO = true;
     CHECK(!F::compile(key, *depth, *lighting, *lens));
     auto direct = F::compile({.sky = true, .exposure = true}, {}, {}, *BloomGraph::compile(Bloom::Classic));

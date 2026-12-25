@@ -867,6 +867,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PASSES must be expanded or grouped");
             _expanded = _unified && passes != "grouped";
             std::printf("Bistro screen passes %s\n", _expanded ? "expanded" : "grouped");
+            const auto cameraMode = Bistro::environment("EUGENIX_BISTRO_CAMERA_PASSES");
+            if (!cameraMode.empty() && cameraMode != "expanded" && cameraMode != "grouped")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CAMERA_PASSES must be expanded or grouped");
+            _cameraPasses = _unified && (cameraMode.empty() ? _expanded : cameraMode == "expanded");
+            std::printf("Bistro camera passes %s\n", _cameraPasses ? "expanded" : "grouped");
             _autoLayouts = _unified && layouts != "local";
             std::printf("Bistro image layouts %s\n", _autoLayouts ? "auto" : "local");
             _compiledGraph = graph != "manual";
@@ -5837,6 +5842,30 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 current, previous, lens, jitter;
         };
 
+        template<class T>
+        Result<> cameraPass(Pass<T>& pass, const T& p, Texture* target, const GraphInputs& inputs,
+                            Buffer* exposure = nullptr)
+        {
+            if (_cameraPasses)
+                return frameScreenPass(pass, p, target, inputs, ScreenMaps::None, exposure);
+            return screenPass(pass, p, target, inputs, ScreenMaps::None, exposure);
+        }
+
+        void beginCameraPair(Texture* a, Texture* b, bool load = false)
+        {
+            if (_cameraPasses && _autoLayouts)
+                beginPrepared({a, b}, nullptr, load);
+            else
+                begin({a, b}, nullptr, load);
+        }
+
+        void endCameraPair(Texture* a, Texture* b)
+        {
+            end();
+            if (!_cameraPasses || !_autoLayouts)
+                sampleTogether({a, b});
+        }
+
         Result<> drawMotionTest(Texture* velocity)
         {
             // A rigid object moving independently of the camera. Use a fixed step so
@@ -5847,7 +5876,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return vec4(1.25f * std::sin(a), .15f * std::sin(2 * a), 2.4f + .3f * std::cos(a), .26f);
             };
             const float focal = .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov));
-            begin({_targets->sceneColor, velocity}, nullptr, true);
+            markPass(cmd, "Motion test");
+            beginCameraPair(_targets->sceneColor, velocity, true);
             bindings = {.textures = {_targets->depth}};
             select(_quad);
             use(_motionTestPass);
@@ -5855,8 +5885,8 @@ namespace Eugenix::Vulkan::Tutorial
                                       vec4(focal, cameraNear, cameraFar, float(_motionFrame != 0)),
                                       vec4(_jitterUV, 0, 0)};
             EX_TRY(vertices(3));
-            end();
-            sampleTogether({_targets->sceneColor, velocity});
+            endCameraPair(_targets->sceneColor, velocity);
+            ++_motionFrame;
             return {};
         }
 
@@ -5877,12 +5907,11 @@ namespace Eugenix::Vulkan::Tutorial
                               vec4(_stability ? _jitterUV : vec2(0), 0, 0)};
             if (_motionFrame && !stationary)
                 frame.reprojection = mat4(dmat4(_previousMotionVP) * inverse(dmat4(_stableVP)) * clip);
-            EX_TRY(screenPass(_motion, frame, velocity, {_targets->depth, useWind() ? _targets->gbuffer[2] : _targets->depth}));
+            EX_TRY(cameraPass(_motion, frame, velocity, {_targets->depth, useWind() ? _targets->gbuffer[2] : _targets->depth}));
             _previousWind = p.wind;
-            if (_motionTest)
-                EX_TRY(drawMotionTest(velocity));
             _previousMotionVP = _stableVP;
-            ++_motionFrame;
+            if (!_motionTest)
+                ++_motionFrame;
             return {};
         }
 
@@ -5910,37 +5939,64 @@ namespace Eugenix::Vulkan::Tutorial
             return useTSR() ? _displayMotion : _targets->hdr;
         }
 
+        bool exportDisplayMotion() const
+        {
+            return useTSR() && (useDepthOfField() || useMotionBlur() || _motionView);
+        }
+
+        // Bind all camera attachments before the graph emits its first transition.
+        Result<> prepareCameraImages()
+        {
+            if (useTAA())
+                for (auto& target : _taaHistory)
+                    EX_TRY(displayTarget(target));
+            if (exportDisplayMotion())
+                EX_TRY(displayTarget(_displayMotion));
+            if (useDepthOfField())
+            {
+                if (useTSR())
+                {
+                    EX_TRY(displayTarget(_displayPacked, 2));
+                    EX_TRY(displayTarget(_displayFar, 2));
+                }
+                EX_TRY(displayTarget(_nearField, 2));
+            }
+            if (useTSR() && useMotionBlur())
+            {
+                EX_TRY(displayTarget(_displayTiles, 8));
+                EX_TRY(displayTarget(_displayNeighbors, 4));
+                if (useDepthOfField())
+                    EX_TRY(displayTarget(_displayScratch));
+            }
+            return {};
+        }
+
+        Texture* previousTAA() const
+        {
+            return _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : _targets->sceneColor;
+        }
+
         Result<> resolveTAA()
         {
-            if (!_taaHistory.front())
-            {
-                for (auto& target : _taaHistory)
-                {
-                    EX_ASSIGN(target, texture(extent));
-                    _profiler.memory.targets += target->allocationBytes();
-                }
-            }
-            // Graphics submissions are ordered, regardless of the swapchain image or frame slot.
-            auto* previous = _taaFrame ? _taaHistory[(_taaFrame & 1) ^ 1] : _targets->sceneColor;
+            // History advances once per submission, independent of the swapchain image.
+            auto* previous = previousTAA();
             result = _taaHistory[_taaFrame & 1];
             const TemporalFrame frame{vec4(_jitterUV, extent.width, extent.height),
                                       vec4(float(_taaFrame), float(_stability), 0, 0)};
-            if (useTSR() && (useDepthOfField() || useMotionBlur() || _motionView))
+            if (exportDisplayMotion())
             {
                 // Export the same unjittered surface sample for full-resolution lens effects.
-                EX_TRY(displayTarget(_displayMotion));
-                begin({result, _displayMotion}, nullptr);
+                beginCameraPair(result, _displayMotion);
                 bindings = {.textures = {_targets->sceneColor, _targets->hdr, previous}};
                 select(_quad);
                 use(_tsrMotion);
                 _tsrMotion.params = frame;
                 EX_TRY(vertices(3));
-                end();
-                sampleTogether({result, _displayMotion});
+                endCameraPair(result, _displayMotion);
             }
             else
             {
-                EX_TRY(screenPass(useTSR() ? _tsrResolve : _taaResolve, frame, result,
+                EX_TRY(cameraPass(useTSR() ? _tsrResolve : _taaResolve, frame, result,
                                   {_targets->sceneColor, _targets->hdr, previous}));
             }
             if (_motionView)
@@ -6459,33 +6515,37 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 display; // HDR output, manual exposure, auto exposure, reserved.
         };
 
-        Result<> motionBlur()
+        ShutterFrame shutterFrame() const
         {
             // The benchmark advances in fixed steps. In preview keep a 60 Hz reference exposure.
             const float scale = _run.finished ? 1.f / std::max(60.f * _previewDelta, .125f) : 1.f;
-            const ShutterFrame frame{
+            return ShutterFrame{
                 vec4(_blur.angle / 720.f, scale, _blur.radius, float(_blur.pairs)),
                 vec4(float(useTAA()), _exposure, float(useAutoExposure()), 0)};
+        }
 
-            // Bloom is already composited. Its 1/8 and 1/4 levels can now hold local motion bounds.
-            auto* tiles = _targets->bloom[2];
-            auto* neighbors = _targets->bloom[1];
-            if (useTSR())
-            {
-                EX_TRY(displayTarget(_displayTiles, 8));
-                EX_TRY(displayTarget(_displayNeighbors, 4));
-                tiles = _displayTiles;
-                neighbors = _displayNeighbors;
-            }
-            EX_TRY(screenPass(_motionTiles, frame, tiles, {displayMotion()}));
-            EX_TRY(screenPass(_motionNeighbors, frame, neighbors, {tiles}));
+        Texture* motionTiles() const { return useTSR() ? _displayTiles : _targets->bloom[2]; }
+        Texture* motionNeighbors() const { return useTSR() ? _displayNeighbors : _targets->bloom[1]; }
 
+        Result<> drawMotionTiles()
+        {
+            markPass(cmd, "Motion tiles");
+            return cameraPass(_motionTiles, shutterFrame(), motionTiles(), {displayMotion()});
+        }
+
+        Result<> drawMotionNeighbors()
+        {
+            markPass(cmd, "Motion neighbors");
+            return cameraPass(_motionNeighbors, shutterFrame(), motionNeighbors(), {motionTiles()});
+        }
+
+        Result<> motionBlur()
+        {
+            markPass(cmd, "Motion blur");
             // SSR has separate history. Its resolved color is dead after HDR composition.
-            if (useTSR() && result == color)
-                EX_TRY(displayTarget(_displayScratch));
             auto* target = result != color ? color : useTSR() ? _displayScratch : _targets->ssrColor;
-            EX_TRY(screenPass(_motionBlur, frame, target, {result, displayMotion(), neighbors},
-                              ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
+            EX_TRY(cameraPass(_motionBlur, shutterFrame(), target, {result, displayMotion(), motionNeighbors()},
+                              _exposureSlots[_frameIndex].buffer));
             result = target;
             return {};
         }
@@ -6497,45 +6557,45 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 output; // Manual exposure, auto exposure, CoC diagnostic, reserved.
         };
 
-        Result<> depthOfField()
-        {
-            // Bloom and atmosphere have been consumed. Reuse their half-resolution targets.
-            auto* packed = _targets->bloom.front();
-            auto* farField = _targets->air;
-            if (useTSR())
-            {
-                EX_TRY(displayTarget(_displayPacked, 2));
-                EX_TRY(displayTarget(_displayFar, 2));
-                packed = _displayPacked;
-                farField = _displayFar;
-            }
-            if (!_nearField)
-            {
-                EX_ASSIGN(_nearField, texture(packed->extent));
-                _profiler.memory.targets += _nearField->allocationBytes();
-            }
+        Texture* packedFocus() const { return useTSR() ? _displayPacked : _targets->bloom.front(); }
+        Texture* farField() const { return useTSR() ? _displayFar : _targets->air; }
+        Texture* focusDepth() const { return useMotionVectors() ? displayMotion() : _targets->depth; }
 
+        FocusFrame focusFrame() const
+        {
             const float focal = .5f * height() / std::tan(.5f * radians(verticalFov));
-            const FocusFrame frame{
+            return FocusFrame{
                 vec4(1.f / _focus, .0005f * _dof.pupil * focal, _dof.radius * height() / 1080.f, _dof.highlights),
                 vec4(1.f / cameraNear, 1.f / cameraFar, float(useMotionVectors()), float(_dof.hexagonal)),
                 vec4(_exposure, float(useAutoExposure()), float(_dof.visualize), 0)};
+        }
 
-            // Motion.z covers the test sphere too. Preserve velocity and linear HDR for motion blur.
-            auto* depths = useMotionVectors() ? displayMotion() : _targets->depth;
-            EX_TRY(screenPass(_dofPrefilter, frame, packed, {result, depths}));
-            begin({farField, _nearField}, nullptr);
-            bindings = {.textures = {packed}};
+        Result<> prefilterFocus()
+        {
+            markPass(cmd, "DOF prefilter");
+            return cameraPass(_dofPrefilter, focusFrame(), packedFocus(), {result, focusDepth()});
+        }
+
+        Result<> drawBokeh()
+        {
+            markPass(cmd, "Bokeh");
+            beginCameraPair(farField(), _nearField);
+            bindings = {.textures = {packedFocus()}};
             select(_quad);
             use(_bokeh);
-            _bokeh.params = frame;
+            _bokeh.params = focusFrame();
             EX_TRY(vertices(3));
-            end();
-            sampleTogether({farField, _nearField});
+            endCameraPair(farField(), _nearField);
+            return {};
+        }
 
+        Result<> depthOfField()
+        {
+            markPass(cmd, "DOF resolve");
+            // Motion.z covers the test sphere too. Preserve velocity and linear HDR for motion blur.
             auto* target = useTAA() ? color : useMotionBlur() ? _targets->ssrColor : _targets->hdr;
-            EX_TRY(screenPass(_dofResolve, frame, target, {result, depths, farField, _nearField},
-                              ScreenMaps::None, _exposureSlots[_frameIndex].buffer));
+            EX_TRY(cameraPass(_dofResolve, focusFrame(), target, {result, focusDepth(), farField(), _nearField},
+                              _exposureSlots[_frameIndex].buffer));
             result = target;
             return {};
         }
@@ -6695,17 +6755,41 @@ namespace Eugenix::Vulkan::Tutorial
                 case Stage::Velocity:
                     markPass(cmd, "Motion vectors");
                     EX_TRY(motionVectors(_targets->hdr, p));
+                    if (!_motionTest)
+                        break;
+                    if (_cameraPasses)
+                        return {};
+                    [[fallthrough]];
+                case Stage::MotionTest:
+                    EX_TRY(drawMotionTest(_targets->hdr));
                     break;
+                case Stage::Reconstruct:
                 case Stage::Resolve:
-                    markPass(cmd, "Temporal resolve");
+                    markPass(cmd, useTSR() ? "TSR" : "TAA");
                     EX_TRY(resolveTAA());
                     break;
+                case Stage::FocusPrefilter:
+                    return prefilterFocus();
+                case Stage::Bokeh:
+                    return drawBokeh();
                 case Stage::Focus:
-                    markPass(cmd, "Depth of field");
+                    if (!_cameraPasses)
+                    {
+                        EX_TRY(prefilterFocus());
+                        EX_TRY(drawBokeh());
+                    }
                     EX_TRY(depthOfField());
                     break;
+                case Stage::MotionTiles:
+                    return drawMotionTiles();
+                case Stage::MotionNeighbors:
+                    return drawMotionNeighbors();
                 case Stage::Blur:
-                    markPass(cmd, "Motion blur");
+                    if (!_cameraPasses)
+                    {
+                        EX_TRY(drawMotionTiles());
+                        EX_TRY(drawMotionNeighbors());
+                    }
                     EX_TRY(motionBlur());
                     break;
                 case Stage::Drops:
@@ -6713,7 +6797,8 @@ namespace Eugenix::Vulkan::Tutorial
                     // Both scratch targets are free after motion blur. Keep the TAA history clean.
                     auto* target = result == color ? displayMotion() : color;
                     const vec4 lens(_weather.seconds, _dropDensity, _dropRefraction, float(useTAA()));
-                    EX_TRY(screenPass(_dropletPass, lens, target, {result}));
+                    markPass(cmd, "Drops");
+                    EX_TRY(cameraPass(_dropletPass, lens, target, {result}));
                     result = target;
                     break;
                 }
@@ -6782,11 +6867,21 @@ namespace Eugenix::Vulkan::Tutorial
                 effects.temporalAO = temporalGTAO();
                 effects.sharedAO = effects.temporalAO && _targets->sharedAO();
             }
+            FrameGraph::Camera camera{};
+            if (_cameraPasses)
+            {
+                camera.expanded = true;
+                camera.tsr = useTSR();
+                camera.scaled = camera.tsr && _targets->sceneColor != color;
+                camera.motionTest = useMotionVectors() && _motionTest;
+                camera.motionView = useTAA() && _motionView;
+                camera.wind = useMotionVectors() && useWind();
+            }
             const FrameGraph::Key key{
                 indirect ? _cullingKey : std::nullopt, indirect ? _commandSizes : CullingGraph::Sizes{},
                 lighting, activeBloom(), uint32_t(std::bit_width(half)), useSpd(), useSSR(), useSSGI(),
                 drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
-                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects};
+                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects, camera};
             if (_frameKey == key)
                 return {};
             EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
@@ -6832,6 +6927,15 @@ namespace Eugenix::Vulkan::Tutorial
                 case F::AORaw: return _targets->aoRaw;
                 case F::AOHistory: return _targets->aoHistory[_aoFrame & 1];
                 case F::PreviousAO: return previousAO();
+                case F::PreviousTAA: return previousTAA();
+                case F::Display: return color;
+                case F::DisplayMotion: return _displayMotion;
+                case F::Packed: return _displayPacked;
+                case F::FarField: return _displayFar;
+                case F::NearField: return _nearField;
+                case F::Tiles: return _displayTiles;
+                case F::Neighbors: return _displayNeighbors;
+                case F::Scratch: return _displayScratch;
                 default: return nullptr;
             }
         }
@@ -6863,6 +6967,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& step = _framePlan.steps[i];
                 const auto [stage, index] = step.pass.op;
                 auto* name = FrameGraph::name(stage);
+                if (stage == Stage::Focus && _frameKey->camera.expanded)
+                    name = "DOF resolve";
                 if (stage == Stage::GIFilter)
                     name = _frameKey->effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
                 if (stage == Stage::Cull)
@@ -6938,8 +7044,11 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareDepth(p, nullptr)); // Empty depth timings for direct and single-stream draws.
 
             // The raw trace stays in the same image when spatial SSR rotates its output binding.
-            const auto resolve = [this, trace = _targets->ssrColor](size_t id)
+            // TAA advances its history index before the final publication barrier.
+            const auto resolve = [this, trace = _targets->ssrColor, history = _taaHistory[_taaFrame & 1]](size_t id)
             {
+                if (id == FrameGraph::Resolved)
+                    return history;
                 return id == FrameGraph::Trace ? trace : frameImage(id);
             };
             const auto reflection = _expanded && useSSR() ? reflectionParams(p) : p;
@@ -7072,6 +7181,7 @@ namespace Eugenix::Vulkan::Tutorial
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
             EX_TRY(prepareScreenImages());
+            EX_TRY(prepareCameraImages());
             if (usesGBuffer())
                 EX_TRY(prepareLightingGraph());
             markPass(cmd, "City geometry and raster shadows");
@@ -7295,7 +7405,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<FrameGraph::Key> _frameKey;
         FrameGraph::Plan _framePlan;
         GraphImageLayouts::Plan _layoutPlan;
-        bool _expanded{}, _autoLayouts{}, _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
+        bool _expanded{}, _cameraPasses{}, _autoLayouts{}, _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
         Bistro::PyramidGraph::Plan _probePlan, _pyramidPlan;
         std::optional<CullingGraph::Key> _cullingKey;
         CullingGraph::Plan _cullingPlan;

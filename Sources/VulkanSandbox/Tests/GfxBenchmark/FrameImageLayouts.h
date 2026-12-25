@@ -27,7 +27,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                            "Bloom 0", "Bloom 1", "Bloom 2", "Bloom 3", "Bloom 4", "Bloom 5",
                                            "Bloom source", "Lens", "SSR trace", "SSR reference", "SSR history",
                                            "Previous SSR", "Previous receiver", "SSR receiver", "GI history",
-                                           "Previous GI", "GTAO raw", "AO history", "Previous AO"};
+                                           "Previous GI", "GTAO raw", "AO history", "Previous AO",
+                                           "Previous TAA", "Display", "Display motion", "DOF packed", "DOF far",
+                                           "DOF near", "Motion tiles", "Motion neighbors", "Display scratch"};
             static_assert(std::size(labels) == count);
             return labels[slot];
         }
@@ -193,11 +195,69 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         views.push_back({F::Composite, A::Color});
                         break;
                     default:
-                        // Compound effects publish their own scratch images and histories.
+                        if (key.camera.expanded)
+                            cameraViews(key, pass, views);
                         break;
                 }
             }
             return GraphImageLayouts::compile(count, uses);
+        }
+
+        static void cameraViews(const F::Key& key, const F::Pass& pass, GraphImageLayouts::Uses& views)
+        {
+            const auto stage = pass.op.stage;
+            const auto sample = [&](size_t slot) { views.push_back({slot, A::Sample}); };
+            const auto motion = key.camera.tsr ? size_t(F::DisplayMotion) : size_t(L::HDR);
+            switch (stage)
+            {
+                case Stage::Velocity:
+                    sample(L::Depth);
+                    if (key.camera.wind)
+                        sample(L::Emission);
+                    break;
+                case Stage::MotionTest:
+                    sample(L::Depth);
+                    views.push_back({F::Composite, A::LoadColor});
+                    views.push_back({L::HDR, A::LoadColor});
+                    return;
+                case Stage::Resolve:
+                case Stage::Reconstruct:
+                    sample(F::Composite);
+                    sample(L::HDR);
+                    sample(F::PreviousTAA);
+                    if (key.exportMotion())
+                        views.push_back({F::DisplayMotion, A::Color});
+                    break;
+                case Stage::FocusPrefilter:
+                case Stage::Focus:
+                    sample(pass.inputs.front().image);
+                    sample(key.velocity ? motion : L::Depth);
+                    if (stage == Stage::Focus)
+                    {
+                        sample(pass.inputs.back().image);
+                        sample(F::NearField);
+                    }
+                    break;
+                case Stage::Bokeh:
+                    sample(pass.inputs.front().image);
+                    views.push_back({F::NearField, A::Color});
+                    break;
+                case Stage::MotionTiles:
+                    sample(motion);
+                    break;
+                case Stage::MotionNeighbors:
+                case Stage::Drops:
+                    sample(pass.inputs.front().image);
+                    break;
+                case Stage::Blur:
+                    sample(pass.inputs.front().image);
+                    sample(motion);
+                    sample(pass.inputs.back().image);
+                    break;
+                default:
+                    return;
+            }
+            views.push_back({pass.output.image, A::Color});
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

@@ -18,7 +18,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Direct, Cull, MaxDepth, Lighting, Contacts, MinDepth, SSR, GI,
             SSRReference, SSRTrace, SSRTemporal, SSRSpatial, GITrace, GIFilter, GIResolve, AOTrace, AOTemporal,
             Air, Sky,
-            Histogram, Exposure, Rain, Bloom, Composite, Velocity, Resolve, Focus, Blur, Drops
+            Histogram, Exposure, Rain, Bloom, Composite, Velocity, MotionTest, Resolve, Reconstruct,
+            FocusPrefilter, Bokeh, Focus, MotionTiles, MotionNeighbors, Blur, Drops
         };
 
         struct Op
@@ -41,7 +42,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Surface = L::Depth, Pyramid = L::Count, Atlas, Reflected, Air, Composite, Velocity,
             Resolved, Focused, Blurred, Drops, Glow,
             Trace = Glow + B::imageCount, Reference, SSRHistory, PreviousSSR, PreviousReceiver, Receiver,
-            GIHistory, PreviousGI, AORaw, AOHistory, PreviousAO, ImageCount
+            GIHistory, PreviousGI, AORaw, AOHistory, PreviousAO,
+            PreviousTAA, Display, DisplayMotion, Packed, FarField, NearField, Tiles, Neighbors, Scratch, ImageCount
         };
         enum BufferId : size_t { Histogram = C::Count, History, Meter, BufferCount };
         static constexpr uint32_t meterWidth = 16, meterHeight = 9, meterBins = 64;
@@ -51,6 +53,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             bool expanded{}, temporalSSR{}, keepTrace{}, reference{};
             bool temporalGI{}, bounceOnly{}, gtao{}, temporalAO{}, sharedAO{};
             bool operator==(const Effects&) const = default;
+        };
+
+        struct Camera
+        {
+            bool expanded{}, tsr{}, scaled{}, motionTest{}, motionView{}, wind{};
+            bool operator==(const Camera&) const = default;
         };
 
         struct Key
@@ -63,6 +71,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             bool spd{}, ssr{}, gi{}, sky{}, exposure{}, rain{};
             bool velocity{}, resolve{}, focus{}, blur{}, drops{}, surfaceData{};
             Effects effects{};
+            Camera camera{};
+
+            bool exportMotion() const { return camera.tsr && (focus || blur || camera.motionView); }
             bool operator==(const Key&) const = default;
         };
 
@@ -72,7 +83,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                           "SSR", "SSGI", "SSR reference", "SSR trace", "SSR temporal", "SSR spatial",
                                           "SSGI trace", "SSGI filter", "SSGI resolve", "GTAO horizons", "GTAO temporal",
                                           "Atmosphere", "Sky", "Histogram", "Exposure", "Rain",
-                                          "Bloom", "Composite", "Velocity", "TAA", "Depth of field", "Motion blur", "Drops"};
+                                          "Bloom", "Composite", "Velocity", "Motion test", "TAA", "TSR",
+                                          "DOF prefilter", "Bokeh", "Depth of field", "Motion tiles",
+                                          "Motion neighbors", "Motion blur", "Drops"};
             static_assert(std::size(names) == size_t(Stage::Drops) + 1);
             return names[size_t(stage)];
         }
@@ -85,6 +98,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 (fx.reference && !fx.keepTrace) || ((fx.temporalGI || fx.bounceOnly) && !key.gi) ||
                 (fx.temporalAO && !fx.gtao) || (fx.sharedAO && !fx.temporalAO))
                 return fail(ErrorKind::Initialization, "Inconsistent frame graph screen effects");
+            const auto& camera = key.camera;
+            if ((!camera.expanded && camera != Camera{}) || (camera.tsr && !key.resolve) ||
+                (camera.scaled && !camera.tsr) || (camera.motionView && (!key.resolve || key.focus || key.blur || key.drops)) ||
+                ((camera.motionTest || key.resolve || key.blur) && !key.velocity))
+                return fail(ErrorKind::Initialization, "Inconsistent frame graph camera effects");
             Compiler graph(ImageCount, BufferCount);
             const auto scope = [](C::Scope s) { return Scope{s.stages, s.access}; };
             const auto none = Compiler::noImage;
@@ -303,6 +321,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     composite.inputs.push_back(latest[i]);
             graph.add(std::move(composite));
 
+            if (camera.expanded)
+            {
+                // In forward shading HDR can be a member of the Surface MRT rather than a standalone output.
+                const size_t hdr = scene.image == L::HDR ? scene.number : lit.image == L::HDR ? lit.number : 0;
+                const size_t reflected = scene.image == Reflected ? scene.number : 0;
+                return cameraPasses(graph, key, surface, metered, latest, air, {L::HDR, hdr}, {Reflected, reflected});
+            }
+
             Version result{Composite};
             if (key.velocity)
                 graph.add({{Stage::Velocity}, {Velocity}, {surface, {Composite}}, true});
@@ -326,6 +352,86 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 post(Stage::Blur, Blurred, true);
             if (key.drops)
                 post(Stage::Drops, Drops, false);
+            return graph.compile({result.image});
+        }
+
+        // Camera MRTs publish a pair as one dependency, just like the city G-buffer.
+        // FrameImageLayouts expands each pair to the actual views used by the shaders.
+        static Result<Plan> cameraPasses(Compiler& graph, const Key& key, Version surface,
+                                         const Compiler::BufferUse& metered, std::array<Version, B::imageCount> glow,
+                                         Version air, Version hdr, Version reflected)
+        {
+            const auto& camera = key.camera;
+            Version result{Composite};
+            // At 100% the output and composite are the same image, including DRS at native scale.
+            Version display = camera.scaled ? Version{Display, 0} : result;
+            const auto next = [](Version& slot)
+            {
+                ++slot.number;
+                return slot;
+            };
+            const auto write = [&](Stage stage, Version output, std::vector<Version> inputs, bool checkpoint)
+            {
+                Pass pass{{stage}, output, std::move(inputs), checkpoint};
+                pass.discard = stage != Stage::MotionTest;
+                if (key.exposure && (stage == Stage::Focus || stage == Stage::Blur))
+                    pass.buffers.push_back(metered);
+                graph.add(std::move(pass));
+            };
+
+            if (key.velocity)
+            {
+                // Composite is the last consumer of scene color before HDR becomes velocity.
+                write(Stage::Velocity, next(hdr), {surface, result}, !camera.motionTest);
+                if (camera.motionTest)
+                    write(Stage::MotionTest, next(hdr), {surface, result}, true);
+            }
+            if (key.resolve)
+            {
+                EX_TRY(graph.importImage(PreviousTAA));
+                write(camera.tsr ? Stage::Reconstruct : Stage::Resolve, {Resolved},
+                      {result, hdr, {PreviousTAA, 0}}, true);
+                result = {Resolved};
+            }
+
+            // TSR writes full-resolution velocity alongside history when a lens pass needs it.
+            const Version motion = camera.tsr ? Version{Resolved} : hdr;
+            const auto withDepth = [&](Version input)
+            {
+                std::vector<Version> inputs{input};
+                const auto depth = key.velocity ? motion : surface;
+                if (depth != input)
+                    inputs.push_back(depth);
+                return inputs;
+            };
+            if (key.focus)
+            {
+                const Version packed = camera.tsr ? Version{Packed} : next(glow[0]);
+                const Version bokeh = camera.tsr ? Version{FarField} : next(air);
+                write(Stage::FocusPrefilter, packed, withDepth(result), false);
+                write(Stage::Bokeh, bokeh, {packed}, false);
+                auto inputs = withDepth(result);
+                inputs.push_back(bokeh);
+                result = key.resolve ? next(display) : key.blur ? next(reflected) : next(hdr);
+                write(Stage::Focus, result, std::move(inputs), true);
+            }
+            if (key.blur)
+            {
+                const Version tiles = camera.tsr ? Version{Tiles} : next(glow[2]);
+                const Version neighbors = camera.tsr ? Version{Neighbors} : next(glow[1]);
+                write(Stage::MotionTiles, tiles, {motion}, false);
+                write(Stage::MotionNeighbors, neighbors, {tiles}, false);
+                auto inputs = withDepth(result);
+                inputs.push_back(neighbors);
+                result = result != display ? next(display) : camera.tsr ? Version{Scratch} : next(reflected);
+                write(Stage::Blur, result, std::move(inputs), true);
+            }
+            if (key.drops)
+            {
+                const auto source = result;
+                result = result != display ? next(display) : camera.tsr ? Version{DisplayMotion} : next(hdr);
+                write(Stage::Drops, result, {source}, true);
+            }
             return graph.compile({result.image});
         }
     };
