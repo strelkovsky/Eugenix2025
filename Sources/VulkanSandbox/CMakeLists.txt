@@ -234,6 +234,12 @@ if(BUILD_TESTING)
     target_link_libraries(BufferDecodeChecks PRIVATE Vulkan::Headers)
     add_test(NAME BufferDecode COMMAND BufferDecodeChecks)
 
+    add_executable(RenderGraphCompilerChecks Tests/RenderGraphCompilerChecks.cpp)
+    target_compile_features(RenderGraphCompilerChecks PRIVATE cxx_std_23)
+    target_include_directories(RenderGraphCompilerChecks PRIVATE . ..)
+    target_link_libraries(RenderGraphCompilerChecks PRIVATE Vulkan::Headers)
+    add_test(NAME RenderGraphCompiler COMMAND RenderGraphCompilerChecks)
+
     add_executable(ResourceLifetimeChecks Tests/ResourceLifetimeChecks.cpp)
     target_compile_features(ResourceLifetimeChecks PRIVATE cxx_std_23)
     target_include_directories(ResourceLifetimeChecks PRIVATE .)
@@ -399,6 +405,11 @@ if(BUILD_TESTING)
                 add_test(NAME BistroAliasing COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/AliasingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 set_tests_properties(BistroAliasing PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE
+                    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
+                add_test(NAME BistroRenderGraph COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/GraphChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                set_tests_properties(BistroRenderGraph PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE
                     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
                 add_test(NAME BistroPipelineCache COMMAND Python3::Interpreter

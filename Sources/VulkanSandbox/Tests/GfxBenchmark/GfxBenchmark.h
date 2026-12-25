@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GeometryCache.h"
+#include "BloomGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
@@ -843,6 +844,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto graph = Bistro::environment("EUGENIX_BISTRO_GRAPH");
+            if (!graph.empty() && graph != "compiled" && graph != "manual")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled or manual");
+            _compiledBloom = graph != "manual";
+            if (_compiledBloom)
+                for (size_t i = 0; i < _bloomPlans.size(); ++i)
+                    EX_ASSIGN(_bloomPlans[i], BloomGraph::compile(Bloom(i)));
+
             const auto aliasing = Bistro::environment("EUGENIX_BISTRO_ALIASING");
             if (!aliasing.empty() && aliasing != "on" && aliasing != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on or off");
@@ -1492,6 +1501,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         using Resolution = Bistro::DynamicResolution;
+        using BloomGraph = Bistro::BloomGraph;
 
         // SampleApp owns the images until the next resize. Each visited level keeps
         // its own render-sized targets, so switching never waits for in-flight frames.
@@ -1499,7 +1509,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Texture *sceneColor{}, *depth{}, *hdr{}, *air{}, *lens{};
             TransientImagePool::Slot* atmosphereSlot{};
-            std::array<Texture*, 6> bloom{};
+            std::array<Texture*, BloomGraph::levels> bloom{};
             std::array<Texture*, 3> gbuffer{};
             Texture *pyramid{}, *atlas{}, *ssrColor{}, *ssrReceiver{}, *ssrReference{}, *aoRaw{};
             Texture *sunMask{}, *filteredMask{};
@@ -2958,6 +2968,7 @@ namespace Eugenix::Vulkan::Tutorial
                     else
                         ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
                 }
+                bloomGraphPanel();
                 drawPipelineStats();
                 if (!_reload.status.empty())
                 {
@@ -4778,9 +4789,22 @@ namespace Eugenix::Vulkan::Tutorial
                             std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None,
                             Buffer* exposure = nullptr, ScreenChain* chain = nullptr)
         {
-            // The upsample pass blends into the existing finer level. Opaque passes clear it.
-            begin({target}, nullptr, pass.program.blend != Blend::Opaque, nullptr, 0, false,
-                  chain ? chain->previous : nullptr);
+            std::span<Texture* const> before;
+            if (chain && chain->previous)
+                before = {&chain->previous, 1};
+            EX_TRY(recordScreenPass(pass, p, target, inputs, maps, exposure, before, pass.program.blend != Blend::Opaque));
+            if (chain && batchBarriers)
+                chain->previous = target;
+            else
+                sample(target);
+            return {};
+        }
+
+        template <class T>
+        Result<> recordScreenPass(Pass<T>& pass, const T& p, Texture* target, const std::array<Texture*, 6>& inputs,
+                                  ScreenMaps maps, Buffer* exposure, std::span<Texture* const> before, bool load)
+        {
+            begin({target}, nullptr, load, nullptr, 0, false, before);
             bindings = {.instances = exposure};
             bindings.textures = inputs;
             if (maps == ScreenMaps::Environment)
@@ -4796,10 +4820,6 @@ namespace Eugenix::Vulkan::Tutorial
             pass.params = p;
             EX_TRY(vertices(3));
             end();
-            if (chain && batchBarriers)
-                chain->previous = target;
-            else
-                sample(target);
             return {};
         }
 
@@ -5421,7 +5441,122 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        void bloomGraphPanel() const
+        {
+            if (!_compiledBloom)
+            {
+                ImGui::TextDisabled("Bloom graph   |   Manual");
+                return;
+            }
+            const auto& plan = _bloomPlans[size_t(activeBloom())];
+            if (!ImGui::TreeNode("Bloom graph", "Bloom graph   |   %zu passes   %zu edges   %zu culled",
+                                 plan.steps.size(), plan.edges, plan.culled))
+                return;
+            ImGui::TextDisabled("%zu image transitions   /   B0-B5 = bloom levels", plan.transitions);
+            for (size_t i = 0; i < plan.steps.size(); ++i)
+            {
+                const auto& step = plan.steps[i];
+                const auto image = [](size_t id)
+                {
+                    if (id == BloomGraph::source) return std::string("Scene");
+                    if (id == BloomGraph::lens) return std::string("Lens");
+                    return std::format("B{}", id);
+                };
+                std::string inputs;
+                for (auto input : step.pass.inputs)
+                    inputs += (inputs.empty() ? "" : ", ") + image(input.image);
+                ImGui::Text("%2zu  %-10s  %s  ->  %s  %s", i + 1, BloomGraph::name(step.pass.op),
+                            inputs.c_str(), image(step.pass.output.image).c_str(), step.load() ? "LOAD" : "CLEAR");
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    const auto& span = plan.intervals[step.pass.output.image];
+                    ImGui::Text("Target lifetime: %zu - %zu%s", span.first + 1, span.last + 1,
+                                span.exported ? "   /   Export" : "");
+                    for (auto dep : step.predecessors)
+                        ImGui::Text("Depends on #%zu", dep + 1);
+                    for (auto id : step.sampleBefore)
+                        ImGui::Text("Sample before: %s", image(id).c_str());
+                    for (auto id : step.sampleAfter)
+                        ImGui::Text("Sample after: %s", image(id).c_str());
+                    ImGui::EndTooltip();
+                }
+            }
+            ImGui::TreePop();
+        }
+
         Result<> drawBloom(Texture* sceneColor, const Params& p)
+        {
+            const auto mode = activeBloom();
+            const auto& plan = _bloomPlans[size_t(mode)];
+            if (_loggedBloom != mode)
+            {
+                _loggedBloom = mode;
+                if (_compiledBloom)
+                    std::printf("Bistro Bloom graph compiled | %s | passes=%zu edges=%zu culled=%zu transitions=%zu\n",
+                                bloomModes[size_t(mode)], plan.steps.size(), plan.edges, plan.culled, plan.transitions);
+                else
+                    std::printf("Bistro Bloom graph manual | %s\n", bloomModes[size_t(mode)]);
+            }
+            if (!_compiledBloom)
+                return drawBloomManual(sceneColor, p);
+
+            // A cached plan owns no VkImage or descriptor. Bind the current DRS level and
+            // the selected lighting/SSR output each frame. Exposure is a read-only external buffer.
+            std::array<Texture*, BloomGraph::imageCount> imagesById{};
+            std::ranges::copy(_targets->bloom, imagesById.begin());
+            imagesById[BloomGraph::source] = sceneColor;
+            imagesById[BloomGraph::lens] = _targets->lens;
+            const float exposure = useAutoExposure() ? 0.f : _exposure;
+            auto* meter = _exposureSlots[_frameIndex].buffer;
+            for (const auto& step : plan.steps)
+            {
+                const auto& pass = step.pass;
+                auto* target = imagesById[pass.output.image];
+                std::array<Texture*, BloomGraph::Compiler::maxInputs> inputs{}, before{};
+                for (size_t i = 0; i < pass.inputs.size(); ++i)
+                    inputs[i] = imagesById[pass.inputs[i].image];
+                for (size_t i = 0; i < step.sampleBefore.size(); ++i)
+                    before[i] = imagesById[step.sampleBefore[i]];
+                const auto record = [&](auto& shader, const auto& params, Buffer* buffer = nullptr)
+                {
+                    return recordScreenPass(shader, params, target, inputs, ScreenMaps::None, buffer,
+                                            {before.data(), step.sampleBefore.size()}, step.load());
+                };
+                using Op = BloomGraph::Op;
+                switch (pass.op)
+                {
+                    case Op::Classic:
+                    {
+                        auto down = p;
+                        down.settings.w = inputs[0] == sceneColor ? 1.f : 0.f;
+                        EX_TRY(record(_down, down));
+                        break;
+                    }
+                    case Op::Down:
+                        EX_TRY(record(_bloomDown, vec4(_bloomThreshold, _bloomKnee, exposure,
+                                                       float(inputs[0] == sceneColor)), meter));
+                        break;
+                    case Op::Up:
+                        EX_TRY(record(_bloomUp, vec4(_bloomRadius, .78f, 0, 0)));
+                        break;
+                    case Op::Lens:
+                        EX_TRY(record(_lensPass, vec4(_streaks, _ghosts, exposure, float(width()) / height()), meter));
+                        break;
+                }
+                if (!step.sampleAfter.empty())
+                {
+                    Texture::Batch batch(cmd, batchBarriers);
+                    for (auto id : step.sampleAfter)
+                        batch.add(imagesById[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+                if (pass.checkpoint)
+                    EX_TRY(gpuCheckpoint(cmd));
+            }
+            return {};
+        }
+
+        Result<> drawBloomManual(Texture* sceneColor, const Params& p)
         {
             const auto mode = activeBloom();
             auto* source = sceneColor;
@@ -6017,7 +6152,10 @@ namespace Eugenix::Vulkan::Tutorial
         bool _profileShadows = true;
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
-        static constexpr size_t classicLevels = 4;
+        static constexpr size_t classicLevels = BloomGraph::classicLevels;
+        bool _compiledBloom{};
+        std::array<BloomGraph::Plan, std::size(bloomModes)> _bloomPlans;
+        std::optional<Bloom> _loggedBloom;
         Bloom _bloomMode = Bloom::Lens;
         float _bloomThreshold = .95f, _bloomKnee = .5f, _bloomRadius = 1.f;
         float _streaks = .045f, _ghosts = .012f;

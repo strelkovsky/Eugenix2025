@@ -1,5 +1,6 @@
 #pragma once
 #include <array>
+#include <span>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -279,15 +280,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
                    Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                   Texture* previousOutput = nullptr)
+                   std::span<Texture* const> sampleBefore = {})
         {
             ++_stats.passes;
-            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, previousOutput);
+            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, sampleBefore);
         }
 
         void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
                             Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                            std::string_view label = {}, Texture* previousOutput = nullptr)
+                            std::string_view label = {}, std::span<Texture* const> sampleBefore = {})
         {
             if (_passes.recording())
             {
@@ -318,8 +319,8 @@ namespace Eugenix::Vulkan::Tutorial
             info.layerCount = colors.size() ? 1u : depth->layers;
             {
                 Texture::Batch batch(cmd, batchBarriers);
-                if (previousOutput)
-                    batch.add(previousOutput, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                for (auto* input : sampleBefore)
+                    batch.add(input, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 for (auto* t : colors)
                     batch.add(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 if (resolve)
