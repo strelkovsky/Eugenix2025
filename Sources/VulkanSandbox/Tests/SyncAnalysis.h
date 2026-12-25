@@ -20,7 +20,7 @@ namespace Eugenix::Vulkan
 
       public:
         enum class Hazard { RAW, WAR, WAW };
-        enum class Verdict { Direct, Gap, Scope, Chain };
+        enum class Verdict { Direct, Gap, Scope, Chain, Linked };
         static constexpr size_t none = SIZE_MAX;
         static constexpr size_t limit = 32768;
 
@@ -44,20 +44,20 @@ namespace Eugenix::Vulkan
             uint64_t first{}, end{};
             Hazard hazard{};
             Verdict result = Verdict::Gap;
-            size_t barrier = none, candidates{}, order{}, uses{1};
+            size_t barrier = none, candidates{}, order{}, uses{1}, firstBarrier = none;
             uint32_t levels{1};
         };
 
         std::vector<Barrier> barriers;
         std::vector<Dependency> dependencies;
-        size_t images{}, globals{}, broad{}, generic{}, repeated{}, review{}, unknown{};
+        size_t images{}, globals{}, broad{}, generic{}, repeated{}, review{}, linked{}, unknown{};
         bool limited{};
 
         void build(const Frame& f)
         {
             barriers.clear();
             dependencies.clear();
-            images = globals = broad = generic = repeated = review = unknown = 0;
+            images = globals = broad = generic = repeated = review = linked = unknown = 0;
             limited = false;
             _work = 0;
             _byEvent.assign(f.events.size(), none);
@@ -286,6 +286,9 @@ namespace Eugenix::Vulkan
             const auto& b = item.links[d.consumer];
             d.order = b.order;
             const auto src = scope(f, item, a), dst = scope(f, item, b);
+            size_t firstImage = none;
+            const Event* previous = nullptr;
+            bool connected = true;
             const auto consider = [&](const std::vector<Link>& links)
             {
                 auto it = std::ranges::upper_bound(links, a.order, {}, &Link::order);
@@ -303,6 +306,15 @@ namespace Eugenix::Vulkan
                         const auto layer = uint32_t(d.first);
                         if (mip < e.mip || mip - e.mip >= e.levels || layer < e.layer || layer - e.layer >= e.layers)
                             continue;
+                        // Follow only consecutive transitions covering this exact interval. The
+                        // intermediate layout, stage and access masks must agree at every link.
+                        if (!previous)
+                            firstImage = _byEvent[it->index];
+                        else
+                            connected &= previous->to == e.from && e.from != VK_IMAGE_LAYOUT_UNDEFINED &&
+                                         previous->dstStage && previous->dstStage == e.srcStage &&
+                                         previous->dstAccess == e.srcAccess;
+                        previous = &e;
                     }
                     ++d.candidates;
                     d.barrier = _byEvent[it->index];
@@ -315,7 +327,19 @@ namespace Eugenix::Vulkan
                 }
             };
             consider(local);
-            if (d.result != Verdict::Direct && !limited)
+            // A render target can go through a sampled layout between two writes.
+            if (d.result == Verdict::Chain && connected && previous && !limited)
+            {
+                auto endpoints = f.events[barriers[firstImage].event];
+                endpoints.dstStage = previous->dstStage;
+                endpoints.dstAccess = previous->dstAccess;
+                if (matches(endpoints, d.hazard, src, dst))
+                {
+                    d.result = Verdict::Linked;
+                    d.firstBarrier = firstImage;
+                }
+            }
+            if (d.result != Verdict::Direct && d.result != Verdict::Linked && !limited)
                 consider(f.global);
             // One row for a contiguous mip chain only when coverage and both accesses agree.
             if (!limited && item.image && !dependencies.empty())
@@ -324,7 +348,8 @@ namespace Eugenix::Vulkan
                 const auto delta = uint64_t(p.levels) << 32;
                 if (p.name == d.name && p.producer == d.producer && p.consumer == d.consumer &&
                     p.hazard == d.hazard && p.result == d.result && p.barrier == d.barrier &&
-                    p.candidates == d.candidates && p.first + delta == d.first && p.end + delta == d.end)
+                    p.firstBarrier == d.firstBarrier && p.candidates == d.candidates &&
+                    p.first + delta == d.first && p.end + delta == d.end)
                 {
                     ++p.levels;
                     return;
@@ -337,6 +362,8 @@ namespace Eugenix::Vulkan
             }
             if (d.result == Verdict::Direct)
                 ++barriers[d.barrier].matches;
+            else if (d.result == Verdict::Linked)
+                ++linked;
             else
                 ++review;
             dependencies.push_back(std::move(d));

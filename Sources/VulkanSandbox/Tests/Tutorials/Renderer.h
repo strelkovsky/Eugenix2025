@@ -107,6 +107,10 @@ namespace Eugenix::Vulkan::Tutorial
         auto operator<=>(const Program&) const = default;
     };
 
+    // A non-global policy promises no other writes. The caller publishes the image
+    // with an explicit transition after the last dispatch.
+    enum class ComputeSync { Global, ImageTransition, SampleNextMip };
+
     struct Inputs
     {
         Buffer* vertices{};
@@ -126,6 +130,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
         // Descriptor type alone cannot distinguish readonly from writeonly storage buffers.
         std::array<PassInspector::Access, 4> storageAccess{};
+        ComputeSync sync = ComputeSync::Global;
 
         // Indices in DescriptorKey::images, starting at set 0 binding 5.
         Texture* image(uint32_t index) const
@@ -182,6 +187,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::deque<DynamicUniformBuffer> drawUniforms;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
+        BarrierMode imageBarriers = BarrierMode::Synchronization2;
         uint32_t maxDraws = 512;
         VkDeviceSize uniformBytesPerDraw = 256;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
@@ -253,7 +259,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto& item = images.emplace_back();
             EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels,
-                             BarrierMode::Synchronization2, 0, origin));
+                             imageBarriers, 0, origin));
             return &item;
         }
 

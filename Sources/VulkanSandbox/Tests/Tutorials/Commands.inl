@@ -320,7 +320,16 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     issueDispatch(cmd, x, y, z);
     ++_stats.dispatches;
     _passes.end(cmd, _stats.drawCalls);
-    barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
-            VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    if (imageBarriers != BarrierMode::FragmentCompute || !inputs.output || inputs.sync == ComputeSync::Global)
+    {
+        barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
+                VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    }
+    else if (inputs.sync == ComputeSync::SampleNextMip && inputs.outputLevel + 1 < inputs.output->levels)
+    {
+        // Only the next compute dispatch samples this mip. The final image transition covers all levels.
+        barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    }
     return {};
 }

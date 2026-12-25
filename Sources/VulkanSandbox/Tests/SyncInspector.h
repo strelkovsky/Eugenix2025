@@ -100,7 +100,7 @@ namespace Eugenix::Vulkan
 
         static const char* verdict(Verdict result)
         {
-            constexpr const char* labels[] = {"Direct", "Gap", "Scope?", "Chain?"};
+            constexpr const char* labels[] = {"Direct", "Gap", "Scope?", "Chain?", "Linked"};
             return labels[size_t(result)];
         }
 
@@ -161,20 +161,37 @@ namespace Eugenix::Vulkan
             const bool initial = _frame == Audit::none;
             _frame = f.calls.number;
             _audit.build(f);
-            if (initial)
+            if (initial && !_resource.empty() &&
+                std::ranges::none_of(_audit.barriers, [&](const auto& b) { return b.name == _resource; }))
+                _pairs = true;
+
+            // Separate startup uploads from a representative frame for barrier A/B checks.
+            if (initial || _frame == 8)
             {
-                if (!_resource.empty() && std::ranges::none_of(_audit.barriers, [&](const auto& b) { return b.name == _resource; }))
-                    _pairs = true;
-                std::printf("GPU sync: frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
-                            "review=%zu unknown=%zu omitted=%zu limited=%d\n", _frame, _audit.images,
+                std::printf("%s frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
+                            "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu\n",
+                            initial ? "GPU sync:" : "GPU sync steady:", _frame, _audit.images,
                             _audit.globals, _audit.broad, _audit.repeated, _audit.dependencies.size(),
-                            _audit.review, _audit.unknown, f.omitted, int(_audit.limited));
-                for (size_t i = 0; i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
+                            _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked);
+                for (size_t i = 0; initial && i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
                 {
                     const auto& d = _audit.dependencies[i];
                     const auto& links = f.items.find(d.name)->second.links;
                     std::printf("  Sync pair %s %s %zu -> %zu %s uses=%zu\n", hazard(d.hazard), d.name.c_str(),
                                 links[d.producer].pass, links[d.consumer].pass, verdict(d.result), d.uses);
+                }
+                size_t shown = 0;
+                for (const auto& d : _audit.dependencies)
+                {
+                    if (shown == std::min<size_t>(_audit.review, 8))
+                        break;
+                    if (d.result == Verdict::Direct || d.result == Verdict::Linked)
+                        continue;
+                    const auto& links = f.items.find(d.name)->second.links;
+                    std::printf("  Sync review %s %s %s -> %s %s candidates=%zu\n", hazard(d.hazard), d.name.c_str(),
+                                pass(f, links[d.producer].pass).c_str(), pass(f, links[d.consumer].pass).c_str(),
+                                verdict(d.result), d.candidates);
+                    ++shown;
                 }
                 std::fflush(stdout);
             }
@@ -197,14 +214,15 @@ namespace Eugenix::Vulkan
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", hint);
             };
-            if (ImGui::BeginTable("Summary", 6, ImGuiTableFlags_BordersInnerV))
+            if (ImGui::BeginTable("Summary", 7, ImGuiTableFlags_BordersInnerV))
             {
                 stat("Image", _audit.images, blue, "Explicit image barriers including swapchain transitions");
                 stat("Global", _audit.globals, blue, "Global memory barriers in the recorded command stream");
                 stat("Wide", _audit.broad, amber, "ALL_COMMANDS or ALL_GRAPHICS in either stage mask");
                 stat("Generic", _audit.generic, amber, "MEMORY_READ or MEMORY_WRITE in either access mask");
                 stat("Repeat", _audit.repeated, amber, "Adjacent identical barriers without a layout change");
-                stat("Review", _audit.review, _audit.review ? coral : green, "Access pairs without a direct scope match");
+                stat("Linked", _audit.linked, blue, "Chains of image transitions with matching intermediate scopes");
+                stat("Review", _audit.review, _audit.review ? coral : green, "Access pairs without a direct or linked scope match");
                 ImGui::EndTable();
             }
             if (f.omitted || _audit.limited)
@@ -231,7 +249,7 @@ namespace Eugenix::Vulkan
                 switchView(true);
             ImGui::SameLine();
             ImGui::SetNextItemWidth(148);
-            ImGui::Combo("##Kind", &_mode, _pairs ? "All pairs\0Review only\0RAW\0WAR\0WAW\0Direct\0" :
+            ImGui::Combo("##Kind", &_mode, _pairs ? "All pairs\0Review only\0RAW\0WAR\0WAW\0Direct\0Linked\0" :
                          "All barriers\0Wide stages\0Generic access\0Repeat candidates\0Images\0Global memory\0");
             ImGui::SameLine();
             if (!_resource.empty())
@@ -255,7 +273,8 @@ namespace Eugenix::Vulkan
                 {
                     const auto& d = _audit.dependencies[i];
                     if ((!_resource.empty() && _resource != d.name) ||
-                        (_mode == 1 && d.result == Verdict::Direct) || (_mode == 5 && d.result != Verdict::Direct) ||
+                        (_mode == 1 && (d.result == Verdict::Direct || d.result == Verdict::Linked)) ||
+                        (_mode == 5 && d.result != Verdict::Direct) || (_mode == 6 && d.result != Verdict::Linked) ||
                         (_mode >= 2 && _mode <= 4 && _mode - 2 != int(d.hazard)))
                         continue;
                     const auto& links = f.items.find(d.name)->second.links;
@@ -302,7 +321,7 @@ namespace Eugenix::Vulkan
                 ImGui::TableSetupColumn(_pairs ? "Earlier access" : "Position", ImGuiTableColumnFlags_WidthStretch, 1.15f);
                 ImGui::TableSetupColumn(_pairs ? "Later access" : "Transition", ImGuiTableColumnFlags_WidthStretch, 1.35f);
                 ImGui::TableSetupColumn(_pairs ? "Type" : "Flags", ImGuiTableColumnFlags_WidthFixed, _pairs ? 44.f : 125.f);
-                ImGui::TableSetupColumn(_pairs ? "Match" : "Pairs", ImGuiTableColumnFlags_WidthFixed, 56);
+                ImGui::TableSetupColumn(_pairs ? "Match" : "Direct", ImGuiTableColumnFlags_WidthFixed, 56);
                 ImGui::TableHeadersRow();
                 ImGuiListClipper clipper;
                 clipper.Begin(int(_visible.size()));
@@ -344,7 +363,7 @@ namespace Eugenix::Vulkan
             column(pass(f, links[d.consumer].pass));
             column(hazard(d.hazard));
             ImGui::TableNextColumn();
-            ImGui::TextColored(d.result == Verdict::Direct ? green : coral, "%s", verdict(d.result));
+            ImGui::TextColored(d.result == Verdict::Direct ? green : d.result == Verdict::Linked ? blue : coral, "%s", verdict(d.result));
         }
 
         static void barrierRow(const Frame& f, const Audit::Barrier& b)
@@ -469,6 +488,9 @@ namespace Eugenix::Vulkan
                     ImGui::TextColored(green, d.hazard == Hazard::WAR ? "Direct stage match. WAR can use execution ordering alone." :
                                                                        "Direct stage and access match.");
                     break;
+                case Verdict::Linked:
+                    ImGui::TextColored(blue, "%zu image transitions with matching intermediate layouts and scopes.", d.candidates);
+                    break;
                 case Verdict::Gap:
                     ImGui::TextColored(coral, "No intervening explicit barrier recorded for this range.");
                     break;
@@ -480,17 +502,21 @@ namespace Eugenix::Vulkan
                     break;
             }
             navigation(d.name, b.order, b.pass, graph, paused);
-            if (d.barrier != Audit::none)
+            const auto jump = [&](const char* label, size_t index)
             {
                 ImGui::SameLine();
-                if (ImGui::Button(std::format("{} #{}", d.result == Verdict::Direct ? "Barrier" : "Candidate", d.barrier + 1).c_str()))
+                if (ImGui::Button(std::format("{} #{}", label, index + 1).c_str()))
                 {
                     _filter.Clear();
                     _resource.clear();
-                    switchView(false, d.barrier);
+                    switchView(false, index);
                     paused = true;
                 }
-            }
+            };
+            if (d.result == Verdict::Linked)
+                jump("First", d.firstBarrier);
+            if (d.barrier != Audit::none)
+                jump(d.result == Verdict::Linked ? "Last" : d.result == Verdict::Direct ? "Barrier" : "Candidate", d.barrier);
         }
     };
 } // namespace Eugenix::Vulkan

@@ -1,5 +1,6 @@
 #pragma once
 #include "Buffer.h"
+#include "ImageScope.h"
 #include "BlockCompression.h"
 #include <vector>
 #include <array>
@@ -10,12 +11,6 @@ namespace Eugenix::Vulkan
     constexpr auto depthFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
     constexpr auto depthBits = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
     constexpr auto allStages = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-
-    enum class BarrierMode
-    {
-        Core,
-        Synchronization2
-    };
 
     class Texture
     {
@@ -113,7 +108,8 @@ namespace Eugenix::Vulkan
                                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         Result<> initVolume(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent3D size,
-                            VkFormat format = hdr, std::source_location origin = std::source_location::current())
+                            VkFormat format = hdr, BarrierMode mode = BarrierMode::Synchronization2,
+                            std::source_location origin = std::source_location::current())
         {
             if (this->device || image)
                 return fail(ErrorKind::InvalidState, "Texture already initialized");
@@ -122,6 +118,7 @@ namespace Eugenix::Vulkan
                 return fail(ErrorKind::Unsupported, "Invalid storage volume");
             this->device = device;
             this->format = format;
+            this->mode = mode;
             extent = {size.width, size.height};
             depthSlices = size.depth;
 
@@ -188,15 +185,12 @@ namespace Eugenix::Vulkan
             }
             // Each offscreen pass consumes complete images, including all six cube faces.
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-            b.srcStageMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? VK_PIPELINE_STAGE_2_NONE : allStages;
-            b.srcAccessMask = layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : VK_ACCESS_2_MEMORY_WRITE_BIT;
-            b.dstStageMask = allStages;
-            b.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = image;
             b.subresourceRange = {aspect, 0, levels, 0, layers};
             b.oldLayout = layout;
             b.newLayout = next;
+            ImageScope::apply(b, mode);
             VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             dep.imageMemoryBarrierCount = 1;
             dep.pImageMemoryBarriers = &b;
@@ -309,12 +303,17 @@ namespace Eugenix::Vulkan
                 [&](uint32_t first, uint32_t count, VkImageLayout oldLayout, VkImageLayout newLayout)
             {
                 VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-                b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-                b.srcAccessMask = b.dstAccessMask =
-                    VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
                 b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 b.oldLayout = oldLayout;
                 b.newLayout = newLayout;
+                if (mode == BarrierMode::FragmentCompute)
+                    ImageScope::apply(b, mode);
+                else
+                {
+                    b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+                    b.srcAccessMask = b.dstAccessMask =
+                        VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
+                }
                 b.image = image;
                 b.subresourceRange = {aspect, first, count, 0, layers};
                 VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};

@@ -1,4 +1,5 @@
 #include "SyncAnalysis.h"
+#include "Render/Vulkan/ImageScope.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -110,6 +111,67 @@ int main()
     b.storage = 1;
     audit.build(buffers);
     CHECK(audit.unknown == 1 && audit.dependencies.empty());
+
+    // A color target is sampled and written again. Neither transition alone orders both writes.
+    ResourceHistory::Frame reuse;
+    auto& target = reuse.items["Bloom"];
+    target.image = true;
+    DrawTrace::Resource attachment{.role = DrawTrace::Role::Attachment};
+    target.add({Access::Write, 0, 1, 0, &attachment});
+    target.add({Access::Barrier, 1, 0, 0});
+    target.add({Access::Read, 2, 2, 1, &sampled});
+    target.add({Access::Barrier, 3, 0, 1});
+    target.add({Access::Write, 4, 3, 2, &attachment});
+    reuse.calls.rows.resize(3);
+    const auto transition = [](VkImageLayout from, VkImageLayout to, BarrierMode mode = BarrierMode::FragmentCompute)
+    {
+        VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        b.oldLayout = from;
+        b.newLayout = to;
+        ImageScope::apply(b, mode);
+        return ResourceEvents::Event{.op = Op::Barrier, .from = from, .to = to,
+                                     .srcStage = b.srcStageMask, .dstStage = b.dstStageMask,
+                                     .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask};
+    };
+    constexpr auto color = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    constexpr auto read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+    reuse.events = {transition(color, read), transition(read, color)};
+    audit.build(reuse);
+    CHECK(audit.dependencies.size() == 3 && audit.linked == 1 && !audit.review && !audit.broad && !audit.generic);
+    CHECK(audit.dependencies[1].result == Verdict::Linked && audit.dependencies[1].hazard == Hazard::WAW);
+    CHECK(audit.dependencies[1].firstBarrier == 0 && audit.dependencies[1].barrier == 1);
+    reuse.events[1].srcStage = VK_PIPELINE_STAGE_2_COPY_BIT;
+    audit.build(reuse);
+    CHECK(!audit.linked && audit.review == 2);
+    reuse.events[1] = transition(read, color);
+    reuse.events[1].dstAccess = 0;
+    audit.build(reuse);
+    CHECK(!audit.linked && audit.review == 1);
+    reuse.events[1] = transition(read, color);
+    reuse.events[1].layer = 1;
+    audit.build(reuse);
+    CHECK(!audit.linked && audit.review == 2);
+
+    reuse.events[1] = transition(read, color);
+    reuse.events.push_back(transition(read, read));
+    target.links.back().order = 5;
+    target.links[3].order = 4;
+    target.links.insert(target.links.begin() + 3, {Access::Barrier, 3, 0, 2});
+    audit.build(reuse);
+    CHECK(audit.linked == 1 && audit.dependencies[1].candidates == 3 && !audit.review);
+    reuse.events.back().dstAccess = 0;
+    audit.build(reuse);
+    CHECK(!audit.linked && audit.review == 1 && audit.dependencies[1].result == Verdict::Chain);
+
+    auto init = transition(VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(!init.srcStage && !init.srcAccess && init.dstStage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    CHECK(init.dstAccess & VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    auto copy = transition(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    CHECK(copy.srcStage == (VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT));
+    CHECK(copy.srcAccess & VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT);
+    CHECK(copy.dstAccess == VK_ACCESS_2_TRANSFER_READ_BIT);
+    CHECK(transition(color, read, BarrierMode::Synchronization2).srcStage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+    CHECK(transition(color, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR).dstStage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 
     ResourceHistory::Frame repeated;
     repeated.events = {{.op = Op::Barrier, .from = VK_IMAGE_LAYOUT_GENERAL, .to = VK_IMAGE_LAYOUT_GENERAL},

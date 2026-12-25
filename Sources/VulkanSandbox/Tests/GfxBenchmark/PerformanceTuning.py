@@ -366,7 +366,10 @@ def measure(case, args):
                           args.local_shadows, args.weather, args.clouds, args.god_rays, args.droplets, args.wind,
                           args.shadow_cache, args.tsr, args.drs, args.stability, args.specular_aa,
                           args.anisotropy, args.mip_bias, args.pom, args.pom_shadows)
+        env["EUGENIX_BISTRO_BARRIERS"] = args.barriers
         log = run_window(args.exe, Path(folder), env, repeat)
+        if f"Bistro barriers {args.barriers}" not in log:
+            raise RuntimeError("Unexpected barrier mode")
     return parse_log(log, case, args.warmup, args.runs, args.lighting, args.ibl, args.probes,
                      args.ssr, args.temporal_ssr, args.ao, args.aa, args.contacts, args.volumetrics,
                      args.sky, args.exposure, args.bloom, args.grade, args.dof, args.motion_blur, args.ssgi,
@@ -378,6 +381,7 @@ def measure(case, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe")
+    parser.add_argument("--barriers", choices=("scoped", "broad"), default="scoped")
     parser.add_argument("--cases", nargs="+", type=parse_case, default=["direct:forward", "performance"])
     parser.add_argument("--lighting", choices=("legacy", "pbr"), default="legacy",
                         help="Default to stage 64 lighting for historical comparisons")
@@ -508,7 +512,7 @@ def main():
         parser.error(f"{args.csv} already exists")
     results = []
     for case in args.cases:
-        print(f"Measuring {case} ({args.lighting}, IBL {args.ibl}, probes {args.probes}, "
+        print(f"Measuring {case} ({args.barriers} barriers, {args.lighting}, IBL {args.ibl}, probes {args.probes}, "
               f"SSR {args.ssr}, temporal SSR {args.temporal_ssr}, AO {args.ao}, AA {args.aa}, TSR {args.tsr}, DRS {args.drs}, "
               f"AF {args.anisotropy}x, mip bias {args.mip_bias}, POM {args.pom}, self-shadowing {args.pom_shadows}, "
               f"stability {args.stability}, specular AA {args.specular_aa}, contacts {args.contacts}, "
@@ -518,6 +522,8 @@ def main():
         rows = measure(case, args)
         if not rows:
             continue
+        for row in rows:
+            row["barriers"] = args.barriers
         samples = rows[args.warmup:]
         metrics = ("gpu_ms", "p95_ms", "p99_ms", "fps", "cpu_record_ms", "camera_calls", "resources_mib")
         print(case, rows[0]["actual"], "medians",

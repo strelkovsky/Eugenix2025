@@ -831,7 +831,7 @@ namespace Eugenix::Vulkan::Tutorial
                     continue;
                 m.depthMap = &images.emplace_back();
                 EX_TRY(m.depthMap->init(_device, _deviceMemoryProperties, {512, 512}, format, 1,
-                                        VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Synchronization2,
+                                        VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers,
                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
                 m.depthMap->repeat = true;
                 _profiler.memory.maps += m.depthMap->allocationBytes();
@@ -842,6 +842,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto barriers = Bistro::environment("EUGENIX_BISTRO_BARRIERS");
+            if (!barriers.empty() && barriers != "scoped" && barriers != "broad")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be scoped or broad");
+            imageBarriers = barriers == "broad" ? BarrierMode::Synchronization2 : BarrierMode::FragmentCompute;
+            std::printf("Bistro barriers %s\n", imageBarriers == BarrierMode::FragmentCompute ? "scoped" : "broad");
+
             const auto pom = Bistro::environment("EUGENIX_BISTRO_POM");
             if (!pom.empty())
             {
@@ -2906,6 +2912,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_performanceProfile)
                     ImGui::TextDisabled("Performance preset   |   %s / %s",
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
+                ImGui::TextDisabled("Image barriers   |   %s",
+                                    imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
                 drawPipelineStats();
                 if (!_reload.status.empty())
                 {
@@ -3810,14 +3818,15 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _brdfLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
                 const auto size = _brdfLut->extent.width;
-                EX_TRY(dispatch("BistroBRDF.comp", {.output = _brdfLut}, {}, size / 8, size / 8));
+                EX_TRY(dispatch("BistroBRDF.comp", {.output = _brdfLut, .sync = ComputeSync::ImageTransition},
+                                {}, size / 8, size / 8));
                 sample(_brdfLut);
                 _lutReady = true;
                 ++_lutBuilds;
             }
 
             _irradiance->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.cube = _probe, .output = _irradiance};
+            bindings = {.cube = _probe, .output = _irradiance, .sync = ComputeSync::ImageTransition};
             const auto groups = _irradiance->extent.width / 8;
             EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {-1.f, 1024}}, groups, groups, 6));
             sample(_irradiance);
@@ -3831,7 +3840,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> filterSpecular(Texture* target)
         {
             target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.cube = _probe, .output = target};
+            bindings = {.cube = _probe, .output = target, .sync = ComputeSync::ImageTransition};
             for (uint32_t mip = 0; mip < target->levels; ++mip)
             {
                 bindings.outputLevel = mip;
@@ -4129,7 +4138,7 @@ namespace Eugenix::Vulkan::Tutorial
             target = &images.emplace_back();
             EX_TRY(target->init(_device, _deviceMemoryProperties, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
                                 1, VK_SAMPLE_COUNT_1_BIT, spd ? 1u : levels,
-                                BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
+                                imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
             return {};
@@ -4162,6 +4171,7 @@ namespace Eugenix::Vulkan::Tutorial
                     inputs.inputMip = level - 1;
                 inputs.output = _targets->pyramid;
                 inputs.outputLevel = level;
+                inputs.sync = ComputeSync::SampleNextMip;
                 EX_TRY(dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp",
                                 inputs, {}, (size.width + 7) / 8,
                                 (size.height + 7) / 8));
@@ -4445,7 +4455,7 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             auto& target = images.emplace_back();
             EX_TRY(target.init(_device, _deviceMemoryProperties, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
-                               1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Synchronization2, transfer));
+                               1, VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers, transfer));
             return &target;
         }
 
@@ -4743,7 +4753,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto* target = &images.emplace_back();
             EX_TRY(target->init(_device, _deviceMemoryProperties, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
-                                BarrierMode::Synchronization2, VK_IMAGE_USAGE_STORAGE_BIT));
+                                imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
             return target;
@@ -4777,7 +4787,7 @@ namespace Eugenix::Vulkan::Tutorial
             const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
             current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings = {.textures = {nullptr, _targets->gbuffer[1], nullptr, _targets->depth, _targets->sunMask, previous},
-                        .output = current};
+                        .output = current, .sync = ComputeSync::ImageTransition};
             EX_TRY(run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height));
             sample(current);
             if (_profileShadows)
@@ -4785,7 +4795,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             // Only the temporal result feeds the next frame, avoiding repeated spatial blur.
             _targets->filteredMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            Inputs spatial{.textures = {nullptr, nullptr, nullptr, nullptr, current}, .output = _targets->filteredMask};
+            Inputs spatial{.textures = {nullptr, nullptr, nullptr, nullptr, current}, .output = _targets->filteredMask,
+                           .sync = ComputeSync::ImageTransition};
             EX_TRY(dispatch("BistroShadowSpatial.comp", spatial, {}, grid.width, grid.height));
             sample(_targets->filteredMask);
             _previousVP = p.vp;
@@ -4924,7 +4935,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
             // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
             target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = inputs, .output = target};
+            bindings = {.textures = inputs, .output = target, .sync = ComputeSync::ImageTransition};
             bindEnvironment();
             EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
             sample(target);
@@ -5081,7 +5092,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto* receiver = _ssrFrame ? _targets->ssrReceiver : _targets->ssrColor;
             bindings = {.textures = {_targets->gbuffer[0], _targets->gbuffer[1], receiver,
                                      _targets->depth, _targets->ssrColor, previous},
-                        .output = current};
+                        .output = current, .sync = ComputeSync::ImageTransition};
             const char* temporal = _stochasticSSR ? "BistroSSRStochasticTemporal.comp" : "BistroSSRTemporal.comp";
             EX_TRY(run(Kernel<Reprojection>{temporal, frame}, grid.width, grid.height));
             sample(current);
@@ -5125,7 +5136,8 @@ namespace Eugenix::Vulkan::Tutorial
             // Binding 11 is a 2D depth pyramid in this kernel. The local and global
             // specular maps retain their usual slots in the four-image table.
             _targets->ssrColor->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = _targets->surfaceInputs(_targets->hdr), .output = _targets->ssrColor};
+            bindings = {.textures = _targets->surfaceInputs(_targets->hdr), .output = _targets->ssrColor,
+                        .sync = ComputeSync::ImageTransition};
             bindEnvironment();
             bindings.cube = _targets->pyramid;
             // The sequence advances even with temporal filtering disabled for raw comparisons.
@@ -5402,7 +5414,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             _gradeLut = &images.emplace_back();
-            EX_TRY(_gradeLut->initVolume(_device, _deviceMemoryProperties, {size, size, size}));
+            EX_TRY(_gradeLut->initVolume(_device, _deviceMemoryProperties, {size, size, size},
+                                         hdr, imageBarriers));
             _profiler.memory.lighting += _gradeLut->allocationBytes();
             return {};
         }
@@ -5415,7 +5428,8 @@ namespace Eugenix::Vulkan::Tutorial
             values.params = vec4(look.split, look.lift, 0, 0);
             constexpr auto groups = (Bistro::ColorGrading::size + 3) / 4;
             _gradeLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            EX_TRY(dispatch("BistroGrade.comp", {.output = _gradeLut}, values, groups, groups, groups));
+            EX_TRY(dispatch("BistroGrade.comp", {.output = _gradeLut, .sync = ComputeSync::ImageTransition},
+                            values, groups, groups, groups));
             sample(_gradeLut);
             ++_grade.builds;
             _grade.dirty = false;
