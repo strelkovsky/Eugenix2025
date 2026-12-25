@@ -161,11 +161,12 @@ namespace Eugenix::Vulkan::Tutorial
         Texture screen;
         std::deque<Texture> images;
         std::deque<Buffer> buffers, targetBuffers;
-        Result<Buffer*> targetBuffer(size_t bytes)
+        Result<Buffer*> targetBuffer(size_t bytes, std::source_location origin = std::source_location::current())
         {
             auto& item = targetBuffers.emplace_back();
             EX_TRY(item.init(_device, _deviceMemoryProperties, bytes,
-                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage()));
+                             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage(), nullptr,
+                             BufferMemory::HostCoherent, origin));
             return &item;
         }
         std::map<Program, VkPipeline> pipelines;
@@ -217,38 +218,42 @@ namespace Eugenix::Vulkan::Tutorial
             return buffer.write(data, bytes);
         }
 
-        Result<Buffer*> storage(size_t bytes, const void* initial = nullptr)
+        Result<Buffer*> storage(size_t bytes, const void* initial = nullptr,
+                                std::source_location origin = std::source_location::current())
         {
             constexpr auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
             auto& item = buffers.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage | addressUsage(), initial));
+            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage | addressUsage(), initial,
+                             BufferMemory::HostCoherent, origin));
             return &item;
         }
 
         // Mesh and material bindings store stable Buffer pointers. Rotate only the backing handles,
         // once per submitted frame, so the CPU never overwrites a previous frame's data.
-        Result<Buffer*> frameStorage(size_t bytes)
+        Result<Buffer*> frameStorage(size_t bytes, std::source_location origin = std::source_location::current())
         {
             static_assert(Swapchain::MAX_FRAMES_IN_FLIGHT == 2);
             Buffer* current{};
-            EX_ASSIGN(current, storage(bytes));
+            EX_ASSIGN(current, storage(bytes, nullptr, origin));
             if (frameCount() > 1)
             {
                 Buffer* next{};
-                EX_ASSIGN(next, storage(bytes));
+                EX_ASSIGN(next, storage(bytes, nullptr, origin));
                 frameBuffers.emplace_back(current, next);
             }
             return current;
         }
 
         Result<Texture*> texture(VkExtent2D size, VkFormat format = hdr, uint32_t layers = 1,
-                                 VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1)
+                                 VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
+                                 std::source_location origin = std::source_location::current())
         {
             auto& item = images.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels));
+            EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels,
+                             BarrierMode::Synchronization2, 0, origin));
             return &item;
         }
 
@@ -283,7 +288,7 @@ namespace Eugenix::Vulkan::Tutorial
                             _passes.image(color, PassInspector::Access::Input, 0, layer);
                     }
                 }
-                _passes.image(resolve, PassInspector::Access::Target);
+                _passes.image(resolve, PassInspector::Access::Target, 0, 0, -1, true);
                 _passes.image(depth, PassInspector::Access::Target);
                 if (load || preserveDepth)
                     _passes.image(depth, PassInspector::Access::Input);
@@ -331,6 +336,13 @@ namespace Eugenix::Vulkan::Tutorial
                 if (depth->format == depthFormat)
                     info.pStencilAttachment = &z;
             }
+            unsigned slot = 0;
+            for (auto* colorTarget : colors)
+                ResourceEvents::attachment(cmd, slot++, colorTarget->handle(), load,
+                                           colorTarget->layers == 6 ? unsigned(face) : 0u, 1,
+                                           resolve ? resolve->handle() : VK_NULL_HANDLE);
+            if (depth)
+                ResourceEvents::attachment(cmd, 4, depth->handle(), load || preserveDepth, 0, info.layerCount);
             vkCmdBeginRendering(cmd, &info);
             VkViewport vp{0, 0, float(size.width), float(size.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &vp);
@@ -340,6 +352,7 @@ namespace Eugenix::Vulkan::Tutorial
         void end()
         {
             vkCmdEndRendering(cmd);
+            ResourceEvents::endRendering(cmd);
             _passes.end(cmd, _stats.drawCalls);
         }
 

@@ -37,7 +37,8 @@ namespace Eugenix::Vulkan
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
                       VkFormat format, uint32_t layers = 1,
                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
-                      BarrierMode mode = BarrierMode::Synchronization2, VkImageUsageFlags extraUsage = 0)
+                      BarrierMode mode = BarrierMode::Synchronization2, VkImageUsageFlags extraUsage = 0,
+                      std::source_location origin = std::source_location::current())
         {
             if (this->device || image)
                 return fail(ErrorKind::InvalidState, "Texture already initialized");
@@ -81,7 +82,7 @@ namespace Eugenix::Vulkan
             if (samples == VK_SAMPLE_COUNT_1_BIT)
                 ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
             ci.usage |= extraUsage;
-            EX_TRY(createImage(properties, ci));
+            EX_TRY(createImage(properties, ci, origin));
             auto viewInfo = viewDescription();
             if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
             {
@@ -112,7 +113,7 @@ namespace Eugenix::Vulkan
                                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
         Result<> initVolume(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent3D size,
-                            VkFormat format = hdr)
+                            VkFormat format = hdr, std::source_location origin = std::source_location::current())
         {
             if (this->device || image)
                 return fail(ErrorKind::InvalidState, "Texture already initialized");
@@ -131,7 +132,7 @@ namespace Eugenix::Vulkan
             ci.mipLevels = ci.arrayLayers = 1;
             ci.samples = VK_SAMPLE_COUNT_1_BIT;
             ci.usage = volumeUsage;
-            return createImage(properties, ci);
+            return createImage(properties, ci, origin);
         }
 
         uint32_t slices() const { return depthSlices; }
@@ -198,6 +199,7 @@ namespace Eugenix::Vulkan
             VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             dep.imageMemoryBarrierCount = 1;
             dep.pImageMemoryBarriers = &b;
+            ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask);
             vkCmdPipelineBarrier2(cmd, &dep);
             layout = next;
         }
@@ -211,6 +213,7 @@ namespace Eugenix::Vulkan
                 if (!chain.bytes || chain.bytes != source.size())
                     return fail(ErrorKind::Asset, "Invalid compressed texture mip chain");
                 transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = image, .levels = levels, .layers = layers});
                 vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, levels, chain.copies.data());
                 transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 return {};
@@ -220,6 +223,7 @@ namespace Eugenix::Vulkan
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
             copy.imageExtent = {extent.width, extent.height, depthSlices};
+            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = image, .layers = layers});
             vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, 1, &copy);
             finishColorImage(cmd);
             return {};
@@ -251,13 +255,14 @@ namespace Eugenix::Vulkan
         BarrierMode mode = BarrierMode::Synchronization2;
         uint32_t depthSlices = 1;
 
-        Result<> createImage(const VkPhysicalDeviceMemoryProperties& properties, const VkImageCreateInfo& ci)
+        Result<> createImage(const VkPhysicalDeviceMemoryProperties& properties, const VkImageCreateInfo& ci,
+                             std::source_location origin)
         {
             EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
             VkMemoryRequirements req;
             vkGetImageMemoryRequirements(device, image, &req);
             const auto kind = aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? Memory::Kind::Depth : Memory::Kind::Image;
-            const Memory::Resource resource{.kind = kind, .image = image, .extent = ci.extent};
+            const Memory::Resource resource{.kind = kind, .image = image, .extent = ci.extent, .origin = origin};
             EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
             _allocationBytes = req.size;
             EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
@@ -292,6 +297,7 @@ namespace Eugenix::Vulkan
                 barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
                 barrier.dstAccessMask = 0;
             }
+            ResourceEvents::barrier(cmd, barrier, src, dst);
             vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         }
 
@@ -313,6 +319,7 @@ namespace Eugenix::Vulkan
                 VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
                 dep.imageMemoryBarrierCount = 1;
                 dep.pImageMemoryBarriers = &b;
+                ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask);
                 vkCmdPipelineBarrier2(cmd, &dep);
             };
             VkOffset3D size{int(extent.width), int(extent.height), 1};
@@ -326,6 +333,8 @@ namespace Eugenix::Vulkan
                 size.x = std::max(1, size.x / 2);
                 size.y = std::max(1, size.y / 2);
                 blit.dstOffsets[1] = size;
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitRead, .image = image, .mip = level - 1, .layers = layers});
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitWrite, .image = image, .mip = level, .layers = layers});
                 vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, layout, 1, &blit,
                                VK_FILTER_LINEAR);
             }

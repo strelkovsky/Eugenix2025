@@ -66,14 +66,18 @@ namespace Eugenix::Vulkan
                 _pass->shaders.push_back(stage);
         }
 
-        void image(const Texture* texture, Access access, unsigned mip = 0, unsigned layer = 0, int binding = -1)
+        void image(const Texture* texture, Access access, unsigned mip = 0, unsigned layer = 0,
+                   int binding = -1, bool resolve = false)
         {
             if (!texture)
                 return;
+            const auto levels = mip == VK_REMAINING_MIP_LEVELS ? texture->levels : 1u;
+            const bool depth = texture->format == depthFormat || texture->format == VK_FORMAT_D32_SFLOAT;
+            const auto layers = binding >= 0 || depth ? texture->layers : 1u;
             if (mip == VK_REMAINING_MIP_LEVELS)
                 mip = 0;
             if (access == Access::Target || binding >= 0)
-                calls.image(texture->handle(), access, mip, layer, binding);
+                calls.image(texture->handle(), access, mip, layer, binding, levels, layers, resolve, depth);
             if (access == Access::Target && (texture->levels > 1 || texture->layers == 6))
             {
                 std::string suffix;

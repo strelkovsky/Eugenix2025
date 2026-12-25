@@ -1,0 +1,125 @@
+#pragma once
+
+#include <vulkan/vulkan.h>
+#include <vector>
+
+namespace Eugenix::Vulkan
+{
+    // Optional side channel for commands between draws. Only the recording thread and command
+    // buffer inside Scope participate. Handles are resolved before the sample rotates its buffers.
+    class ResourceEvents
+    {
+      public:
+        enum class Op { Barrier, Global, CopyRead, CopyWrite, Upload, Update, Fill, BlitRead, BlitWrite,
+                        Load, Clear, Resolve };
+        static constexpr size_t limit = 32768;
+        struct Event
+        {
+            Op op{};
+            size_t before{}, pass{}; // Number of preceding draws/dispatches and 1-based pass (0 outside).
+            VkImage image{};
+            VkBuffer buffer{};
+            VkDeviceSize offset{}, bytes{};
+            unsigned mip{}, levels{1}, layer{}, layers{1};
+            VkImageLayout from{}, to{};
+            VkPipelineStageFlags2 srcStage{}, dstStage{};
+            VkAccessFlags2 srcAccess{}, dstAccess{};
+        };
+        std::vector<Event> events;
+        size_t omitted{};
+
+        class Scope
+        {
+          public:
+            Scope(ResourceEvents* log, VkCommandBuffer cmd) : previous(current)
+            {
+                current = log;
+                if (log)
+                {
+                    log->events.clear();
+                    log->omitted = log->before = log->pass = 0;
+                    log->command = cmd;
+                }
+            }
+            ~Scope() { current = previous; }
+            Scope(const Scope&) = delete;
+            Scope& operator=(const Scope&) = delete;
+          private:
+            ResourceEvents* previous;
+        };
+
+        static void attachment(VkCommandBuffer cmd, unsigned slot, VkImage image, bool load,
+                               unsigned layer, unsigned layers, VkImage resolve = {})
+        {
+            if (!current || current->command != cmd)
+                return;
+            current->attachments[slot] = image;
+            if (resolve)
+                current->resolve = resolve;
+            add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers});
+        }
+
+        static void clear(VkCommandBuffer cmd, unsigned slot)
+        {
+            if (current && slot < 5 && current->attachments[slot])
+                add(cmd, {.op = Op::Clear, .image = current->attachments[slot]});
+        }
+
+        static void endRendering(VkCommandBuffer cmd)
+        {
+            if (current && current->resolve)
+                add(cmd, {.op = Op::Resolve, .image = current->resolve});
+        }
+
+        static void inPass(size_t number)
+        {
+            if (current)
+            {
+                current->pass = number;
+                current->resolve = {};
+                for (auto& image : current->attachments)
+                    image = {};
+            }
+        }
+
+        static void commands(size_t count)
+        {
+            if (current)
+                current->before = count;
+        }
+
+        static void add(VkCommandBuffer cmd, Event e)
+        {
+            if (!current || current->command != cmd)
+                return;
+            if (current->events.size() == limit)
+            {
+                ++current->omitted;
+                return;
+            }
+            e.before = current->before;
+            e.pass = current->pass;
+            current->events.push_back(e);
+        }
+
+        static void barrier(VkCommandBuffer cmd, const auto& b, VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst)
+        {
+            const auto& range = b.subresourceRange;
+            add(cmd, {.op = Op::Barrier, .image = b.image, .mip = range.baseMipLevel, .levels = range.levelCount,
+                      .layer = range.baseArrayLayer, .layers = range.layerCount, .from = b.oldLayout, .to = b.newLayout,
+                      .srcStage = src, .dstStage = dst, .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask});
+        }
+
+        static void copy(VkCommandBuffer cmd, VkBuffer src, VkBuffer dst, VkBufferCopy region)
+        {
+            add(cmd, {.op = Op::CopyRead, .buffer = src, .offset = region.srcOffset, .bytes = region.size});
+            add(cmd, {.op = Op::CopyWrite, .buffer = dst, .offset = region.dstOffset, .bytes = region.size});
+        }
+
+      private:
+        inline static thread_local ResourceEvents* current{};
+        VkImage attachments[5]{}, resolve{};
+        VkCommandBuffer command{};
+        size_t before{}, pass{};
+    };
+} // namespace Eugenix::Vulkan

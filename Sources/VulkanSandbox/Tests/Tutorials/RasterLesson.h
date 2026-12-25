@@ -180,6 +180,7 @@ namespace Eugenix::Vulkan::Tutorial
             attachment.colorAttachment = index;
             attachment.clearValue.color = value;
             VkClearRect area{{{0, 0}, size}, 0, 1};
+            ResourceEvents::clear(cmd, aspect == VK_IMAGE_ASPECT_COLOR_BIT ? index : 4);
             vkCmdClearAttachments(cmd, 1, &attachment, 1, &area);
         }
         void start(bool withDepth = true)

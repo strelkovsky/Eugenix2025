@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan
             size_t offset{};
         };
         Selection selected;
-        std::string viewBuffer;
+        std::string viewBuffer, viewHistory;
         bool open{};
 
         void select(Selection resource)
@@ -233,6 +233,9 @@ namespace Eugenix::Vulkan
                     ImGui::TextColored({.46f, .84f, 1, 1}, "%s", selected.name.c_str());
                     ImGui::SameLine();
                     ImGui::Checkbox("Live  4 Hz", &_live);
+                    ImGui::SameLine();
+                    if (ImGui::Button("History"))
+                        viewHistory = selected.name;
                     ImGui::SameLine();
                     if (ImGui::Button("Refresh"))
                         invalidate();

@@ -19,6 +19,17 @@ namespace Eugenix::Vulkan
       public:
         bool open{};
 
+        void select(const Frame& frame, size_t index)
+        {
+            _held = frame;
+            _selected = index;
+            _filter.Clear();
+            _kind = 0;
+            open = _ready = _frozen = _focus = true;
+            std::printf("GPU draws selected: frame=%llu command=%zu\n", frame.number, index + 1);
+            std::fflush(stdout);
+        }
+
         void draw(DrawTrace& trace, uint64_t number, const Pipelines::Catalog& catalog,
                   PipelineInspector& pipelines, ResourceInspector& resources, BufferView::Viewer& viewer)
         {
@@ -28,7 +39,9 @@ namespace Eugenix::Vulkan
                     reset(trace);
                 return;
             }
-            const auto& frame = trace.frame();
+            if (_focus)
+                ImGui::SetNextWindowFocus();
+            const auto& frame = _frozen ? _held : trace.frame();
             if (_ready && !_logged)
             {
                 report(frame);
@@ -46,6 +59,7 @@ namespace Eugenix::Vulkan
                 {
                     toolbar(frame);
                     sequence(frame);
+                    _focus = false;
                     ImGui::SameLine();
                     ImGui::BeginChild("Command", {}, ImGuiChildFlags_Borders);
                     if (_selected < frame.rows.size())
@@ -59,6 +73,7 @@ namespace Eugenix::Vulkan
             ImGui::PopStyleColor();
             if (open && !_frozen)
             {
+                _held = {};
                 trace.start(number);
                 _ready = true;
             }
@@ -67,13 +82,15 @@ namespace Eugenix::Vulkan
         void reset(DrawTrace& trace)
         {
             trace = {};
-            _ready = _logged = _frozen = false;
+            _held = {};
+            _ready = _logged = _frozen = _focus = false;
             _selected = 0;
             _visible.clear();
         }
 
       private:
-        bool _ready{}, _logged{}, _frozen{};
+        Frame _held;
+        bool _ready{}, _logged{}, _frozen{}, _focus{};
         size_t _selected{};
         int _kind{};
         ImGuiTextFilter _filter;
@@ -114,6 +131,8 @@ namespace Eugenix::Vulkan
             if (ImGui::Button(_frozen ? "Resume  Ctrl+End" : "Freeze  Ctrl+End") || shortcut(ImGuiKey_End))
             {
                 _frozen = !_frozen;
+                if (_frozen)
+                    _held = f;
                 std::printf("GPU draws %s frame=%llu\n", _frozen ? "frozen" : "live", f.number);
                 std::fflush(stdout);
             }
@@ -165,6 +184,8 @@ namespace Eugenix::Vulkan
                 ImGui::TableHeadersRow();
                 ImGuiListClipper clipper;
                 clipper.Begin(int(_visible.size()));
+                if (_focus && _selected < _visible.size())
+                    clipper.IncludeItemByIndex(int(_selected));
                 while (clipper.Step())
                     for (int j = clipper.DisplayStart; j < clipper.DisplayEnd; ++j)
                     {
@@ -175,6 +196,8 @@ namespace Eugenix::Vulkan
                         ImGui::TableNextRow();
                         ImGui::TableNextColumn();
                         ImGui::Text("%zu", i + 1);
+                        if (_focus && _selected == i)
+                            ImGui::SetScrollHereY();
                         ImGui::TableNextColumn();
                         if (ImGui::Selectable("##row", _selected == i, ImGuiSelectableFlags_SpanAllColumns))
                             _selected = i;
@@ -217,6 +240,7 @@ namespace Eugenix::Vulkan
                 ImGui::Text("Index type %s", string_VkIndexType(row.indexType));
         }
 
+      public:
         static std::string role(const Resource& r)
         {
             switch (r.role)
@@ -235,6 +259,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+      private:
         void details(const Frame& f, const Pipelines::Catalog& catalog, PipelineInspector& pipelines,
                      ResourceInspector& resources, BufferView::Viewer& viewer) const
         {

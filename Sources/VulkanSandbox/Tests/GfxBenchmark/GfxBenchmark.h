@@ -4459,6 +4459,7 @@ namespace Eugenix::Vulkan::Tutorial
                 VkClearAttachment depth{};
                 depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
                 depth.clearValue.depthStencil.depth = 1.f;
+                ResourceEvents::clear(cmd, 4);
                 vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
             }
             shadowViewport(rect);
@@ -4585,6 +4586,8 @@ namespace Eugenix::Vulkan::Tutorial
                 copy.srcOffset = {save ? int(shadowSize) : 0, int(i * size), 0};
                 copy.dstOffset = {save ? 0 : int(shadowSize), int(i * size), 0};
                 copy.extent = {size, size, 1};
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::CopyRead, .image = src->handle()});
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::CopyWrite, .image = dst->handle()});
                 vkCmdCopyImage(cmd, src->handle(), src->layout, dst->handle(), dst->layout, 1, &copy);
             }
             _csm.staticTiles = p.cascades;
@@ -4686,6 +4689,7 @@ namespace Eugenix::Vulkan::Tutorial
                         VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT);
                 const VkBufferCopy copy{sizeof(uvec4), 0, slot.meshCounters->size()};
+                ResourceEvents::copy(cmd, slot.gathered->handle(), slot.meshCounters->handle(), copy);
                 vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.meshCounters->handle(), 1, &copy);
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);

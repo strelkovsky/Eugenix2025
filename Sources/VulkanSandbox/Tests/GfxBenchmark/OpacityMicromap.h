@@ -186,6 +186,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         Dispatch dispatch, Barrier barrier)
         {
             auto& t = *temp;
+            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Fill, .buffer = t.coverage.handle(), .bytes = headerBytes});
             vkCmdFillBuffer(cmd, t.coverage.handle(), 0, headerBytes, 0);
             barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
@@ -210,6 +211,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                 push, (range.count / 3 + 63) / 64, 1));
             }
             VkBufferCopy copy{0, 0, t.counters.size()};
+            ResourceEvents::copy(cmd, t.coverage.handle(), t.counters.handle(), copy);
             vkCmdCopyBuffer(cmd, t.coverage.handle(), t.counters.handle(), 1, &copy);
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT, VK_ACCESS_2_SHADER_READ_BIT);

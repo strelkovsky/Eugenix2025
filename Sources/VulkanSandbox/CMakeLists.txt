@@ -234,6 +234,12 @@ if(BUILD_TESTING)
     target_link_libraries(BufferDecodeChecks PRIVATE Vulkan::Headers)
     add_test(NAME BufferDecode COMMAND BufferDecodeChecks)
 
+    add_executable(ResourceHistoryChecks Tests/ResourceHistoryChecks.cpp)
+    target_compile_features(ResourceHistoryChecks PRIVATE cxx_std_23)
+    target_include_directories(ResourceHistoryChecks PRIVATE .)
+    target_link_libraries(ResourceHistoryChecks PRIVATE Vulkan::Headers)
+    add_test(NAME ResourceHistory COMMAND ResourceHistoryChecks)
+
     add_executable(DrawTraceChecks Tests/DrawTraceChecks.cpp)
     target_compile_features(DrawTraceChecks PRIVATE cxx_std_23)
     target_include_directories(DrawTraceChecks PRIVATE .)
@@ -1079,6 +1085,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME ResourceHistoryPanel COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ResourceHistoryPanelChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(ResourceHistoryPanel PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME BufferViewer COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/BufferViewerChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(BufferViewer PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE

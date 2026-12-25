@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <mutex>
+#include <source_location>
 #include <unordered_map>
 #include <vector>
 
@@ -40,6 +41,7 @@ namespace Eugenix::Vulkan::Memory
         VkImage image{};
         VkExtent3D extent{};
         VkBufferUsageFlags usage{};
+        std::source_location origin{};
     };
 
     struct Allocation

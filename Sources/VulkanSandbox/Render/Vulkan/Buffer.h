@@ -1,5 +1,6 @@
 #pragma once
 #include "DeviceMemory.h"
+#include "ResourceEvents.h"
 #include <cstring>
 #include <span>
 
@@ -17,7 +18,8 @@ namespace Eugenix::Vulkan
         Buffer() = default;
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
                       VkBufferUsageFlags usage, const void* initial = nullptr,
-                      BufferMemory placement = BufferMemory::HostCoherent)
+                      BufferMemory placement = BufferMemory::HostCoherent,
+                      std::source_location origin = std::source_location::current())
         {
             if (this->device || !bytes || (initial && placement == BufferMemory::DeviceLocal))
                 return fail(ErrorKind::Initialization, "Invalid buffer initialization");
@@ -40,7 +42,7 @@ namespace Eugenix::Vulkan
                 flags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             const VkMemoryAllocateFlags allocationFlags =
                 usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
-            const Memory::Resource resource{.kind = Memory::classify(usage), .buffer = buffer, .usage = usage};
+            const Memory::Resource resource{.kind = Memory::classify(usage), .buffer = buffer, .usage = usage, .origin = origin};
             EX_ASSIGN(memory, allocateMemory(device, properties, requirements, flags, resource, allocationFlags));
             EX_TRY(checkResult(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory"));
             if (placement == BufferMemory::DeviceLocal)
@@ -126,6 +128,7 @@ namespace Eugenix::Vulkan
             if (&destination == this || bytes > destination.bytes)
                 return fail(ErrorKind::InvalidState, "Invalid buffer copy");
             VkBufferCopy copy{0, 0, bytes};
+            ResourceEvents::copy(cmd, handle(), destination.handle(), copy);
             vkCmdCopyBuffer(cmd, handle(), destination.handle(), 1, &copy);
             return {};
         }

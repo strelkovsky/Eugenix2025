@@ -17,7 +17,7 @@
 #include "ResourceInspector.h"
 #include "PassInspector.h"
 #include "MemoryInspector.h"
-#include "DrawInspector.h"
+#include "ResourceHistoryPanel.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -56,6 +56,7 @@ namespace Eugenix::Vulkan
         void showPipelines() { _pipelines.open = true; }
         void showDraws() { _draws.open = true; }
         void showBuffers() { _buffers.select(); }
+        void showHistory(std::string name) { _history.select(std::move(name)); }
 
         void hideUi() { _ui.visible = false; }
 
@@ -304,9 +305,11 @@ namespace Eugenix::Vulkan
                 {
                     _buffers.record(list, _passes.calls.frame(), _pipelineCache.catalog, _device,
                                     _deviceMemoryProperties, cmd, _frameIndex, _capture.frame());
-                    if (!_draws.open)
+                    if (!_draws.open && !_history.recording())
                         _passes.calls = {};
                 }
+                if (_history.recording())
+                    _history.finish(_device, list, _passes.calls, _draws.open);
                 if (_inspector.requested())
                     _inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
             }
@@ -379,6 +382,18 @@ namespace Eugenix::Vulkan
                             if (_buffers.needsTrace() && !_draws.open)
                                 _passes.calls.start(_capture.frame());
                         }
+                        if (!_inspector.viewHistory.empty())
+                            _history.select(std::exchange(_inspector.viewHistory, {}));
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_H, false))
+                        {
+                            if (_history.open)
+                                _history.open = false;
+                            else
+                                _history.select(_inspector.open ? _inspector.selected.name : std::string{});
+                        }
+                        _history.draw(_inspector, _draws);
+                        if (_history.recording() && !_passes.calls.recording())
+                            _passes.calls.start(_capture.frame());
                         EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
                                              frameCount(), _frames[_frameIndex].commands, _frameIndex,
                                              _capture.frame()));
@@ -403,6 +418,7 @@ namespace Eugenix::Vulkan
         PipelineInspector _pipelines;
         DrawInspector _draws;
         BufferView::Viewer _buffers;
+        ResourceHistoryPanel _history;
 
         virtual Result<> controls()
         {
@@ -500,6 +516,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _history.reset();
             _buffers.detach();
             _draws.reset(_passes.calls);
             _passes.detach(_device);
@@ -681,6 +698,7 @@ namespace Eugenix::Vulkan
             _commandState.stats.enabled = _panel.cacheEnabled;
             _timestamps.begin(frame.commands, _frameIndex);
             markPass(frame.commands, "Uploads");
+            ResourceEvents::Scope events(_history.begin(), frame.commands);
             frame.uploads.swap(_uploads);
             EX_TRY(frame.uploads.record(frame.commands));
             markPass(frame.commands, "Sample");

@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
+#include "Render/Vulkan/ResourceEvents.h"
 #include <string_view>
 #include "Render/Vulkan/PipelineCatalog.h"
 
@@ -33,6 +35,8 @@ namespace Eugenix::Vulkan
             VkBuffer buffer{};
             std::string name;
             uint32_t element{};
+            uint32_t levels{1}, layers{1};
+            bool resolve{};
         };
 
         struct Pass
@@ -63,6 +67,31 @@ namespace Eugenix::Vulkan
             Command command;
             VkIndexType indexType{};
             std::vector<Resource> resources;
+            // Color slots 0..3, depth/stencil in bit 4. The sandbox uses static attachment state.
+            unsigned attachmentReads{}, attachmentWrites{31};
+
+            void attachments(const auto& state)
+            {
+                const auto& d = state.depth;
+                const auto modifies = [](const VkStencilOpState& face)
+                {
+                    return face.writeMask && (face.passOp != VK_STENCIL_OP_KEEP || face.failOp != VK_STENCIL_OP_KEEP ||
+                                              face.depthFailOp != VK_STENCIL_OP_KEEP);
+                };
+                const bool stencilWrite = d.stencilTestEnable && (modifies(d.front) || modifies(d.back));
+                attachmentReads = d.depthTestEnable || d.stencilTestEnable ? 16u : 0u;
+                attachmentWrites = (d.depthTestEnable && d.depthWriteEnable) || stencilWrite ? 16u : 0u;
+                for (unsigned i = 0; i < state.blend.size() && i < 4; ++i)
+                {
+                    const auto& color = state.blend[i];
+                    if (color.colorWriteMask)
+                    {
+                        attachmentWrites |= 1u << i;
+                        if (color.blendEnable)
+                            attachmentReads |= 1u << i;
+                    }
+                }
+            }
         };
 
         struct Frame
@@ -74,6 +103,7 @@ namespace Eugenix::Vulkan
         };
 
         const Frame& frame() const { return _frame; }
+        Frame take() { return std::exchange(_frame, {}); }
         bool recording() const { return _recording; }
         bool active() const { return _active; }
 
@@ -92,9 +122,14 @@ namespace Eugenix::Vulkan
                 return;
             _active = true;
             _frame.passes.emplace_back().name = label;
+            ResourceEvents::inPass(_frame.passes.size());
         }
 
-        void end() { _active = false; }
+        void end()
+        {
+            _active = false;
+            ResourceEvents::inPass(0);
+        }
 
         void suffix(std::string text)
         {
@@ -108,7 +143,8 @@ namespace Eugenix::Vulkan
                 _frame.passes.back().screen = true;
         }
 
-        void image(VkImage handle, Access access, uint32_t mip, uint32_t layer, int binding)
+        void image(VkImage handle, Access access, uint32_t mip, uint32_t layer, int binding,
+                   uint32_t levels = 1, uint32_t layers = 1, bool resolve = false, bool depth = false)
         {
             if (!_active || !handle)
                 return;
@@ -119,6 +155,9 @@ namespace Eugenix::Vulkan
                     { return r.image == handle && r.mip == mip && r.layer == layer; }))
                     return;
                 targets.push_back({Role::Attachment, access, 0, mip, layer, 0, handle});
+                targets.back().slot = depth ? 4u : uint32_t(targets.size() - 1);
+                targets.back().resolve = resolve;
+                targets.back().layers = layers;
             }
             else
             {
@@ -131,6 +170,8 @@ namespace Eugenix::Vulkan
                 item.mip = mip;
                 item.layer = layer;
                 item.image = handle;
+                item.levels = levels;
+                item.layers = layers;
             }
         }
 
@@ -177,6 +218,7 @@ namespace Eugenix::Vulkan
             }
             auto& row = _frame.rows.emplace_back();
             row.pass = _frame.passes.size() - 1;
+            ResourceEvents::commands(_frame.rows.size());
             row.command = command;
             _frame.dispatches += command.kind == Kind::Dispatch;
             _frame.indirect += command.indirect();
@@ -184,6 +226,8 @@ namespace Eugenix::Vulkan
             {
                 const auto& p = it->second;
                 row.pipeline = p.id;
+                if (!_frame.passes.back().targets.empty())
+                    row.attachments(p.state);
                 if (!p.stages.empty())
                     row.shader = p.stages.back().name;
                 for (const auto& stream : p.state.streams)
