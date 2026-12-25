@@ -19,6 +19,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Shading shading;
             PassMode mode;
             bool contacts, profile;
+            uint32_t width{}, height{};
             bool operator==(const Key&) const = default;
         };
 
@@ -36,6 +37,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Version mask{Shadow, 0};
             if (ray)
             {
+                EX_TRY(graph.transientImage(Raw, {key.width, key.height}, VK_FORMAT_R32_SFLOAT));
                 graph.add({Op::Trace, {Raw}, {{Normal, 0}, {Depth, 0}}, true, Kind::Compute});
                 mask = {Raw};
                 if (fill)
@@ -46,6 +48,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 }
                 if (soft)
                 {
+                    EX_TRY(graph.transientImage(Filtered, {key.width, key.height}, VK_FORMAT_R32_SFLOAT));
                     EX_TRY(graph.importImage(Previous));
                     graph.add({Op::Temporal, {History}, {{Normal, 0}, {Depth, 0}, mask, {Previous, 0}},
                                key.profile, Kind::Compute});

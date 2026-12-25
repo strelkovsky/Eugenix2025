@@ -94,6 +94,41 @@ int main()
     CHECK(chain->steps[1].sampleBefore == std::vector<GraphImageSlice>{{1}});
     CHECK(chain->steps[2].sampleBefore == std::vector<GraphImageSlice>{{2}} && !chain->steps[2].compute());
 
+    constexpr auto mask = VK_FORMAT_R32_SFLOAT;
+    constexpr VkExtent2D full{1920, 1080};
+    Graph allocation(8);
+    for (size_t id : {0, 1, 2, 3, 4})
+        CHECK(allocation.transientImage(id, full, mask));
+    CHECK(!allocation.transientImage(0, full, mask));
+    CHECK(!allocation.transientImage(8, full, mask));
+    CHECK(!allocation.transientImage(7, {}, mask));
+    CHECK(!allocation.transientImage(7, full, VK_FORMAT_D32_SFLOAT));
+    CHECK(allocation.transientImage(5, {960, 540}, mask));
+    CHECK(allocation.transientImage(6, full, VK_FORMAT_R16G16B16A16_SFLOAT));
+    // Reversed declarations, overlapping endpoints, one dead target and two incompatible targets.
+    allocation.add({7, {7}, {{6}}});
+    for (size_t id : {6, 5, 3, 2, 1})
+        allocation.add({int(id), {id}, {{id == 5 ? 3 : id - 1}}});
+    allocation.add({0, {0}, {}});
+    allocation.add({4, {4}, {}});
+    auto packed = allocation.compile({7});
+    CHECK(packed && packed->culled == 1 && packed->transients.size() == 4);
+    CHECK(packed->transients[0].owner == 0 && packed->transients[0].alias == 2);
+    CHECK(packed->transients[1].owner == 1 && packed->transients[1].alias == 3);
+    CHECK(packed->transients[2].owner == 5 && packed->transients[2].alias == SIZE_MAX);
+    CHECK(packed->transients[3].owner == 6 && packed->transients[3].alias == SIZE_MAX);
+    CHECK(!allocation.compile({2, 7})); // Exported images survive beyond the plan.
+    CHECK(graph.transientImage(0, full, mask) && !graph.compile({3})); // Imported.
+    CHECK(allocation.describeImage(0, 2, 1) && !allocation.compile({7}));
+
+    Graph delayed(3);
+    CHECK(delayed.transientImage(0, full, mask) && delayed.transientImage(1, full, mask));
+    delayed.add({0, {0}, {}, false, Graph::Kind::Graphics, {}, true});
+    delayed.add({1, {1}, {}});
+    delayed.add({2, {2}, {{1}}});
+    auto published = delayed.compile({2});
+    CHECK(published && published->intervals[0].last == 2 && published->transients.size() == 2);
+
     using Light = LightingGraph;
     CHECK(!Light::compile({Shading::Forward, PassMode::Forward}));
     CHECK(!Light::compile({Shading::Deferred, PassMode::Ray, true}));
@@ -104,8 +139,11 @@ int main()
     CHECK(contacts->steps[1].predecessors == std::vector<size_t>{0});
     for (bool profile : {false, true})
     {
-        auto shadows = Light::compile({Shading::Deferred, PassMode::Checkerboard, false, profile});
+        auto shadows = Light::compile({Shading::Deferred, PassMode::Checkerboard, false, profile, full.width, full.height});
         CHECK(shadows && shadows->steps.size() == 5 && shadows->transitions == 13);
+        CHECK(shadows->transients.size() == 1 && shadows->transients[0].owner == Light::Raw &&
+              shadows->transients[0].alias == Light::Filtered);
+        CHECK(shadows->intervals[Light::Raw].last == 2 && shadows->intervals[Light::Filtered].first == 3);
         const auto& steps = shadows->steps;
         CHECK(steps[0].pass.checkpoint && steps[0].sampleAfter.empty());
         CHECK(steps[1].updateStorage() && !steps[1].load() && steps[1].predecessors == std::vector<size_t>{0});

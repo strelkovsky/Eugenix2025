@@ -1,6 +1,8 @@
 #pragma once
 
 #include <deque>
+#include <span>
+#include "RenderGraphCompiler.h"
 #include "Texture.h"
 
 namespace Eugenix::Vulkan
@@ -17,10 +19,80 @@ namespace Eugenix::Vulkan
             Texture alias;
         };
 
+        struct Usage
+        {
+            size_t images{}, allocations{};
+            VkDeviceSize added{}, saved{};
+        };
+
+        // Bind a compiled plan to the current resolution's cache. Never release a
+        // live binding here: an earlier submission may still reference its view.
+        Result<Usage> realize(VkPhysicalDevice gpu, VkDevice device,
+                              const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
+                              std::span<const GraphTransientSlot> plan, std::span<Texture*> bindings,
+                              bool reuse, std::source_location origin = std::source_location::current())
+        {
+            Usage usage;
+            for (const auto& slot : plan)
+            {
+                const bool pair = slot.alias != SIZE_MAX;
+                if (slot.owner >= bindings.size() || (pair && slot.alias >= bindings.size()))
+                    return fail(ErrorKind::InvalidState, "Missing transient graph binding");
+
+                auto& owner = bindings[slot.owner];
+                if (pair && reuse && !owner && !bindings[slot.alias])
+                {
+                    Slot* shared{};
+                    EX_ASSIGN(shared, createPair(gpu, device, properties, slot.extent, mode, slot.format, origin));
+                    if (shared)
+                    {
+                        owner = &shared->owner;
+                        bindings[slot.alias] = &shared->alias;
+                        usage.added += owner->allocationBytes();
+                    }
+                }
+
+                const auto independent = [&](Texture*& target) -> Result<>
+                {
+                    if (target && (target->extent.width != slot.extent.width ||
+                                   target->extent.height != slot.extent.height || target->format != slot.format))
+                        return fail(ErrorKind::InvalidState, "Incompatible cached transient graph image");
+
+                    // A borrowed image cannot remain bound after inspection pins the
+                    // owner or after recompilation separates the two lifetimes.
+                    if (!target || !target->allocationBytes())
+                    {
+                        auto& image = _independent.emplace_back();
+                        EX_TRY(image.init(device, properties, slot.extent, slot.format, 1, VK_SAMPLE_COUNT_1_BIT,
+                                          1, mode, VK_IMAGE_USAGE_STORAGE_BIT, origin));
+                        target = &image;
+                        usage.added += image.allocationBytes();
+                    }
+                    ++usage.allocations;
+                    ++usage.images;
+                    return {};
+                };
+                EX_TRY(independent(owner));
+                if (pair)
+                {
+                    auto& alias = bindings[slot.alias];
+                    if (reuse && alias && owner->_alias == alias)
+                    {
+                        ++usage.images;
+                        usage.saved += owner->allocationBytes();
+                    }
+                    else
+                        EX_TRY(independent(alias));
+                }
+            }
+            return usage;
+        }
+
         // A null slot means that the caller should use independent render targets.
         Result<Slot*> createPair(VkPhysicalDevice gpu, VkDevice device,
                                  const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D extent,
-                                 BarrierMode mode, std::source_location origin = std::source_location::current())
+                                 BarrierMode mode, VkFormat format = hdr,
+                                 std::source_location origin = std::source_location::current())
         {
             if (mode == BarrierMode::Core)
                 return nullptr;
@@ -28,7 +100,7 @@ namespace Eugenix::Vulkan
             VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
             ci.flags = VK_IMAGE_CREATE_ALIAS_BIT;
             ci.imageType = VK_IMAGE_TYPE_2D;
-            ci.format = hdr;
+            ci.format = format;
             ci.extent = {extent.width, extent.height, 1};
             ci.mipLevels = ci.arrayLayers = 1;
             ci.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -90,9 +162,14 @@ namespace Eugenix::Vulkan
         }
 
         // Called only after the renderer has drained submissions on resize or shutdown.
-        void clear() { _slots.clear(); }
+        void clear()
+        {
+            _independent.clear();
+            _slots.clear();
+        }
 
       private:
         std::deque<Slot> _slots;
+        std::deque<Texture> _independent;
     };
 } // namespace Eugenix::Vulkan

@@ -861,9 +861,10 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_ASSIGN(_bloomPlans[i], BloomGraph::compile(Bloom(i)));
 
             const auto aliasing = Bistro::environment("EUGENIX_BISTRO_ALIASING");
-            if (!aliasing.empty() && aliasing != "on" && aliasing != "off")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on or off");
+            if (!aliasing.empty() && aliasing != "on" && aliasing != "off" && aliasing != "legacy")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on, legacy or off");
             _aliasing = aliasing != "off";
+            _graphAliasing = _aliasing && aliasing != "legacy" && _subresources;
             const auto barriers = Bistro::environment("EUGENIX_BISTRO_BARRIERS");
             if (!barriers.empty() && barriers != "scoped" && barriers != "broad" && barriers != "batched")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be batched, scoped or broad");
@@ -1519,6 +1520,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Texture *sceneColor{}, *depth{}, *hdr{}, *air{}, *lens{};
             TransientImagePool::Slot* atmosphereSlot{};
+            TransientImagePool::Usage lightingUsage{};
             std::array<Texture*, BloomGraph::levels> bloom{};
             std::array<Texture*, 3> gbuffer{};
             Texture *pyramid{}, *atlas{}, *ssrColor{}, *ssrReceiver{}, *ssrReference{}, *aoRaw{};
@@ -2978,6 +2980,29 @@ namespace Eugenix::Vulkan::Tutorial
                                             Bistro::VideoMemory::mib(_targets->air->allocationBytes()));
                     else
                         ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
+                }
+                if (_targets && _compiledGraph && _rayEnabled)
+                {
+                    const auto& usage = _targets->lightingUsage;
+                    ImGui::TextDisabled("Graph pool   |   Images %zu   Blocks %zu   Saved %.2f MiB",
+                                        usage.images, usage.allocations, Bistro::VideoMemory::mib(usage.saved));
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::BeginTooltip();
+                        for (const auto& slot : _lightingPlan.transients)
+                        {
+                            for (auto id : {slot.owner, slot.alias})
+                            {
+                                if (id == SIZE_MAX)
+                                    continue;
+                                const auto& life = _lightingPlan.intervals[id];
+                                ImGui::Text("%s   passes %zu..%zu   %ux%u", id == LightingGraph::Raw ?
+                                            "Sun mask" : "Filtered shadow", life.first + 1, life.last + 1,
+                                            slot.extent.width, slot.extent.height);
+                            }
+                        }
+                        ImGui::EndTooltip();
+                    }
                 }
                 if (_subresources)
                     ImGui::TextDisabled("Subresources   |   %zu faces   %zu depth mips   %s", _probePlan.steps.size(),
@@ -5074,12 +5099,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareShadowFilter()
         {
-            if (!_targets->filteredMask)
-            {
-                for (auto& target : _targets->shadowHistory)
+            for (auto& target : _targets->shadowHistory)
+                if (!target)
                     EX_ASSIGN(target, shadowTarget(hdr));
+            if (!_targets->filteredMask)
                 EX_ASSIGN(_targets->filteredMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
-            }
 
             return {};
         }
@@ -5208,7 +5232,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (copied)
                     EX_TRY(gpuCheckpoint(cmd));
             }
-            if (!_targets->sunMask)
+            if (!_compiledGraph && !_targets->sunMask)
                 EX_ASSIGN(_targets->sunMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
             return {};
         }
@@ -5760,7 +5784,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareLightingGraph()
         {
-            const LightingGraph::Key key{_shading, passMode(), useContacts(), _profileShadows};
+            const LightingGraph::Key key{_shading, passMode(), useContacts(), _profileShadows,
+                                         _rayEnabled ? _renderExtent.width : 0u, _rayEnabled ? _renderExtent.height : 0u};
             if (_lightingKey == key)
                 return {};
             if (_compiledGraph)
@@ -5797,6 +5822,42 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TreePop();
         }
 
+        bool rawShadowView() const
+        {
+            return _inspect == 9 || _inspect == 10;
+        }
+
+        Result<> bindLightingTransients()
+        {
+            using G = LightingGraph;
+            // Composite and the resource inspector are outside the lighting plan.
+            const bool preserve = inspectingImage("Sun mask") || rawShadowView();
+            std::array<Texture*, G::Count> bindings{};
+            bindings[G::Raw] = _targets->sunMask;
+            bindings[G::Filtered] = _targets->filteredMask;
+            auto& usage = _targets->lightingUsage;
+            const size_t previous = usage.images;
+            EX_ASSIGN(usage, _transients.realize(_physicalDevice, _device, _deviceMemoryProperties, imageBarriers,
+                                                 _lightingPlan.transients, bindings, _graphAliasing && !preserve));
+            _targets->sunMask = bindings[G::Raw];
+            _targets->filteredMask = bindings[G::Filtered];
+            _profiler.memory.targets += usage.added;
+            if (usage.added || previous != usage.images)
+            {
+                for (auto id : {G::Raw, G::Filtered})
+                    if (auto* image = bindings[id])
+                    {
+                        image->nearest = true;
+                        _debug.name(VK_OBJECT_TYPE_IMAGE, image->handle(),
+                                    id == G::Raw ? "Bistro sun mask" : "Bistro filtered shadow");
+                    }
+                std::printf("Bistro graph pool | images=%zu allocations=%zu saved=%llu pinned=%d | %ux%u\n",
+                            usage.images, usage.allocations, usage.saved, int(preserve),
+                            _renderExtent.width, _renderExtent.height);
+            }
+            return {};
+        }
+
         Result<> drawLightingGraph(const Params& p, float phase)
         {
             using G = LightingGraph;
@@ -5805,6 +5866,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 markPass(cmd, "Ray shadows");
                 EX_TRY(prepareRayShadows(p));
+                EX_TRY(bindLightingTransients());
                 if (softShadows())
                     EX_TRY(prepareShadowFilter());
             }
@@ -6293,7 +6355,7 @@ namespace Eugenix::Vulkan::Tutorial
                 auto view = p;
                 view.settings.w = float(_inspect);
                 view.material.w = phase;
-                const auto inputs = lightingInputs(view, _inspect == 9 || _inspect == 10);
+                const auto inputs = lightingInputs(view, rawShadowView());
                 EX_TRY(screenPass(_inspector, view, _targets->sceneColor, inputs));
             }
             else
@@ -6473,7 +6535,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
         TransientImagePool _transients;
-        bool _aliasing{};
+        bool _aliasing{}, _graphAliasing{};
         Texture *_displayMotion{}, *_displayScratch{};
         Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};
         Pass<TemporalFrame> _tsrResolve{{"screen.vert", "BistroTSR.frag"}};

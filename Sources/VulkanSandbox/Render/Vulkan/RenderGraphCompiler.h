@@ -12,6 +12,16 @@
 
 namespace Eugenix::Vulkan
 {
+    // A slot maps one or two logical images to one allocation in TransientImagePool.
+    // The owner always writes first. Both images start with discarded contents.
+    struct GraphTransientSlot
+    {
+        size_t owner;
+        VkExtent2D extent;
+        VkFormat format;
+        size_t alias = SIZE_MAX;
+    };
+
     // A single queue, disjoint byte ranges and one writable image view per pass.
     // Version 0 imports an image. Versions after the first preserve the previous
     // contents (attachment LOAD or an in-place storage image update).
@@ -109,6 +119,7 @@ namespace Eugenix::Vulkan
         {
             std::vector<GraphImageSlice> sampleImports;
             std::vector<Step> steps;
+            std::vector<GraphTransientSlot> transients;
             std::vector<Interval> intervals, bufferIntervals;
             std::map<GraphImageSlice, Interval> slices;
             std::map<BufferKey, Interval> segments;
@@ -149,6 +160,16 @@ namespace Eugenix::Vulkan
             if (image >= _imported.size() || usage == Import::None || _imported[image] != Import::None)
                 return fail(ErrorKind::Initialization, "Invalid graph import");
             _imported[image] = usage;
+            return {};
+        }
+
+        // Opt in only for graph-local, fully overwritten 2D color/storage images.
+        Result<> transientImage(Image image, VkExtent2D extent, VkFormat format)
+        {
+            if (image >= _shapes.size() || !extent.width || !extent.height ||
+                (format != VK_FORMAT_R16G16B16A16_SFLOAT && format != VK_FORMAT_R32_SFLOAT) ||
+                !_transients.emplace(image, GraphTransientSlot{image, extent, format}).second)
+                return fail(ErrorKind::Initialization, "Invalid graph transient image");
             return {};
         }
 
@@ -418,6 +439,9 @@ namespace Eugenix::Vulkan
                             ++it;
                         else
                         {
+                            // A deferred layout transition still touches the allocation.
+                            touch(plan.intervals[it->first.image]);
+                            touch(plan.slices[it->first]);
                             step.sampleAfter.push_back(it->first);
                             it = dirty.erase(it);
                         }
@@ -431,10 +455,47 @@ namespace Eugenix::Vulkan
                 if (_imported[slice.image] == Import::Attachment && interval.first != SIZE_MAX)
                     plan.sampleImports.push_back(slice);
             plan.transitions += plan.sampleImports.size();
+            EX_TRY(planTransients(plan));
             return plan;
         }
 
       private:
+        Result<> planTransients(Plan& plan) const
+        {
+            std::vector<GraphTransientSlot> live;
+            for (const auto& [image, request] : _transients)
+            {
+                const auto& life = plan.intervals[image];
+                if (_imported[image] != Import::None || life.exported ||
+                    _shapes[image].levels != 1 || _shapes[image].layers != 1)
+                    return fail(ErrorKind::Initialization, "Transient images must be local single-view targets");
+                if (life.first != SIZE_MAX)
+                    live.push_back(request);
+            }
+
+            // Use the final schedule, after dead passes and deferred barriers. Intervals
+            // are inclusive: a pass sampling A and writing B needs both allocations.
+            std::ranges::sort(live, {}, [&](const auto& image)
+            {
+                return std::pair{plan.intervals[image.owner].first, image.owner};
+            });
+            for (const auto& image : live)
+            {
+                const auto free = std::ranges::find_if(plan.transients, [&](const auto& slot)
+                {
+                    return slot.alias == SIZE_MAX && slot.format == image.format &&
+                           slot.extent.width == image.extent.width && slot.extent.height == image.extent.height &&
+                           plan.intervals[slot.owner].last < plan.intervals[image.owner].first;
+                });
+                if (free == plan.transients.end())
+                    plan.transients.push_back(image);
+                else
+                    free->alias = image.owner;
+            }
+            return {};
+        }
+
+        std::map<Image, GraphTransientSlot> _transients;
         std::vector<Import> _imported;
         std::vector<GraphImageShape> _shapes;
         std::vector<VkDeviceSize> _sizes;
