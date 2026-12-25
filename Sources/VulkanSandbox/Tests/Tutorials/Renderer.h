@@ -15,6 +15,7 @@
 #include "TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
+#include "Render/Vulkan/GraphImageLayouts.h"
 #include "Render/Vulkan/DynamicUniformBuffer.h"
 #include "Render/Vulkan/ShaderModule.h"
 
@@ -317,6 +318,30 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        template<class Resolve>
+        Result<> recordImageBarriers(std::span<GraphImageLayouts::Barrier> barriers, Resolve resolve)
+        {
+            if (barriers.empty())
+                return {};
+            Texture::Batch batch(cmd, batchBarriers);
+            for (auto& b : barriers)
+            {
+                auto* image = resolve(b.slot);
+                if (!image || (b.preserve && image->layout == VK_IMAGE_LAYOUT_UNDEFINED))
+                    return fail(ErrorKind::InvalidState, "Unbound or undefined frame graph image " + std::to_string(b.slot));
+                b.previous = image->layout;
+                if (b.publishMip != VK_REMAINING_MIP_LEVELS)
+                {
+                    if (image->layout != VK_IMAGE_LAYOUT_GENERAL || b.publishMip + 1 >= image->levels)
+                        return fail(ErrorKind::InvalidState, "Invalid frame graph mip dependency");
+                    batch.publishMip(image, b.publishMip);
+                }
+                else if (b.required(image->layout))
+                    batch.add(image, b.layout);
+            }
+            return {};
+        }
+
         void sample(Texture* t)
         {
             t->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -338,10 +363,17 @@ namespace Eugenix::Vulkan::Tutorial
             beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, sampleBefore, singleFace);
         }
 
+        // The frame graph has already prepared these attachments outside rendering.
+        void beginPrepared(std::initializer_list<Texture*> colors, Texture* depth, bool load)
+        {
+            ++_stats.passes;
+            beginRendering(colors, depth, load, nullptr, 0, false, {}, {}, false, true);
+        }
+
         void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
                             Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
                             std::string_view label = {}, std::span<Texture* const> sampleBefore = {},
-                            bool singleFace = false)
+                            bool singleFace = false, bool prepared = false)
         {
             if (_passes.recording())
             {
@@ -370,6 +402,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
             info.renderArea.extent = size;
             info.layerCount = colors.size() ? 1u : depth->layers;
+            if (!prepared)
             {
                 Texture::Batch batch(cmd, batchBarriers);
                 for (auto* input : sampleBefore)

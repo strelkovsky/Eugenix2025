@@ -171,7 +171,7 @@ namespace Eugenix::Vulkan
             // Separate startup uploads from a representative frame for barrier A/B checks.
             if (initial || _frame == 8)
             {
-                size_t partialBuffers = 0, mipBarriers = 0, faceBarriers = 0;
+                size_t partialBuffers = 0, mipBarriers = 0, mipReads = 0, faceBarriers = 0;
                 for (const auto& barrier : _audit.barriers)
                 {
                     const auto& e = f.events[barrier.event];
@@ -179,7 +179,15 @@ namespace Eugenix::Vulkan
                         ++partialBuffers;
                     if (e.op == Op::Barrier && e.from == VK_IMAGE_LAYOUT_GENERAL &&
                         e.to == VK_IMAGE_LAYOUT_GENERAL && e.levels == 1 && e.layers == 1)
+                    {
                         ++mipBarriers;
+                        // A storage update such as checkerboard fill is also GENERAL -> GENERAL.
+                        // A scoped pyramid dependency only exposes a sampled view to compute.
+                        if (e.srcAccess == VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT &&
+                            e.dstAccess == VK_ACCESS_2_SHADER_SAMPLED_READ_BIT &&
+                            e.dstStage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT)
+                            ++mipReads;
+                    }
                     if (e.op == Op::Barrier && e.to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
                         e.layer > 0 && e.layers == 1 && e.levels == 1)
                         ++faceBarriers;
@@ -187,12 +195,12 @@ namespace Eugenix::Vulkan
                 std::printf("%s frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
                             "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu "
                             "calls2=%u batches=%u saved=%u largest=%u buffers=%zu "
-                            "partialBuffers=%zu singleMip=%zu nonzeroLayers=%zu\n",
+                            "partialBuffers=%zu singleMip=%zu nonzeroLayers=%zu mipReads=%zu\n",
                             initial ? "GPU sync:" : "GPU sync steady:", _frame, _audit.images,
                             _audit.globals, _audit.broad, _audit.repeated, _audit.dependencies.size(),
                             _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked,
                             f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest, _audit.buffers,
-                            partialBuffers, mipBarriers, faceBarriers);
+                            partialBuffers, mipBarriers, faceBarriers, mipReads);
                 for (size_t i = 0; initial && i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
                 {
                     const auto& d = _audit.dependencies[i];

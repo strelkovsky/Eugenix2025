@@ -2,7 +2,7 @@
 #include "GfxBenchmark/LightingGraph.h"
 #include "GfxBenchmark/CullingGraph.h"
 #include "GfxBenchmark/PyramidGraph.h"
-#include "GfxBenchmark/FrameGraph.h"
+#include "GfxBenchmark/FrameImageLayouts.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -349,9 +349,45 @@ int main()
                 ++publications;
             }
     CHECK(publications == 1);
+    using Layouts = GraphImageLayouts;
+    using A = Layouts::Access;
+    auto layouts = FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens);
+    CHECK(layouts && layouts->steps.size() == frame->steps.size());
+    CHECK(layouts->mipBarriers == 6 && layouts->inPlace >= 2); // Checkerboard fill and sky/rain depth.
+    for (size_t i = 0; i < frame->steps.size(); ++i)
+    {
+        const auto [stage, index] = frame->steps[i].pass.op;
+        const auto& before = layouts->steps[i].before;
+        if (stage == Stage::Lighting && lighting->steps[index].pass.op == Light::Op::Fill)
+        {
+            CHECK(before.size() == 1 && before.front().slot == Light::Raw);
+            CHECK(before.front().preserve && before.front().required(VK_IMAGE_LAYOUT_GENERAL));
+        }
+        if (stage == Stage::SSR)
+        {
+            CHECK(before.back().slot == FrameImageLayouts::trace && before.back().layout == VK_IMAGE_LAYOUT_GENERAL);
+            CHECK(layouts->steps[i].after.size() == 1 && layouts->steps[i].after[0].slot == FrameImageLayouts::trace);
+        }
+        if (stage == Stage::MinDepth && index)
+            CHECK(before.size() == 1 && before.front().publishMip == index - 1);
+    }
+    const Layouts::Uses sequence[]{{{0, A::Color}}, {{0, A::LoadColor}}, {{0, A::Sample}, {0, A::Sample}},
+                                    {{0, A::Sample}}, {{0, A::Store}}, {{0, A::Update}}};
+    auto compiledLayouts = Layouts::compile(1, sequence);
+    CHECK(compiledLayouts && compiledLayouts->writes == 4 && compiledLayouts->reads == 2);
+    const auto& boundaries = compiledLayouts->steps;
+    CHECK(boundaries[0].after.empty() && boundaries[1].before[0].required(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
+    CHECK(boundaries[2].before.size() == 1 && boundaries[3].before.empty());
+    CHECK(!boundaries[2].before[0].required(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
+    CHECK(boundaries.back().after.size() == 1 && boundaries.back().after[0].layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    const Layouts::Uses conflict[]{{{0, A::Sample}, {0, A::Store}}};
+    const Layouts::Uses gap[]{{{0, A::Reduce}}, {{0, A::Reduce, 2}}};
+    CHECK(!Layouts::compile(1, conflict) && !Layouts::compile(1, gap) && !Layouts::compile(0, sequence));
     key.spd = true;
     frame = F::compile(key, *depth, *lighting, *lens);
     CHECK(frame && depends(Stage::Cull, Stage::MaxDepth) && !depends(Stage::MinDepth, Stage::MaxDepth));
+    layouts = FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens);
+    CHECK(layouts && layouts->mipBarriers == 3);
     auto direct = F::compile({.sky = true, .exposure = true}, {}, {}, *BloomGraph::compile(Bloom::Classic));
     CHECK(direct && !direct->culled && direct->transientBuffers.empty());
     CHECK(direct->steps.front().pass.op.stage == Stage::Direct && direct->steps.back().pass.op.stage == Stage::Composite);

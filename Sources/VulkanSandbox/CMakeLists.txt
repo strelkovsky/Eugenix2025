@@ -437,6 +437,11 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroUnifiedGraph PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE SKIP_RETURN_CODE 77
                     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
+                add_test(NAME BistroImageLayouts COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/ImageLayoutChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                set_tests_properties(BistroImageLayouts PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE SKIP_RETURN_CODE 77
+                    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
                 add_test(NAME BistroTransientAllocation COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/TransientAllocationChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 set_tests_properties(BistroTransientAllocation PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE SKIP_RETURN_CODE 77

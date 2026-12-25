@@ -50,7 +50,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             Bloom bloom{};
             uint32_t levels{};
             bool spd{}, ssr{}, gi{}, sky{}, exposure{}, rain{};
-            bool velocity{}, resolve{}, focus{}, blur{}, drops{};
+            bool velocity{}, resolve{}, focus{}, blur{}, drops{}, surfaceData{};
             bool operator==(const Key&) const = default;
         };
 

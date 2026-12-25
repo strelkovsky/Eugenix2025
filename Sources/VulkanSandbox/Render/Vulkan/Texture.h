@@ -230,6 +230,12 @@ namespace Eugenix::Vulkan
                 _images[_count++] = b;
             }
 
+            void publishMip(Texture* texture, uint32_t level)
+            {
+                flush();
+                texture->publishMip(_cmd, level, _origin);
+            }
+
             void add(Texture* texture, VkImageLayout next)
             {
                 if (texture->_alias)
