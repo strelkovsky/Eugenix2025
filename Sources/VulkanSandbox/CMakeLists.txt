@@ -228,6 +228,10 @@ if(BUILD_TESTING)
     target_link_libraries(CameraChecks PRIVATE glfw)
     add_test(NAME CameraControls COMMAND CameraChecks)
 
+    add_executable(GpuFrameHistoryChecks Tests/GpuFrameHistoryChecks.cpp)
+    target_compile_features(GpuFrameHistoryChecks PRIVATE cxx_std_23)
+    add_test(NAME GpuFrameHistory COMMAND GpuFrameHistoryChecks)
+
     add_executable(CameraTrackChecks Tests/CameraTrackChecks.cpp)
     target_compile_features(CameraTrackChecks PRIVATE cxx_std_23)
     target_include_directories(CameraTrackChecks PRIVATE . .. ${deps}/glm)

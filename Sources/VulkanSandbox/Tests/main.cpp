@@ -376,7 +376,7 @@ int main(int argc, char** argv)
             renderDoc.open |= key == "--renderdoc-open";
             continue;
         }
-        if (key == "--passes")
+        if (key == "--passes" || key == "--timeline")
         {
             TestRunner::passes = true;
             continue;

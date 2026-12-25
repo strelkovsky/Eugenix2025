@@ -283,7 +283,8 @@ namespace Eugenix::Vulkan
                                             _frames[_frameIndex].commands, _frameIndex);
                         }
                         EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
-                                             frameCount(), _frames[_frameIndex].commands, _frameIndex));
+                                             frameCount(), _frames[_frameIndex].commands, _frameIndex,
+                                             _capture.frame()));
                     }
                     return {};
                 });
@@ -500,6 +501,7 @@ namespace Eugenix::Vulkan
             GpuTiming timing;
             EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
             submitted->gpuMs = timing.frameMs;
+            EX_TRY(_passes.complete(_device, _frameIndex, timing.frameMs, submitted->cpuMs));
             // Resolve GPU-written counters for this slot before publishing the completed frame.
             onFrameComplete(*submitted, timing.intervals);
             if (_benchmark)
@@ -540,7 +542,6 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
-            EX_TRY(_passes.complete(_device, _frameIndex));
             _inspector.complete(_device, _frameIndex);
             EX_TRY(checkCapture(_capture.complete(_frameIndex)));
             EX_TRY(resolveFrame());

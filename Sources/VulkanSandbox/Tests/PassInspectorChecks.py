@@ -14,7 +14,8 @@ from ResourceInspectorChecks import check, verify
 
 def capture(exe, root, sample, expected, *args):
     image = root / f"{sample}.png"
-    result = subprocess.run([exe, sample, "--passes", *args, "--frames", "12",
+    option = "--timeline" if sample == "76" else "--passes"
+    result = subprocess.run([exe, sample, option, *args, "--frames", "12",
                              "--screenshot", image, "--shot-frame", "10"],
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=35)
     log = result.stdout.decode(errors="replace")
@@ -48,6 +49,8 @@ def follow_output(exe, root):
         def shortcut(code):
             for key, down in [(0x11, True), (code, True), (code, False), (0x11, False)]:
                 flags = (user32.MapVirtualKeyW(key, 0) << 16) | 1
+                if key in (0x21, 0x23, 0x2d):  # Extended Page Up, End and Insert.
+                    flags |= 1 << 24
                 if not down:
                     flags |= 0xc0000000
                 check(user32.PostMessageW(window, 0x100 if down else 0x101, key, flags), "Key event failed")
@@ -58,6 +61,14 @@ def follow_output(exe, root):
             time.sleep(1)
             shortcut(0x73)  # Ctrl+F4
             wait_for(lambda: "Compute ComputeImage_compute.comp" in log.read_text(errors="replace"))
+            wait_for(lambda: "GPU timeline ready: 120 frames" in log.read_text(errors="replace"))
+            shortcut(0x21)  # Ctrl+Page Up
+            frozen = wait_for(lambda: re.search(r"GPU timeline frozen frame=(\d+) count=120 reference=auto",
+                                                log.read_text(errors="replace")))
+            shortcut(0x2d)  # Ctrl+Insert
+            wait_for(lambda: f"frozen frame={frozen[1]} count=120 reference=pinned" in log.read_text(errors="replace"))
+            shortcut(0x23)  # Ctrl+End
+            wait_for(lambda: "GPU timeline live" in log.read_text(errors="replace"))
             shortcut(0x0d)  # Ctrl+Enter
             wait_for(lambda: "preview=513x377" in log.read_text(errors="replace"))
             check(user32.SetWindowPos(window, None, 0, 0, 890, 650, 0x16), "Resize failed")

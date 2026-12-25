@@ -4,6 +4,7 @@
 #include <unordered_map>
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "ResourceInspector.h"
+#include "GpuTimeline.h"
 
 namespace Eugenix::Vulkan
 {
@@ -19,9 +20,9 @@ namespace Eugenix::Vulkan
         bool active() const { return _pass != nullptr; }
 
         Result<> start(VkPhysicalDevice gpu, VkDevice device, uint32_t family, uint32_t count,
-                       VkCommandBuffer cmd, unsigned slot)
+                       VkCommandBuffer cmd, unsigned slot, uint64_t number)
         {
-            if (!open || _paused)
+            if (!open || _history.paused())
                 return {};
             if (_slots.empty())
             {
@@ -29,10 +30,8 @@ namespace Eugenix::Vulkan
                 _slots.resize(count);
             }
             _slot = slot;
-            _frame = &_slots[slot];
-            _frame->rows.clear();
-            _frame->truncated = false;
-            _frame->number = ++_serial;
+            _frame = &_slots[slot].emplace();
+            _frame->number = number;
             _queries.begin(cmd, slot);
             return {};
         }
@@ -137,24 +136,40 @@ namespace Eugenix::Vulkan
             _frame = nullptr;
         }
 
-        Result<> complete(VkDevice device, unsigned slot)
+        Result<> complete(VkDevice device, unsigned slot, std::optional<double> gpuMs, double cpuMs)
         {
-            if (_slots.empty() || !_slots[slot].number)
+            if (_slots.empty() || !_slots[slot])
                 return {};
-            auto& frame = _slots[slot];
-            if (open && !_paused)
+            if (open && !_history.paused())
             {
+                auto& frame = *_slots[slot];
+                frame.gpuMs = gpuMs;
+                frame.cpuMs = cpuMs;
                 GpuTiming timing;
                 EX_ASSIGN(timing, _queries.read(device, slot));
-                // Intervals 0, 2, 4... are gaps outside the measured rendering and dispatch commands.
+                // Even intervals are gaps. Keep internal gaps, excluding the lead-in and tail.
                 if (timing.intervals.size() == frame.rows.size() * 2 + 1)
+                {
                     for (size_t i = 0; i < frame.rows.size(); ++i)
+                    {
+                        if (i)
+                            frame.spanMs += timing.intervals[2 * i];
+                        frame.rows[i].startMs = frame.spanMs;
                         frame.rows[i].ms = timing.intervals[2 * i + 1];
-                if (!_display.number)
+                        frame.spanMs += *frame.rows[i].ms;
+                    }
+                }
+                if (_history.frames().empty())
                     report(frame);
-                std::swap(_display, frame);
+                const bool filling = _history.frames().size() + 1 == _history.capacity;
+                _history.push(std::move(frame));
+                if (filling)
+                {
+                    std::printf("GPU timeline ready: %zu frames\n", _history.capacity);
+                    std::fflush(stdout);
+                }
             }
-            frame.number = 0;
+            _slots[slot].reset();
             return {};
         }
 
@@ -166,27 +181,26 @@ namespace Eugenix::Vulkan
             _bindings.clear();
             _frame = nullptr;
             _pass = nullptr;
-            _display = {};
-            _paused = false;
+            _history.clear();
         }
 
         void draw(ResourceInspector& inspector)
         {
             if (!open)
             {
-                _display.number = 0;
-                _paused = false;
+                if (!_history.frames().empty())
+                    _history.clear();
                 return;
             }
 
             const auto size = ImGui::GetIO().DisplaySize;
-            ImGui::SetNextWindowSize({std::min(950.f, size.x - 24), std::min(610.f, size.y - 24)},
+            ImGui::SetNextWindowSize({std::min(1100.f, size.x - 24), std::min(742.f, size.y - 24)},
                                      ImGuiCond_Appearing);
             ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
             ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(.065f, .083f, .106f, 1));
-            if (ImGui::Begin("GPU Pass Inspector    [Ctrl+F4]", &open, ImGuiWindowFlags_NoSavedSettings))
+            if (ImGui::Begin("GPU Timeline & Pass Inspector    [Ctrl+F4]", &open, ImGuiWindowFlags_NoSavedSettings))
             {
-                if (!_display.number || _display.rows.empty())
+                if (_history.frames().empty())
                     ImGui::TextDisabled("Waiting for a completed frame...");
                 else
                     showFrame(inspector);
@@ -216,26 +230,27 @@ namespace Eugenix::Vulkan
             unsigned draws{}, unknown{};
             bool screen{};
             std::optional<double> ms;
+            double startMs{};
             std::vector<std::string> shaders;
             std::vector<Link> links;
         };
         struct Trace
         {
             uint64_t number{};
+            std::optional<double> gpuMs;
+            double cpuMs{}, spanMs{};
             bool truncated{};
             std::vector<Row> rows;
         };
 
         GpuTimestamps _queries;
         unsigned _slot{};
-        uint64_t _serial{};
-        std::vector<Trace> _slots;
+        std::vector<std::optional<Trace>> _slots;
         std::vector<std::set<Binding>> _bindings;
         Trace* _frame{};
         Row* _pass{};
-        Trace _display;
+        Timeline::History<Trace> _history;
         size_t _selected{};
-        bool _paused{};
         ImGuiTextFilter _filter;
 
         static const char* role(Access access)
@@ -262,39 +277,77 @@ namespace Eugenix::Vulkan
 
         void showFrame(ResourceInspector& inspector)
         {
-            const auto& rows = _display.rows;
-            double total{}, peak{};
-            for (auto& row : rows)
+            Timeline::controls(_history);
+            const auto& frame = _history.selected();
+            const auto& rows = frame.rows;
+            if (rows.empty())
             {
-                total += row.ms.value_or(0);
-                peak = std::max(peak, row.ms.value_or(0));
+                ImGui::TextDisabled("No recorded passes");
+                return;
             }
-            ImGui::Checkbox("Freeze", &_paused);
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("Keep this trace and stop recording. Resource previews remain live.");
-            ImGui::SameLine();
-            ImGui::Text("Trace #%llu    %zu passes", _display.number, rows.size());
+            const auto* ref = _history.reference();
+            const auto diff = ref ? Timeline::compare(rows, ref->rows) : Timeline::Comparison{};
+            const bool partial = frame.truncated || (ref && ref->truncated);
+            const auto before = [&](size_t i) -> const Row*
+            {
+                return ref && diff.matches[i] ? &ref->rows[*diff.matches[i]] : nullptr;
+            };
+            double total{}, peak{}, increase{};
+            size_t largest{};
+            for (size_t i = 0; i < rows.size(); ++i)
+            {
+                const auto ms = rows[i].ms.value_or(0);
+                total += ms;
+                peak = std::max(peak, ms);
+                const auto* old = before(i);
+                if (old && old->ms && ms - *old->ms > increase)
+                {
+                    increase = ms - *old->ms;
+                    largest = i;
+                }
+            }
+            _selected = std::min(_selected, rows.size() - 1);
+            const auto previous = _selected;
+            Timeline::passes(frame, _selected);
+            ImGui::Text("%zu passes", rows.size());
             ImGui::SameLine();
             if (rows.front().ms)
                 ImGui::TextColored({.52f, .86f, 1, 1}, "Measured  %.3f ms", total);
             else
                 ImGui::TextDisabled("GPU timing unavailable");
             ImGui::SameLine();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Timeline::graphics), "Graphics");
+            ImGui::SameLine();
+            ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Timeline::compute), "Compute");
+            ImGui::SameLine();
+            ImGui::BeginDisabled(increase <= 0);
+            if (ImGui::Button("Largest increase"))
+            {
+                _selected = largest;
+                _history.select(_history.index());
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Freeze and select the largest increase among matched passes");
+            ImGui::EndDisabled();
+            ImGui::SameLine();
             ImGui::SetNextItemWidth(-1);
             if (ImGui::InputTextWithHint("##Filter", "Filter passes...", _filter.InputBuf, sizeof(_filter.InputBuf)))
                 _filter.Build();
-            if (_display.truncated)
-                ImGui::TextColored({1, .7f, .3f, 1}, "Showing the first %zu passes", limit);
+            if (partial)
+                ImGui::TextColored({1, .7f, .3f, 1}, "Incomplete comparison: trace limited to %zu passes", limit);
 
-            _selected = std::min(_selected, rows.size() - 1);
-            ImGui::BeginChild("Sequence", {ImGui::GetContentRegionAvail().x * .60f, 0}, ImGuiChildFlags_Borders);
-            if (ImGui::BeginTable("Passes", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
+            const bool jump = previous != _selected;
+            if (jump)
+                _filter.Clear();
+            ImGui::BeginChild("Sequence", {ImGui::GetContentRegionAvail().x * .64f, 0}, ImGuiChildFlags_Borders);
+            if (ImGui::BeginTable("Passes", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 32);
                 ImGui::TableSetupColumn("Pass");
                 ImGui::TableSetupColumn("GPU ms", ImGuiTableColumnFlags_WidthFixed, 62);
-                ImGui::TableSetupColumn("vs peak", ImGuiTableColumnFlags_WidthFixed, 83);
+                ImGui::TableSetupColumn("Delta ms", ImGuiTableColumnFlags_WidthFixed, 75);
+                ImGui::TableSetupColumn("vs peak", ImGuiTableColumnFlags_WidthFixed, 72);
                 ImGui::TableHeadersRow();
                 for (size_t i = 0; i < rows.size(); ++i)
                 {
@@ -304,17 +357,26 @@ namespace Eugenix::Vulkan
                     ImGui::PushID(int(i));
                     ImGui::TableNextRow();
                     ImGui::TableNextColumn();
-                    const auto color = row.groups.width ? ImVec4(.98f, .72f, .35f, 1) : ImVec4(.44f, .83f, 1, 1);
+                    const auto color = ImGui::ColorConvertU32ToFloat4(row.groups.width ? Timeline::compute :
+                                                                                        Timeline::graphics);
                     ImGui::TextColored(color, "%02zu", i + 1);
                     ImGui::TableNextColumn();
                     const auto label = row.name + row.suffix;
                     if (ImGui::Selectable(label.c_str(), _selected == i, ImGuiSelectableFlags_SpanAllColumns))
                         _selected = i;
+                    if (jump && _selected == i)
+                        ImGui::SetScrollHereY();
                     ImGui::TableNextColumn();
                     if (row.ms)
                         ImGui::Text("%.4f", *row.ms);
                     else
                         ImGui::TextDisabled("--");
+                    ImGui::TableNextColumn();
+                    const auto* old = before(i);
+                    if (old && old->ms && row.ms)
+                        Timeline::delta(*row.ms - *old->ms);
+                    else
+                        ImGui::TextDisabled("%s", ref && !old && !partial ? "New" : "--");
                     ImGui::TableNextColumn();
                     ImGui::PushStyleColor(ImGuiCol_PlotHistogram, color);
                     ImGui::ProgressBar(peak > 0 ? float(row.ms.value_or(0) / peak) : 0,
@@ -322,6 +384,22 @@ namespace Eugenix::Vulkan
                     ImGui::PopStyleColor();
                     ImGui::PopID();
                 }
+                if (!partial)
+                    for (const auto i : diff.removed)
+                    {
+                        const auto& row = ref->rows[i];
+                        if (!_filter.PassFilter(row.name.c_str()))
+                            continue;
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("--");
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("%s%s", row.name.c_str(), row.suffix.c_str());
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("--");
+                        ImGui::TableNextColumn();
+                        ImGui::TextDisabled("Removed");
+                    }
                 ImGui::EndTable();
             }
             ImGui::EndChild();
@@ -336,6 +414,10 @@ namespace Eugenix::Vulkan
                 ImGui::Text("Graphics   Draw calls (sample)  %u", row.draws);
             if (row.ms && total > 0)
                 ImGui::Text("%.4f ms    %.1f%% of measured time", *row.ms, 100 * *row.ms / total);
+            if (const auto* old = before(_selected); old && old->ms && row.ms)
+                ImGui::Text("Reference %.4f ms    %+.4f ms", *old->ms, *row.ms - *old->ms);
+            if (row.ms)
+                ImGui::TextDisabled("Interval %.4f - %.4f ms", row.startMs, row.startMs + *row.ms);
             for (auto& stage : row.shaders)
                 if (stage != row.name)
                     ImGui::TextDisabled("%s", stage.c_str());

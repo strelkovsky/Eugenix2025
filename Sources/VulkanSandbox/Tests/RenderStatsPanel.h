@@ -96,7 +96,7 @@ namespace Eugenix::Vulkan
                 ImGui::TextColored({0.52f, 0.85f, 1, 1}, "RENDER STATS");
                 ImGui::SameLine(158);
                 ImGui::TextDisabled("[F3]");
-                ImGui::TextDisabled("Ctrl+F3 resources / Ctrl+F4 passes");
+                ImGui::TextDisabled("Ctrl+F3 resources / Ctrl+F4 timeline");
                 if (shaderShortcuts)
                     ImGui::TextDisabled("GLSL  Ctrl+F5 reload / Ctrl+F6 watch");
                 ImGui::Separator();
