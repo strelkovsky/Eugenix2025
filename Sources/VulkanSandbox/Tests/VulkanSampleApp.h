@@ -17,6 +17,7 @@
 #include "ResourceInspector.h"
 #include "PassInspector.h"
 #include "MemoryInspector.h"
+#include "PipelineInspector.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -52,6 +53,7 @@ namespace Eugenix::Vulkan
 
         void showMemory() { _memory.open = true; }
         void showPasses() { _passes.open = true; }
+        void showPipelines() { _pipelines.open = true; }
 
         void hideUi() { _ui.visible = false; }
 
@@ -147,7 +149,10 @@ namespace Eugenix::Vulkan
         void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
         {
             if (_commandState.pipeline(point, pipeline))
+            {
                 vkCmdBindPipeline(cmd, point, pipeline);
+                _pipelineCache.catalog.bound(pipeline);
+            }
         }
 
         void bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer, VkDeviceSize offset)
@@ -281,6 +286,9 @@ namespace Eugenix::Vulkan
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F4, false))
                             _passes.open = !_passes.open;
                         _passes.draw(_inspector);
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_P, false))
+                            _pipelines.open = !_pipelines.open;
+                        _pipelines.draw(_pipelineCache);
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F3, false))
                             _inspector.open = !_inspector.open;
                         if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_M, false))
@@ -317,6 +325,7 @@ namespace Eugenix::Vulkan
       private:
         ResourceInspector _inspector;
         MemoryInspector _memory;
+        PipelineInspector _pipelines;
 
         virtual Result<> controls()
         {
@@ -347,6 +356,7 @@ namespace Eugenix::Vulkan
         {
             if (inspectorsEnabled())
                 Memory::Tracker::attach(_device);
+            _pipelineCache.catalog.enabled = inspectorsEnabled();
             EX_TRY(_reload.init());
             EX_TRY(_renderDoc.initialize(_instance));
             if (_debugUtilsEnabled && GetModuleHandleW(L"renderdoc.dll"))
@@ -608,6 +618,7 @@ namespace Eugenix::Vulkan
             // A skipped acquire must leave the fence signaled.
             EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
             EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
+            _pipelineCache.catalog.submitted();
             _fault.submitted();
             _capture.submitted(_frameIndex);
             frame.submitted = _stats;
@@ -703,6 +714,8 @@ namespace Eugenix::Vulkan
             _timestamps.shutdown(_device);
             releaseResources();
             _memory.shutdown(_device);
+            if (_pipelines.open)
+                std::printf("GPU pipelines shutdown: live=%zu\n", _pipelineCache.catalog.live().size());
             return result;
         }
     };

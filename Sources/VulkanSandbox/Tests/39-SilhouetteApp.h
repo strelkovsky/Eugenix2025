@@ -109,7 +109,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
                 _settings.showSilhouette = !_settings.showSilhouette;
-            if (ImGui::IsKeyPressed(ImGuiKey_P, false))
+            if (!ImGui::GetIO().KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_P, false))
                 _settings.animateLight = !_settings.animateLight;
 
             Sandbox::UI::DrawSilhouette(_settings);

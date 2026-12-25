@@ -60,9 +60,9 @@ void releaseResources() final
     for (auto pool : descriptorPools)
         vkDestroyDescriptorPool(_device, pool, nullptr);
     for (auto& [key, p] : pipelines)
-        vkDestroyPipeline(_device, p, nullptr);
+        _pipelineCache.release(p);
     for (auto& [key, p] : kernels)
-        vkDestroyPipeline(_device, p, nullptr);
+        _pipelineCache.release(p);
     releaseSample();
     textureTable.destroy(_device);
     heaps.reset();

@@ -18,11 +18,12 @@ def check(ok, message):
         raise RuntimeError(message)
 
 
-def exercise(exe, folder, source, sample, action):
+def exercise(exe, folder, source, sample, action, *, ui=False):
     log = folder / f"{sample}.log"
     env = dict(os.environ, EUGENIX_VK_SHADER_DIR=str(source), EUGENIX_VK_HOT_RELOAD="off")
     with log.open("wb") as stream:
-        app = subprocess.Popen([exe, sample, "--no-ui", "--capture-dir", folder],
+        options = [] if ui else ["--no-ui"]
+        app = subprocess.Popen([exe, sample, *options, "--capture-dir", folder],
                                env=env, stdout=stream, stderr=stream)
 
         def wait_for(probe):

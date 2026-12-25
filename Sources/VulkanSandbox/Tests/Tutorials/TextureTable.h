@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Render/Vulkan/Texture.h"
+#include "Render/Vulkan/PipelineCatalog.h"
 #include <algorithm>
 #include <span>
 #include <vector>
@@ -11,6 +12,7 @@ namespace Eugenix::Vulkan::Tutorial
     struct TextureTable
     {
         VkPipelineLayout layout{};
+        Pipelines::Layout description;
         VkDescriptorSetLayout setLayout{};
         VkDescriptorPool pool{};
         VkDescriptorSet set{};
@@ -53,6 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
             VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
             ci.bindingCount = scene ? 2 : 1;
             ci.pBindings = entries;
+            description.addSet(1, ci);
             EX_TRY(checkResult(vkCreateDescriptorSetLayout(device, &ci, nullptr, &setLayout),
                                "Texture table layout"));
 

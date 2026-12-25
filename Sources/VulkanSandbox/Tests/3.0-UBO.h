@@ -112,8 +112,8 @@ namespace Eugenix::Vulkan
 			EX_ASSIGN(pipeline, CreatePipeline(
 				_pipelineCache,
 				{
-					{ vertShaderModule.Get(), VK_SHADER_STAGE_VERTEX_BIT,   "main" },
-					{ fragShaderModule.Get(), VK_SHADER_STAGE_FRAGMENT_BIT, "main" },
+					{ vertShaderModule, VK_SHADER_STAGE_VERTEX_BIT,   "main" },
+					{ fragShaderModule, VK_SHADER_STAGE_FRAGMENT_BIT, "main" },
 				},
 				bindings,
 				attributes,
@@ -137,6 +137,7 @@ namespace Eugenix::Vulkan
 
 			VkDescriptorSetLayout layout{};
 			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &layoutInfo, _allocator, &layout), "vkCreateDescriptorSetLayout"));
+			_pipelineCache.catalog.base.addSet(0, layoutInfo);
 			_descriptorSetLayout = layout;
 			return {};
 		}

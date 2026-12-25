@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan
 {
 	struct ShaderStageDesc
 	{
-		VkShaderModule module{ VK_NULL_HANDLE };
+		const ShaderModule& module;
 		VkShaderStageFlagBits stage{};
 		const char* entryPoint{ "main" };
 	};
@@ -71,9 +71,11 @@ namespace Eugenix::Vulkan
 		// STAGES
 		std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
 		shaderStages.reserve(shaderStageDescs.size());
+		std::vector<std::string> names;
 		for (const auto& s : shaderStageDescs)
 		{
-			shaderStages.push_back(ShaderStageInfo(s.module, s.stage, s.entryPoint));
+			shaderStages.push_back(ShaderStageInfo(s.module.Get(), s.stage, s.entryPoint));
+			names.push_back(s.module.name());
 		}
 
 		// VERTEX INPUT
@@ -223,6 +225,6 @@ namespace Eugenix::Vulkan
 			.basePipelineIndex = 0
 		};
 
-		return cache.create(pipelineInfo);
+		return cache.create(pipelineInfo, names);
 	}
 } // namespace Eugenix::Vulkan

@@ -363,15 +363,15 @@ namespace Eugenix::Vulkan::Tutorial
             // candidates, on success release the old handles after both fences signal.
             struct Replacements
             {
-                VkDevice device;
+                PipelineCache& cache;
                 std::vector<std::pair<VkPipeline*, VkPipeline>> items;
 
                 ~Replacements()
                 {
                     for (auto& item : items)
-                        vkDestroyPipeline(device, item.second, nullptr);
+                        cache.release(item.second);
                 }
-            } pending{_device, {}};
+            } pending{_pipelineCache, {}};
             for (auto& [program, pipeline] : pipelines)
             {
                 if (pipeline && affected(program, changed))
@@ -419,6 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             std::vector<VkPipelineShaderStageCreateInfo> stages;
             stages.reserve(5);
+            std::vector<std::string> names;
             std::deque<ShaderModule> modules;
             auto add = [&](VkShaderStageFlagBits type, const std::string& name) -> Result<>
             {
@@ -429,6 +430,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(module.load(_device, nullptr, _reload.shaderPath(name, directory)));
                 stage.module = module.Get();
                 stages.push_back(stage);
+                if (_pipelineCache.catalog.enabled)
+                    names.push_back(name);
                 return {};
             };
             // ID 0 is the local width. Mesh consumes the task width via ID 1.
@@ -582,7 +585,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (heaps)
                 heaps->configure(flags, ci, stages);
             VkPipeline pipeline{};
-            EX_ASSIGN(pipeline, _pipelineCache.create(ci));
+            const auto* extra = p.usesTextureTable ? &textureTable.description : nullptr;
+            EX_ASSIGN(pipeline, _pipelineCache.create(ci, names, extra));
             if (_debug.namesEnabled())
                 _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, (p.vertex + " + " + p.fragment).c_str());
             return pipeline;

@@ -33,6 +33,8 @@ Result<> createSetBindings()
     pi.pSetLayouts = &bindings;
     pi.pushConstantRangeCount = 1;
     pi.pPushConstantRanges = &range;
+    _pipelineCache.catalog.base.addSet(0, ci);
+    _pipelineCache.catalog.base.push = range;
     EX_TRY(checkResult(vkCreatePipelineLayout(_device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
     const uint32_t sets = maxDraws;
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets},
@@ -286,7 +288,7 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     if (heaps)
         heaps->configure(flags, ci, {&ci.stage, 1});
     VkPipeline pipeline{};
-    EX_ASSIGN(pipeline, _pipelineCache.create(ci));
+    EX_ASSIGN(pipeline, _pipelineCache.create(ci, {&name, 1}, table ? &table->description : nullptr));
     _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, name.c_str());
     return pipeline;
 }

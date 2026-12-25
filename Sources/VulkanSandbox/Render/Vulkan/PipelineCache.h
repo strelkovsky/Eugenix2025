@@ -10,6 +10,7 @@
 #include <process.h>
 #include <vector>
 #include "Result.h"
+#include "PipelineCatalog.h"
 #include "Environment.h"
 #include "Render/CacheDigest.h"
 
@@ -133,14 +134,28 @@ namespace Eugenix::Vulkan
             _cache = VK_NULL_HANDLE;
         }
 
-        Result<VkPipeline> create(VkGraphicsPipelineCreateInfo info)
+        Pipelines::Catalog catalog;
+
+        void release(VkPipeline pipeline)
         {
-            return createPipeline(info, _stats.graphics, vkCreateGraphicsPipelines, "vkCreateGraphicsPipelines");
+            if (!pipeline)
+                return;
+            catalog.retired(pipeline);
+            vkDestroyPipeline(_device, pipeline, _allocator);
         }
 
-        Result<VkPipeline> create(VkComputePipelineCreateInfo info)
+        Result<VkPipeline> create(VkGraphicsPipelineCreateInfo info, std::span<const std::string> names,
+                                  const Pipelines::Layout* extra = nullptr)
         {
-            return createPipeline(info, _stats.compute, vkCreateComputePipelines, "vkCreateComputePipelines");
+            return createPipeline(info, _stats.graphics, vkCreateGraphicsPipelines,
+                                  "vkCreateGraphicsPipelines", names, extra);
+        }
+
+        Result<VkPipeline> create(VkComputePipelineCreateInfo info, std::span<const std::string> names,
+                                  const Pipelines::Layout* extra = nullptr)
+        {
+            return createPipeline(info, _stats.compute, vkCreateComputePipelines,
+                                  "vkCreateComputePipelines", names, extra);
         }
 
       private:
@@ -150,7 +165,8 @@ namespace Eugenix::Vulkan
         }
 
         template<class Info, class Create>
-        Result<VkPipeline> createPipeline(Info& info, PipelineMetrics& metrics, Create create, const char* name)
+        Result<VkPipeline> createPipeline(Info& info, PipelineMetrics& metrics, Create create, const char* name,
+                                          std::span<const std::string> names, const Pipelines::Layout* extra)
         {
             VkPipelineCreationFeedback feedback{};
             VkPipelineCreationFeedbackCreateInfo query{VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO};
@@ -177,6 +193,7 @@ namespace Eugenix::Vulkan
                 if (feedback.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT)
                     ++metrics.hits;
             }
+            catalog.created(pipeline, info, names, extra, ms, feedback);
             return pipeline;
         }
 

@@ -2808,7 +2808,7 @@ namespace Eugenix::Vulkan::Tutorial
             // The cached ray pipeline uses the layout owned by this scene's table.
             if (auto kernel = kernels.find(rayKernel()); kernel != kernels.end())
             {
-                vkDestroyPipeline(_device, kernel->second, nullptr);
+                _pipelineCache.release(kernel->second);
                 kernels.erase(kernel);
             }
             _profiler.memory.lighting -= _rays->residentBytes();

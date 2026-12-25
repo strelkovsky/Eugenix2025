@@ -103,14 +103,14 @@ namespace Eugenix::Vulkan
 				std::swap(_pipeline, replacement);
 				_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
 			}
-			vkDestroyPipeline(_device, replacement, _allocator);
+			_pipelineCache.release(replacement);
 			EX_TRY(ready);
 			return 1;
 		}
 
 		void destroyFormatResources()
 		{
-			vkDestroyPipeline(_device, _pipeline, _allocator);
+			_pipelineCache.release(_pipeline);
 			vkDestroyRenderPass(_device, _renderPass, _allocator);
 			_pipeline = VK_NULL_HANDLE;
 			_renderPass = VK_NULL_HANDLE;

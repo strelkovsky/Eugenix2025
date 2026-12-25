@@ -45,8 +45,11 @@ namespace Eugenix::Vulkan
             _device = device;
             _allocator = allocator;
             _module = module;
+            _name = path.stem().string();
             return {};
         }
+
+        const std::string& name() const { return _name; }
 
         VkShaderModule Get() const
         {
@@ -57,5 +60,6 @@ namespace Eugenix::Vulkan
         VkDevice _device{};
         const VkAllocationCallbacks* _allocator{};
         VkShaderModule _module{};
+        std::string _name;
     };
 } // namespace Eugenix::Vulkan
