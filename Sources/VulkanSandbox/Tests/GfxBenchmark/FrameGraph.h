@@ -61,6 +61,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             bool operator==(const Camera&) const = default;
         };
 
+        // The post shader returns early for diagnostic views. Only declare the
+        // images it actually consumes. External readers are independent roots.
+        enum class Output { Scene, Color, Contacts, Air, Surface };
+        struct Pins
+        {
+            bool hdr{}, ssr{}, air{}, bloom{};
+            bool operator==(const Pins&) const = default;
+        };
+
         struct Key
         {
             std::optional<C::Key> culling;
@@ -72,6 +81,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             bool velocity{}, resolve{}, focus{}, blur{}, drops{}, surfaceData{};
             Effects effects{};
             Camera camera{};
+            Output output{};
+            Pins pins{};
 
             bool exportMotion() const { return camera.tsr && (focus || blur || camera.motionView); }
             bool operator==(const Key&) const = default;
@@ -88,6 +99,32 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                           "Motion neighbors", "Motion blur", "Drops"};
             static_assert(std::size(names) == size_t(Stage::Drops) + 1);
             return names[size_t(stage)];
+        }
+
+        static void applyCulling(PassLayout& layout, const Plan& plan, const L::Plan& lighting)
+        {
+            for (const auto& op : plan.skipped)
+            {
+                switch (op.stage)
+                {
+                    case Stage::Lighting:
+                        if (lighting.steps[op.index].pass.op == L::Op::Light)
+                            layout.skipLighting = true;
+                        else if (lighting.steps[op.index].pass.op == L::Op::Contacts)
+                            layout.contacts = false;
+                        break;
+                    case Stage::Contacts: layout.contacts = false; break;
+                    case Stage::SSR:
+                    case Stage::SSRTrace: layout.ssr = layout.temporalSSR = false; break;
+                    case Stage::Air:
+                        layout.skipAir = true;
+                        layout.gtao = layout.temporalAO = false;
+                        break;
+                    case Stage::Sky: layout.sky = false; break;
+                    case Stage::Bloom: layout.skipBloom = true; break;
+                    default: break;
+                }
+            }
         }
 
         static Result<Plan> compile(const Key& key, const C::Plan& culling, const L::Plan& lighting,
@@ -178,6 +215,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     const auto& local = lighting.steps[i].pass;
                     scene = {local.output.image, local.output.number};
                     Pass pass{{Stage::Lighting, i}, scene, {}, local.checkpoint, Kind(local.kind)};
+                    // Preserve acceleration structure work and shadow history across views.
+                    pass.sideEffect = local.op == L::Op::Spatial ||
+                                      (local.op == L::Op::Trace && key.lighting.mode == PassMode::Ray) ||
+                                      (key.pins.hdr && scene.image == L::HDR);
                     for (auto v : local.inputs)
                     {
                         const Version input = v.image <= L::Depth ? surface : Version{v.image, v.number};
@@ -190,7 +231,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             else if (key.lighting.contacts)
             {
                 scene = {L::HDR};
-                graph.add({{Stage::Contacts}, scene, {surface}, true});
+                Pass contacts{{Stage::Contacts}, scene, {surface}, true};
+                contacts.sideEffect = key.pins.hdr;
+                graph.add(std::move(contacts));
             }
 
             // GI traces the lit, unreflected HDR. Its resolve blends into the current scene.
@@ -201,7 +244,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (fx.reference)
                     graph.add({{Stage::SSRReference}, {Reference}, {lit, surface, depth}, false, Kind::Compute});
                 const auto trace = fx.temporalSSR ? Trace : Reflected;
-                graph.add({{fx.expanded ? Stage::SSRTrace : Stage::SSR}, {trace}, {lit, surface, depth}, true, Kind::Compute});
+                const bool keep = key.pins.ssr || fx.reference || (fx.bounceOnly && key.output == Output::Scene);
+                Pass reflection{{fx.expanded ? Stage::SSRTrace : Stage::SSR}, {trace}, {lit, surface, depth},
+                                true, Kind::Compute};
+                reflection.sideEffect = keep && !fx.temporalSSR;
+                graph.add(std::move(reflection));
                 if (fx.temporalSSR)
                 {
                     EX_TRY(graph.importImage(PreviousSSR));
@@ -210,6 +257,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                true, Kind::Compute});
                     // Spatial also refreshes the receiver MRT for the next frame.
                     Pass spatial{{Stage::SSRSpatial}, {Reflected}, {lit, surface, {SSRHistory}}, true};
+                    spatial.sideEffect = keep;
                     if (fx.keepTrace)
                         spatial.inputs.push_back({Trace});
                     if (fx.reference)
@@ -268,6 +316,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const Version air{Air, ++airVersion};
             Pass atmosphere{{Stage::Air}, air, {surface}, true};
             atmosphere.discard = true;
+            atmosphere.sideEffect = key.pins.air;
             if (visibility != none)
                 atmosphere.inputs.push_back(visibility);
             graph.add(std::move(atmosphere));
@@ -294,7 +343,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (key.rain)
                 blend(Stage::Rain);
 
-            Pass composite{{Stage::Composite}, {Composite}, {scene, surface, air}, true};
+            Pass composite{{Stage::Composite}, {Composite}, {surface}, true};
+            if (key.output == Output::Scene || key.output == Output::Color)
+                composite.inputs.push_back(scene);
+            if (key.output == Output::Contacts)
+                composite.inputs.push_back(lit);
+            if (key.output == Output::Scene || key.output == Output::Air)
+                composite.inputs.push_back(air);
             if (key.exposure)
                 composite.buffers.push_back(metered);
             const auto glow = [&](B::Version v)
@@ -310,6 +365,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 latest[local.output.image] = output;
                 Pass pass{{Stage::Bloom, i}, output, {}, local.checkpoint};
                 pass.discard = local.output.number == 1;
+                pass.sideEffect = key.pins.bloom && bloom.intervals[local.output.image].exported;
                 for (auto v : local.inputs)
                     pass.inputs.push_back(v.image == B::source ? scene : glow(v));
                 if (key.exposure && (local.op == B::Op::Down || local.op == B::Op::Lens))
@@ -317,7 +373,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 graph.add(std::move(pass));
             }
             for (size_t i = 0; i < B::imageCount; ++i)
-                if (bloom.intervals[i].exported)
+                if (key.output == Output::Scene && bloom.intervals[i].exported)
                     composite.inputs.push_back(latest[i]);
             graph.add(std::move(composite));
 

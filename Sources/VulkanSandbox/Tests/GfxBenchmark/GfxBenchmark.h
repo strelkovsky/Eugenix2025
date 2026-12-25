@@ -859,6 +859,10 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be unified, compiled, split, whole, images or manual");
             _unified = graph.empty() || graph == "unified" || graph == "compiled";
             std::printf("Bistro frame graph %s\n", _unified ? "unified" : "split");
+            const auto culling = Bistro::environment("EUGENIX_BISTRO_PASS_CULLING");
+            if (!culling.empty() && culling != "on" && culling != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PASS_CULLING must be on or off");
+            _passCulling = _unified && culling != "off";
             const auto layouts = Bistro::environment("EUGENIX_BISTRO_LAYOUTS");
             if (!layouts.empty() && layouts != "auto" && layouts != "local")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LAYOUTS must be auto or local");
@@ -2125,6 +2129,7 @@ namespace Eugenix::Vulkan::Tutorial
             _panelVisible = false;
             _pending.assign(frameCount(), std::nullopt);
             _resolutionSlots.assign(frameCount(), {});
+            _timingSlots.assign(frameCount(), {});
             _drs.reset();
             _meterValid = false;
             _meterReading.reset();
@@ -2206,12 +2211,9 @@ namespace Eugenix::Vulkan::Tutorial
             // Ignore slots submitted before a resize or a manual restart.
             if (!_pending[_frameIndex] && !_run.finished)
                 return;
-            // Shadow settings change only on restart, which invalidates every pending slot.
-            const Bistro::PassLayout layout{profile, passMode(), _rayEnabled && _profileShadows,
-                                            useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
-                                            useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
-                                            useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(),
-                                            drawRain(), drawDroplets(), useTSR()};
+            // The UI can switch diagnostic outputs while an earlier slot is still in flight.
+            auto layout = _timingSlots[_frameIndex];
+            layout.cull = profile;
             const auto passes = layout.intervals();
             // The initial build and optional OMM bake precede the first ray pass.
             // A compact copy is timed separately in a subsequent warmup frame.
@@ -6676,8 +6678,23 @@ namespace Eugenix::Vulkan::Tutorial
                     post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
                 auto* last = mode == Bloom::Lens ? _targets->lens : _targets->bloom[first + 2];
                 auto* nearGlow = showLocalShadows() ? _lampAtlas : _targets->bloom[first];
+                auto* air = _targets->air;
+                auto* middle = _targets->bloom[first + 1];
+                if (_unified && _frameKey->output != FrameGraph::Output::Scene)
+                {
+                    // Vulkan descriptors must remain valid even for branches the shader never takes.
+                    // Depth is already sampled, unlike scratch images whose writers were culled.
+                    const auto output = _frameKey->output;
+                    if ((output == FrameGraph::Output::Surface && !debugAlbedo) || output == FrameGraph::Output::Air)
+                        input = _targets->depth;
+                    if (output != FrameGraph::Output::Air)
+                        air = _targets->depth;
+                    if (!showLocalShadows())
+                        nearGlow = _targets->depth;
+                    middle = last = _targets->depth;
+                }
                 EX_TRY(frameScreenPass(_post, post, _targets->sceneColor,
-                                  {input, _targets->depth, _targets->air, nearGlow, _targets->bloom[first + 1], last},
+                                  {input, _targets->depth, air, nearGlow, middle, last},
                                   useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
                                   _exposureSlots[_frameIndex].buffer));
             }
@@ -6848,6 +6865,44 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        FrameGraph::Output graphOutput() const
+        {
+            using Output = FrameGraph::Output;
+            if (!_passCulling)
+                return Output::Scene;
+            // Keep the same priority as BistroPost and the G-buffer inspector.
+            if (usesGBuffer() && _run.finished && _inspect)
+                return Output::Surface;
+            if (_meshletView)
+                return usesGBuffer() ? Output::Surface : Output::Color;
+            if (showLocalShadows())
+                return Output::Surface;
+            if (showShadowView() || showBounce())
+                return Output::Color;
+            if (_aoView || volumeView())
+                return Output::Air;
+            if (showContacts())
+                return Output::Contacts;
+            if (useSSR() && _ssrMask)
+                return Output::Color;
+            return Output::Scene;
+        }
+
+        FrameGraph::Pins graphPins() const
+        {
+            FrameGraph::Pins pins{};
+            pins.hdr = inspectingImage("HDR lighting");
+            pins.ssr = _ssrCapture.enabled() || inspectingImage("Depth pyramid") || inspectingImage("SSR color") ||
+                       inspectingImage("SSR receiver") || inspectingImage("SSR reference") ||
+                       inspectingImage("SSR history 0") || inspectingImage("SSR history 1");
+            pins.air = inspectingImage("Atmosphere") || inspectingImage("GTAO raw") ||
+                       inspectingImage("AO history 0") || inspectingImage("AO history 1");
+            pins.bloom = inspectingImage("Lens") || inspectingImage("Bloom 0") || inspectingImage("Bloom 1") ||
+                         inspectingImage("Bloom 2") || inspectingImage("Bloom 3") ||
+                         inspectingImage("Bloom 4") || inspectingImage("Bloom 5");
+            return pins;
+        }
+
         Result<> prepareFrameGraph()
         {
             const bool indirect = _submission != Submission::Direct;
@@ -6877,11 +6932,13 @@ namespace Eugenix::Vulkan::Tutorial
                 camera.motionView = useTAA() && _motionView;
                 camera.wind = useMotionVectors() && useWind();
             }
+            const auto output = graphOutput();
+            const auto pins = output == FrameGraph::Output::Scene ? FrameGraph::Pins{} : graphPins();
             const FrameGraph::Key key{
                 indirect ? _cullingKey : std::nullopt, indirect ? _commandSizes : CullingGraph::Sizes{},
                 lighting, activeBloom(), uint32_t(std::bit_width(half)), useSpd(), useSSR(), useSSGI(),
                 drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
-                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects, camera};
+                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects, camera, output, pins};
             if (_frameKey == key)
                 return {};
             EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
@@ -6893,6 +6950,11 @@ namespace Eugenix::Vulkan::Tutorial
                             _layoutPlan.writes, _layoutPlan.reads, _layoutPlan.mipBarriers, _layoutPlan.inPlace);
             }
             _frameKey = key;
+            std::printf("Bistro pass culling %s | declared=%zu live=%zu culled=%zu pinned=%d\n",
+                        _passCulling ? "on" : "off", _framePlan.steps.size() + _framePlan.culled,
+                        _framePlan.steps.size(), _framePlan.culled, int(pins != FrameGraph::Pins{}));
+            for (const auto& op : _framePlan.skipped)
+                std::printf("Bistro culled | %s %zu\n", passName(op), op.index);
             std::printf("Bistro unified plan | passes=%zu edges=%zu barriers=%zu buffers=%zu images=%zu\n",
                         _framePlan.steps.size(), _framePlan.edges, _framePlan.bufferBarriers,
                         _framePlan.transientBuffers.size(), _framePlan.transients.size());
@@ -6951,12 +7013,42 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        const char* passName(FrameGraph::Op op) const
+        {
+            const auto [stage, index] = op;
+            auto* name = FrameGraph::name(stage);
+            if (stage == Stage::Focus && _frameKey->camera.expanded)
+                name = "DOF resolve";
+            if (stage == Stage::GIFilter)
+                name = _frameKey->effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
+            if (stage == Stage::Cull)
+                name = CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
+            if (stage == Stage::Lighting)
+                name = LightingGraph::name(_lightingPlan.steps[index].pass.op);
+            if (stage == Stage::Bloom)
+                name = BloomGraph::name(_bloomPlans[size_t(_frameKey->bloom)].steps[index].pass.op);
+            return name;
+        }
+
         void frameGraphPanel() const
         {
             if (!_unified || !_frameKey || !ImGui::TreeNode("Frame graph",
                     "Unified frame graph   |   %zu passes   %zu edges   %zu buffer barriers",
                     _framePlan.steps.size(), _framePlan.edges, _framePlan.bufferBarriers))
                 return;
+            if (_framePlan.culled)
+            {
+                ImGui::TextDisabled("Culled %zu / %zu   (hover for passes)", _framePlan.culled,
+                                    _framePlan.steps.size() + _framePlan.culled);
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    ImGui::TextUnformatted("Unused by this output or external readers");
+                    for (const auto& op : _framePlan.skipped)
+                        ImGui::Text("%s [%zu]", passName(op), op.index);
+                    ImGui::EndTooltip();
+                }
+            }
             if (_autoLayouts)
                 ImGui::TextDisabled("Image plan | Writes %zu   Reads %zu   Mip barriers %zu   In-place %zu",
                                     _layoutPlan.writes, _layoutPlan.reads, _layoutPlan.mipBarriers, _layoutPlan.inPlace);
@@ -6966,17 +7058,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& step = _framePlan.steps[i];
                 const auto [stage, index] = step.pass.op;
-                auto* name = FrameGraph::name(stage);
-                if (stage == Stage::Focus && _frameKey->camera.expanded)
-                    name = "DOF resolve";
-                if (stage == Stage::GIFilter)
-                    name = _frameKey->effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
-                if (stage == Stage::Cull)
-                    name = CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
-                if (stage == Stage::Lighting)
-                    name = LightingGraph::name(_lightingPlan.steps[index].pass.op);
-                if (stage == Stage::Bloom)
-                    name = BloomGraph::name(_bloomPlans[size_t(_frameKey->bloom)].steps[index].pass.op);
+                auto* name = passName(step.pass.op);
                 const bool alias = _frameKey->culling && _poolCommands &&
                                    _commandPools[_frameIndex].layout().handoffs.contains(i);
                 const bool atlas = stage == Stage::MaxDepth && _frameKey->spd;
@@ -7051,7 +7133,13 @@ namespace Eugenix::Vulkan::Tutorial
                     return history;
                 return id == FrameGraph::Trace ? trace : frameImage(id);
             };
-            const auto reflection = _expanded && useSSR() ? reflectionParams(p) : p;
+            auto& timing = _timingSlots[_frameIndex];
+            FrameGraph::applyCulling(timing, _framePlan, _lightingPlan);
+            if (!timing.ssr)
+                _ssrFrame = _ssrSequence = 0;
+            if (timing.skipAir)
+                _aoFrame = 0;
+            const auto reflection = _expanded && timing.ssr ? reflectionParams(p) : p;
             const auto& effects = _frameKey->effects;
             DynamicUniformSlice constants{};
             for (size_t i = 0; i < _framePlan.steps.size(); ++i)
@@ -7193,6 +7281,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _giFrame = 0;
             if (!useAutoExposure())
                 _meterValid = false;
+            _timingSlots[_frameIndex] = {{}, passMode(), _rayEnabled && _profileShadows,
+                                         useSSR(), useTemporalSSR(), useGTAO(), temporalGTAO(), useTAA(), useContacts(),
+                                         useVolumetrics(), drawSkyBackground(), useAutoExposure(), activeBloom(),
+                                         useGrading(), useDepthOfField(), useMotionBlur(), useSSGI(), useCSM(),
+                                         drawRain(), drawDroplets(), useTSR()};
             if (_unified)
                 EX_TRY(recordFrameGraph(p, focalPixels, phase, visibility));
             else
@@ -7304,6 +7397,7 @@ namespace Eugenix::Vulkan::Tutorial
         int _tsr{}, _activeLevel{};
         Resolution _drs;
         std::vector<Resolution::Sample> _resolutionSlots;
+        std::vector<Bistro::PassLayout> _timingSlots;
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
         TransientImagePool _transients;
@@ -7405,6 +7499,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<FrameGraph::Key> _frameKey;
         FrameGraph::Plan _framePlan;
         GraphImageLayouts::Plan _layoutPlan;
+        bool _passCulling{};
         bool _expanded{}, _cameraPasses{}, _autoLayouts{}, _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
         Bistro::PyramidGraph::Plan _probePlan, _pyramidPlan;
         std::optional<CullingGraph::Key> _cullingKey;

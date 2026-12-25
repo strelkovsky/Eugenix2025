@@ -149,6 +149,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         bool taa{}, contacts{}, volumetrics{}, sky{}, exposure{};
         Bloom bloom{};
         bool grading{}, dof{}, motionBlur{}, ssgi{}, cascades{}, rain{}, droplets{}, tsr{};
+        bool skipLighting{}, skipAir{}, skipBloom{};
 
         constexpr bool splitFilter() const
         {
@@ -160,10 +161,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         constexpr size_t intervals() const
         {
             constexpr size_t common = 8; // Geometry, Hi-Z and five final passes.
-            return common + cull.checkpoints() + (mode >= PassMode::Deferred) + (mode >= PassMode::Ray || cascades) +
+            return common - skipAir - skipBloom + cull.checkpoints() +
+                   (mode >= PassMode::Deferred && !skipLighting) + (mode >= PassMode::Ray || cascades) +
                    (mode >= PassMode::Soft) + (mode == PassMode::Checkerboard) + splitFilter() +
                    (ssr ? 2 : 0) + (ssr && temporalSSR ? 2 : 0) + 3 * ssgi + gtao + (gtao && temporalAO) +
-                   (taa || motionBlur) + taa + contacts + sky + exposure + rain + (bloom == Bloom::Lens) + dof +
+                   (taa || motionBlur) + taa + contacts + sky + exposure + rain + (!skipBloom && bloom == Bloom::Lens) + dof +
                    motionBlur + droplets;
         }
     };
@@ -225,12 +227,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return (index != shadows || layout.cascades || layout.mode >= PassMode::Ray) &&
                    (index != fill || layout.mode == PassMode::Checkerboard) &&
                    (index != denoise || layout.mode >= PassMode::Soft) &&
-                   (index != lighting || layout.mode >= PassMode::Deferred) &&
+                   (index != lighting || (layout.mode >= PassMode::Deferred && !layout.skipLighting)) &&
+                   (index != atmosphere || !layout.skipAir) &&
+                   (index != bloom || !layout.skipBloom) &&
                    (index != contacts || layout.contacts) &&
                    ((index != ssrDepth && index != ssrTrace) || layout.ssr) &&
                    ((index != ssrTemporal && index != ssrSpatial) || (layout.ssr && layout.temporalSSR)) &&
                    (index != dof || layout.dof) &&
-                   (index != lens || layout.bloom == Bloom::Lens) &&
+                   (index != lens || (!layout.skipBloom && layout.bloom == Bloom::Lens)) &&
                    (index != exposure || layout.exposure) &&
                    (index != rain || layout.rain) &&
                    (index != sky || layout.sky) &&

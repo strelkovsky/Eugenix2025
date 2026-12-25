@@ -4,6 +4,7 @@
 #include <compare>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <set>
@@ -126,6 +127,7 @@ namespace Eugenix::Vulkan
         {
             std::vector<GraphImageSlice> sampleImports;
             std::vector<Step> steps;
+            std::vector<Operation> skipped; // Original order, for graph diagnostics.
             std::vector<GraphTransientSlot> transients;
             std::vector<GraphTransientBuffer> transientBuffers;
             std::vector<Interval> intervals, bufferIntervals;
@@ -285,7 +287,9 @@ namespace Eugenix::Vulkan
                         const auto prev = writers.find({slice, out.number - 1});
                         if (prev == writers.end())
                             return fail(ErrorKind::Initialization, "Missing prior image slice version");
-                        dependencies[i].insert(prev->second);
+                        // A full overwrite needs ordering, but does not consume the old pixels.
+                        if (!_passes[i].discard)
+                            dependencies[i].insert(prev->second);
                     }
                 for (auto [slice, version] : view.inputs)
                 {
@@ -340,12 +344,24 @@ namespace Eugenix::Vulkan
             }
             plan.culled = _passes.size() - live.size();
 
-            // Finish all reads of a physical slot before the next pass updates it.
+            for (size_t i = 0; i < _passes.size(); ++i)
+                if (!live.contains(i))
+                    plan.skipped.push_back(_passes[i].op);
+
+            // Compute storage hazards only among surviving versions. A discarded writer
+            // can disappear between a live writer, its readers and a later replacement.
+            std::erase_if(writers, [&](const auto& entry) { return !live.contains(entry.second); });
+            for (auto it = writers.begin(); it != writers.end(); ++it)
+            {
+                const auto next = std::next(it);
+                if (next != writers.end() && next->first.first == it->first.first)
+                    dependencies[next->second].insert(it->second);
+            }
             for (auto id : live)
                 for (auto [slice, version] : accesses[id].inputs)
                 {
-                    const auto next = writers.find({slice, version + 1});
-                    if (next != writers.end() && live.contains(next->second))
+                    const auto next = writers.upper_bound({slice, version});
+                    if (next != writers.end() && next->first.first == slice)
                         dependencies[next->second].insert(id);
                 }
 
@@ -456,8 +472,8 @@ namespace Eugenix::Vulkan
                 {
                     for (auto it = dirty.begin(); it != dirty.end();)
                     {
-                        const auto next = writers.find({it->first, it->second + 1});
-                        if (next != writers.end() && live.contains(next->second) &&
+                        const auto next = writers.upper_bound({it->first, it->second});
+                        if (next != writers.end() && next->first.first == it->first && live.contains(next->second) &&
                             _passes[next->second].kind == Kind::Compute)
                             ++it;
                         else

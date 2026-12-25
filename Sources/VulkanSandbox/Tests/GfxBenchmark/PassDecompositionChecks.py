@@ -30,6 +30,8 @@ def compare(exe, folder, name, case, ssr, gi, ao, *, frame=83, alias=True, layou
         env.update(EUGENIX_BISTRO_CAMERA="saved", EUGENIX_BISTRO_CAMERA_DIR=str(shots),
                    EUGENIX_BISTRO_AA="fxaa", EUGENIX_BISTRO_WEATHER="wet")
     delta = 2 * (ssr in ("classic", "neural")) + 2 * (gi != "off") + (ao != "ssao") + (ao == "temporal")
+    # Compare complete effect chains, including the otherwise dead AO passes in bounce view.
+    env["EUGENIX_BISTRO_PASS_CULLING"] = "off"
     env["EUGENIX_BISTRO_CAMERA_PASSES"] = "grouped"
     return compare_plans(exe, shots, env, name, frame, delta, ssr, "screen", "EUGENIX_BISTRO_PASSES")
 

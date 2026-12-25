@@ -186,9 +186,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         views.push_back({pass.output.image, frame.steps[i].load() ? A::LoadColor : A::Color});
                         break;
                     case Stage::Composite:
-                        sample(scene);
+                        if (key.output == F::Output::Scene || key.output == F::Output::Color)
+                            sample(scene);
+                        if (key.output == F::Output::Contacts)
+                            sample(L::HDR);
+                        if (key.output != F::Output::Scene)
+                            surface(A::Sample);
                         sample(L::Depth);
-                        sample(F::Air);
+                        if (key.output == F::Output::Scene || key.output == F::Output::Air)
+                            sample(F::Air);
                         for (const auto& input : pass.inputs)
                             if (input.image >= F::Glow)
                                 sample(input.image);

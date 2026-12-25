@@ -13,6 +13,20 @@ using namespace Eugenix::Vulkan::Tutorial::Bistro;
 int main()
 {
     using Graph = RenderGraphCompiler<int>;
+    // A replacement discards old pixels. Live reads of an older version still
+    // have to finish before it, even with an unused writer between the two.
+    Graph reuse(2);
+    reuse.add({.op = 30, .output = {0, 3}, .discard = true});
+    reuse.add({.op = 20, .output = {0, 2}, .discard = true});
+    reuse.add({10, {0}, {}});
+    reuse.add({11, {1}, {{0}}});
+    const auto replacement = reuse.compile({0});
+    CHECK(replacement && replacement->culled == 3 && replacement->steps.front().pass.op == 30);
+    const auto retained = reuse.compile({0, 1});
+    CHECK(retained && retained->skipped == std::vector<int>{20});
+    CHECK(retained->steps[1].pass.op == 11 && retained->steps[2].pass.op == 30);
+    CHECK(!retained->steps.back().load() && retained->steps.back().predecessors.size() == 2);
+
     Graph graph(5);
     CHECK(!graph.importImage(5) && graph.importImage(0));
     // The blend is declared first. A reader of the old version must run before it.
@@ -469,5 +483,46 @@ int main()
     auto direct = F::compile({.sky = true, .exposure = true}, {}, {}, *BloomGraph::compile(Bloom::Classic));
     CHECK(direct && !direct->culled && direct->transientBuffers.empty());
     CHECK(direct->steps.front().pass.op.stage == Stage::Direct && direct->steps.back().pass.op.stage == Stage::Composite);
+    const auto classic = BloomGraph::compile(Bloom::Classic);
+    F::Key debug{.lighting = {Shading::Deferred, PassMode::Deferred, true, false}, .levels = 3,
+                 .ssr = true, .surfaceData = true,
+                 .effects = {.expanded = true, .temporalSSR = true, .gtao = true, .temporalAO = true},
+                 .output = F::Output::Air};
+    const auto deferred = LightingGraph::compile(debug.lighting);
+    CHECK(classic && deferred);
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && frame->skipped.size() == 12 && frame->steps.size() == 5);
+    CHECK(depends(Stage::Composite, Stage::Air) && depends(Stage::Air, Stage::AOTemporal));
+    CHECK(frame->intervals[F::PreviousSSR].first == SIZE_MAX && frame->intervals[F::Glow].first == SIZE_MAX);
+    CHECK(FrameImageLayouts::compile(debug, *frame, {}, *deferred, *classic));
+    PassLayout timing{.mode = PassMode::Deferred, .ssr = true, .temporalSSR = true,
+                      .gtao = true, .temporalAO = true, .contacts = true};
+    F::applyCulling(timing, *frame, *deferred);
+    CHECK(timing.skipLighting && timing.skipBloom && !timing.skipAir && !timing.contacts && !timing.ssr);
+    PassTimings measurements;
+    CHECK(measurements.add(std::vector<double>(timing.intervals(), 1.), timing));
+    CHECK(measurements.total() == double(timing.intervals()));
+    debug.pins.ssr = true;
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && frame->culled == 4 && depends(Stage::SSRSpatial, Stage::SSRTemporal));
+    debug.pins = {.bloom = true};
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && !frame->culled);
+    debug.pins = {};
+    debug.output = F::Output::Contacts;
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && frame->steps.size() == 4 && depends(Stage::Composite, Stage::Lighting));
+    debug.output = F::Output::Surface;
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && frame->steps.size() == 2 && depends(Stage::Composite, Stage::Direct));
+    debug.effects.keepTrace = debug.effects.reference = true;
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && depends(Stage::SSRSpatial, Stage::SSRReference));
+    debug.effects = {.expanded = true, .temporalSSR = true, .bounceOnly = true};
+    debug.gi = true;
+    debug.output = F::Output::Color;
+    frame = F::compile(debug, {}, *deferred, *classic);
+    CHECK(frame && !depends(Stage::GIResolve, Stage::SSRSpatial) && depends(Stage::Composite, Stage::GIResolve));
+    CHECK(frame->intervals[F::Trace].first == SIZE_MAX && frame->intervals[F::Glow].first != SIZE_MAX);
     std::puts("Image slices, byte ranges, transient allocation and unified frame graph checks passed");
 }
