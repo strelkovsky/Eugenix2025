@@ -11,14 +11,16 @@
 
 namespace Eugenix::Vulkan
 {
-    // One graphics queue, whole images, one color attachment per pass.
-    // IDs describe physical slots, not live Vulkan handles. Version 0 is an imported
-    // sampled image, version 1 clears a target, later versions blend over the prior one.
+    // A single queue, whole images and one writable image per draw or dispatch.
+    // Version 0 imports an image. Versions after the first preserve the previous
+    // contents (attachment LOAD or an in-place storage image update).
     template<class Operation>
     class RenderGraphCompiler
     {
       public:
         using Image = size_t;
+        enum class Kind { Graphics, Compute };
+        enum class Import { None, Sampled, Attachment };
         static constexpr size_t maxInputs = 6; // Fullscreen texture bindings.
         struct Version
         {
@@ -33,6 +35,7 @@ namespace Eugenix::Vulkan
             Version output;
             std::vector<Version> inputs;
             bool checkpoint{};
+            Kind kind = Kind::Graphics;
         };
 
         struct Step
@@ -40,7 +43,14 @@ namespace Eugenix::Vulkan
             Pass pass;
             std::vector<size_t> predecessors; // Indices in the compiled plan.
             std::vector<Image> sampleBefore, sampleAfter;
-            bool load() const { return pass.output.number > 1; }
+
+            bool compute() const { return pass.kind == Kind::Compute; }
+            bool load() const { return !compute() && pass.output.number > 1; }
+            bool updateStorage() const { return compute() && pass.output.number > 1; }
+            VkImageLayout outputLayout() const
+            {
+                return compute() ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
         };
 
         struct Interval
@@ -51,6 +61,7 @@ namespace Eugenix::Vulkan
 
         struct Plan
         {
+            std::vector<Image> sampleImports;
             std::vector<Step> steps;
             std::vector<Interval> intervals;
             size_t culled{}, edges{}, transitions{};
@@ -58,11 +69,11 @@ namespace Eugenix::Vulkan
 
         explicit RenderGraphCompiler(size_t images) : _imported(images) {}
 
-        Result<> importImage(Image image)
+        Result<> importImage(Image image, Import usage = Import::Sampled)
         {
-            if (image >= _imported.size())
+            if (image >= _imported.size() || usage == Import::None || _imported[image] != Import::None)
                 return fail(ErrorKind::Initialization, "Invalid graph import");
-            _imported[image] = true;
+            _imported[image] = usage;
             return {};
         }
 
@@ -79,8 +90,8 @@ namespace Eugenix::Vulkan
             {
                 const auto out = _passes[i].output;
                 if (_passes[i].inputs.size() > maxInputs)
-                    return fail(ErrorKind::Initialization, "Too many graph inputs for a fullscreen pass");
-                if (out.image >= _imported.size() || _imported[out.image] || !out.number)
+                    return fail(ErrorKind::Initialization, "Too many sampled inputs for a graph pass");
+                if (out.image >= _imported.size() || _imported[out.image] != Import::None || !out.number)
                     return fail(ErrorKind::Initialization, "Invalid graph output or write to an import");
                 if (!writers.emplace(out, i).second)
                     return fail(ErrorKind::Initialization, "Multiple writers for one image version");
@@ -96,14 +107,14 @@ namespace Eugenix::Vulkan
                 {
                     const auto prev = writers.find({out.image, out.number - 1});
                     if (prev == writers.end())
-                        return fail(ErrorKind::Initialization, "Missing attachment contents for LOAD");
+                        return fail(ErrorKind::Initialization, "Missing prior image version for read-modify-write");
                     dependencies[i].insert(prev->second);
                 }
                 for (auto input : pass.inputs)
                 {
                     if (input.image >= _imported.size() || input.image == out.image)
                         return fail(ErrorKind::Initialization, "Invalid input or attachment feedback loop");
-                    if (!input.number && _imported[input.image])
+                    if (!input.number && _imported[input.image] != Import::None)
                         continue;
                     const auto producer = writers.find(input);
                     if (producer == writers.end())
@@ -133,7 +144,7 @@ namespace Eugenix::Vulkan
             }
             plan.culled = _passes.size() - live.size();
 
-            // Finish all reads of a physical slot before the next blend overwrites it.
+            // Finish all reads of a physical slot before the next pass updates it.
             for (auto id : live)
                 for (auto input : _passes[id].inputs)
                 {
@@ -145,6 +156,7 @@ namespace Eugenix::Vulkan
             // Stable topological order keeps independent passes in declaration order.
             std::vector<size_t> order(_passes.size(), SIZE_MAX);
             std::set<Image> dirty;
+            std::vector<size_t> written(_imported.size());
             while (!live.empty())
             {
                 const auto ready = std::ranges::find_if(live, [&](size_t id)
@@ -176,21 +188,39 @@ namespace Eugenix::Vulkan
                 }
                 use(step.pass.output.image);
                 dirty.insert(step.pass.output.image);
-                // A timestamp boundary ends a batch. Restore sampled layouts before leaving
-                // the subgraph, including scratch targets that may be inspected later.
+                written[step.pass.output.image] = step.pass.output.number;
+                // Publish completed writes before timestamps and at graph exit. Keep an
+                // in-place compute chain in GENERAL across a timestamp. Each dispatch
+                // still emits its output barrier, even for GENERAL -> GENERAL.
                 if (step.pass.checkpoint || live.empty())
                 {
-                    step.sampleAfter.assign(dirty.begin(), dirty.end());
-                    dirty.clear();
+                    for (auto it = dirty.begin(); it != dirty.end();)
+                    {
+                        const auto image = *it;
+                        const auto next = writers.find({image, written[image] + 1});
+                        if (next != writers.end() && live.contains(next->second) &&
+                            _passes[next->second].kind == Kind::Compute)
+                            ++it;
+                        else
+                        {
+                            step.sampleAfter.push_back(image);
+                            it = dirty.erase(it);
+                        }
+                    }
                 }
-                // The renderer transitions the color attachment even on a repeated write.
                 plan.transitions += 1 + step.sampleBefore.size() + step.sampleAfter.size();
             }
+            // The producer publishes imported attachments before its timestamp. Sampled
+            // imports (including previous-frame histories) already have the required layout.
+            for (Image i = 0; i < _imported.size(); ++i)
+                if (_imported[i] == Import::Attachment && plan.intervals[i].first != SIZE_MAX)
+                    plan.sampleImports.push_back(i);
+            plan.transitions += plan.sampleImports.size();
             return plan;
         }
 
       private:
-        std::vector<bool> _imported;
+        std::vector<Import> _imported;
         std::vector<Pass> _passes;
     };
 } // namespace Eugenix::Vulkan

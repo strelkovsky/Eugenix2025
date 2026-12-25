@@ -1,4 +1,5 @@
 #include "GfxBenchmark/BloomGraph.h"
+#include "GfxBenchmark/LightingGraph.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -78,5 +79,39 @@ int main()
             CHECK(step.sampleBefore.size() == (i == 0 || i == 10 ? 0 : 1));
         }
     }
-    std::puts("Graph compilation and Bloom plan checks passed");
+    Graph mixed(5);
+    CHECK(mixed.importImage(0, Graph::Import::Attachment));
+    CHECK(!mixed.importImage(0) && mixed.importImage(4, Graph::Import::Attachment));
+    mixed.add({3, {3}, {{2}}});
+    mixed.add({2, {2}, {{1}}, false, Graph::Kind::Compute});
+    mixed.add({1, {1}, {{0, 0}}});
+    auto chain = mixed.compile({3});
+    CHECK(chain && chain->sampleImports == std::vector<size_t>{0} && chain->transitions == 7);
+    CHECK(chain->steps[0].outputLayout() == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    CHECK(chain->steps[1].compute() && chain->steps[1].outputLayout() == VK_IMAGE_LAYOUT_GENERAL);
+    CHECK(chain->steps[1].sampleBefore == std::vector<size_t>{1});
+    CHECK(chain->steps[2].sampleBefore == std::vector<size_t>{2} && !chain->steps[2].compute());
+
+    using Light = LightingGraph;
+    CHECK(!Light::compile({Shading::Forward, PassMode::Forward}));
+    CHECK(!Light::compile({Shading::Deferred, PassMode::Ray, true}));
+    auto contacts = Light::compile({Shading::Compute, PassMode::Deferred, true});
+    CHECK(contacts && contacts->steps.size() == 2 && contacts->sampleImports.size() == 4);
+    CHECK(contacts->steps[0].compute() && !contacts->steps[1].compute());
+    CHECK(contacts->steps[0].sampleAfter == std::vector<size_t>{Light::Lit});
+    CHECK(contacts->steps[1].predecessors == std::vector<size_t>{0});
+    for (bool profile : {false, true})
+    {
+        auto shadows = Light::compile({Shading::Deferred, PassMode::Checkerboard, false, profile});
+        CHECK(shadows && shadows->steps.size() == 5 && shadows->transitions == 13);
+        const auto& steps = shadows->steps;
+        CHECK(steps[0].pass.checkpoint && steps[0].sampleAfter.empty());
+        CHECK(steps[1].updateStorage() && !steps[1].load() && steps[1].predecessors == std::vector<size_t>{0});
+        CHECK(steps[1].outputLayout() == VK_IMAGE_LAYOUT_GENERAL && steps[1].sampleBefore.empty());
+        CHECK(steps[1].sampleAfter == std::vector<size_t>{Light::Raw});
+        CHECK(steps[2].pass.checkpoint == profile && steps[2].sampleAfter.size() == size_t(profile));
+        CHECK(steps[3].sampleBefore.size() == size_t(!profile) && shadows->intervals[Light::History].exported);
+        CHECK(!steps[4].compute() && steps[4].sampleAfter == std::vector<size_t>{Light::HDR});
+    }
+    std::puts("Graph compilation, Bloom and lighting plan checks passed");
 }

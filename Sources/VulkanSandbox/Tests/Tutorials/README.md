@@ -207,7 +207,7 @@ Git игнорирует весь каталог `Bin/x64`. Перед перв�
 
 ## Render Graph Visualization
 
-В Bistro есть также [компиляция графа Bloom и Lens](../GfxBenchmark/README.md#render-graph-compilation). **F1 → Bloom graph** показывает план до записи команд, **Ctrl+N** показывает наблюдаемые связи всего записанного кадра. Номера проходов в этих окнах относятся к разным областям.
+В Bistro компилируются графы [освещения и теней](../GfxBenchmark/README.md#render-graph-compute-passes--automatic-synchronization) и [Bloom и Lens](../GfxBenchmark/README.md#render-graph-compilation). В **F1 → Lighting graph** и **F1 → Bloom graph** видны планы до записи команд. **Ctrl+N** показывает наблюдаемые связи всего записанного кадра. Номера проходов в этих окнах относятся к разным областям.
 
 **Ctrl+N** открывает интерактивный граф проходов выбранного кадра. Граф строится на CPU из той же трассы, что и [GPU Resource History](#gpu-resource-history). Граф, история и [инспектор синхронизации](#gpu-synchronization-inspector) используют общую паузу и выбор кадра. Порядок отправки команд, барьеры и синхронизация рендерера остаются прежними.
 

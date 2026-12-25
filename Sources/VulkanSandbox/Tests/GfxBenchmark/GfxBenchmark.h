@@ -2,6 +2,7 @@
 
 #include "GeometryCache.h"
 #include "BloomGraph.h"
+#include "LightingGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
@@ -847,8 +848,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto graph = Bistro::environment("EUGENIX_BISTRO_GRAPH");
             if (!graph.empty() && graph != "compiled" && graph != "manual")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled or manual");
-            _compiledBloom = graph != "manual";
-            if (_compiledBloom)
+            _compiledGraph = graph != "manual";
+            if (_compiledGraph)
                 for (size_t i = 0; i < _bloomPlans.size(); ++i)
                     EX_ASSIGN(_bloomPlans[i], BloomGraph::compile(Bloom(i)));
 
@@ -1502,6 +1503,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         using Resolution = Bistro::DynamicResolution;
         using BloomGraph = Bistro::BloomGraph;
+        using LightingGraph = Bistro::LightingGraph;
 
         // SampleApp owns the images until the next resize. Each visited level keeps
         // its own render-sized targets, so switching never waits for in-flight frames.
@@ -2968,6 +2970,7 @@ namespace Eugenix::Vulkan::Tutorial
                     else
                         ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
                 }
+                lightingGraphPanel();
                 bloomGraphPanel();
                 drawPipelineStats();
                 if (!_reload.status.empty())
@@ -4760,6 +4763,13 @@ namespace Eugenix::Vulkan::Tutorial
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
             Texture::Batch batch(cmd, batchBarriers);
+            if (_compiledGraph && usesGBuffer())
+            {
+                const auto attachments = _targets->surfaceInputs(nullptr);
+                for (auto id : _lightingPlan.sampleImports)
+                    batch.add(attachments[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                return {};
+            }
             if (needsSurfaceData())
                 for (auto* target : _targets->gbuffer)
                     batch.add(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -4851,7 +4861,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 inverseVP, previousVP;
         };
 
-        Result<> denoiseShadows(const Params& p)
+        Result<> prepareShadowFilter()
         {
             if (!_targets->filteredMask)
             {
@@ -4860,25 +4870,45 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(_targets->filteredMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
             }
 
-            // The graphics queue orders the history across frames, independent of the frame slot.
-            // Never bind an uninitialized image on a cut or after recreating the targets.
-            auto* current = _targets->shadowHistory[_shadowFrame & 1];
-            auto* previous = _shadowFrame ? _targets->shadowHistory[(_shadowFrame & 1) ^ 1] : _targets->sunMask;
+            return {};
+        }
+
+        Result<> recordTemporal(const Params& p, Texture* normal, Texture* depth, Texture* raw,
+                                Texture* previous, Texture* current)
+        {
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
-            current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = {nullptr, _targets->gbuffer[1], nullptr, _targets->depth, _targets->sunMask, previous},
+            bindings = {.textures = {nullptr, normal, nullptr, depth, raw, previous},
                         .output = current, .sync = ComputeSync::ImageTransition};
-            EX_TRY(run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height));
+            return run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height);
+        }
+
+        Result<> recordSpatial(Texture* current, Texture* filtered)
+        {
+            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
+            Inputs spatial{.textures = {nullptr, nullptr, nullptr, nullptr, current}, .output = filtered,
+                           .sync = ComputeSync::ImageTransition};
+            return dispatch("BistroShadowSpatial.comp", spatial, {}, grid.width, grid.height);
+        }
+
+        Texture* previousShadow() const
+        {
+            // On a cut the shader ignores history, but the descriptor must still be valid.
+            return _shadowFrame ? _targets->shadowHistory[(_shadowFrame & 1) ^ 1] : _targets->sunMask;
+        }
+
+        Result<> denoiseShadows(const Params& p)
+        {
+            EX_TRY(prepareShadowFilter());
+            auto* current = _targets->shadowHistory[_shadowFrame & 1];
+            current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            EX_TRY(recordTemporal(p, _targets->gbuffer[1], _targets->depth, _targets->sunMask, previousShadow(), current));
             sample(current);
             if (_profileShadows)
-                EX_TRY(gpuCheckpoint(cmd)); // Reprojection and accumulation, before the spatial filter.
+                EX_TRY(gpuCheckpoint(cmd));
 
-            // Only the temporal result feeds the next frame, avoiding repeated spatial blur.
             _targets->filteredMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            Inputs spatial{.textures = {nullptr, nullptr, nullptr, nullptr, current}, .output = _targets->filteredMask,
-                           .sync = ComputeSync::ImageTransition};
-            EX_TRY(dispatch("BistroShadowSpatial.comp", spatial, {}, grid.width, grid.height));
+            EX_TRY(recordSpatial(current, _targets->filteredMask));
             sample(_targets->filteredMask);
             _previousVP = p.vp;
             ++_shadowFrame;
@@ -4895,7 +4925,7 @@ namespace Eugenix::Vulkan::Tutorial
             return packed ? "BistroRay_vertices.comp" : "BistroRay.comp";
         }
 
-        Result<> traceShadows(const Params& p, float phase)
+        Result<> prepareRayShadows(const Params& p)
         {
             const auto stride = _city.layout.strides[0];
             const bool packed = stride == 16;
@@ -4969,7 +4999,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_targets->sunMask)
                 EX_ASSIGN(_targets->sunMask, shadowTarget(VK_FORMAT_R32_SFLOAT));
+            return {};
+        }
 
+        Push raySampling(float phase) const
+        {
             Push sampling{};
             if (softShadows())
             {
@@ -4977,21 +5011,44 @@ namespace Eugenix::Vulkan::Tutorial
                 sampling.params = vec4(std::tan(radians(_sunRadius)), fract(.7548776662466927 * _shadowFrame),
                                        fract(.5698402909980533 * _shadowFrame), phase);
             }
-            _targets->sunMask->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            return sampling;
+        }
+
+        Result<> recordTrace(const Params& p, const Push& sampling, Texture* normal, Texture* depth, Texture* target,
+                             DynamicUniformSlice& constants, ComputeSync sync)
+        {
+            EX_ASSIGN(constants, writeUniforms(&p, sizeof(p)));
             Inputs inputs{.vertices = _clas ? nullptr : &_rays->offsets,
-                          .instances = vertices, .extra = _city.indices,
-                          .textures = {nullptr, _targets->gbuffer[1], nullptr, _targets->depth}, .output = _targets->sunMask};
-            EX_ASSIGN(inputs.constants, writeUniforms(&p, sizeof(p)));
+                          .instances = _city.streams[0], .extra = _city.indices,
+                          .textures = {nullptr, normal, nullptr, depth}, .output = target, .constants = constants,
+                          .sync = sync};
             const auto grid = Bistro::shadowGrid(_renderExtent, checkerboardShadows());
-            EX_TRY(dispatch(rayKernel(), inputs, sampling, grid.width, grid.height, 1, &_rays->table));
+            return dispatch(rayKernel(), inputs, sampling, grid.width, grid.height, 1, &_rays->table);
+        }
+
+        Result<> recordFill(const Push& sampling, Texture* normal, Texture* depth, Texture* target,
+                            DynamicUniformSlice constants, ComputeSync sync)
+        {
+            Inputs fill{.textures = {nullptr, normal, nullptr, depth}, .output = target,
+                        .constants = constants, .sync = sync};
+            const auto grid = Bistro::shadowGrid(_renderExtent, true);
+            return dispatch("BistroShadowFill.comp", fill, sampling, grid.width, grid.height);
+        }
+
+        Result<> traceShadows(const Params& p, float phase)
+        {
+            EX_TRY(prepareRayShadows(p));
+            const auto sampling = raySampling(phase);
+            DynamicUniformSlice constants{};
+            auto* target = _targets->sunMask;
+            target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            EX_TRY(recordTrace(p, sampling, _targets->gbuffer[1], _targets->depth, target, constants, ComputeSync::Global));
             if (checkerboardShadows())
             {
                 EX_TRY(gpuCheckpoint(cmd));
-                // dispatch() already barriers compute writes. Keep the mask in GENERAL for in-place fill.
-                Inputs fill{.textures = inputs.textures, .output = _targets->sunMask, .constants = inputs.constants};
-                EX_TRY(dispatch("BistroShadowFill.comp", fill, sampling, grid.width, grid.height));
+                EX_TRY(recordFill(sampling, _targets->gbuffer[1], _targets->depth, target, constants, ComputeSync::Global));
             }
-            sample(_targets->sunMask);
+            sample(target);
             return {};
         }
 
@@ -5012,24 +5069,33 @@ namespace Eugenix::Vulkan::Tutorial
             if (_shading == Shading::Deferred)
                 return screenPass(_lighting, p, target, inputs, ScreenMaps::Environment);
 
-            const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
-            const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
-            // The same HDR target serves both paths. Every invocation writes a pixel, including sky.
             target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = inputs, .output = target, .sync = ComputeSync::ImageTransition};
-            bindEnvironment();
-            EX_TRY(run(Kernel<Params>{shader, p}, grid.width, grid.height));
+            EX_TRY(recordComputeLighting(p, target, inputs));
             sample(target);
             return {};
         }
 
-        Result<> drawContactShadows(Params p)
+        Result<> recordComputeLighting(const Params& p, Texture* target, const std::array<Texture*, 6>& inputs)
+        {
+            const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
+            const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
+            bindings = {.textures = inputs, .output = target, .sync = ComputeSync::ImageTransition};
+            bindEnvironment();
+            return run(Kernel<Params>{shader, p}, grid.width, grid.height);
+        }
+
+        Params contactParams(Params p) const
         {
             const float phase = useTAA() ? float(_taaFrame % 8) * .125f : 0.f;
             p.settings = vec4(_contactLength, _contactStrength, phase,
                               _renderExtent.height / std::tan(.5f * radians(verticalFov)));
             p.material = vec4(cameraNear, cameraFar, 0, 0);
-            return screenPass(_contactPass, p, _targets->hdr, _targets->surfaceInputs(_targets->sceneColor));
+            return p;
+        }
+
+        Result<> drawContactShadows(const Params& p)
+        {
+            return screenPass(_contactPass, contactParams(p), _targets->hdr, _targets->surfaceInputs(_targets->sceneColor));
         }
 
         vec4 fogParameters(float phase) const
@@ -5441,9 +5507,173 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        // Resolve logical slots every frame. A cached plan owns neither DRS targets nor history handles.
+        using GraphInputs = std::array<Texture*, 6>;
+        template<class Plan, class Images, class Label, class Record>
+        Result<> recordGraph(const Plan& plan, const Images& slots, Label label, Record record)
+        {
+            for (const auto& step : plan.steps)
+            {
+                label(step.pass.op);
+                auto* target = slots[step.pass.output.image];
+                GraphInputs inputs{}, before{};
+                for (size_t i = 0; i < step.pass.inputs.size(); ++i)
+                    inputs[i] = slots[step.pass.inputs[i].image];
+                for (size_t i = 0; i < step.sampleBefore.size(); ++i)
+                    before[i] = slots[step.sampleBefore[i]];
+                const std::span<Texture* const> reads{before.data(), step.sampleBefore.size()};
+                // Graphics begin() batches these reads with the color attachment transition.
+                if (step.compute())
+                {
+                    Texture::Batch batch(cmd, batchBarriers);
+                    for (auto* image : reads)
+                        batch.add(image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    batch.add(target, step.outputLayout());
+                }
+                EX_TRY(record(step, target, inputs, reads));
+                if (!step.sampleAfter.empty())
+                {
+                    Texture::Batch batch(cmd, batchBarriers);
+                    for (auto id : step.sampleAfter)
+                        batch.add(slots[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                }
+                if (step.pass.checkpoint)
+                    EX_TRY(gpuCheckpoint(cmd));
+            }
+            return {};
+        }
+
+        Result<> prepareLightingGraph()
+        {
+            const LightingGraph::Key key{_shading, passMode(), useContacts(), _profileShadows};
+            if (_lightingKey == key)
+                return {};
+            if (_compiledGraph)
+            {
+                EX_ASSIGN(_lightingPlan, LightingGraph::compile(key));
+                const auto compute = std::ranges::count_if(_lightingPlan.steps, [](const auto& s) { return s.compute(); });
+                std::printf("Bistro Lighting graph compiled | %s | passes=%zu compute=%zu edges=%zu barriers=%zu\n",
+                            Bistro::shadingName(_shading), _lightingPlan.steps.size(), size_t(compute),
+                            _lightingPlan.edges, _lightingPlan.transitions);
+            }
+            else
+                std::printf("Bistro Lighting graph manual | %s\n", Bistro::shadingName(_shading));
+            _lightingKey = key;
+            return {};
+        }
+
+        void lightingGraphPanel() const
+        {
+            if (!usesGBuffer())
+                return;
+            if (!_compiledGraph)
+            {
+                ImGui::TextDisabled("Lighting graph   |   Manual");
+                return;
+            }
+            if (!ImGui::TreeNode("Lighting graph", "Lighting graph   |   %zu passes   %zu edges   %zu barriers",
+                                 _lightingPlan.steps.size(), _lightingPlan.edges, _lightingPlan.transitions))
+                return;
+            ImGui::TextDisabled("%zu attachment imports   /   * GPU checkpoint", _lightingPlan.sampleImports.size());
+            for (const auto& step : _lightingPlan.steps)
+                ImGui::Text("%-8s %-19s %-13s %s", step.compute() ? "Compute" : "Graphics",
+                            LightingGraph::name(step.pass.op), step.updateStorage() ? "GENERAL R/W" :
+                            step.compute() ? "GENERAL" : "Color", step.pass.checkpoint ? "*" : "");
+            ImGui::TreePop();
+        }
+
+        Result<> drawLightingGraph(const Params& p, float phase)
+        {
+            using G = LightingGraph;
+            using Op = G::Op;
+            if (_rayEnabled)
+            {
+                markPass(cmd, "Ray shadows");
+                EX_TRY(prepareRayShadows(p));
+                if (softShadows())
+                    EX_TRY(prepareShadowFilter());
+            }
+
+            const auto& gb = _targets->gbuffer;
+            const std::array<Texture*, G::Count> slots{
+                gb[0], gb[1], gb[2], _targets->depth, _shadow, previousShadow(), _targets->sunMask,
+                _targets->shadowHistory[_shadowFrame & 1], _targets->filteredMask, _targets->sceneColor, _targets->hdr};
+            const auto sampling = raySampling(phase);
+            DynamicUniformSlice constants{};
+            const auto label = [&](Op op)
+            {
+                if (op == Op::Temporal)
+                    markPass(cmd, "Shadow denoising");
+                if (op == Op::Light || op == Op::Contacts)
+                    markPass(cmd, G::name(op));
+            };
+            return recordGraph(_lightingPlan, slots, label,
+                [&](const G::Compiler::Step& step, Texture* target, const GraphInputs& in,
+                    std::span<Texture* const> before) -> Result<>
+            {
+                constexpr auto sync = ComputeSync::ImageTransition;
+                switch (step.pass.op)
+                {
+                    case Op::Trace:
+                        return recordTrace(p, sampling, in[0], in[1], target, constants, sync);
+                    case Op::Fill:
+                        return recordFill(sampling, in[0], in[1], target, constants, sync);
+                    case Op::Temporal:
+                        return recordTemporal(p, in[0], in[1], in[2], in[3], target);
+                    case Op::Spatial:
+                        EX_TRY(recordSpatial(in[0], target));
+                        _previousVP = p.vp;
+                        ++_shadowFrame;
+                        return {};
+                    case Op::Light:
+                    {
+                        Params light = p;
+                        light.sun.w = _rayEnabled ? 1.f : useContacts() ? -1.f : 0.f;
+                        if (step.compute())
+                            return recordComputeLighting(light, target, in);
+                        return recordScreenPass(_lighting, light, target, in, ScreenMaps::Environment,
+                                                nullptr, before, step.load());
+                    }
+                    case Op::Contacts:
+                        return recordScreenPass(_contactPass, contactParams(p), target, in, ScreenMaps::None,
+                                                nullptr, before, step.load());
+                }
+                return fail(ErrorKind::InvalidState, "Unknown lighting pass");
+            });
+        }
+
+        Result<> drawLightingManual(const Params& p, float phase)
+        {
+            if (usesGBuffer())
+            {
+                if (_rayEnabled)
+                {
+                    markPass(cmd, "Ray shadows");
+                    EX_TRY(traceShadows(p, phase));
+                    EX_TRY(gpuCheckpoint(cmd));
+                    if (softShadows())
+                    {
+                        markPass(cmd, "Shadow denoising");
+                        EX_TRY(denoiseShadows(p));
+                        EX_TRY(gpuCheckpoint(cmd));
+                    }
+                }
+                markPass(cmd, "Deferred lighting");
+                EX_TRY(lightGBuffer(p));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            if (useContacts())
+            {
+                markPass(cmd, "Contact shadows");
+                EX_TRY(drawContactShadows(p));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
+            return {};
+        }
+
         void bloomGraphPanel() const
         {
-            if (!_compiledBloom)
+            if (!_compiledGraph)
             {
                 ImGui::TextDisabled("Bloom graph   |   Manual");
                 return;
@@ -5492,13 +5722,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (_loggedBloom != mode)
             {
                 _loggedBloom = mode;
-                if (_compiledBloom)
+                if (_compiledGraph)
                     std::printf("Bistro Bloom graph compiled | %s | passes=%zu edges=%zu culled=%zu transitions=%zu\n",
                                 bloomModes[size_t(mode)], plan.steps.size(), plan.edges, plan.culled, plan.transitions);
                 else
                     std::printf("Bistro Bloom graph manual | %s\n", bloomModes[size_t(mode)]);
             }
-            if (!_compiledBloom)
+            if (!_compiledGraph)
                 return drawBloomManual(sceneColor, p);
 
             // A cached plan owns no VkImage or descriptor. Bind the current DRS level and
@@ -5509,19 +5739,15 @@ namespace Eugenix::Vulkan::Tutorial
             imagesById[BloomGraph::lens] = _targets->lens;
             const float exposure = useAutoExposure() ? 0.f : _exposure;
             auto* meter = _exposureSlots[_frameIndex].buffer;
-            for (const auto& step : plan.steps)
+            return recordGraph(plan, imagesById, [](BloomGraph::Op) {},
+                [&](const BloomGraph::Compiler::Step& step, Texture* target, const GraphInputs& inputs,
+                    std::span<Texture* const> before) -> Result<>
             {
                 const auto& pass = step.pass;
-                auto* target = imagesById[pass.output.image];
-                std::array<Texture*, BloomGraph::Compiler::maxInputs> inputs{}, before{};
-                for (size_t i = 0; i < pass.inputs.size(); ++i)
-                    inputs[i] = imagesById[pass.inputs[i].image];
-                for (size_t i = 0; i < step.sampleBefore.size(); ++i)
-                    before[i] = imagesById[step.sampleBefore[i]];
                 const auto record = [&](auto& shader, const auto& params, Buffer* buffer = nullptr)
                 {
                     return recordScreenPass(shader, params, target, inputs, ScreenMaps::None, buffer,
-                                            {before.data(), step.sampleBefore.size()}, step.load());
+                                            before, step.load());
                 };
                 using Op = BloomGraph::Op;
                 switch (pass.op)
@@ -5544,16 +5770,8 @@ namespace Eugenix::Vulkan::Tutorial
                         EX_TRY(record(_lensPass, vec4(_streaks, _ghosts, exposure, float(width()) / height()), meter));
                         break;
                 }
-                if (!step.sampleAfter.empty())
-                {
-                    Texture::Batch batch(cmd, batchBarriers);
-                    for (auto id : step.sampleAfter)
-                        batch.add(imagesById[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                }
-                if (pass.checkpoint)
-                    EX_TRY(gpuCheckpoint(cmd));
-            }
-            return {};
+                return {};
+            });
         }
 
         Result<> drawBloomManual(Texture* sceneColor, const Params& p)
@@ -5804,33 +6022,15 @@ namespace Eugenix::Vulkan::Tutorial
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
+            if (usesGBuffer())
+                EX_TRY(prepareLightingGraph());
             markPass(cmd, "City geometry and raster shadows");
             EX_TRY(renderCity(p, visibility));
             EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
-            if (usesGBuffer())
-            {
-                if (_rayEnabled)
-                {
-                    markPass(cmd, "Ray shadows");
-                    EX_TRY(traceShadows(p, phase));
-                    EX_TRY(gpuCheckpoint(cmd));
-                    if (softShadows())
-                    {
-                        markPass(cmd, "Shadow denoising");
-                        EX_TRY(denoiseShadows(p));
-                        EX_TRY(gpuCheckpoint(cmd));
-                    }
-                }
-                markPass(cmd, "Deferred lighting");
-                EX_TRY(lightGBuffer(p));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (useContacts())
-            {
-                markPass(cmd, "Contact shadows");
-                EX_TRY(drawContactShadows(p));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
+            if (_compiledGraph && usesGBuffer())
+                EX_TRY(drawLightingGraph(p, phase));
+            else
+                EX_TRY(drawLightingManual(p, phase));
             if (useSSR())
             {
                 markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
@@ -6153,7 +6353,9 @@ namespace Eugenix::Vulkan::Tutorial
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
         static constexpr size_t classicLevels = BloomGraph::classicLevels;
-        bool _compiledBloom{};
+        bool _compiledGraph{};
+        std::optional<LightingGraph::Key> _lightingKey;
+        LightingGraph::Plan _lightingPlan;
         std::array<BloomGraph::Plan, std::size(bloomModes)> _bloomPlans;
         std::optional<Bloom> _loggedBloom;
         Bloom _bloomMode = Bloom::Lens;
