@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GeometryCache.h"
+#include "Render/Vulkan/TransientImagePool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Viewpoint.h"
@@ -842,6 +843,10 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            const auto aliasing = Bistro::environment("EUGENIX_BISTRO_ALIASING");
+            if (!aliasing.empty() && aliasing != "on" && aliasing != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on or off");
+            _aliasing = aliasing != "off";
             const auto barriers = Bistro::environment("EUGENIX_BISTRO_BARRIERS");
             if (!barriers.empty() && barriers != "scoped" && barriers != "broad" && barriers != "batched")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be batched, scoped or broad");
@@ -1493,11 +1498,17 @@ namespace Eugenix::Vulkan::Tutorial
         struct SceneTargets
         {
             Texture *sceneColor{}, *depth{}, *hdr{}, *air{}, *lens{};
+            TransientImagePool::Slot* atmosphereSlot{};
             std::array<Texture*, 6> bloom{};
             std::array<Texture*, 3> gbuffer{};
             Texture *pyramid{}, *atlas{}, *ssrColor{}, *ssrReceiver{}, *ssrReference{}, *aoRaw{};
             Texture *sunMask{}, *filteredMask{};
             std::array<Texture*, 2> shadowHistory{}, ssrHistory{}, giHistory{}, aoHistory{};
+
+            bool sharedAO() const
+            {
+                return atmosphereSlot && aoRaw == &atmosphereSlot->alias;
+            }
 
             std::array<Texture*, 6> surfaceInputs(Texture* extra) const
             {
@@ -1629,6 +1640,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _hasShelter = _initialShelter;
                 _local.ready = _lightingReady = false;
             }
+            _transients.clear();
             _targetSets = {};
             _targets = nullptr;
             _taaHistory = {};
@@ -1676,7 +1688,24 @@ namespace Eugenix::Vulkan::Tutorial
             }
             EX_ASSIGN(_targets->lens, texture(_targets->bloom[1]->extent));
             _bloomUp.program.blend = Blend::Alpha;
-            EX_ASSIGN(_targets->air, texture(_targets->bloom.front()->extent));
+            const auto half = _targets->bloom.front()->extent;
+            if (_aliasing && temporalGTAO() && !inspectingImage("GTAO raw"))
+            {
+                EX_ASSIGN(_targets->atmosphereSlot,
+                          _transients.createPair(_physicalDevice, _device, _deviceMemoryProperties, half, imageBarriers));
+            }
+            if (auto* slot = _targets->atmosphereSlot)
+            {
+                _targets->air = &slot->owner;
+                _targets->aoRaw = &slot->alias;
+                _debug.name(VK_OBJECT_TYPE_IMAGE, slot->owner.handle(), "Bistro atmosphere");
+                _debug.name(VK_OBJECT_TYPE_IMAGE, slot->alias.handle(), "Bistro GTAO raw (alias)");
+            }
+            else
+                EX_ASSIGN(_targets->air, texture(half));
+            std::printf("Bistro transient images %s | %ux%u | saved=%llu\n",
+                        _targets->sharedAO() ? "shared" : "separate", half.width, half.height,
+                        _targets->sharedAO() ? _targets->air->allocationBytes() : 0ull);
             auto& targets = _profiler.memory.targets;
             targets += _targets->hdr->allocationBytes() + _targets->depth->allocationBytes() +
                        _targets->air->allocationBytes() + _targets->lens->allocationBytes();
@@ -2921,6 +2950,14 @@ namespace Eugenix::Vulkan::Tutorial
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
                 ImGui::TextDisabled("Image barriers   |   %s",
                                     batchBarriers ? "Batched" : imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
+                if (_targets && useGTAO())
+                {
+                    if (_targets->sharedAO())
+                        ImGui::TextDisabled("Transient images   |   GTAO + atmosphere share %.2f MiB",
+                                            Bistro::VideoMemory::mib(_targets->air->allocationBytes()));
+                    else
+                        ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
+                }
                 drawPipelineStats();
                 if (!_reload.status.empty())
                 {
@@ -4768,6 +4805,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void releaseSample() override
         {
+            _transients.clear();
             _meshQueries.destroy(_device);
             _rays.reset();
         }
@@ -5052,8 +5090,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (useGTAO())
             {
                 const auto size = _targets->air->extent;
-                if (!_targets->aoRaw)
+                // Spatial GTAO is sampled while atmosphere is written. Inspection also needs
+                // raw AO after postprocessing. Keep the independent target until the next resize.
+                const bool preserve = !temporalGTAO() || inspectingImage("GTAO raw");
+                if (!_targets->aoRaw || (_targets->sharedAO() && preserve))
                 {
+                    if (_targets->sharedAO())
+                        std::puts("Bistro transient images separate | preserving GTAO raw | saved=0");
                     EX_ASSIGN(_targets->aoRaw, texture(size));
                     _profiler.memory.targets += _targets->aoRaw->allocationBytes();
                 }
@@ -5091,6 +5134,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareCloudShadow(p));
             p.settings.w = useGTAO() ? 1.f : 0.f;
             p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
+            // The temporal pass has consumed raw AO and published visibility in an independent history.
             return screenPass(_atmosphere, p, _targets->air,
                               {_targets->depth, _shadow, visibility, (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow,
                                useGodRays() && useClouds() ? _cloudShadow : _shadow});
@@ -5878,6 +5922,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Resolution::Sample> _resolutionSlots;
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
+        TransientImagePool _transients;
+        bool _aliasing{};
         Texture *_displayMotion{}, *_displayScratch{};
         Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};
         Pass<TemporalFrame> _tsrResolve{{"screen.vert", "BistroTSR.frag"}};

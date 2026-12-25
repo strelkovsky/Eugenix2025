@@ -396,6 +396,11 @@ if(BUILD_TESTING)
                 set_tests_properties(BistroBarriers PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE
                     ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
+                add_test(NAME BistroAliasing COMMAND Python3::Interpreter
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/AliasingChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+                set_tests_properties(BistroAliasing PROPERTIES TIMEOUT 390 RUN_SERIAL TRUE
+                    ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1" FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
                 add_test(NAME BistroPipelineCache COMMAND Python3::Interpreter
                     "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GfxBenchmark/PipelineCacheChecks.py" "$<TARGET_FILE:VulkanSandbox>")
                 set_tests_properties(BistroPipelineCache PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE

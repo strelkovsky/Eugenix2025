@@ -124,13 +124,20 @@ namespace Eugenix::Vulkan
                 return it == buffers.end() ? nullptr : it->second;
             };
             for (const auto& a : snapshot.allocations)
-                if (auto* item = find(a.resource.image, a.resource.buffer))
+            {
+                const auto attach = [&](Item* item)
                 {
+                    if (!item)
+                        return;
                     item->allocation = a.id;
                     item->bytes = a.bytes;
                     item->memoryType = a.type;
                     item->origin = a.resource.origin;
-                }
+                };
+                attach(find(a.resource.image, a.resource.buffer));
+                if (a.resource.alias)
+                    attach(find(a.resource.alias, {}));
+            }
 
             size_t order = 0, next = 0;
             for (size_t i = 0; i <= f.calls.rows.size(); ++i)

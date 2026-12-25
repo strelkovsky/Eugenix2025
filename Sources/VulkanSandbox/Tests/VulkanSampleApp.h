@@ -296,6 +296,11 @@ namespace Eugenix::Vulkan
 
         virtual void showShaderError() {}
 
+        bool inspectingImage(std::string_view name) const
+        {
+            return _inspector.open && _inspector.selected.name == name;
+        }
+
         virtual void resources(ResourceCatalog&) {}
 
         void inspectFrame(VkCommandBuffer cmd)

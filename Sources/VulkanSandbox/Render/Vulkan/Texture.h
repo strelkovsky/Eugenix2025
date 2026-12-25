@@ -139,7 +139,7 @@ namespace Eugenix::Vulkan
             return image;
         }
 
-        // The dedicated allocation includes all levels, layers and driver alignment.
+        // Bytes owned by this wrapper, including driver alignment. A borrowing alias owns zero.
         VkDeviceSize allocationBytes() const
         {
             return _allocationBytes;
@@ -201,6 +201,12 @@ namespace Eugenix::Vulkan
 
             void add(Texture* texture, VkImageLayout next)
             {
+                if (texture->_alias)
+                {
+                    flush();
+                    texture->transition(_cmd, next, _origin);
+                    return;
+                }
                 if (!_enabled || !texture->device || texture->mode != BarrierMode::FragmentCompute)
                 {
                     flush();
@@ -283,7 +289,10 @@ namespace Eugenix::Vulkan
         std::array<VkImageView, 6> faces{};
 
       private:
-        VkImageMemoryBarrier2 imageBarrier(VkImageLayout next) const
+        friend class TransientImagePool;
+        Texture* _alias{};
+
+        VkImageMemoryBarrier2 imageBarrier(VkImageLayout next)
         {
             // Each offscreen pass consumes complete images, including all six cube faces.
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
@@ -293,6 +302,15 @@ namespace Eugenix::Vulkan
             b.oldLayout = layout;
             b.newLayout = next;
             ImageScope::apply(b, mode);
+            if (_alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED)
+            {
+                // Both images cover the exact same subresources. Discard on handoff, but
+                // still order the transition after all prior reads/writes (also across submits).
+                b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                b.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+                _alias->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+            }
             return b;
         }
 
@@ -319,7 +337,12 @@ namespace Eugenix::Vulkan
             const Memory::Resource resource{.kind = kind, .image = image, .extent = ci.extent, .origin = origin};
             EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
             _allocationBytes = req.size;
-            EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
+            return bindImage(memory);
+        }
+
+        Result<> bindImage(VkDeviceMemory backing)
+        {
+            EX_TRY(checkResult(vkBindImageMemory(device, image, backing, 0), "vkBindImageMemory"));
             auto viewInfo = viewDescription();
             EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
             return {};

@@ -10,6 +10,7 @@ namespace Eugenix::Vulkan
         using Frame = ResourceHistory::Frame;
         using Span = ResourceLifetime::Span;
         static constexpr auto none = RenderGraph::none;
+        static constexpr ImVec4 purple{.82f, .66f, 1, 1};
         static constexpr ImVec4 cyan{.39f, .84f, 1, 1}, gold{1, .77f, .4f, 1}, mint{.44f, .92f, .73f, 1};
 
       public:
@@ -98,8 +99,9 @@ namespace Eugenix::Vulkan
             size_t logged = 0;
             for (const auto& s : _model.spans)
                 if (s.used() && (++logged <= 8 || s.name == _name || f.items.at(s.name).transientFormat))
-                    std::printf("  Lifetime %s nodes=%zu..%zu slot=%zu external=%d unknown=%d\n", s.name.c_str(),
-                                s.first + 1, s.last + 1, _model.candidate(s) ? s.slot + 1 : 0, s.external, s.unknown);
+                    std::printf("  Lifetime %s nodes=%zu..%zu slot=%zu external=%d unknown=%d allocation=%llu shared=%d\n", s.name.c_str(),
+                                s.first + 1, s.last + 1, _model.candidate(s) ? s.slot + 1 : 0, s.external, s.unknown,
+                                f.items.at(s.name).allocation, s.shared);
             std::fflush(stdout);
         }
 
@@ -115,7 +117,7 @@ namespace Eugenix::Vulkan
                 ImGui::TextColored(mint, "   Eligible  %.2f MiB    |    %zu alias groups    |    Potential savings  %.2f MiB",
                                    mib(_model.eligible), _model.groups, mib(_model.savings));
             ImGui::SetNextItemWidth(145);
-            ImGui::Combo("##Kind", &_mode, "Used\0Temporary\0Alias candidates\0Images\0Buffers\0Unobserved\0All resources\0");
+            ImGui::Combo("##Kind", &_mode, "Used\0Temporary\0Alias candidates\0Images\0Buffers\0Unobserved\0All resources\0Shared memory\0");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(185);
             if (ImGui::InputTextWithHint("##Search", "Filter resources...", _filter.InputBuf, sizeof(_filter.InputBuf)))
@@ -134,12 +136,14 @@ namespace Eugenix::Vulkan
             if (id != none)
                 ImGui::Text("%s N%zu  %s  (%.2f MiB)", _node == none ? "Peak" : "Live at", id + 1,
                             _model.graph.nodes[id].name.c_str(), mib(_model.liveBytes[id]));
-            ImGui::TextDisabled("Recording order   /   Click a column to freeze and isolate live resources   /   %zu untracked",
+            ImGui::TextDisabled("Click a column to freeze and filter   /   %zu untracked",
                                 _model.untracked);
             ImGui::SameLine();
             ImGui::TextColored(cyan, "   Temporary");
             ImGui::SameLine();
             ImGui::TextColored(mint, "   Alias candidate");
+            ImGui::SameLine();
+            ImGui::TextColored(purple, "   Shared memory");
             ImGui::SameLine();
             ImGui::TextColored(gold, "   Write");
             ImGui::SameLine();
@@ -157,7 +161,7 @@ namespace Eugenix::Vulkan
                 if ((_node != none && !s.live(_node)) || !_filter.PassFilter(s.name.c_str()) ||
                     (_mode == 0 && !s.used()) || (_mode == 1 && !item.transientFormat) ||
                     (_mode == 2 && !_model.candidate(s)) || (_mode == 3 && !item.image) ||
-                    (_mode == 4 && item.image) || (_mode == 5 && s.used()))
+                    (_mode == 4 && item.image) || (_mode == 5 && s.used()) || (_mode == 7 && !s.shared))
                     continue;
                 _rows.push_back(i);
                 if (s.name == _name)
@@ -170,7 +174,9 @@ namespace Eugenix::Vulkan
                 });
             if (selected == none && !_rows.empty())
             {
-                auto it = std::ranges::find_if(_rows, [&](size_t i) { return _model.candidate(_model.spans[i]); });
+                auto it = std::ranges::find_if(_rows, [&](size_t i) { return _model.spans[i].shared; });
+                if (it == _rows.end())
+                    it = std::ranges::find_if(_rows, [&](size_t i) { return _model.candidate(_model.spans[i]); });
                 selected = it == _rows.end() ? _rows.front() : *it;
                 _name = _model.spans[selected].name;
             }
@@ -291,7 +297,8 @@ namespace Eugenix::Vulkan
                     if (s.used())
                         ImGui::Text("%zu - %zu", s.first + 1, s.last + 1);
                     ImGui::TableNextColumn();
-                    const auto color = _model.candidate(s) ? mint : item.transientFormat ? cyan : ImVec4(.44f,.53f,.67f,1);
+                    const auto color = s.shared ? purple : _model.candidate(s) ? mint :
+                                       item.transientFormat ? cyan : ImVec4(.44f, .53f, .67f, 1);
                     chart(&s, ImGui::GetColorU32(color), paused);
                     ImGui::PopID();
                 }
@@ -323,7 +330,16 @@ namespace Eugenix::Vulkan
             if (s.used())
                 ImGui::Text("N%zu  %s    ->    N%zu  %s", s.first + 1, _model.graph.nodes[s.first].name.c_str(),
                             s.last + 1, _model.graph.nodes[s.last].name.c_str());
-            if (_model.candidate(s))
+            if (s.shared)
+            {
+                std::string names;
+                for (const auto& other : _model.spans)
+                    if (other.shared && f.items.at(other.name).allocation == item.allocation)
+                        names += (names.empty() ? "" : "  /  ") + other.name;
+                ImGui::TextColored(purple, "Shared allocation #%llu   /   %.2f MiB   /   %s",
+                                   item.allocation, mib(item.bytes), names.c_str());
+            }
+            else if (_model.candidate(s))
             {
                 const auto& slot = _model.slots[s.slot];
                 std::string names;
@@ -334,7 +350,7 @@ namespace Eugenix::Vulkan
             }
             else
                 ImGui::TextDisabled("Aliasing: %s", f.omitted ? "Partial trace" : !s.used() ? "No observed use" :
-                    !item.allocation || !item.bytes ? "Unknown allocation" : s.shared ? "Shared allocation" :
+                    !item.allocation || !item.bytes ? "Unknown allocation" :
                     s.unknown ? "Unknown storage access" : s.external ? "Reads external contents" :
                     !item.transientFormat ? "Outside temporary color targets" : "No matching disjoint interval");
             ImGui::TextDisabled("Observed accesses only. Single-frame estimates exclude GPU overlap. Allocations stay unchanged.");

@@ -367,6 +367,8 @@ namespace Eugenix::Vulkan
                 ImGui::BeginTooltip();
                 ImGui::Text("%s   #%llu", name ? name->c_str() : names[kind], a.id);
                 ImGui::Text("%llu bytes   /   memory type %u", a.bytes, a.type);
+                if (a.resource.alias)
+                    ImGui::TextUnformatted("Transient image pair / shared allocation");
                 const auto size = a.resource.extent;
                 if (a.resource.image)
                     ImGui::Text("Extent %u x %u x %u", size.width, size.height, size.depth);

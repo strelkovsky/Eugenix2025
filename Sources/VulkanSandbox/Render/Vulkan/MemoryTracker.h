@@ -42,6 +42,7 @@ namespace Eugenix::Vulkan::Memory
         VkExtent3D extent{};
         VkBufferUsageFlags usage{};
         std::source_location origin{};
+        VkImage alias{}; // Optional second image at the same offset, no additional allocation.
     };
 
     struct Allocation

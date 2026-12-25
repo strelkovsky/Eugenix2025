@@ -12,7 +12,7 @@ int main()
     const auto cmd = reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
     const auto image = reinterpret_cast<VkImage>(uintptr_t(2));
     const auto buffer = reinterpret_cast<VkBuffer>(uintptr_t(3));
-    struct Image { VkImage handle() const { return reinterpret_cast<VkImage>(uintptr_t(2)); } } texture;
+    struct Image { VkImage value; VkImage handle() const { return value; } } texture{image};
     struct Buffer { VkBuffer handle() const { return reinterpret_cast<VkBuffer>(uintptr_t(3)); } } data;
     struct Entry { std::string name; Image* image{}; Buffer* buffer{}; VkFormat transientFormat{}; };
     const Entry list[] = {{"Color", &texture, nullptr, VK_FORMAT_R8G8B8A8_UNORM}, {"Args", nullptr, &data}};
@@ -121,6 +121,17 @@ int main()
     CHECK(captured.events.size() == 2 && captured.events[0].call == 1 && captured.events[1].call == 2);
     CHECK(captured.events[0].batchIndex == 2 && captured.events[0].batchSize == 2 && captured.events[0].mip == 2);
     CHECK(captured.events[0].dstAccess == VK_ACCESS_2_SHADER_SAMPLED_READ_BIT && captured.events[1].batchSize == 1);
+    history.clear();
+
+    // Two VkImages can name one allocation without merging their access histories.
+    const auto alias = reinterpret_cast<VkImage>(uintptr_t(4));
+    Image other{alias};
+    const Entry pair[] = {{"Owner", &texture}, {"Alias", &other}};
+    snapshot.allocations[0].resource.alias = alias;
+    history.push({101}, {}, pair, snapshot);
+    const auto& shared = history.at(0).items;
+    CHECK(shared.at("Owner").allocation == 9 && shared.at("Alias").allocation == 9);
+    CHECK(shared.at("Alias").bytes == 2048);
     history.clear();
 
     // Check truncation and the aggregate budget independently of the 60-frame capacity.
