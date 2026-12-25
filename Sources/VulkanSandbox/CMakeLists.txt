@@ -228,6 +228,12 @@ if(BUILD_TESTING)
     target_link_libraries(CameraChecks PRIVATE glfw)
     add_test(NAME CameraControls COMMAND CameraChecks)
 
+    add_executable(DrawTraceChecks Tests/DrawTraceChecks.cpp)
+    target_compile_features(DrawTraceChecks PRIVATE cxx_std_23)
+    target_include_directories(DrawTraceChecks PRIVATE .)
+    target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
+    add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
     add_executable(PipelineCatalogChecks Tests/PipelineCatalogChecks.cpp)
     target_compile_features(PipelineCatalogChecks PRIVATE cxx_std_23)
     target_include_directories(PipelineCatalogChecks PRIVATE .)
@@ -1067,6 +1073,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME DrawInspector COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/DrawInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(DrawInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME PipelineInspector COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PipelineInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${assetRoot}")
             set_tests_properties(PipelineInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE

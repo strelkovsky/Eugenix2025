@@ -50,7 +50,7 @@ namespace Eugenix::Vulkan
 			vkCmdSetViewport(cmdBuffer, 0, 1, &viewport);
 			vkCmdSetScissor(cmdBuffer, 0, 1, &scissor);
 			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
-			vkCmdDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
+			issueDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
 			_stats.draw(static_cast<uint32_t>(Render::triangleVertices.size()));
 			_ui.draw(cmdBuffer);
 			vkCmdEndRenderPass(cmdBuffer);

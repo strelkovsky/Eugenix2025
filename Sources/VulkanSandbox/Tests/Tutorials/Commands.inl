@@ -171,14 +171,14 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     // Capture the logical bindings even on descriptor-cache hits and descriptor heap paths.
     if (_passes.active())
     {
-        _passes.buffer(key.buffers[0].buffer);
-        _passes.buffer(key.buffers[5].buffer);
+        _passes.buffer(key.buffers[0].buffer, PassInspector::Access::Input, 0, key.buffers[0].offset + offset);
+        _passes.buffer(key.buffers[5].buffer, PassInspector::Access::Input, 14, key.buffers[5].offset);
         for (uint32_t i = 0; i < in.storageAccess.size(); ++i)
             if (sources[i])
-                _passes.buffer(sources[i]->handle(), in.storageAccess[i]);
+                _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1));
         for (uint32_t i = 0; i < 12; ++i)
             _passes.image(in.image(i), i == 7 ? PassInspector::Access::Target : PassInspector::Access::Input,
-                          in.mip(i));
+                          in.mip(i), 0, int(i + 5));
     }
 
     uint32_t sampledImages = 0;
@@ -255,7 +255,7 @@ Result<> draw(const Program& program, const Inputs& inputs, const Push& values, 
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
     EX_TRY(bind(inputs));
     push(values);
-    vkCmdDraw(cmd, count, instances, 0, 0);
+    issueDraw(cmd, count, instances, 0, 0);
     _stats.draw(count, instances, program.inputTopology());
     return {};
 }
@@ -315,7 +315,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
                 VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
         firstDispatch = false;
     }
-    vkCmdDispatch(cmd, x, y, z);
+    issueDispatch(cmd, x, y, z);
     ++_stats.dispatches;
     _passes.end(cmd, _stats.drawCalls);
     barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,

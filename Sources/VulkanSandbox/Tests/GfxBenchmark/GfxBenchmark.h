@@ -4101,9 +4101,8 @@ namespace Eugenix::Vulkan::Tutorial
             _depthOnly.params = p;
             cameraFiltering(_depthOnly.params);
             EX_TRY(bindDraw());
-            _passes.buffer(slot.occluders->handle());
-            vkCmdDrawIndexedIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
-                                     sizeof(VkDrawIndexedIndirectCommand));
+            issueIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
+                          sizeof(VkDrawIndexedIndirectCommand));
             ++_stats.drawCalls;
             end();
             sample(_targets->depth);
@@ -4367,25 +4366,23 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 EX_TRY(bindDraw());
                 const auto commands = slot.gathered->handle();
-                _passes.buffer(commands);
                 if (slot.meshShader)
                 {
                     const uint32_t query = _frameIndex * 2 + (stream == Stream::Late);
                     if (slot.meshQueryCount)
                         vkCmdBeginQuery(cmd, _meshQueries.pool, query, 0);
-                    _drawMesh(cmd, commands, 0, 1, sizeof(VkDrawMeshTasksIndirectCommandEXT));
+                    issueMeshIndirect(_drawMesh, cmd, commands, 0, 1, sizeof(VkDrawMeshTasksIndirectCommandEXT));
                     if (slot.meshQueryCount)
                         vkCmdEndQuery(cmd, _meshQueries.pool, query);
                 }
                 else
-                    vkCmdDrawIndexedIndirectCount(cmd, commands, 0, commands, VkDeviceSize(capacity) * stride,
-                                                  capacity, stride);
+                    issueIndirectCount(cmd, commands, 0, commands, VkDeviceSize(capacity) * stride,
+                                       capacity, stride);
                 ++visibility.draws;
                 ++_stats.drawCalls;
                 return {};
             }
 
-            _passes.buffer(slot.commands->handle());
             for (size_t i = 0; i < _groups.size(); ++i)
             {
                 const auto& group = _groups[i];
@@ -4393,10 +4390,10 @@ namespace Eugenix::Vulkan::Tutorial
                 if (slot.compact)
                 {
                     const VkDeviceSize countOffset = (_primitives.size() + i) * stride;
-                    vkCmdDrawIndexedIndirectCount(cmd, slot.commands->handle(),
-                                                  VkDeviceSize(group.primitiveStart) * stride,
-                                                  slot.commands->handle(), countOffset,
-                                                  group.primitiveCount, stride);
+                    issueIndirectCount(cmd, slot.commands->handle(),
+                                       VkDeviceSize(group.primitiveStart) * stride,
+                                       slot.commands->handle(), countOffset,
+                                       group.primitiveCount, stride);
                     ++visibility.draws;
                     ++_stats.drawCalls;
                     continue;
@@ -4407,8 +4404,8 @@ namespace Eugenix::Vulkan::Tutorial
                 while (remaining)
                 {
                     const auto count = std::min(remaining, _maxIndirectCount);
-                    vkCmdDrawIndexedIndirect(cmd, slot.commands->handle(), VkDeviceSize(first) * stride,
-                                             count, stride);
+                    issueIndirect(cmd, slot.commands->handle(), VkDeviceSize(first) * stride,
+                                  count, stride);
                     ++visibility.draws;
                     ++_stats.drawCalls;
                     first += count;

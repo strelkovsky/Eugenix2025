@@ -54,7 +54,7 @@ Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews 
                     const VkViewport tile{(i % 2) * w, (i / 2) * h, w, h, 0, 1};
                     vkCmdSetViewport(cmd, 0, 1, &tile);
                 }
-                vkCmdDraw(cmd, uint32_t(count), 1, 0, 0);
+                issueDraw(cmd, uint32_t(count), 1, 0, 0);
                 _stats.draw(uint32_t(count), 1, program.topology);
             }
             debugCursor += count;

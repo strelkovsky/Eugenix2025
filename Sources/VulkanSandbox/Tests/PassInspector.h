@@ -5,6 +5,7 @@
 #include "Render/Vulkan/GpuTimestamps.h"
 #include "ResourceInspector.h"
 #include "GpuTimeline.h"
+#include "DrawTrace.h"
 
 namespace Eugenix::Vulkan
 {
@@ -12,12 +13,13 @@ namespace Eugenix::Vulkan
     class PassInspector
     {
       public:
-        enum class Access { Storage, Input, Target };
+        using Access = DrawTrace::Access;
+        DrawTrace calls;
         static constexpr size_t limit = 256;
         bool open{};
 
-        bool recording() const { return _frame != nullptr; }
-        bool active() const { return _pass != nullptr; }
+        bool recording() const { return _frame != nullptr || calls.recording(); }
+        bool active() const { return _pass != nullptr || calls.active(); }
 
         Result<> start(VkPhysicalDevice gpu, VkDevice device, uint32_t family, uint32_t count,
                        VkCommandBuffer cmd, unsigned slot, uint64_t number)
@@ -39,6 +41,7 @@ namespace Eugenix::Vulkan
         void begin(VkCommandBuffer cmd, unsigned draws, std::string_view name = {},
                    VkExtent3D groups = {})
         {
+            calls.begin(name);
             if (!_frame)
                 return;
             if (_frame->rows.size() == limit || !_queries.checkpoint(cmd, _slot))
@@ -63,36 +66,47 @@ namespace Eugenix::Vulkan
                 _pass->shaders.push_back(stage);
         }
 
-        void image(const Texture* texture, Access access, unsigned mip = 0, unsigned layer = 0)
+        void image(const Texture* texture, Access access, unsigned mip = 0, unsigned layer = 0, int binding = -1)
         {
-            if (!_pass || !texture)
+            if (!texture)
                 return;
             if (mip == VK_REMAINING_MIP_LEVELS)
                 mip = 0;
+            if (access == Access::Target || binding >= 0)
+                calls.image(texture->handle(), access, mip, layer, binding);
             if (access == Access::Target && (texture->levels > 1 || texture->layers == 6))
             {
+                std::string suffix;
                 if (texture->levels > 1)
-                    _pass->suffix = std::format("   mip {}", mip);
-                if (texture->layers == 6 && !_pass->groups.width)
-                    _pass->suffix += std::format("   face {}", layer);
+                    suffix = std::format("   mip {}", mip);
+                if (texture->layers == 6 && binding < 0)
+                    suffix += std::format("   face {}", layer);
+                if (_pass)
+                    _pass->suffix = suffix;
+                calls.suffix(std::move(suffix));
             }
-            _bindings.back().insert({access, texture->handle(), {}, mip, layer});
+            if (_pass)
+                _bindings.back().insert({access, texture->handle(), {}, mip, layer});
         }
 
-        void buffer(VkBuffer handle, Access access = Access::Input)
+        void buffer(VkBuffer handle, Access access = Access::Input, int binding = -1, VkDeviceSize offset = 0)
         {
+            if (binding >= 0)
+                calls.buffer(handle, access, uint32_t(binding), offset);
             if (_pass && handle)
                 _bindings.back().insert({access, {}, handle});
         }
 
         void backbuffer()
         {
+            calls.screen();
             if (_pass)
                 _pass->screen = true;
         }
 
         void end(VkCommandBuffer cmd, unsigned draws)
         {
+            calls.end();
             if (!_pass)
                 return;
             if (!_queries.checkpoint(cmd, _slot))
@@ -106,7 +120,8 @@ namespace Eugenix::Vulkan
         // Resolve handles before frameStorage rotates its buffers. Published rows contain only values.
         void finish(VkCommandBuffer cmd, const ResourceCatalog& list)
         {
-            _queries.end(cmd, _slot);
+            if (_frame)
+                _queries.end(cmd, _slot);
             std::unordered_map<VkImage, const std::string*> images;
             std::unordered_map<VkBuffer, const std::string*> buffers;
             for (const auto& entry : list.entries)
@@ -116,6 +131,8 @@ namespace Eugenix::Vulkan
                 else
                     buffers.emplace(entry.buffer->handle(), &entry.name);
             }
+            if (calls.recording())
+                calls.finish(images, buffers);
             for (size_t i = 0; i < _bindings.size(); ++i)
             {
                 auto& row = _frame->rows[i];

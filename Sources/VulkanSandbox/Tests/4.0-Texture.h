@@ -108,9 +108,11 @@ namespace Eugenix::Vulkan
 			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
 			bindIndexBuffer(cmdBuffer, _indexBuffer, 0, VK_INDEX_TYPE_UINT16);
 			vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipelineLayout, 0, 1, &m_descriptorSets[_frameIndex], 0, nullptr);
+			_passes.calls.buffer(_uniformBuffers[_frameIndex].handle(), DrawTrace::Access::Input, 0);
+			_passes.calls.image(_texture->handle(), DrawTrace::Access::Input, 0, 0, 1);
 			_stats.bindSet(1, 1);
 
-			vkCmdDrawIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
+			issueIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
 			_stats.draw(static_cast<uint32_t>(Render::quad_indices.size()));
 			_ui.draw(cmdBuffer);
 			vkCmdEndRenderPass(cmdBuffer);

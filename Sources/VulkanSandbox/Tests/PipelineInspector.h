@@ -17,6 +17,15 @@ namespace Eugenix::Vulkan
       public:
         bool open{};
 
+        void select(uint64_t id)
+        {
+            _selected = id;
+            _type = 0;
+            _bound = false;
+            _filter.Clear();
+            _focus = open = true;
+        }
+
         void draw(const PipelineCache& cache)
         {
             if (!open)
@@ -48,6 +57,8 @@ namespace Eugenix::Vulkan
                 std::fflush(stdout);
             }
 
+            if (_focus)
+                ImGui::SetNextWindowFocus();
             const auto size = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowSize({std::min(1120.f, size.x - 24), std::min(720.f, size.y - 24)}, ImGuiCond_Appearing);
             ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
@@ -104,7 +115,16 @@ namespace Eugenix::Vulkan
                     }
                     ImGui::PopID();
                     if (_selected == p->id)
+                    {
                         selected = p;
+                        if (_focus)
+                        {
+                            ImGui::SetScrollHereY();
+                            _focus = false;
+                            std::printf("GPU pipeline selected: #%llu %s\n", p->id, label(*p));
+                            std::fflush(stdout);
+                        }
+                    }
                 }
                 ImGui::EndChild();
                 ImGui::EndChild();
@@ -124,7 +144,7 @@ namespace Eugenix::Vulkan
         ImGuiTextFilter _filter;
         uint64_t _selected{}, _logged{};
         int _type{};
-        bool _bound{}, _sortTime{};
+        bool _bound{}, _sortTime{}, _focus{};
 
         static const char* label(const Record& p)
         {

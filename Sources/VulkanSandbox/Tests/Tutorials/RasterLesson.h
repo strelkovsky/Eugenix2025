@@ -245,7 +245,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
         {
             EX_TRY(bindDraw());
-            vkCmdDraw(cmd, n, instances, first, 0);
+            issueDraw(cmd, n, instances, first, 0);
             _stats.draw(n, instances, active->inputTopology());
             return {};
         }
@@ -292,7 +292,7 @@ namespace Eugenix::Vulkan::Tutorial
                     auto inputs = bindings;
                     inputs.instances = sceneInstances;
                     EX_TRY(bindDraw(std::move(variant), inputs));
-                    vkCmdDrawIndexed(cmd, indexCount, count, 0, 0, instanceCursor);
+                    issueIndexed(cmd, indexCount, count, 0, 0, instanceCursor);
                     _stats.draw(indexCount, count, pass.program.inputTopology());
                     instanceCursor += count;
                     ++stats.instancedDraws;
@@ -342,7 +342,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Reuse a single material and uniform binding for multiple disjoint index ranges.
         void drawIndexedBound(uint32_t n, uint32_t instances, uint32_t first, int base)
         {
-            vkCmdDrawIndexed(cmd, n, instances, first, base, 0);
+            issueIndexed(cmd, n, instances, first, base, 0);
             _stats.draw(n, instances, active->inputTopology());
         }
         Result<> present() override

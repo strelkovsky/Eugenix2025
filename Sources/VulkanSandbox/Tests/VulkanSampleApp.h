@@ -17,7 +17,7 @@
 #include "ResourceInspector.h"
 #include "PassInspector.h"
 #include "MemoryInspector.h"
-#include "PipelineInspector.h"
+#include "DrawInspector.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -54,6 +54,7 @@ namespace Eugenix::Vulkan
         void showMemory() { _memory.open = true; }
         void showPasses() { _passes.open = true; }
         void showPipelines() { _pipelines.open = true; }
+        void showDraws() { _draws.open = true; }
 
         void hideUi() { _ui.visible = false; }
 
@@ -146,8 +147,57 @@ namespace Eugenix::Vulkan
             _debug.pass(cmd, label);
         }
 
+        void issueDraw(VkCommandBuffer cmd, uint32_t count, uint32_t instances, uint32_t first, uint32_t firstInstance)
+        {
+            _passes.calls.record(_pipelineCache.catalog, {DrawTrace::Kind::Draw, count, instances, first, firstInstance});
+            vkCmdDraw(cmd, count, instances, first, firstInstance);
+        }
+
+        void issueIndexed(VkCommandBuffer cmd, uint32_t count, uint32_t instances, uint32_t first,
+                          int32_t base, uint32_t firstInstance)
+        {
+            _passes.calls.record(_pipelineCache.catalog,
+                                 {DrawTrace::Kind::Indexed, count, instances, first, firstInstance, base});
+            vkCmdDrawIndexed(cmd, count, instances, first, base, firstInstance);
+        }
+
+        void issueIndirect(VkCommandBuffer cmd, VkBuffer args, VkDeviceSize offset, uint32_t count, uint32_t stride)
+        {
+            _passes.buffer(args);
+            _passes.calls.record(_pipelineCache.catalog, {.kind = DrawTrace::Kind::Indirect, .count = count,
+                                                         .stride = stride, .offset = offset}, args);
+            vkCmdDrawIndexedIndirect(cmd, args, offset, count, stride);
+        }
+
+        void issueIndirectCount(VkCommandBuffer cmd, VkBuffer args, VkDeviceSize offset, VkBuffer counter,
+                                VkDeviceSize countOffset, uint32_t capacity, uint32_t stride)
+        {
+            _passes.buffer(args);
+            _passes.buffer(counter);
+            _passes.calls.record(_pipelineCache.catalog, {.kind = DrawTrace::Kind::Count, .count = capacity,
+                                                         .stride = stride, .offset = offset, .countOffset = countOffset},
+                                 args, counter);
+            vkCmdDrawIndexedIndirectCount(cmd, args, offset, counter, countOffset, capacity, stride);
+        }
+
+        void issueMeshIndirect(PFN_vkCmdDrawMeshTasksIndirectEXT drawMesh, VkCommandBuffer cmd, VkBuffer args,
+                               VkDeviceSize offset, uint32_t count, uint32_t stride)
+        {
+            _passes.buffer(args);
+            _passes.calls.record(_pipelineCache.catalog, {.kind = DrawTrace::Kind::Mesh, .count = count,
+                                                         .stride = stride, .offset = offset}, args);
+            drawMesh(cmd, args, offset, count, stride);
+        }
+
+        void issueDispatch(VkCommandBuffer cmd, uint32_t x, uint32_t y, uint32_t z)
+        {
+            _passes.calls.record(_pipelineCache.catalog, {.kind = DrawTrace::Kind::Dispatch, .groups = {x, y, z}});
+            vkCmdDispatch(cmd, x, y, z);
+        }
+
         void bindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
         {
+            _passes.calls.bind(_pipelineCache.catalog, pipeline);
             if (_commandState.pipeline(point, pipeline))
             {
                 vkCmdBindPipeline(cmd, point, pipeline);
@@ -158,6 +208,7 @@ namespace Eugenix::Vulkan
         void bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer, VkDeviceSize offset)
         {
             _passes.buffer(buffer);
+            _passes.calls.vertex(slot, buffer, offset);
             if (_commandState.vertex(slot, buffer, offset))
                 vkCmdBindVertexBuffers(cmd, slot, 1, &buffer, &offset);
         }
@@ -165,6 +216,7 @@ namespace Eugenix::Vulkan
         void bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)
         {
             _passes.buffer(buffer);
+            _passes.calls.index(buffer, offset, type);
             if (_commandState.index(buffer, offset, type))
                 vkCmdBindIndexBuffer(cmd, buffer, offset, type);
         }
@@ -286,6 +338,9 @@ namespace Eugenix::Vulkan
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F4, false))
                             _passes.open = !_passes.open;
                         _passes.draw(_inspector);
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_J, false))
+                            _draws.open = !_draws.open;
+                        _draws.draw(_passes.calls, _capture.frame(), _pipelineCache.catalog, _pipelines, _inspector);
                         if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_P, false))
                             _pipelines.open = !_pipelines.open;
                         _pipelines.draw(_pipelineCache);
@@ -326,6 +381,7 @@ namespace Eugenix::Vulkan
         ResourceInspector _inspector;
         MemoryInspector _memory;
         PipelineInspector _pipelines;
+        DrawInspector _draws;
 
         virtual Result<> controls()
         {
@@ -423,6 +479,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _draws.reset(_passes.calls);
             _passes.detach(_device);
             _inspector.detach(_device);
             _ui.detach();
