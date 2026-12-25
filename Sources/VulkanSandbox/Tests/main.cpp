@@ -219,7 +219,7 @@ namespace
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
         inline static Benchmark::Options benchmark;
-        inline static bool visualTest{}, passes{};
+        inline static bool visualTest{}, passes{}, memory{};
         inline static ResourceInspector::Selection resource;
 
         static void List(bool tutorialsOnly)
@@ -245,6 +245,8 @@ namespace
             app->inspect(resource);
             if (passes)
                 app->showPasses();
+            if (memory)
+                app->showMemory();
             if (visualTest)
                 app->configureVisualTest(capture.fps);
             if (!benchmark.csv.empty())
@@ -376,6 +378,11 @@ int main(int argc, char** argv)
             renderDoc.open |= key == "--renderdoc-open";
             continue;
         }
+        if (key == "--memory")
+        {
+            TestRunner::memory = true;
+            continue;
+        }
         if (key == "--passes" || key == "--timeline")
         {
             TestRunner::passes = true;
@@ -475,7 +482,7 @@ int main(int argc, char** argv)
     const auto& resource = TestRunner::resource;
     if (resource.name.empty() && (resource.mip || resource.layer))
         return 2;
-    if ((TestRunner::passes || !resource.name.empty()) &&
+    if ((TestRunner::passes || TestRunner::memory || !resource.name.empty()) &&
         (!test || hideUi || TestRunner::visualTest || !benchmark.csv.empty() || renderDoc.enabled))
         return 2;
 

@@ -40,7 +40,8 @@ namespace Eugenix::Vulkan
                 flags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
             const VkMemoryAllocateFlags allocationFlags =
                 usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
-            EX_ASSIGN(memory, allocateMemory(device, properties, requirements, flags, allocationFlags));
+            const Memory::Resource resource{.kind = Memory::classify(usage), .buffer = buffer, .usage = usage};
+            EX_ASSIGN(memory, allocateMemory(device, properties, requirements, flags, resource, allocationFlags));
             EX_TRY(checkResult(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory"));
             if (placement == BufferMemory::DeviceLocal)
                 return {};
@@ -62,7 +63,7 @@ namespace Eugenix::Vulkan
             if (data)
                 vkUnmapMemory(device, memory);
             vkDestroyBuffer(device, buffer, nullptr);
-            vkFreeMemory(device, memory, nullptr);
+            freeMemory(device, memory);
         }
 
         void swap(Buffer& other) noexcept

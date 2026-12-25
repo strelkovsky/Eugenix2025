@@ -1,5 +1,6 @@
 #pragma once
 #include "Result.h"
+#include "MemoryTracker.h"
 #include <string>
 
 namespace Eugenix::Vulkan
@@ -29,18 +30,24 @@ namespace Eugenix::Vulkan
             return stats;
         }
 
+        static VkPhysicalDeviceMemoryBudgetPropertiesEXT estimates(VkPhysicalDevice gpu)
+        {
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+            VkPhysicalDeviceMemoryProperties2 current{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
+            current.pNext = &budget;
+            vkGetPhysicalDeviceMemoryProperties2(gpu, &current);
+            return budget;
+        }
+
         static DeviceLocalMemory query(VkPhysicalDevice gpu,
                                        const VkPhysicalDeviceMemoryProperties& properties, bool enabled)
         {
             if (!enabled)
                 return collect(properties, nullptr);
 
-            VkPhysicalDeviceMemoryBudgetPropertiesEXT estimates{
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
-            VkPhysicalDeviceMemoryProperties2 current{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2};
-            current.pNext = &estimates;
-            vkGetPhysicalDeviceMemoryProperties2(gpu, &current);
-            return collect(current.memoryProperties, &estimates);
+            const auto stats = estimates(gpu);
+            return collect(properties, &stats);
         }
     };
 
@@ -63,7 +70,8 @@ namespace Eugenix::Vulkan
     inline Result<VkDeviceMemory> allocateMemory(VkDevice device,
                                                  const VkPhysicalDeviceMemoryProperties& properties,
                                                  VkMemoryRequirements requirements,
-                                                 VkMemoryPropertyFlags flags, VkMemoryAllocateFlags allocationFlags = 0)
+                                                 VkMemoryPropertyFlags flags, Memory::Resource resource,
+                                                 VkMemoryAllocateFlags allocationFlags = 0)
     {
         VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
         extra.flags = allocationFlags;
@@ -75,6 +83,16 @@ namespace Eugenix::Vulkan
                   Vulkan::findMemoryType(properties, requirements.memoryTypeBits, flags));
         VkDeviceMemory memory{};
         EX_TRY(checkResult(vkAllocateMemory(device, &alloc, nullptr, &memory), "vkAllocateMemory"));
+        Memory::Tracker::allocated(device, memory, properties, alloc, resource);
         return memory;
+    }
+
+    inline void freeMemory(VkDevice device, VkDeviceMemory memory)
+    {
+        if (memory)
+        {
+            Memory::Tracker::released(device, memory);
+            vkFreeMemory(device, memory, nullptr);
+        }
     }
 } // namespace Eugenix::Vulkan

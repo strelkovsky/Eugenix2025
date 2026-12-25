@@ -97,6 +97,7 @@ namespace Eugenix::Vulkan
                 ImGui::SameLine(158);
                 ImGui::TextDisabled("[F3]");
                 ImGui::TextDisabled("Ctrl+F3 resources / Ctrl+F4 timeline");
+                ImGui::TextDisabled("Ctrl+M GPU memory");
                 if (shaderShortcuts)
                     ImGui::TextDisabled("GLSL  Ctrl+F5 reload / Ctrl+F6 watch");
                 ImGui::Separator();

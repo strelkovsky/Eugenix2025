@@ -34,7 +34,6 @@ namespace Eugenix::Vulkan::Tutorial
             _config.window = {title, 1920, 1080};
             _config.debug.showRenderStats = false;
             _config.vulkan.demoteToHelper = true;
-            _config.vulkan.memoryBudget = true;
             _stochasticSSR = Bistro::environment("EUGENIX_BISTRO_STOCHASTIC_SSR") == "on";
             if (_ssrMode.empty() && _stochasticSSR)
                 _ssrMode = "neural";

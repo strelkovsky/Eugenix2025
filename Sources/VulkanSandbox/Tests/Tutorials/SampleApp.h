@@ -18,6 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.window = {title, 1024, 768};
             auto& vk = _config.vulkan;
             vk.apiVersion = VK_API_VERSION_1_3;
+            vk.memoryBudget = true;
             vk.enableDynamicRendering = true;
             vk.synchronization2 = true;
             setFrameLimit(frames);

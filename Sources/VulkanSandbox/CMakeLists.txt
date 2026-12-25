@@ -228,6 +228,12 @@ if(BUILD_TESTING)
     target_link_libraries(CameraChecks PRIVATE glfw)
     add_test(NAME CameraControls COMMAND CameraChecks)
 
+    add_executable(MemoryTrackerChecks Tests/MemoryTrackerChecks.cpp)
+    target_compile_features(MemoryTrackerChecks PRIVATE cxx_std_23)
+    target_include_directories(MemoryTrackerChecks PRIVATE .)
+    target_link_libraries(MemoryTrackerChecks PRIVATE Vulkan::Headers)
+    add_test(NAME MemoryTracker COMMAND MemoryTrackerChecks)
+
     add_executable(GpuFrameHistoryChecks Tests/GpuFrameHistoryChecks.cpp)
     target_compile_features(GpuFrameHistoryChecks PRIVATE cxx_std_23)
     add_test(NAME GpuFrameHistory COMMAND GpuFrameHistoryChecks)
@@ -1055,6 +1061,12 @@ if(BUILD_TESTING)
     if(WIN32)
         find_package(Python3 QUIET COMPONENTS Interpreter)
         if(Python3_Interpreter_FOUND)
+            add_test(NAME MemoryInspector COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/MemoryInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(MemoryInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME PassInspector COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PassInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(PassInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE

@@ -161,7 +161,7 @@ namespace Eugenix::Vulkan
                     vkDestroyImageView(device, face, nullptr);
             vkDestroyImageView(device, view, nullptr);
             vkDestroyImage(device, image, nullptr);
-            vkFreeMemory(device, memory, nullptr);
+            freeMemory(device, memory);
         }
 
         Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView,
@@ -256,7 +256,9 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
             VkMemoryRequirements req;
             vkGetImageMemoryRequirements(device, image, &req);
-            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT));
+            const auto kind = aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? Memory::Kind::Depth : Memory::Kind::Image;
+            const Memory::Resource resource{.kind = kind, .image = image, .extent = ci.extent};
+            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
             _allocationBytes = req.size;
             EX_TRY(checkResult(vkBindImageMemory(device, image, memory, 0), "vkBindImageMemory"));
             auto viewInfo = viewDescription();

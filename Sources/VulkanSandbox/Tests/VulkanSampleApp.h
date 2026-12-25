@@ -16,6 +16,7 @@
 #include "ShaderReload.h"
 #include "ResourceInspector.h"
 #include "PassInspector.h"
+#include "MemoryInspector.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -49,6 +50,7 @@ namespace Eugenix::Vulkan
             _inspector.selected = std::move(selection);
         }
 
+        void showMemory() { _memory.open = true; }
         void showPasses() { _passes.open = true; }
 
         void hideUi() { _ui.visible = false; }
@@ -95,6 +97,7 @@ namespace Eugenix::Vulkan
       protected:
         VulkanSampleApp(const AppConfig& config, uint32_t count) : SandboxApp(config), _frames(count)
         {
+            _config.vulkan.memoryBudget = config.vulkan.apiVersion >= VK_API_VERSION_1_1;
             _config.vulkan.cleanupPartialInit = true;
             _config.vulkan.waitIdlePerFrame = false;
         }
@@ -244,6 +247,11 @@ namespace Eugenix::Vulkan
             }
         }
 
+        bool inspectorsEnabled() const
+        {
+            return _ui.visible && !_benchmark && !_visualTest && !_renderDoc.automated();
+        }
+
         Result<> updateUi()
         {
             return _ui.update(
@@ -268,19 +276,25 @@ namespace Eugenix::Vulkan
                     }
                     _panel.draw(_timestamps.supported(), _queueDebug, _pipelineCache,
                                 reloadEnabled() && !_reload.bistro);
-                    if (_ui.visible && !_benchmark && !_visualTest && !_renderDoc.automated())
+                    if (inspectorsEnabled())
                     {
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F4, false))
                             _passes.open = !_passes.open;
                         _passes.draw(_inspector);
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F3, false))
                             _inspector.open = !_inspector.open;
-                        if (_inspector.open)
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_M, false))
+                            _memory.open = !_memory.open;
+                        if (_inspector.open || _memory.open)
                         {
                             ResourceCatalog list;
                             resources(list);
-                            _inspector.draw(list, _device, _deviceMemoryProperties,
-                                            _frames[_frameIndex].commands, _frameIndex);
+                            if (_memory.open)
+                                _memory.draw(_device, _physicalDevice, _deviceMemoryProperties,
+                                             _config.vulkan.memoryBudget, list, _inspector);
+                            if (_inspector.open)
+                                _inspector.draw(list, _device, _deviceMemoryProperties,
+                                                _frames[_frameIndex].commands, _frameIndex);
                         }
                         EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
                                              frameCount(), _frames[_frameIndex].commands, _frameIndex,
@@ -302,6 +316,7 @@ namespace Eugenix::Vulkan
 
       private:
         ResourceInspector _inspector;
+        MemoryInspector _memory;
 
         virtual Result<> controls()
         {
@@ -330,6 +345,8 @@ namespace Eugenix::Vulkan
 
         Result<> onInit() final
         {
+            if (inspectorsEnabled())
+                Memory::Tracker::attach(_device);
             EX_TRY(_reload.init());
             EX_TRY(_renderDoc.initialize(_instance));
             if (_debugUtilsEnabled && GetModuleHandleW(L"renderdoc.dll"))
@@ -685,6 +702,7 @@ namespace Eugenix::Vulkan
             _ui.shutdown();
             _timestamps.shutdown(_device);
             releaseResources();
+            _memory.shutdown(_device);
             return result;
         }
     };
