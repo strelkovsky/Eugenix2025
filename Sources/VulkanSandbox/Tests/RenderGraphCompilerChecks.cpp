@@ -1,5 +1,6 @@
 #include "GfxBenchmark/BloomGraph.h"
 #include "GfxBenchmark/LightingGraph.h"
+#include "GfxBenchmark/CullingGraph.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -113,5 +114,68 @@ int main()
         CHECK(steps[3].sampleBefore.size() == size_t(!profile) && shadows->intervals[Light::History].exported);
         CHECK(!steps[4].compute() && steps[4].sampleAfter == std::vector<size_t>{Light::HDR});
     }
-    std::puts("Graph compilation, Bloom and lighting plan checks passed");
+    using C = CullingGraph;
+    const Graph::BufferScope read{C::read.stages, C::read.access}, write{C::write.stages, C::write.access};
+    const Graph::BufferScope indirect{C::indirect.stages, C::indirect.access};
+    const auto compute = Graph::Kind::Compute;
+    Graph buffers(1, 2);
+    // The second writer must wait for both readers, even when declared first.
+    buffers.add({4, Graph::noImage, {}, false, compute, {{0, 2, write}}, true});
+    buffers.add({1, Graph::noImage, {}, false, compute, {{0, 1, write}}});
+    buffers.add({2, {0}, {}, false, Graph::Kind::Graphics, {{0, 1, indirect}}});
+    buffers.add({3, Graph::noImage, {{0}}, false, compute, {{0, 1, read}}, true});
+    buffers.add({5, Graph::noImage, {}, false, compute, {{1, 1, write}}});
+    const auto order = buffers.compile({});
+    CHECK(order && order->steps.size() == 4 && order->culled == 1 && order->transitions == 2);
+    CHECK(order->bufferIntervals[0].first == 0 && order->bufferIntervals[0].last == 3);
+    CHECK(order->bufferIntervals[1].first == SIZE_MAX && order->bufferBarriers == 3);
+    const auto& overwrite = order->steps.back();
+    CHECK(overwrite.pass.op == 4 && overwrite.predecessors.size() == 3);
+    CHECK(overwrite.bufferBefore[0].src.stages == (read.stages | indirect.stages));
+    CHECK(overwrite.bufferBefore[0].src.access == (write.access | read.access | indirect.access));
+    CHECK(order->steps[1].bufferBefore[0].dst.access == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    CHECK(order->steps[2].sampleBefore == std::vector<size_t>{0});
+
+    Graph imports(0, 1);
+    imports.add({1, Graph::noImage, {}, false, compute, {{0, 0, read}}, true});
+    CHECK(!imports.compile({}) && imports.importBuffer(0, write) && !imports.importBuffer(0));
+    const auto importedPlan = imports.compile({});
+    CHECK(importedPlan && importedPlan->bufferBarriers == 1);
+    Graph unsupported(0, 1);
+    unsupported.add({1, Graph::noImage, {}, false, compute, {{0, 1, {write.stages, VK_ACCESS_2_MEMORY_WRITE_BIT}}}, true});
+    CHECK(!unsupported.compile({}));
+    Graph shared(0, 1);
+    CHECK(shared.importBuffer(0, write));
+    shared.add({1, Graph::noImage, {}, false, compute, {{0, 0, read}}, true});
+    shared.add({2, Graph::noImage, {}, false, compute, {{0, 0, read}}, true});
+    auto readers = shared.compile({});
+    CHECK(readers && readers->bufferBarriers == 1 && readers->steps[1].bufferBefore.empty());
+    Graph hole(0, 1);
+    hole.add({1, Graph::noImage, {}, false, compute, {{0, 2, write}}, true});
+    CHECK(!hole.compile({}));
+    Graph cycle(0, 2);
+    cycle.add({1, Graph::noImage, {}, false, compute, {{0, 1, write}, {1, 1, read}}, true});
+    cycle.add({2, Graph::noImage, {}, false, compute, {{1, 1, write}, {0, 1, read}}});
+    CHECK(!cycle.compile({}));
+    Graph twice(0, 1);
+    twice.add({1, Graph::noImage, {}, false, compute, {{0, 1, write}}, true});
+    twice.add({2, Graph::noImage, {}, false, compute, {{0, 1, write}}});
+    CHECK(!twice.compile({}));
+
+    auto mdi = C::compile({});
+    CHECK(mdi && mdi->steps.size() == 3 && mdi->bufferBarriers == 2 && !mdi->transitions);
+    auto hiz = C::compile({.bindless = true, .hiz = true});
+    CHECK(hiz && hiz->steps.size() == 6 && hiz->steps.back().bufferBefore.size() == 2);
+    CHECK(!C::compile({.task = true}));
+    auto task = C::compile({.bindless = true, .temporal = true, .parents = true, .packed = true,
+                            .mesh = true, .task = true, .triangleStats = true});
+    CHECK(task && task->steps.size() == 9 && task->steps.back().bufferBefore.size() == 3);
+    const auto& copy = task->steps[7].bufferBefore.front();
+    CHECK(copy.slot == C::Gathered && copy.dst.access == VK_ACCESS_2_TRANSFER_READ_BIT);
+    CHECK(copy.src.stages & VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT);
+    CHECK(copy.src.stages & VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT);
+    CHECK(copy.src.stages & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
+    CHECK(task->steps.back().bufferBefore.back().src.access == VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    CHECK(task->steps.back().bufferBefore.back().dst.access == VK_ACCESS_2_HOST_READ_BIT);
+    std::puts("Image and buffer graph checks passed");
 }

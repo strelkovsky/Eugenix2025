@@ -319,7 +319,8 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     issueDispatch(cmd, x, y, z);
     ++_stats.dispatches;
     _passes.end(cmd, _stats.drawCalls);
-    if (imageBarriers != BarrierMode::FragmentCompute || !inputs.output || inputs.sync == ComputeSync::Global)
+    if (imageBarriers != BarrierMode::FragmentCompute || inputs.sync == ComputeSync::Global ||
+        (!inputs.output && inputs.sync != ComputeSync::BufferGraph))
     {
         barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
                 VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);

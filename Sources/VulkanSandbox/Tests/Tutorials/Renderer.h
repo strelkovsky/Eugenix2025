@@ -108,9 +108,8 @@ namespace Eugenix::Vulkan::Tutorial
         auto operator<=>(const Program&) const = default;
     };
 
-    // A non-global policy promises no other writes. The caller publishes the image
-    // with an explicit transition after the last dispatch.
-    enum class ComputeSync { Global, ImageTransition, SampleNextMip };
+    // The caller publishes all writes via image transitions or the compiled buffer plan.
+    enum class ComputeSync { Global, ImageTransition, SampleNextMip, BufferGraph };
 
     struct Inputs
     {
@@ -263,6 +262,43 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels,
                              imageBarriers, 0, origin));
             return &item;
+        }
+
+        // Resolve logical slots after acquiring this frame's buffers. No Vulkan handles
+        // or command-buffer state are retained by a cached plan.
+        template<class Step, size_t N>
+        Result<> recordBufferBarriers(const Step& step, const std::array<Buffer*, N>& slots)
+        {
+            for (const auto& use : step.pass.buffers)
+                if (use.slot >= N || !slots[use.slot])
+                    return fail(ErrorKind::InvalidState, "Missing render graph buffer");
+
+            std::array<VkBufferMemoryBarrier2, N> barriers{};
+            VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            info.pBufferMemoryBarriers = barriers.data();
+            const auto flush = [&]()
+            {
+                ResourceEvents::barriers2(cmd, info);
+                vkCmdPipelineBarrier2(cmd, &info);
+                info.bufferMemoryBarrierCount = 0;
+            };
+            for (const auto& edge : step.bufferBefore)
+            {
+                auto& b = barriers[info.bufferMemoryBarrierCount++];
+                b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
+                b.srcStageMask = edge.src.stages;
+                b.srcAccessMask = edge.src.access;
+                b.dstStageMask = edge.dst.stages;
+                b.dstAccessMask = edge.dst.access;
+                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                b.buffer = slots[edge.slot]->handle();
+                b.size = VK_WHOLE_SIZE;
+                if (!batchBarriers)
+                    flush();
+            }
+            if (info.bufferMemoryBarrierCount)
+                flush();
+            return {};
         }
 
         void sample(Texture* t)

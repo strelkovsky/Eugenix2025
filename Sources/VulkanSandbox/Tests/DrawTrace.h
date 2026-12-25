@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan
     {
       public:
         enum class Kind { Draw, Indexed, Indirect, Count, Mesh, Dispatch };
-        enum class Access { Storage, Input, Target };
+        enum class Access { Storage, Input, Target, ReadWrite };
         enum class Role { Attachment, Vertex, Index, Descriptor, Arguments, Counter };
 
         static constexpr size_t limit = 16384;

@@ -183,6 +183,25 @@ int main()
     CHECK(transition(color, read, BarrierMode::Synchronization2).srcStage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
     CHECK(transition(color, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR).dstStage == VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
 
+    ResourceHistory::Frame subrange;
+    auto& args = subrange.items["Arguments"];
+    subrange.events = {{.op = Op::CopyWrite, .bytes = 64},
+                       {.op = Op::BufferBarrier, .offset = 16, .bytes = 32,
+                        .srcStage = VK_PIPELINE_STAGE_2_COPY_BIT, .dstStage = VK_PIPELINE_STAGE_2_COPY_BIT,
+                        .srcAccess = VK_ACCESS_2_TRANSFER_WRITE_BIT, .dstAccess = VK_ACCESS_2_TRANSFER_READ_BIT},
+                       {.op = Op::CopyRead, .bytes = 64}};
+    args.add({Access::Write, 0, 0, 0});
+    args.add({Access::Barrier, 1, 0, 1});
+    args.add({Access::Read, 2, 0, 2});
+    audit.build(subrange);
+    CHECK(audit.buffers == 1 && !audit.images && !audit.globals);
+    CHECK(audit.dependencies.size() == 3 && audit.review == 2);
+    CHECK(audit.dependencies[1].result == Verdict::Direct && audit.dependencies[1].first == 16);
+    subrange.events[1].offset = 0;
+    subrange.events[1].bytes = VK_WHOLE_SIZE;
+    audit.build(subrange);
+    CHECK(audit.dependencies.size() == 1 && !audit.review);
+
     ResourceHistory::Frame repeated;
     repeated.events = {{.op = Op::Barrier, .from = VK_IMAGE_LAYOUT_GENERAL, .to = VK_IMAGE_LAYOUT_GENERAL},
                        {.op = Op::Barrier, .from = VK_IMAGE_LAYOUT_GENERAL, .to = VK_IMAGE_LAYOUT_GENERAL}};

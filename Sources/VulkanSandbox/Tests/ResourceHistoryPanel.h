@@ -174,7 +174,7 @@ namespace Eugenix::Vulkan
         {
             constexpr const char* names[] = {"Image barrier", "Memory barrier", "Copy source", "Copy destination",
                 "Buffer to image", "Update buffer", "Fill buffer", "Blit source", "Blit destination",
-                "Load attachment", "Clear attachment", "Resolve target"};
+                "Load attachment", "Clear attachment", "Resolve target", "Buffer barrier"};
             return names[size_t(op)];
         }
 

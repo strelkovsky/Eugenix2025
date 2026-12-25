@@ -278,6 +278,7 @@ namespace Eugenix::Vulkan
         {
             switch (access)
             {
+                case Access::ReadWrite: return "Read/write buffers";
                 case Access::Target: return "Outputs";
                 case Access::Input: return "Inputs";
                 default: return "Storage bindings";
@@ -450,7 +451,7 @@ namespace Eugenix::Vulkan
                     !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
                     inspector.select(row.links.front().resource);
             }
-            for (auto access : {Access::Target, Access::Input, Access::Storage})
+            for (auto access : {Access::Target, Access::ReadWrite, Access::Input, Access::Storage})
             {
                 bool header = access == Access::Target && row.screen;
                 if (header)

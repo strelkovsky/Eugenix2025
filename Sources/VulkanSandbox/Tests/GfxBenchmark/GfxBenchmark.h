@@ -3,6 +3,7 @@
 #include "GeometryCache.h"
 #include "BloomGraph.h"
 #include "LightingGraph.h"
+#include "CullingGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
@@ -846,9 +847,10 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto graph = Bistro::environment("EUGENIX_BISTRO_GRAPH");
-            if (!graph.empty() && graph != "compiled" && graph != "manual")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled or manual");
+            if (!graph.empty() && graph != "compiled" && graph != "images" && graph != "manual")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled, images or manual");
             _compiledGraph = graph != "manual";
+            _compiledBuffers = _compiledGraph && graph != "images";
             if (_compiledGraph)
                 for (size_t i = 0; i < _bloomPlans.size(); ++i)
                     EX_ASSIGN(_bloomPlans[i], BloomGraph::compile(Bloom(i)));
@@ -1504,6 +1506,7 @@ namespace Eugenix::Vulkan::Tutorial
         using Resolution = Bistro::DynamicResolution;
         using BloomGraph = Bistro::BloomGraph;
         using LightingGraph = Bistro::LightingGraph;
+        using CullingGraph = Bistro::CullingGraph;
 
         // SampleApp owns the images until the next resize. Each visited level keeps
         // its own render-sized targets, so switching never waits for in-flight frames.
@@ -1571,6 +1574,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("Gathered commands", slot.gathered);
                 list.add("Occluder commands", slot.occluders);
                 list.add("Early counters", slot.earlyCounters);
+                list.add("Mesh counter readback", slot.meshCounters);
                 list.add("Visibility counters", slot.counters);
             }
             if (_frameIndex < _exposureSlots.size())
@@ -2960,7 +2964,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_performanceProfile)
                     ImGui::TextDisabled("Performance preset   |   %s / %s",
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
-                ImGui::TextDisabled("Image barriers   |   %s",
+                ImGui::TextDisabled("Barriers   |   %s",
                                     batchBarriers ? "Batched" : imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
                 if (_targets && useGTAO())
                 {
@@ -2970,6 +2974,7 @@ namespace Eugenix::Vulkan::Tutorial
                     else
                         ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
                 }
+                cullingGraphPanel();
                 lightingGraphPanel();
                 bloomGraphPanel();
                 drawPipelineStats();
@@ -4158,17 +4163,22 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawOccluders(const Params& p, Bistro::IndirectFrame& slot)
+        Result<> cullOccluders(Bistro::IndirectFrame& slot)
         {
             _occluders.params = _cull.params;
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
                         .auxiliary = slot.earlyCounters};
             using Access = PassInspector::Access;
             bindings.storageAccess = {Access::Input, Access::Input, Access::Target, Access::Target};
+            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
             EX_TRY(run(_occluders, uint32_t(_groups.size())));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Depth commands, before the occluder draw.
+            return {};
+        }
 
+        Result<> drawOccluders(const Params& p, Bistro::IndirectFrame& slot)
+        {
             begin({}, _targets->depth);
             bindings = {.vertices = _gpuMaterials};
             use(_depthOnly);
@@ -4242,7 +4252,10 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareDepth(const Params& p, Bistro::IndirectFrame* slot)
         {
             if (slot)
+            {
+                EX_TRY(cullOccluders(*slot));
                 EX_TRY(drawOccluders(p, *slot));
+            }
             EX_TRY(gpuCheckpoint(cmd));
             if (slot)
                 EX_TRY(buildPyramid());
@@ -4329,11 +4342,12 @@ namespace Eugenix::Vulkan::Tutorial
                 _cull.params.sideScale = {scale(0), scale(1)};
             }
 
-            if (slot.temporal)
+            EX_TRY(prepareCullingGraph(slot));
+            if (_compiledBuffers)
+                EX_TRY(recordCullingGraph(p, slot, visibility));
+            else if (slot.temporal)
             {
-                const auto& shaders = temporalShaders();
-                _cull.shader = shaders.early;
-                EX_TRY(drawStream(p, slot, visibility, Stream::Early));
+                EX_TRY(drawManualStream(p, slot, visibility, Stream::Early));
                 end();
                 sample(_targets->depth);
                 EX_TRY(gpuCheckpoint(cmd));
@@ -4352,28 +4366,13 @@ namespace Eugenix::Vulkan::Tutorial
                     VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT |
                         VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
                 if (slot.meshlets && _occlusionScope != 0)
-                {
-                    // One depth test per parent, shared by every batch. The dispatch barrier
-                    // publishes the results to the late pass, included in its cull timing.
-                    bindings = {.vertices = _meshletGroups, .textures = {useSpd() ? _targets->atlas : _targets->pyramid}};
-                    _cull.shader = useSpd() ? "BistroParentsSpd.comp" : "BistroParents.comp";
-                    EX_TRY(run(_cull, std::min(65535u, (_cull.params.parentCount + 63) / 64)));
-                }
-                _cull.shader = useSpd() ? shaders.spd : shaders.late;
-                EX_TRY(drawStream(p, slot, visibility, Stream::Late));
+                    EX_TRY(cullParents());
+                EX_TRY(drawManualStream(p, slot, visibility, Stream::Late));
             }
             else
             {
                 EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
-                if (slot.meshShader)
-                    _cull.shader = "BistroMesh_compact.comp";
-                else if (slot.meshlets)
-                    _cull.shader = "BistroMeshlets_compact.comp";
-                else if (slot.hiz)
-                    _cull.shader = useSpd() ? "BistroHiZSpd.comp" : "BistroHiZ.comp";
-                else
-                    _cull.shader = slot.compact ? "BistroCompact.comp" : "BistroCull.comp";
-                EX_TRY(drawStream(p, slot, visibility, Stream::Single));
+                EX_TRY(drawManualStream(p, slot, visibility, Stream::Single));
             }
             if (!_run.finished)
             {
@@ -4385,46 +4384,193 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        enum class Stream
-        {
-            Single,
-            Early,
-            Late
-        };
+        using Stream = CullingGraph::Stream;
 
-        Result<> drawStream(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility,
-                            Stream stream)
+        Result<> prepareCullingGraph(const Bistro::IndirectFrame& slot)
         {
-            const bool bindless = usesBindless();
+            const bool history = slot.temporal && slot.meshlets;
+            const CullingGraph::Key key{usesBindless(), slot.hiz, slot.temporal, history && _occlusionScope != 0,
+                                        history && _packedHistory, slot.meshShader, slot.taskShader, slot.triangleStats};
+            if (_cullingKey == key)
+                return {};
+            if (_compiledBuffers)
+            {
+                EX_ASSIGN(_cullingPlan, CullingGraph::compile(key));
+                std::printf("Bistro Buffer graph compiled | passes=%zu edges=%zu barriers=%zu\n",
+                            _cullingPlan.steps.size(), _cullingPlan.edges, _cullingPlan.bufferBarriers);
+            }
+            else
+                std::puts("Bistro Buffer graph manual");
+            _cullingKey = key;
+            return {};
+        }
+
+        void cullingGraphPanel() const
+        {
+            if (_submission == Submission::Direct)
+                return;
+            if (!_compiledBuffers)
+            {
+                ImGui::TextDisabled("Buffer graph   |   Manual");
+                return;
+            }
+            if (!ImGui::TreeNode("Buffer graph", "Buffer graph   |   %zu passes   %zu edges   %zu barriers",
+                                 _cullingPlan.steps.size(), _cullingPlan.edges, _cullingPlan.bufferBarriers))
+                return;
+            for (const auto& step : _cullingPlan.steps)
+            {
+                const auto op = step.pass.op;
+                ImGui::Text("%-6s %-15s Buffers %zu   Barriers %zu",
+                            op.stream == Stream::Early ? "Early" : op.stream == Stream::Late ? "Late" : "",
+                            CullingGraph::name(op.action), step.pass.buffers.size(), step.bufferBefore.size());
+            }
+            ImGui::TreePop();
+        }
+
+        Result<> recordCullingGraph(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility)
+        {
+            using G = CullingGraph;
+            using Action = G::Action;
+            const std::array<Buffer*, G::Count> slots{
+                slot.meshlets ? _meshletGroups : _gpuGroups, slot.meshlets ? _meshlets : _gpuPrimitives,
+                slot.commands, slot.gathered, slot.counters, slot.earlyCounters, slot.occluders, slot.meshCounters};
+
+            if (!slot.temporal && !slot.hiz)
+                EX_TRY(prepareDepth(p, nullptr)); // Keep the empty depth timing slots.
+            for (const auto& step : _cullingPlan.steps)
+            {
+                EX_TRY(recordBufferBarriers(step, slots));
+                const auto [action, stream] = step.pass.op;
+                switch (action)
+                {
+                    case Action::DepthCull:
+                        EX_TRY(cullOccluders(slot));
+                        break;
+                    case Action::DepthDraw:
+                        EX_TRY(drawOccluders(p, slot));
+                        EX_TRY(gpuCheckpoint(cmd));
+                        EX_TRY(buildPyramid());
+                        EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Action::Parents:
+                        EX_TRY(cullParents());
+                        break;
+                    case Action::Cull:
+                        EX_TRY(cullStream(slot, stream));
+                        break;
+                    case Action::Gather:
+                        EX_TRY(gatherStream(slot, stream));
+                        break;
+                    case Action::Draw:
+                        EX_TRY(drawStream(p, slot, visibility, stream));
+                        end(); // Buffer barriers must be recorded outside dynamic rendering.
+                        if (stream == Stream::Early)
+                        {
+                            sample(_targets->depth);
+                            EX_TRY(gpuCheckpoint(cmd));
+                            EX_TRY(buildPyramid());
+                            EX_TRY(gpuCheckpoint(cmd));
+                        }
+                        break;
+                    case Action::Copy:
+                        copyMeshCounters(slot);
+                        break;
+                    case Action::Host:
+                        // The CPU consumes the mapped summaries after the frame slot fence.
+                        break;
+                }
+            }
+            return {};
+        }
+
+        void copyMeshCounters(const Bistro::IndirectFrame& slot)
+        {
+            const VkBufferCopy copy{sizeof(uvec4), 0, slot.meshCounters->size()};
+            ResourceEvents::copy(cmd, slot.gathered->handle(), slot.meshCounters->handle(), copy);
+            vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.meshCounters->handle(), 1, &copy);
+        }
+
+        Result<> cullParents()
+        {
+            bindings = {.vertices = _meshletGroups, .textures = {useSpd() ? _targets->atlas : _targets->pyramid}};
+            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            bindings.storageAccess[0] = PassInspector::Access::ReadWrite;
+            _cull.shader = useSpd() ? "BistroParentsSpd.comp" : "BistroParents.comp";
+            return run(_cull, std::min(65535u, (_cull.params.parentCount + 63) / 64));
+        }
+
+        const char* cullShader(const Bistro::IndirectFrame& slot, Stream stream) const
+        {
+            if (stream == Stream::Early)
+                return temporalShaders().early;
+            if (stream == Stream::Late)
+                return useSpd() ? temporalShaders().spd : temporalShaders().late;
+            if (slot.meshShader)
+                return "BistroMesh_compact.comp";
+            if (slot.meshlets)
+                return "BistroMeshlets_compact.comp";
+            if (slot.hiz)
+                return useSpd() ? "BistroHiZSpd.comp" : "BistroHiZ.comp";
+            return slot.compact ? "BistroCompact.comp" : "BistroCull.comp";
+        }
+
+        Result<> cullStream(Bistro::IndirectFrame& slot, Stream stream)
+        {
+            _cull.shader = cullShader(slot, stream);
             auto* groups = slot.meshlets ? _meshletGroups : _gpuGroups;
             const auto batches = uint32_t(slot.meshlets ? _batchMaterials.size() : _groups.size());
-            const auto capacity = slot.meshlets ? _meshletCount : uint32_t(_primitives.size());
             bindings = {.vertices = groups, .instances = slot.meshlets ? _meshlets : _gpuPrimitives,
                         .extra = slot.commands,
                         .auxiliary = stream == Stream::Early ? slot.earlyCounters : slot.counters};
             if (slot.hiz || stream == Stream::Late)
                 bindings.textures[0] = useSpd() ? _targets->atlas : _targets->pyramid;
             using Access = PassInspector::Access;
-            // Temporal variants can also write visibility history to the first two buffers.
-            bindings.storageAccess = {Access::Storage, Access::Storage, Access::Target, Access::Target};
-            // Renderer::dispatch publishes compute writes to subsequent indirect reads.
+            const bool packed = slot.meshlets && _packedHistory;
+            bindings.storageAccess = {stream == Stream::Late && packed ? Access::ReadWrite : Access::Input,
+                                      stream == Stream::Late && !packed ? Access::ReadWrite : Access::Input,
+                                      Access::Target, Access::Target};
+            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
             EX_TRY(run(_cull, batches));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Visibility, LOD and local command generation.
-            if (bindless)
-            {
-                _gather.shader = slot.taskShader   ? "BistroTaskGather.comp"
-                                 : slot.meshShader ? "BistroMeshGather.comp"
-                                                   : "BistroGather.comp";
-                _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
-                bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
-                bindings.storageAccess = {Access::Input, Access::Input, Access::Target};
-                EX_TRY(run(_gather, batches));
-                if (slot.profile.enabled)
-                    EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
-            }
+            return {};
+        }
+
+        Result<> gatherStream(Bistro::IndirectFrame& slot, Stream stream)
+        {
+            using Access = PassInspector::Access;
+            auto* groups = slot.meshlets ? _meshletGroups : _gpuGroups;
+            const auto batches = uint32_t(slot.meshlets ? _batchMaterials.size() : _groups.size());
+            const auto capacity = slot.meshlets ? _meshletCount : uint32_t(_primitives.size());
+            _gather.shader = slot.taskShader   ? "BistroTaskGather.comp"
+                             : slot.meshShader ? "BistroMeshGather.comp"
+                                               : "BistroGather.comp";
+            _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
+            bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
+            bindings.storageAccess = {Access::Input, Access::Input, Access::Target};
+            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            EX_TRY(run(_gather, batches));
+            if (slot.profile.enabled)
+                EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
+            return {};
+        }
+
+        Result<> drawManualStream(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility,
+                                  Stream stream)
+        {
+            EX_TRY(cullStream(slot, stream));
+            if (usesBindless())
+                EX_TRY(gatherStream(slot, stream));
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            return drawStream(p, slot, visibility, stream);
+        }
+
+        Result<> drawStream(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility,
+                            Stream stream)
+        {
+            const bool bindless = usesBindless();
+            const auto capacity = slot.meshlets ? _meshletCount : uint32_t(_primitives.size());
             bindings = {};
 
             beginCity(p, stream == Stream::Late);
@@ -4438,6 +4584,9 @@ namespace Eugenix::Vulkan::Tutorial
                     bindings.instances = _city.streams[0];
                     bindings.extra = _meshData;
                     bindings.auxiliary = slot.gathered;
+                    using Access = PassInspector::Access;
+                    bindings.storageAccess = {Access::Input, Access::Input, Access::Input,
+                                              slot.taskShader || slot.triangleStats ? Access::ReadWrite : Access::Input};
                 }
                 EX_TRY(bindDraw());
                 const auto commands = slot.gathered->handle();
@@ -4746,9 +4895,10 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareDepth(p, nullptr));
                 EX_TRY(drawDirect(p, focalPixels, visibility));
             }
-            end();
+            if (!_compiledBuffers || _submission == Submission::Direct)
+                end();
             const bool tasks = _submission == Submission::TaskShader;
-            if (tasks || (_submission == Submission::MeshShader && _triangleMode == 2))
+            if (!_compiledBuffers && (tasks || (_submission == Submission::MeshShader && _triangleMode == 2)))
             {
                 // Both pass counters follow the indirect header. Read only after this slot's fence.
                 auto& slot = _indirectFrames[_frameIndex];
@@ -4756,9 +4906,7 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                         VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT);
-                const VkBufferCopy copy{sizeof(uvec4), 0, slot.meshCounters->size()};
-                ResourceEvents::copy(cmd, slot.gathered->handle(), slot.meshCounters->handle(), copy);
-                vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.meshCounters->handle(), 1, &copy);
+                copyMeshCounters(slot);
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
@@ -6353,7 +6501,9 @@ namespace Eugenix::Vulkan::Tutorial
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
         static constexpr size_t classicLevels = BloomGraph::classicLevels;
-        bool _compiledGraph{};
+        bool _compiledGraph{}, _compiledBuffers{};
+        std::optional<CullingGraph::Key> _cullingKey;
+        CullingGraph::Plan _cullingPlan;
         std::optional<LightingGraph::Key> _lightingKey;
         LightingGraph::Plan _lightingPlan;
         std::array<BloomGraph::Plan, std::size(bloomModes)> _bloomPlans;

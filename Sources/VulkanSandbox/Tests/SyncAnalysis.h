@@ -50,14 +50,14 @@ namespace Eugenix::Vulkan
 
         std::vector<Barrier> barriers;
         std::vector<Dependency> dependencies;
-        size_t images{}, globals{}, broad{}, generic{}, repeated{}, review{}, linked{}, unknown{};
+        size_t images{}, buffers{}, globals{}, broad{}, generic{}, repeated{}, review{}, linked{}, unknown{};
         bool limited{};
 
         void build(const Frame& f)
         {
             barriers.clear();
             dependencies.clear();
-            images = globals = broad = generic = repeated = review = linked = unknown = 0;
+            images = buffers = globals = broad = generic = repeated = review = linked = unknown = 0;
             limited = false;
             _work = 0;
             _byEvent.assign(f.events.size(), none);
@@ -79,6 +79,7 @@ namespace Eugenix::Vulkan
                 _byEvent[b.event] = i;
                 globals += e.op == Op::Global;
                 images += e.op == Op::Barrier;
+                buffers += e.op == Op::BufferBarrier;
                 b.broad = ((e.srcStage | e.dstStage) & (VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT |
                                                         VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT)) != 0;
                 b.generic = ((e.srcAccess | e.dstAccess) & (VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT)) != 0;
@@ -92,6 +93,7 @@ namespace Eugenix::Vulkan
                                  p.op == e.op && p.from == e.from && p.to == e.to && e.from == e.to &&
                                  p.srcStage == e.srcStage && p.dstStage == e.dstStage &&
                                  p.srcAccess == e.srcAccess && p.dstAccess == e.dstAccess &&
+                                 p.offset == e.offset && p.bytes == e.bytes &&
                                  p.mip == e.mip && p.layer == e.layer && p.layers == e.layers && p.levels == e.levels;
                     repeated += b.repeated;
                 }
@@ -300,6 +302,9 @@ namespace Eugenix::Vulkan
                         return;
                     }
                     const auto& e = f.events[it->index];
+                    if (e.op == Op::BufferBarrier &&
+                        (d.first < e.offset || (e.bytes != VK_WHOLE_SIZE && d.end - e.offset > e.bytes)))
+                        continue;
                     if (e.op == Op::Barrier)
                     {
                         const auto mip = d.first >> 32;

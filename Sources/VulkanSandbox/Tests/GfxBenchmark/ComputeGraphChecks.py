@@ -19,7 +19,7 @@ def compare(exe, folder, shading, shadows, profile, passes, compute, barriers):
     shots.mkdir()
     stats = {}
     for path in ("manual", "compiled"):
-        env["EUGENIX_BISTRO_GRAPH"] = path
+        env["EUGENIX_BISTRO_GRAPH"] = "images" if path == "compiled" else path
         log = run(exe, env, "--frames", "12", "--sync", "--graph")
         if path == "manual" and ("Bistro ray queries unavailable" in log or
                                  "Bistro compute lighting unavailable" in log):

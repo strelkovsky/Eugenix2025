@@ -168,6 +168,7 @@ namespace Eugenix::Vulkan
                     if (r.name.empty())
                         return;
                     auto usage = r.access == DrawTrace::Access::Storage ? Access::Storage :
+                                 r.access == DrawTrace::Access::ReadWrite ? Access::ReadWrite :
                                  r.access == DrawTrace::Access::Target ? Access::Write : Access::Read;
                     if (r.role == DrawTrace::Role::Attachment)
                     {
@@ -207,6 +208,7 @@ namespace Eugenix::Vulkan
                 case Op::Load:
                 case Op::CopyRead:
                 case Op::BlitRead: return Access::Read;
+                case Op::BufferBarrier:
                 case Op::Barrier: return Access::Barrier;
                 case Op::Global: return Access::Global;
                 default: return Access::Write;

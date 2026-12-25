@@ -254,6 +254,7 @@ namespace Eugenix::Vulkan
                     if (r.slot == 13)
                         return std::format("13[{}] Input", r.element);
                     return std::format("{} {}", r.slot, r.access == DrawTrace::Access::Target ? "Output" :
+                                                       r.access == DrawTrace::Access::ReadWrite ? "Read/write" :
                                                        r.access == DrawTrace::Access::Storage ? "Storage" : "Input");
             }
             return {};
@@ -316,7 +317,7 @@ namespace Eugenix::Vulkan
             // Prefer a compute output over its uniforms when following the shortcut.
             for (bool output : {true, false})
                 for (const auto& r : row.resources)
-                    if ((r.access == DrawTrace::Access::Target) == output)
+                    if ((r.access == DrawTrace::Access::ReadWrite || r.access == DrawTrace::Access::Target) == output)
                         link(r);
         }
     };

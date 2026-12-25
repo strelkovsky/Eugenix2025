@@ -47,7 +47,8 @@ namespace Eugenix::Vulkan
             // Keep transfer operations between passes, including those after a clear-only pass.
             std::vector<size_t> slots(2 * calls.passes.size() + 1, none);
             for (const auto& event : frame.events)
-                if (!event.pass && event.op != Op::Global && event.op != Op::Barrier && event.afterPass <= calls.passes.size())
+                if (!event.pass && event.op != Op::Global && event.op != Op::Barrier &&
+                    event.op != Op::BufferBarrier && event.afterPass <= calls.passes.size())
                     slots[2 * event.afterPass] = 0;
 
             size_t screen = none;

@@ -30,7 +30,7 @@ def check(exe, folder):
         shots.mkdir()
         traces = {}
         for path in ("manual", "compiled"):
-            env["EUGENIX_BISTRO_GRAPH"] = path
+            env["EUGENIX_BISTRO_GRAPH"] = "images" if path == "compiled" else path
             log = run(exe, env, "--frames", "12", "--graph", "--sync", "--lifetimes")
             expected = f"Bistro Bloom graph {path} | {mode}"
             if expected not in log:

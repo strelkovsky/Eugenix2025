@@ -144,6 +144,9 @@ namespace Eugenix::Vulkan
         {
             if (e.op == Op::Global)
                 return "Global memory";
+            if (e.op == Op::BufferBarrier)
+                return e.bytes == VK_WHOLE_SIZE ? std::format("Buffer +{} to end", e.offset) :
+                                                 std::format("Buffer +{} ({} B)", e.offset, e.bytes);
             const auto layout = [](VkImageLayout value)
             {
                 std::string s = string_VkImageLayout(value);
@@ -170,11 +173,11 @@ namespace Eugenix::Vulkan
             {
                 std::printf("%s frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
                             "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu "
-                            "calls2=%u batches=%u saved=%u largest=%u\n",
+                            "calls2=%u batches=%u saved=%u largest=%u buffers=%zu\n",
                             initial ? "GPU sync:" : "GPU sync steady:", _frame, _audit.images,
                             _audit.globals, _audit.broad, _audit.repeated, _audit.dependencies.size(),
                             _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked,
-                            f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest);
+                            f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest, _audit.buffers);
                 for (size_t i = 0; initial && i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
                 {
                     const auto& d = _audit.dependencies[i];
@@ -216,9 +219,10 @@ namespace Eugenix::Vulkan
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s", hint);
             };
-            if (ImGui::BeginTable("Summary", 7, ImGuiTableFlags_BordersInnerV))
+            if (ImGui::BeginTable("Summary", 8, ImGuiTableFlags_BordersInnerV))
             {
                 stat("Image", _audit.images, blue, "Explicit image barriers including swapchain transitions");
+                stat("Buffer", _audit.buffers, blue, "Explicit buffer memory barriers");
                 stat("Global", _audit.globals, blue, "Global memory barriers in the recorded command stream");
                 stat("Wide", _audit.broad, amber, "ALL_COMMANDS or ALL_GRAPHICS in either stage mask");
                 stat("Generic", _audit.generic, amber, "MEMORY_READ or MEMORY_WRITE in either access mask");
@@ -259,7 +263,7 @@ namespace Eugenix::Vulkan
             ImGui::SameLine();
             ImGui::SetNextItemWidth(148);
             ImGui::Combo("##Kind", &_mode, _pairs ? "All pairs\0Review only\0RAW\0WAR\0WAW\0Direct\0Linked\0" :
-                         "All barriers\0Wide stages\0Generic access\0Repeat candidates\0Images\0Global memory\0Batched images\0");
+                         "All barriers\0Wide stages\0Generic access\0Repeat candidates\0Images\0Global memory\0Batched images\0Buffers\0");
             ImGui::SameLine();
             if (!_resource.empty())
             {
@@ -299,8 +303,9 @@ namespace Eugenix::Vulkan
                     const auto& e = f.events[b.event];
                     if ((!_resource.empty() && _resource != b.name) || (_mode == 1 && !b.broad) ||
                         (_mode == 2 && !b.generic) || (_mode == 3 && !b.repeated) ||
-                        (_mode == 4 && e.op == Op::Global) || (_mode == 5 && e.op != Op::Global) ||
-                        (_mode == 6 && (e.op != Op::Barrier || e.batchSize < 2)))
+                        (_mode == 4 && e.op != Op::Barrier) || (_mode == 5 && e.op != Op::Global) ||
+                        (_mode == 6 && (e.op != Op::Barrier || e.batchSize < 2)) ||
+                        (_mode == 7 && e.op != Op::BufferBarrier))
                         continue;
                     if (!_filter.IsActive() || matches(b.name) || matches(location(f, e)) || matches(transition(e)))
                         _visible.push_back(i);
@@ -451,9 +456,11 @@ namespace Eugenix::Vulkan
                     ImGui::SetTooltip("%s:%u\n%s", path.data(), e.origin.line(), e.origin.function_name());
             }
             if (e.batchSize > 1)
-                ImGui::TextColored(blue, "vkCmdPipelineBarrier2 #%u    Image %u of %u", e.call, e.batchIndex, e.batchSize);
+                ImGui::TextColored(blue, "vkCmdPipelineBarrier2 #%u    Barrier %u of %u", e.call, e.batchIndex, e.batchSize);
             if (e.op == Op::Barrier)
                 ImGui::TextWrapped("%s    Mip %u (%u)    Layer %u (%u)", transition(e).c_str(), e.mip, e.levels, e.layer, e.layers);
+            else if (e.op == Op::BufferBarrier)
+                ImGui::TextUnformatted(transition(e).c_str());
             else
                 ImGui::TextDisabled("Global memory barrier    %zu preceding draw / dispatch commands", e.before);
             scopes("SOURCE", "DESTINATION", e.srcStage, e.dstStage, e.srcAccess, e.dstAccess);

@@ -12,7 +12,7 @@ namespace Eugenix::Vulkan
     {
       public:
         enum class Op { Barrier, Global, CopyRead, CopyWrite, Upload, Update, Fill, BlitRead, BlitWrite,
-                        Load, Clear, Resolve };
+                        Load, Clear, Resolve, BufferBarrier };
         static constexpr size_t limit = 32768;
         struct BarrierStats
         {
@@ -135,7 +135,7 @@ namespace Eugenix::Vulkan
                 return;
             auto& stats = current->barriers;
             const auto call = ++stats.calls;
-            const auto count = info.imageMemoryBarrierCount + info.memoryBarrierCount;
+            const auto count = info.imageMemoryBarrierCount + info.memoryBarrierCount + info.bufferMemoryBarrierCount;
             if (count > 1)
             {
                 ++stats.batches;
@@ -148,6 +148,14 @@ namespace Eugenix::Vulkan
             {
                 const auto& b = info.pMemoryBarriers[i];
                 add(cmd, {.op = Op::Global, .srcStage = b.srcStageMask, .dstStage = b.dstStageMask,
+                          .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask, .origin = origin,
+                          .call = call, .batchIndex = ++index, .batchSize = count});
+            }
+            for (unsigned i = 0; i < info.bufferMemoryBarrierCount; ++i)
+            {
+                const auto& b = info.pBufferMemoryBarriers[i];
+                add(cmd, {.op = Op::BufferBarrier, .buffer = b.buffer, .offset = b.offset, .bytes = b.size,
+                          .srcStage = b.srcStageMask, .dstStage = b.dstStageMask,
                           .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask, .origin = origin,
                           .call = call, .batchIndex = ++index, .batchSize = count});
             }

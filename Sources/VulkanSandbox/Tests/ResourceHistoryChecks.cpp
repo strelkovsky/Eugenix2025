@@ -134,6 +134,29 @@ int main()
     CHECK(shared.at("Alias").bytes == 2048);
     history.clear();
 
+    {
+        ResourceEvents::Scope capture(&events, cmd);
+        VkBufferMemoryBarrier2 dependency{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+        dependency.buffer = buffer;
+        dependency.offset = 8;
+        dependency.size = 16;
+        dependency.dstAccessMask = VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
+        VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        info.memoryBarrierCount = info.bufferMemoryBarrierCount = 1;
+        info.pMemoryBarriers = &memory;
+        info.pBufferMemoryBarriers = &dependency;
+        ResourceEvents::barriers2(cmd, info);
+    }
+    history.push({102}, events, list, snapshot);
+    const auto& recorded = history.at(0);
+    CHECK(recorded.barriers.calls == 1 && recorded.barriers.saved == 1 && recorded.global.size() == 1);
+    CHECK(recorded.items.at("Args").barriers == 1 && recorded.events.size() == 2);
+    const auto& edge = recorded.events[1];
+    CHECK(edge.op == Op::BufferBarrier && edge.batchIndex == 2 && edge.batchSize == 2);
+    CHECK(edge.offset == 8 && edge.bytes == 16 && edge.dstAccess == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
+    history.clear();
+
     // Check truncation and the aggregate budget independently of the 60-frame capacity.
     {
         ResourceEvents::Scope capture(&events, cmd);
