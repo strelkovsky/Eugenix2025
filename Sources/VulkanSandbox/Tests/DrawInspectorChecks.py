@@ -24,9 +24,30 @@ def capture(exe, sample, pattern, *options):
     print(sample, first[0], flush=True)
 
 
-def follow(exe, path):
+def follow(window, shortcut, wait_for, output):
+    shortcut(ord("J"))
+    wait_for(lambda: "commands=3 dispatches=1 indirect=0 omitted=0" in output())
+    shortcut(0x23)  # Ctrl+End
+    frozen = wait_for(lambda: re.search(r"GPU draws frozen frame=(\d+)", output()))
+    shortcut(0x23)
+    wait_for(lambda: f"GPU draws live frame={frozen[1]}" in output())
+    shortcut(0x0d)
+    wait_for(lambda: "GPU pipeline selected: #1 ComputeImage_compute.comp" in output())
+    shortcut(ord("P"))
+    shortcut(ord("J"))
+    shortcut(ord("J"))
+    wait_for(lambda: output().count("GPU draws:") >= 2)
+    shortcut(ord("O"))
+    wait_for(lambda: "preview=513x377" in output())
+    check(user32.SetWindowPos(window, None, 0, 0, 890, 650, 0x16), "Resize failed")
+    wait_for(lambda: output().count("GPU draws:") >= 3)
+    wait_for(lambda: output().count("preview=513x377") >= 2)
+    print("Ctrl+J, freeze/resume, pipeline, compute output and resize passed", flush=True)
+
+
+def exercise_window(exe, path, sample, action):
     with path.open("wb") as stream:
-        app = subprocess.Popen([exe, "76"], stdout=stream, stderr=subprocess.STDOUT)
+        app = subprocess.Popen([exe, sample], stdout=stream, stderr=subprocess.STDOUT)
 
         def output():
             return path.read_text(errors="replace")
@@ -52,24 +73,7 @@ def follow(exe, path):
         try:
             window = wait_for(lambda: find_window(app.pid))
             time.sleep(1)
-            shortcut(ord("J"))
-            wait_for(lambda: "commands=3 dispatches=1 indirect=0 omitted=0" in output())
-            shortcut(0x23)  # Ctrl+End
-            frozen = wait_for(lambda: re.search(r"GPU draws frozen frame=(\d+)", output()))
-            shortcut(0x23)
-            wait_for(lambda: f"GPU draws live frame={frozen[1]}" in output())
-            shortcut(0x0d)
-            wait_for(lambda: "GPU pipeline selected: #1 ComputeImage_compute.comp" in output())
-            shortcut(ord("P"))
-            shortcut(ord("J"))
-            shortcut(ord("J"))
-            wait_for(lambda: output().count("GPU draws:") >= 2)
-            shortcut(ord("O"))
-            wait_for(lambda: "preview=513x377" in output())
-            check(user32.SetWindowPos(window, None, 0, 0, 890, 650, 0x16), "Resize failed")
-            wait_for(lambda: output().count("GPU draws:") >= 3)
-            wait_for(lambda: output().count("preview=513x377") >= 2)
-            print("Ctrl+J, freeze/resume, pipeline, compute output and resize passed", flush=True)
+            action(window, shortcut, wait_for, output)
         finally:
             if app.poll() is None:
                 handle = find_window(app.pid)
@@ -92,4 +96,4 @@ if __name__ == "__main__":
                 "--timeline")
         capture(exe, "63", r"DrawIndexedIndirect pipeline=1 shader=IndirectRendering.frag count=100 ")
         capture(exe, "76", r"Dispatch pipeline=1 shader=ComputeImage_compute.comp .*groups=65x48x1 resources=2")
-        follow(exe, Path(directory) / "draws.log")
+        exercise_window(exe, Path(directory) / "draws.log", "76", follow)

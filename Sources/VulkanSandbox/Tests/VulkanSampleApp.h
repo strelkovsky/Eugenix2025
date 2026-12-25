@@ -55,6 +55,7 @@ namespace Eugenix::Vulkan
         void showPasses() { _passes.open = true; }
         void showPipelines() { _pipelines.open = true; }
         void showDraws() { _draws.open = true; }
+        void showBuffers() { _buffers.select(); }
 
         void hideUi() { _ui.visible = false; }
 
@@ -292,13 +293,20 @@ namespace Eugenix::Vulkan
 
         void inspectFrame(VkCommandBuffer cmd)
         {
-            if (_passes.recording() || _inspector.requested())
+            if (_passes.recording() || _inspector.requested() || _buffers.requested())
             {
                 // A sample may rebuild its targets during render. Resolve the name against the new objects.
                 ResourceCatalog list;
                 resources(list);
                 if (_passes.recording())
                     _passes.finish(cmd, list);
+                if (_buffers.requested())
+                {
+                    _buffers.record(list, _passes.calls.frame(), _pipelineCache.catalog, _device,
+                                    _deviceMemoryProperties, cmd, _frameIndex, _capture.frame());
+                    if (!_draws.open)
+                        _passes.calls = {};
+                }
                 if (_inspector.requested())
                     _inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
             }
@@ -340,7 +348,14 @@ namespace Eugenix::Vulkan
                         _passes.draw(_inspector);
                         if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_J, false))
                             _draws.open = !_draws.open;
-                        _draws.draw(_passes.calls, _capture.frame(), _pipelineCache.catalog, _pipelines, _inspector);
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_G, false))
+                        {
+                            if (_buffers.open)
+                                _buffers.open = false;
+                            else
+                                _buffers.select();
+                        }
+                        _draws.draw(_passes.calls, _capture.frame(), _pipelineCache.catalog, _pipelines, _inspector, _buffers);
                         if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_P, false))
                             _pipelines.open = !_pipelines.open;
                         _pipelines.draw(_pipelineCache);
@@ -348,7 +363,7 @@ namespace Eugenix::Vulkan
                             _inspector.open = !_inspector.open;
                         if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_M, false))
                             _memory.open = !_memory.open;
-                        if (_inspector.open || _memory.open)
+                        if (_inspector.open || _memory.open || _buffers.open)
                         {
                             ResourceCatalog list;
                             resources(list);
@@ -358,6 +373,11 @@ namespace Eugenix::Vulkan
                             if (_inspector.open)
                                 _inspector.draw(list, _device, _deviceMemoryProperties,
                                                 _frames[_frameIndex].commands, _frameIndex);
+                            if (!_inspector.viewBuffer.empty())
+                                _buffers.select(nullptr, std::exchange(_inspector.viewBuffer, {}));
+                            _buffers.draw(list);
+                            if (_buffers.needsTrace() && !_draws.open)
+                                _passes.calls.start(_capture.frame());
                         }
                         EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
                                              frameCount(), _frames[_frameIndex].commands, _frameIndex,
@@ -382,6 +402,7 @@ namespace Eugenix::Vulkan
         MemoryInspector _memory;
         PipelineInspector _pipelines;
         DrawInspector _draws;
+        BufferView::Viewer _buffers;
 
         virtual Result<> controls()
         {
@@ -479,6 +500,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _buffers.detach();
             _draws.reset(_passes.calls);
             _passes.detach(_device);
             _inspector.detach(_device);
@@ -626,6 +648,7 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
+            _buffers.complete(_frameIndex);
             _inspector.complete(_device, _frameIndex);
             EX_TRY(checkCapture(_capture.complete(_frameIndex)));
             EX_TRY(resolveFrame());

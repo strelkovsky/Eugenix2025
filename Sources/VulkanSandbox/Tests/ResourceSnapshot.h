@@ -31,16 +31,19 @@ namespace Eugenix::Vulkan
             _bytes = std::min(pageSize, source.size() - offset);
             EX_TRY(reserve(device, memory));
             _source = {};
+            copyBuffer(cmd, source.handle(), _readback->handle(), {offset, 0, _bytes});
+            return {};
+        }
 
+        static void copyBuffer(VkCommandBuffer cmd, VkBuffer source, VkBuffer destination, VkBufferCopy region)
+        {
             VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
             barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
             vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
                                  0, 1, &barrier, 0, nullptr, 0, nullptr);
-            VkBufferCopy region{offset, 0, _bytes};
-            vkCmdCopyBuffer(cmd, source.handle(), _readback->handle(), 1, &region);
+            vkCmdCopyBuffer(cmd, source, destination, 1, &region);
             finish(cmd);
-            return {};
         }
 
         Result<> copy(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,

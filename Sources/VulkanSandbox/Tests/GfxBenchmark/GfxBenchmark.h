@@ -1541,7 +1541,14 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("Metered exposure", _exposureSlots[_frameIndex].buffer);
             list.add("Exposure histogram", _histogram);
             list.add("Primitive groups", _gpuGroups);
-            list.add("Bistro vertices", _city.streams[0]);
+            BufferView::PositionDecoder decode;
+            if (_city.layout.strides[0] == 16)
+            {
+                Bistro::VertexCodec codec(vec3(0.f));
+                codec.step = _positionStep;
+                decode = [codec](glm::uvec4 words) { return codec.position(words); };
+            }
+            list.add("Bistro vertices", _city.streams[0], std::move(decode));
             list.add("Bistro indices", _city.indices);
             list.add("Materials", _gpuMaterials);
             list.add("Primitives", _gpuPrimitives);

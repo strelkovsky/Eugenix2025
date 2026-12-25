@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include "ImGuiLayer.h"
 #include "ResourceSnapshot.h"
+#include "BufferDecode.h"
 
 namespace Eugenix::Vulkan
 {
@@ -17,6 +18,7 @@ namespace Eugenix::Vulkan
             std::string name;
             Texture* image{};
             const Buffer* buffer{};
+            BufferView::PositionDecoder position;
         };
         std::vector<Entry> entries;
         std::unordered_set<const void*> known;
@@ -28,10 +30,10 @@ namespace Eugenix::Vulkan
                 entries.push_back({std::move(name), image});
         }
 
-        void add(std::string name, const Buffer* buffer)
+        void add(std::string name, const Buffer* buffer, BufferView::PositionDecoder position = {})
         {
             if (buffer && known.insert(buffer).second && buffer->handle())
-                entries.push_back({std::move(name), nullptr, buffer});
+                entries.push_back({std::move(name), nullptr, buffer, std::move(position)});
         }
 
         void gbuffer(Texture* normals, Texture* albedo, Texture* position, Texture* uv = nullptr)
@@ -66,6 +68,7 @@ namespace Eugenix::Vulkan
             size_t offset{};
         };
         Selection selected;
+        std::string viewBuffer;
         bool open{};
 
         void select(Selection resource)
@@ -379,6 +382,9 @@ namespace Eugenix::Vulkan
             ImGui::SameLine();
             ImGui::SetNextItemWidth(95);
             ImGui::Combo("##Mode", &_mode, "Hex\0Float32\0Uint32\0");
+            ImGui::SameLine();
+            if (ImGui::Button("Buffer viewer"))
+                viewBuffer = selected.name;
             const size_t offset = std::min<size_t>(page, last) * Snapshot::pageSize;
             if (selected.offset != offset)
             {

@@ -4,7 +4,7 @@
 #include <format>
 #include "DrawTrace.h"
 #include "PipelineInspector.h"
-#include "ResourceInspector.h"
+#include "BufferViewer.h"
 
 namespace Eugenix::Vulkan
 {
@@ -20,7 +20,7 @@ namespace Eugenix::Vulkan
         bool open{};
 
         void draw(DrawTrace& trace, uint64_t number, const Pipelines::Catalog& catalog,
-                  PipelineInspector& pipelines, ResourceInspector& resources)
+                  PipelineInspector& pipelines, ResourceInspector& resources, BufferView::Viewer& viewer)
         {
             if (!open)
             {
@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan
                     ImGui::SameLine();
                     ImGui::BeginChild("Command", {}, ImGuiChildFlags_Borders);
                     if (_selected < frame.rows.size())
-                        details(frame, catalog, pipelines, resources);
+                        details(frame, catalog, pipelines, resources, viewer);
                     else
                         ImGui::TextDisabled(frame.rows.empty() ? "No draw or dispatch commands" : "No matching commands");
                     ImGui::EndChild();
@@ -236,7 +236,7 @@ namespace Eugenix::Vulkan
         }
 
         void details(const Frame& f, const Pipelines::Catalog& catalog, PipelineInspector& pipelines,
-                     ResourceInspector& resources) const
+                     ResourceInspector& resources, BufferView::Viewer& viewer) const
         {
             const auto& row = f.rows[_selected];
             const auto& pass = f.passes[row.pass];
@@ -251,6 +251,11 @@ namespace Eugenix::Vulkan
             {
                 if (ImGui::Button("Inspect pipeline  Ctrl+Enter") || shortcut(ImGuiKey_Enter))
                     pipelines.select(row.pipeline);
+                if (row.command.indirect() || std::ranges::contains(row.resources, Role::Vertex, &DrawTrace::Resource::role))
+                {
+                    if (ImGui::Button("Buffer viewer / mesh  Ctrl+G") || shortcut(ImGuiKey_G))
+                        viewer.select(&row);
+                }
             }
             else
                 ImGui::TextDisabled("Pipeline retired");
