@@ -47,7 +47,7 @@ int main()
     trace.vertex(1, a, 16);
     trace.index(b, 8, VK_INDEX_TYPE_UINT16);
     trace.bind(catalog, pipeline);
-    trace.buffer(a, Access::Storage, 2, 256);
+    trace.buffer(a, Access::Storage, 2, 256, 64);
     trace.record(catalog, {Kind::Indexed, 12, 4, 3, 8, -2});
     trace.bind(catalog, pipeline); // Same pipeline, different descriptors.
     trace.image(image, Access::Input, 0, 0, 15);
@@ -69,12 +69,13 @@ int main()
     CHECK(first.pipeline == 1 && first.shader == shader && first.command.base == -2 && first.command.firstInstance == 8);
     CHECK(first.resources.size() == 3 && first.resources[0].role == Role::Vertex && first.resources[0].offset == 16);
     CHECK(first.resources[1].role == Role::Index && first.indexType == VK_INDEX_TYPE_UINT16);
-    CHECK(first.resources[2].offset == 256 && !first.resources[2].buffer);
+    CHECK(first.resources[2].offset == 256 && first.resources[2].bytes == 64 && !first.resources[2].buffer);
     CHECK(f.rows[1].resources.size() == 2 && f.rows[1].resources[1].name == "texture");
     CHECK(f.rows[1].resources[1].slot == 13 && f.rows[1].resources[1].element == 2);
     CHECK(f.rows[2].pass == 1 && f.passes[1].targets.empty() && f.rows[2].resources.size() == 4);
     CHECK(f.rows[2].resources[2].role == Role::Arguments && f.rows[2].resources[2].offset == 80);
     CHECK(f.rows[2].resources[3].role == Role::Counter && f.rows[2].resources[3].offset == 2000);
+    CHECK(f.rows[2].resources[2].bytes == 2000 && f.rows[2].resources[3].bytes == sizeof(uint32_t));
 
     trace.start(8);
     trace.begin("Compute");

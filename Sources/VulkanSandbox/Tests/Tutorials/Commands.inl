@@ -175,7 +175,13 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
         _passes.buffer(key.buffers[5].buffer, PassInspector::Access::Input, 14, key.buffers[5].offset);
         for (uint32_t i = 0; i < in.storageAccess.size(); ++i)
             if (sources[i])
-                _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1));
+            {
+                if (in.rangeBinding == i + 1 && !in.storageRanges.empty())
+                    for (const auto& range : in.storageRanges)
+                        _passes.buffer(sources[i]->handle(), range.access, int(i + 1), range.offset, range.bytes);
+                else
+                    _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1));
+            }
         for (uint32_t i = 0; i < 12; ++i)
             _passes.image(in.image(i), i == 7 ? PassInspector::Access::Target : PassInspector::Access::Input,
                           in.mip(i), 0, int(i + 5));

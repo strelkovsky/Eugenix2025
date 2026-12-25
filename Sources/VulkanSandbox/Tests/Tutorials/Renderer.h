@@ -111,6 +111,12 @@ namespace Eugenix::Vulkan::Tutorial
     // The caller publishes all writes via image transitions or the compiled buffer plan.
     enum class ComputeSync { Global, ImageTransition, SampleNextMip, BufferGraph };
 
+    struct StorageRange
+    {
+        VkDeviceSize offset, bytes;
+        PassInspector::Access access;
+    };
+
     struct Inputs
     {
         Buffer* vertices{};
@@ -131,6 +137,10 @@ namespace Eugenix::Vulkan::Tutorial
         // Descriptor type alone cannot distinguish readonly from writeonly storage buffers.
         std::array<PassInspector::Access, 4> storageAccess{};
         ComputeSync sync = ComputeSync::Global;
+        // Optional per-range inspector metadata for one storage binding. The views
+        // describe shader accesses, not a change to the descriptor itself.
+        uint32_t rangeBinding{};
+        std::span<const StorageRange> storageRanges{};
 
         // Indices in DescriptorKey::images, starting at set 0 binding 5.
         Texture* image(uint32_t index) const
@@ -270,8 +280,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> recordBufferBarriers(const Step& step, const std::array<Buffer*, N>& slots)
         {
             for (const auto& use : step.pass.buffers)
-                if (use.slot >= N || !slots[use.slot])
-                    return fail(ErrorKind::InvalidState, "Missing render graph buffer");
+                if (use.slot >= N || !slots[use.slot] || !use.range.fits(slots[use.slot]->size()))
+                    return fail(ErrorKind::InvalidState, "Missing or undersized render graph buffer");
+            for (const auto& edge : step.bufferBefore)
+                if (!edge.range.fits(slots[edge.slot]->size()))
+                    return fail(ErrorKind::InvalidState, "Invalid graph barrier range");
 
             std::array<VkBufferMemoryBarrier2, N> barriers{};
             VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -284,6 +297,8 @@ namespace Eugenix::Vulkan::Tutorial
             };
             for (const auto& edge : step.bufferBefore)
             {
+                if (info.bufferMemoryBarrierCount == barriers.size())
+                    flush();
                 auto& b = barriers[info.bufferMemoryBarrierCount++];
                 b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
                 b.srcStageMask = edge.src.stages;
@@ -292,7 +307,8 @@ namespace Eugenix::Vulkan::Tutorial
                 b.dstAccessMask = edge.dst.access;
                 b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 b.buffer = slots[edge.slot]->handle();
-                b.size = VK_WHOLE_SIZE;
+                b.offset = edge.range.offset;
+                b.size = edge.range.bytes;
                 if (!batchBarriers)
                     flush();
             }
@@ -316,15 +332,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
                    Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                   std::span<Texture* const> sampleBefore = {})
+                   std::span<Texture* const> sampleBefore = {}, bool singleFace = false)
         {
             ++_stats.passes;
-            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, sampleBefore);
+            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, sampleBefore, singleFace);
         }
 
         void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
                             Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                            std::string_view label = {}, std::span<Texture* const> sampleBefore = {})
+                            std::string_view label = {}, std::span<Texture* const> sampleBefore = {},
+                            bool singleFace = false)
         {
             if (_passes.recording())
             {
@@ -358,7 +375,12 @@ namespace Eugenix::Vulkan::Tutorial
                 for (auto* input : sampleBefore)
                     batch.add(input, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 for (auto* t : colors)
-                    batch.add(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                {
+                    if (singleFace)
+                        batch.addFace(t, uint32_t(face));
+                    else
+                        batch.add(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                }
                 if (resolve)
                     batch.add(resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 if (depth)
@@ -372,7 +394,7 @@ namespace Eugenix::Vulkan::Tutorial
                 auto& out = color[info.colorAttachmentCount++];
                 out.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
                 out.imageView = t->layers == 6 ? t->faces[face] : t->view;
-                out.imageLayout = t->layout;
+                out.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
                 out.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
                 out.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
                 if (colors.size() == 1)

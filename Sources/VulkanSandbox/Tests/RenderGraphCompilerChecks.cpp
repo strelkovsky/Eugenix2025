@@ -1,6 +1,7 @@
 #include "GfxBenchmark/BloomGraph.h"
 #include "GfxBenchmark/LightingGraph.h"
 #include "GfxBenchmark/CullingGraph.h"
+#include "GfxBenchmark/PyramidGraph.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -28,10 +29,10 @@ int main()
         for (auto dep : step.predecessors)
             CHECK(dep < i);
     }
-    CHECK(plan->steps[1].sampleBefore == std::vector<size_t>{1});
+    CHECK(plan->steps[1].sampleBefore == std::vector<GraphImageSlice>{{1}});
     CHECK(plan->steps[2].load() && plan->steps[2].predecessors.size() == 2);
-    CHECK(plan->steps[3].sampleBefore == std::vector<size_t>({1, 2}));
-    CHECK(plan->steps[3].sampleAfter == std::vector<size_t>{3});
+    CHECK(plan->steps[3].sampleBefore == std::vector<GraphImageSlice>({{1}, {2}}));
+    CHECK(plan->steps[3].sampleAfter == std::vector<GraphImageSlice>{{3}});
     CHECK(plan->intervals[1].first == 0 && plan->intervals[1].last == 3);
     CHECK(plan->intervals[3].exported && plan->intervals[4].first == SIZE_MAX);
     CHECK(!graph.compile({}) && !graph.compile({0}) && !graph.compile({5}));
@@ -87,11 +88,11 @@ int main()
     mixed.add({2, {2}, {{1}}, false, Graph::Kind::Compute});
     mixed.add({1, {1}, {{0, 0}}});
     auto chain = mixed.compile({3});
-    CHECK(chain && chain->sampleImports == std::vector<size_t>{0} && chain->transitions == 7);
+    CHECK(chain && chain->sampleImports == std::vector<GraphImageSlice>{{0}} && chain->transitions == 7);
     CHECK(chain->steps[0].outputLayout() == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     CHECK(chain->steps[1].compute() && chain->steps[1].outputLayout() == VK_IMAGE_LAYOUT_GENERAL);
-    CHECK(chain->steps[1].sampleBefore == std::vector<size_t>{1});
-    CHECK(chain->steps[2].sampleBefore == std::vector<size_t>{2} && !chain->steps[2].compute());
+    CHECK(chain->steps[1].sampleBefore == std::vector<GraphImageSlice>{{1}});
+    CHECK(chain->steps[2].sampleBefore == std::vector<GraphImageSlice>{{2}} && !chain->steps[2].compute());
 
     using Light = LightingGraph;
     CHECK(!Light::compile({Shading::Forward, PassMode::Forward}));
@@ -99,7 +100,7 @@ int main()
     auto contacts = Light::compile({Shading::Compute, PassMode::Deferred, true});
     CHECK(contacts && contacts->steps.size() == 2 && contacts->sampleImports.size() == 4);
     CHECK(contacts->steps[0].compute() && !contacts->steps[1].compute());
-    CHECK(contacts->steps[0].sampleAfter == std::vector<size_t>{Light::Lit});
+    CHECK(contacts->steps[0].sampleAfter == std::vector<GraphImageSlice>{{Light::Lit}});
     CHECK(contacts->steps[1].predecessors == std::vector<size_t>{0});
     for (bool profile : {false, true})
     {
@@ -109,10 +110,10 @@ int main()
         CHECK(steps[0].pass.checkpoint && steps[0].sampleAfter.empty());
         CHECK(steps[1].updateStorage() && !steps[1].load() && steps[1].predecessors == std::vector<size_t>{0});
         CHECK(steps[1].outputLayout() == VK_IMAGE_LAYOUT_GENERAL && steps[1].sampleBefore.empty());
-        CHECK(steps[1].sampleAfter == std::vector<size_t>{Light::Raw});
+        CHECK(steps[1].sampleAfter == std::vector<GraphImageSlice>{{Light::Raw}});
         CHECK(steps[2].pass.checkpoint == profile && steps[2].sampleAfter.size() == size_t(profile));
         CHECK(steps[3].sampleBefore.size() == size_t(!profile) && shadows->intervals[Light::History].exported);
-        CHECK(!steps[4].compute() && steps[4].sampleAfter == std::vector<size_t>{Light::HDR});
+        CHECK(!steps[4].compute() && steps[4].sampleAfter == std::vector<GraphImageSlice>{{Light::HDR}});
     }
     using C = CullingGraph;
     const Graph::BufferScope read{C::read.stages, C::read.access}, write{C::write.stages, C::write.access};
@@ -134,7 +135,7 @@ int main()
     CHECK(overwrite.bufferBefore[0].src.stages == (read.stages | indirect.stages));
     CHECK(overwrite.bufferBefore[0].src.access == (write.access | read.access | indirect.access));
     CHECK(order->steps[1].bufferBefore[0].dst.access == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-    CHECK(order->steps[2].sampleBefore == std::vector<size_t>{0});
+    CHECK(order->steps[2].sampleBefore == std::vector<GraphImageSlice>{{0}});
 
     Graph imports(0, 1);
     imports.add({1, Graph::noImage, {}, false, compute, {{0, 0, read}}, true});
@@ -177,5 +178,61 @@ int main()
     CHECK(copy.src.stages & VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT);
     CHECK(task->steps.back().bufferBefore.back().src.access == VK_ACCESS_2_TRANSFER_WRITE_BIT);
     CHECK(task->steps.back().bufferBefore.back().dst.access == VK_ACCESS_2_HOST_READ_BIT);
-    std::puts("Image and buffer graph checks passed");
+
+    using P = PyramidGraph;
+    CHECK(!P::reduce(0));
+    const auto pyramid = P::reduce(6);
+    CHECK(pyramid && pyramid->steps.size() == 6 && pyramid->edges == 5);
+    for (uint32_t mip = 1; mip < 6; ++mip)
+    {
+        const auto& step = pyramid->steps[mip];
+        CHECK(step.sampleBefore.size() == 1 && step.sampleBefore[0].mip == mip - 1);
+        CHECK(step.predecessors == std::vector<size_t>{mip - 1});
+        CHECK(pyramid->slices.at({0, mip - 1, 0}).last == mip);
+    }
+    const auto faces = P::capture();
+    CHECK(faces && faces->steps.size() == 6 && !faces->edges && faces->slices.size() == 6);
+    CHECK(faces->steps.back().sampleAfter.size() == 6);
+
+    Graph layers(2);
+    CHECK(layers.describeImage(0, 3, 6));
+    layers.add({1, {0, 1, {0, 2, 0, 3}}, {}});
+    layers.add({2, {0, 1, {0, 2, 3, 3}}, {}});
+    layers.add({3, {0, 1, {2, 1}}, {{0, 1, {1, 1, 2, 2}}}});
+    layers.add({4, {1}, {{0, 1, {2, 1, 0, 1}}}});
+    const auto array = layers.compile({1});
+    CHECK(array && array->steps[2].predecessors.size() == 2 && array->steps[2].sampleBefore.size() == 2);
+    Graph holeImage(1);
+    CHECK(holeImage.describeImage(0, 2, 1));
+    holeImage.add({1, {0, 1, {0, 1}}, {}});
+    CHECK(!holeImage.compile({0}));
+    holeImage.add({2, {0, 1, {1, 1}}, {{0, 1, {0, 2}}}});
+    CHECK(!holeImage.compile({0})); // Overlapping feedback
+    Graph beyond(1);
+    beyond.add({1, {0, 1, {0, 1, 1, 1}}, {}});
+    CHECK(!beyond.compile({0}));
+
+    Graph bytes(0, 1);
+    CHECK(bytes.describeBuffer(0, 128));
+    bytes.add({3, Graph::noImage, {}, false, compute, {{0, 1, read, {16, 48}}}, true});
+    bytes.add({1, Graph::noImage, {}, false, compute, {{0, 1, write, {0, 32}}}});
+    bytes.add({2, Graph::noImage, {}, false, compute, {{0, 1, write, {32, 32}}}});
+    bytes.add({4, Graph::noImage, {}, false, compute, {{0, 1, write, {64, VK_WHOLE_SIZE}}}});
+    const auto joined = bytes.compile({});
+    CHECK(joined && joined->culled == 1 && joined->steps.back().predecessors.size() == 2);
+    CHECK(joined->bufferBarriers == 1 && joined->steps.back().bufferBefore[0].range == (GraphBufferRange{16, 48}));
+    CHECK(joined->segments.at({0, 16}).last == 2);
+    Graph invalidRange(0, 1);
+    CHECK(invalidRange.describeBuffer(0, 8));
+    invalidRange.add({1, Graph::noImage, {}, false, compute, {{0, 1, write, {4, 5}}}, true});
+    CHECK(!invalidRange.compile({}));
+    CHECK(!(GraphBufferRange{UINT64_MAX - 2, 5}).fits(UINT64_MAX));
+    CHECK(!(GraphBufferRange{0, 0}).fits(128));
+    auto ranged = C::compile({.bindless = true, .temporal = true, .mesh = true, .task = true, .ranges = true});
+    CHECK(ranged && ranged->steps[2].bufferBefore.size() == 3);
+    const auto& toCopy = ranged->steps[6].bufferBefore;
+    CHECK(toCopy.size() == 1 && toCopy.front().range == C::counters);
+    for (const auto& edge : ranged->steps[4].bufferBefore)
+        CHECK(edge.slot != C::Gathered || edge.range != C::counters);
+    std::puts("Image slices, byte ranges and render graph checks passed");
 }

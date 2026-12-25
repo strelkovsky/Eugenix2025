@@ -188,7 +188,22 @@ namespace Eugenix::Vulkan
             layout = next;
         }
 
-        // A group contains only adjacent, independent whole-image transitions. Keep it
+        // The entire pyramid stays in GENERAL while reducing. Publish only the
+        // previous mip to its sampled view. The whole texture is sampled on exit.
+        void publishMip(VkCommandBuffer cmd, uint32_t level,
+                        std::source_location origin = std::source_location::current())
+        {
+            auto b = rangeBarrier(layout, layout, level, 1, 0, 1);
+            if (mode == BarrierMode::FragmentCompute)
+            {
+                b.srcStageMask = b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+                b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+            }
+            submit(cmd, &b, 1, origin, false);
+        }
+
+        // A group contains only adjacent, independent transitions. Keep it
         // local to one pass boundary. No Vulkan command may be recorded between adds.
         class Batch
         {
@@ -198,6 +213,22 @@ namespace Eugenix::Vulkan
             Batch(const Batch&) = delete;
             Batch& operator=(const Batch&) = delete;
             ~Batch() { flush(); }
+
+            // Between addFace and finishColorImage(true), layout describes untouched
+            // subresources. Each base-level face is attached exactly once.
+            void addFace(Texture* texture, uint32_t face)
+            {
+                const auto b = texture->rangeBarrier(texture->layout, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                                     0, 1, face, 1);
+                if (!_enabled || texture->mode != BarrierMode::FragmentCompute)
+                {
+                    flush();
+                    submit(_cmd, &b, 1, _origin, false);
+                    return;
+                }
+                reserve(texture);
+                _images[_count++] = b;
+            }
 
             void add(Texture* texture, VkImageLayout next)
             {
@@ -213,6 +244,14 @@ namespace Eugenix::Vulkan
                     texture->transition(_cmd, next, _origin);
                     return;
                 }
+                reserve(texture);
+                _images[_count++] = texture->imageBarrier(next);
+                texture->layout = next;
+            }
+
+          private:
+            void reserve(Texture* texture)
+            {
                 // A second use of the same image must observe the first transition.
                 if (_count == _images.size())
                     flush();
@@ -222,11 +261,8 @@ namespace Eugenix::Vulkan
                         flush();
                         break;
                     }
-                _images[_count++] = texture->imageBarrier(next);
-                texture->layout = next;
             }
 
-          private:
             void flush()
             {
                 if (_count)
@@ -267,8 +303,28 @@ namespace Eugenix::Vulkan
         }
 
         // Level zero of every layer must be ready. Only for blit-capable uncompressed color images.
-        void finishColorImage(VkCommandBuffer cmd)
+        void finishColorImage(VkCommandBuffer cmd, bool separateFaces = false, bool batch = false)
         {
+            if (separateFaces)
+            {
+                // All six base faces have been rendered. Higher mips still have
+                // the entry layout, so join the two ranges before blitting.
+                if (levels > 1)
+                {
+                    constexpr auto dst = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+                    const VkImageMemoryBarrier2 ranges[] = {
+                        rangeBarrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, dst, 0, 1, 0, layers),
+                        rangeBarrier(layout, dst, 1, levels - 1, 0, layers)};
+                    if (batch)
+                        submit(cmd, ranges, 2, std::source_location::current(), false);
+                    else
+                        for (const auto& range : ranges)
+                            submit(cmd, &range, 1, std::source_location::current(), false);
+                    layout = dst;
+                }
+                else
+                    layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            }
             if (levels > 1)
             {
                 if (layout != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
@@ -292,16 +348,22 @@ namespace Eugenix::Vulkan
         friend class TransientImagePool;
         Texture* _alias{};
 
-        VkImageMemoryBarrier2 imageBarrier(VkImageLayout next)
+        VkImageMemoryBarrier2 rangeBarrier(VkImageLayout previous, VkImageLayout next, uint32_t mip,
+                                           uint32_t count, uint32_t layer, uint32_t layerCount) const
         {
-            // Each offscreen pass consumes complete images, including all six cube faces.
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             b.image = image;
-            b.subresourceRange = {aspect, 0, levels, 0, layers};
-            b.oldLayout = layout;
+            b.subresourceRange = {aspect, mip, count, layer, layerCount};
+            b.oldLayout = previous;
             b.newLayout = next;
             ImageScope::apply(b, mode);
+            return b;
+        }
+
+        VkImageMemoryBarrier2 imageBarrier(VkImageLayout next)
+        {
+            auto b = rangeBarrier(layout, next, 0, levels, 0, layers);
             if (_alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED)
             {
                 // Both images cover the exact same subresources. Discard on handoff, but

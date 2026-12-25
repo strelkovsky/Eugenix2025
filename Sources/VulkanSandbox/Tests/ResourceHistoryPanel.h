@@ -495,10 +495,14 @@ namespace Eugenix::Vulkan
                 else
                 {
                     ImGui::Text("Offset %llu B", offset);
-                    if (event.bytes)
+                    const auto bytes = r ? r->bytes : event.bytes;
+                    if (bytes)
                     {
                         ImGui::SameLine();
-                        ImGui::Text("Length %llu B", event.bytes);
+                        if (bytes == VK_WHOLE_SIZE)
+                            ImGui::TextUnformatted("To end");
+                        else
+                            ImGui::Text("Length %llu B", bytes);
                     }
                 }
             }

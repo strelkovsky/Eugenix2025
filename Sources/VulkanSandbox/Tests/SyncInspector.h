@@ -171,13 +171,28 @@ namespace Eugenix::Vulkan
             // Separate startup uploads from a representative frame for barrier A/B checks.
             if (initial || _frame == 8)
             {
+                size_t partialBuffers = 0, mipBarriers = 0, faceBarriers = 0;
+                for (const auto& barrier : _audit.barriers)
+                {
+                    const auto& e = f.events[barrier.event];
+                    if (e.op == Op::BufferBarrier && (e.offset || e.bytes != VK_WHOLE_SIZE))
+                        ++partialBuffers;
+                    if (e.op == Op::Barrier && e.from == VK_IMAGE_LAYOUT_GENERAL &&
+                        e.to == VK_IMAGE_LAYOUT_GENERAL && e.levels == 1 && e.layers == 1)
+                        ++mipBarriers;
+                    if (e.op == Op::Barrier && e.to == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
+                        e.layer > 0 && e.layers == 1 && e.levels == 1)
+                        ++faceBarriers;
+                }
                 std::printf("%s frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
                             "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu "
-                            "calls2=%u batches=%u saved=%u largest=%u buffers=%zu\n",
+                            "calls2=%u batches=%u saved=%u largest=%u buffers=%zu "
+                            "partialBuffers=%zu singleMip=%zu nonzeroLayers=%zu\n",
                             initial ? "GPU sync:" : "GPU sync steady:", _frame, _audit.images,
                             _audit.globals, _audit.broad, _audit.repeated, _audit.dependencies.size(),
                             _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked,
-                            f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest, _audit.buffers);
+                            f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest, _audit.buffers,
+                            partialBuffers, mipBarriers, faceBarriers);
                 for (size_t i = 0; initial && i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
                 {
                     const auto& d = _audit.dependencies[i];

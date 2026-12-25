@@ -4,6 +4,7 @@
 #include "BloomGraph.h"
 #include "LightingGraph.h"
 #include "CullingGraph.h"
+#include "PyramidGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
@@ -847,10 +848,14 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto graph = Bistro::environment("EUGENIX_BISTRO_GRAPH");
-            if (!graph.empty() && graph != "compiled" && graph != "images" && graph != "manual")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled, images or manual");
+            if (!graph.empty() && graph != "compiled" && graph != "whole" && graph != "images" && graph != "manual")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled, whole, images or manual");
             _compiledGraph = graph != "manual";
             _compiledBuffers = _compiledGraph && graph != "images";
+            _subresources = _compiledBuffers && graph != "whole";
+            if (_subresources)
+                EX_ASSIGN(_probePlan, Bistro::PyramidGraph::capture());
+            std::printf("Bistro subresources %s | probe faces=%zu\n", _subresources ? "on" : "off", _probePlan.steps.size());
             if (_compiledGraph)
                 for (size_t i = 0; i < _bloomPlans.size(); ++i)
                     EX_ASSIGN(_bloomPlans[i], BloomGraph::compile(Bloom(i)));
@@ -2974,6 +2979,9 @@ namespace Eugenix::Vulkan::Tutorial
                     else
                         ImGui::TextDisabled("Transient images   |   Independent GTAO + atmosphere");
                 }
+                if (_subresources)
+                    ImGui::TextDisabled("Subresources   |   %zu faces   %zu depth mips   %s", _probePlan.steps.size(),
+                                        _pyramidPlan.steps.size(), usesMeshShader() ? "Mesh ranges" : "");
                 cullingGraphPanel();
                 lightingGraphPanel();
                 bloomGraphPanel();
@@ -3979,9 +3987,10 @@ namespace Eugenix::Vulkan::Tutorial
                 p.weather.x = 1.f;
             const auto faces = Math::Cubemap::ViewProjectionsNO(vec3(p.eye), .1f, 210.f);
             clearColor(0, 0, 0, 0);
-            for (int face = 0; face < 6; ++face)
+            for (size_t i = 0; i < faces.size(); ++i)
             {
-                begin({_probe}, _probeDepth, false, nullptr, face);
+                const auto face = _subresources ? _probePlan.steps[i].pass.output.range.layer : uint32_t(i);
+                begin({_probe}, _probeDepth, false, nullptr, int(face), false, {}, _subresources);
                 p.vp = faces[face];
                 select(_city);
                 bindings = {.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow};
@@ -3997,7 +4006,7 @@ namespace Eugenix::Vulkan::Tutorial
                 end();
             }
             select(_city);
-            _probe->finishColorImage(cmd);
+            _probe->finishColorImage(cmd, _subresources, batchBarriers);
             return {};
         }
 
@@ -4228,18 +4237,28 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
 
-            _targets->pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            auto size = _targets->pyramid->extent;
-            for (uint32_t level = 0; level < _targets->pyramid->levels; ++level)
+            auto* pyramid = _targets->pyramid;
+            if (_subresources && _pyramidPlan.steps.size() != pyramid->levels)
             {
-                // Use disjoint views. Each dispatch publishes its writes to the next level.
+                EX_ASSIGN(_pyramidPlan, Bistro::PyramidGraph::reduce(pyramid->levels));
+                std::printf("Bistro pyramid graph | levels=%u edges=%zu\n", pyramid->levels, _pyramidPlan.edges);
+            }
+            pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            auto size = pyramid->extent;
+            for (uint32_t i = 0; i < pyramid->levels; ++i)
+            {
+                const auto* step = _subresources ? &_pyramidPlan.steps[i] : nullptr;
+                const uint32_t level = step ? step->pass.output.range.mip : i;
+                if (step)
+                    for (auto slice : step->sampleBefore)
+                        pyramid->publishMip(cmd, slice.mip);
                 Inputs inputs{};
                 inputs.textures[0] = level ? _targets->pyramid : _targets->depth;
                 if (level)
-                    inputs.inputMip = level - 1;
+                    inputs.inputMip = step ? step->pass.inputs[0].range.mip : level - 1;
                 inputs.output = _targets->pyramid;
                 inputs.outputLevel = level;
-                inputs.sync = ComputeSync::SampleNextMip;
+                inputs.sync = step ? ComputeSync::ImageTransition : ComputeSync::SampleNextMip;
                 EX_TRY(dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp",
                                 inputs, {}, (size.width + 7) / 8,
                                 (size.height + 7) / 8));
@@ -4390,7 +4409,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const bool history = slot.temporal && slot.meshlets;
             const CullingGraph::Key key{usesBindless(), slot.hiz, slot.temporal, history && _occlusionScope != 0,
-                                        history && _packedHistory, slot.meshShader, slot.taskShader, slot.triangleStats};
+                                        history && _packedHistory, slot.meshShader, slot.taskShader, slot.triangleStats, _subresources};
             if (_cullingKey == key)
                 return {};
             if (_compiledBuffers)
@@ -4420,15 +4439,38 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& step : _cullingPlan.steps)
             {
                 const auto op = step.pass.op;
-                ImGui::Text("%-6s %-15s Buffers %zu   Barriers %zu",
+                ImGui::Text("%-6s %-15s Ranges %zu   Barriers %zu",
                             op.stream == Stream::Early ? "Early" : op.stream == Stream::Late ? "Late" : "",
                             CullingGraph::name(op.action), step.pass.buffers.size(), step.bufferBefore.size());
+                if (ImGui::IsItemHovered())
+                {
+                    constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
+                                                  "Early counters", "Occluders", "Readback"};
+                    static_assert(std::size(names) == CullingGraph::Count);
+                    ImGui::BeginTooltip();
+                    ImGui::TextUnformatted("Declared buffer ranges in bytes");
+                    ImGui::Separator();
+                    for (const auto& use : step.pass.buffers)
+                    {
+                        const auto& range = use.range;
+                        const char* mode = use.scope.writes() ? (use.scope.reads() ? "R/W" : "W") : "R";
+                        ImGui::Text("%-14s v%zu  %-3s", names[use.slot], use.version, mode);
+                        ImGui::SameLine();
+                        if (range.bytes == VK_WHOLE_SIZE)
+                            ImGui::Text("[%llu, end)", range.offset);
+                        else
+                            ImGui::Text("[%llu, %llu)", range.offset, range.offset + range.bytes);
+                    }
+                    ImGui::EndTooltip();
+                }
             }
             ImGui::TreePop();
         }
 
         Result<> recordCullingGraph(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility)
         {
+            static_assert(sizeof(Bistro::MeshCounters) == CullingGraph::counters.bytes);
+            static_assert(sizeof(uvec4) == CullingGraph::counters.offset);
             using G = CullingGraph;
             using Action = G::Action;
             const std::array<Buffer*, G::Count> slots{
@@ -4536,6 +4578,24 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        // Both graph modes report the same shader footprints. Gather only clears
+        // counters on the first stream. Draw reads header/list and may update counters.
+        void describeMeshStream(bool gather, bool late, bool stats)
+        {
+            using Access = PassInspector::Access;
+            using G = CullingGraph;
+            static constexpr StorageRange writes[]{
+                {G::header.offset, G::header.bytes, Access::Target},
+                {G::visible.offset, G::visible.bytes, Access::Target},
+                {G::counters.offset, G::counters.bytes, Access::Target}};
+            static constexpr StorageRange reads[]{
+                {G::header.offset, G::header.bytes, Access::Input},
+                {G::visible.offset, G::visible.bytes, Access::Input},
+                {G::counters.offset, G::counters.bytes, Access::ReadWrite}};
+            bindings.rangeBinding = gather ? 3 : 4;
+            bindings.storageRanges = {gather ? writes : reads, (gather ? !late : stats) ? 3u : 2u};
+        }
+
         Result<> gatherStream(Bistro::IndirectFrame& slot, Stream stream)
         {
             using Access = PassInspector::Access;
@@ -4549,6 +4609,8 @@ namespace Eugenix::Vulkan::Tutorial
             bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
             bindings.storageAccess = {Access::Input, Access::Input, Access::Target};
             bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            if (slot.meshShader)
+                describeMeshStream(true, stream == Stream::Late, false);
             EX_TRY(run(_gather, batches));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
@@ -4584,6 +4646,7 @@ namespace Eugenix::Vulkan::Tutorial
                     bindings.instances = _city.streams[0];
                     bindings.extra = _meshData;
                     bindings.auxiliary = slot.gathered;
+                    describeMeshStream(false, stream == Stream::Late, slot.taskShader || slot.triangleStats);
                     using Access = PassInspector::Access;
                     bindings.storageAccess = {Access::Input, Access::Input, Access::Input,
                                               slot.taskShader || slot.triangleStats ? Access::ReadWrite : Access::Input};
@@ -4915,7 +4978,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto attachments = _targets->surfaceInputs(nullptr);
                 for (auto id : _lightingPlan.sampleImports)
-                    batch.add(attachments[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                    batch.add(attachments[id.image], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 return {};
             }
             if (needsSurfaceData())
@@ -5662,13 +5725,17 @@ namespace Eugenix::Vulkan::Tutorial
         {
             for (const auto& step : plan.steps)
             {
+                // Lighting and Bloom use whole views. Mip and face schedules have
+                // separate recorders that select individual Vulkan image views.
+                if (step.pass.output.image >= slots.size() || step.sampleBefore.size() > GraphInputs{}.size())
+                    return fail(ErrorKind::InvalidState, "Invalid fullscreen graph step");
                 label(step.pass.op);
                 auto* target = slots[step.pass.output.image];
                 GraphInputs inputs{}, before{};
                 for (size_t i = 0; i < step.pass.inputs.size(); ++i)
                     inputs[i] = slots[step.pass.inputs[i].image];
                 for (size_t i = 0; i < step.sampleBefore.size(); ++i)
-                    before[i] = slots[step.sampleBefore[i]];
+                    before[i] = slots[step.sampleBefore[i].image];
                 const std::span<Texture* const> reads{before.data(), step.sampleBefore.size()};
                 // Graphics begin() batches these reads with the color attachment transition.
                 if (step.compute())
@@ -5683,7 +5750,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     Texture::Batch batch(cmd, batchBarriers);
                     for (auto id : step.sampleAfter)
-                        batch.add(slots[id], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        batch.add(slots[id.image], VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
                 if (step.pass.checkpoint)
                     EX_TRY(gpuCheckpoint(cmd));
@@ -5854,9 +5921,9 @@ namespace Eugenix::Vulkan::Tutorial
                     for (auto dep : step.predecessors)
                         ImGui::Text("Depends on #%zu", dep + 1);
                     for (auto id : step.sampleBefore)
-                        ImGui::Text("Sample before: %s", image(id).c_str());
+                        ImGui::Text("Sample before: %s", image(id.image).c_str());
                     for (auto id : step.sampleAfter)
-                        ImGui::Text("Sample after: %s", image(id).c_str());
+                        ImGui::Text("Sample after: %s", image(id.image).c_str());
                     ImGui::EndTooltip();
                 }
             }
@@ -6501,7 +6568,8 @@ namespace Eugenix::Vulkan::Tutorial
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
         static constexpr size_t classicLevels = BloomGraph::classicLevels;
-        bool _compiledGraph{}, _compiledBuffers{};
+        bool _compiledGraph{}, _compiledBuffers{}, _subresources{};
+        Bistro::PyramidGraph::Plan _probePlan, _pyramidPlan;
         std::optional<CullingGraph::Key> _cullingKey;
         CullingGraph::Plan _cullingPlan;
         std::optional<LightingGraph::Key> _lightingKey;

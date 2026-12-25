@@ -74,7 +74,7 @@ namespace Eugenix::Vulkan
                 else
                 {
                     const auto offset = r ? r->offset : e->offset;
-                    const auto bytes = e ? e->bytes : 0;
+                    const auto bytes = e ? e->bytes : r->bytes;
                     // A descriptor or vertex stream has a known base but not a measured shader footprint.
                     range(offset, bytes && bytes < UINT64_MAX - offset ? offset + bytes : UINT64_MAX);
                 }

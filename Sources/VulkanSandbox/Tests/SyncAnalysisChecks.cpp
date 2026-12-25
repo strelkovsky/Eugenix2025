@@ -140,6 +140,14 @@ int main()
     CHECK(audit.dependencies.size() == 3 && audit.linked == 1 && !audit.review && !audit.broad && !audit.generic);
     CHECK(audit.dependencies[1].result == Verdict::Linked && audit.dependencies[1].hazard == Hazard::WAW);
     CHECK(audit.dependencies[1].firstBarrier == 0 && audit.dependencies[1].barrier == 1);
+    reuse.events[1].srcAccess |= VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    reuse.events[1].srcStage |= VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT;
+    audit.build(reuse);
+    CHECK(audit.linked == 1 && !audit.review);
+    reuse.events[1].srcAccess &= ~VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+    audit.build(reuse);
+    CHECK(!audit.linked && audit.review == 1);
+    reuse.events[1] = transition(read, color);
     reuse.events[1].srcStage = VK_PIPELINE_STAGE_2_COPY_BIT;
     audit.build(reuse);
     CHECK(!audit.linked && audit.review == 2);

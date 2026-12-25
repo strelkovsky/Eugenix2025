@@ -311,14 +311,15 @@ namespace Eugenix::Vulkan
                         const auto layer = uint32_t(d.first);
                         if (mip < e.mip || mip - e.mip >= e.levels || layer < e.layer || layer - e.layer >= e.layers)
                             continue;
-                        // Follow only consecutive transitions covering this exact interval. The
-                        // intermediate layout, stage and access masks must agree at every link.
+                        // A whole-image transition may cover a narrower mip dependency.
+                        // Require full coverage of its destination, not just an intersection.
                         if (!previous)
                             firstImage = _byEvent[it->index];
                         else
                             connected &= previous->to == e.from && e.from != VK_IMAGE_LAYOUT_UNDEFINED &&
-                                         previous->dstStage && previous->dstStage == e.srcStage &&
-                                         previous->dstAccess == e.srcAccess;
+                                         previous->dstStage && previous->dstAccess &&
+                                         (previous->dstStage & e.srcStage) == previous->dstStage &&
+                                         (previous->dstAccess & e.srcAccess) == previous->dstAccess;
                         previous = &e;
                     }
                     ++d.candidates;

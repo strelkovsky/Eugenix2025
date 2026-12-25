@@ -22,7 +22,7 @@ def compare(exe, folder, submission, passes):
     stats = {}
     for path in ("manual", "compiled"):
         # Keep image plans identical and vary only the buffer dependency source.
-        env["EUGENIX_BISTRO_GRAPH"] = "images" if path == "manual" else path
+        env["EUGENIX_BISTRO_GRAPH"] = "images" if path == "manual" else "whole"
         log = run(exe, env, "--frames", "12", "--sync", "--graph")
         if f"Bistro {submission} unavailable" in log or "Bistro GPU indirect unavailable" in log:
             print("Unsupported submission", submission, flush=True)

@@ -93,10 +93,11 @@ namespace Eugenix::Vulkan
                 _bindings.back().insert({access, texture->handle(), {}, mip, layer});
         }
 
-        void buffer(VkBuffer handle, Access access = Access::Input, int binding = -1, VkDeviceSize offset = 0)
+        void buffer(VkBuffer handle, Access access = Access::Input, int binding = -1, VkDeviceSize offset = 0,
+                    VkDeviceSize bytes = 0)
         {
             if (binding >= 0)
-                calls.buffer(handle, access, uint32_t(binding), offset);
+                calls.buffer(handle, access, uint32_t(binding), offset, bytes);
             if (_pass && handle)
                 _bindings.back().insert({access, {}, handle});
         }

@@ -37,6 +37,7 @@ namespace Eugenix::Vulkan
             uint32_t element{};
             uint32_t levels{1}, layers{1};
             bool resolve{};
+            VkDeviceSize bytes{}; // Zero means an unknown shader footprint.
         };
 
         struct Pass
@@ -178,10 +179,13 @@ namespace Eugenix::Vulkan
             }
         }
 
-        void buffer(VkBuffer handle, Access access, uint32_t binding, VkDeviceSize offset = 0)
+        void buffer(VkBuffer handle, Access access, uint32_t binding, VkDeviceSize offset = 0, VkDeviceSize bytes = 0)
         {
             if (_active && handle)
+            {
                 _descriptors.push_back({Role::Descriptor, access, binding, 0, 0, offset, {}, handle});
+                _descriptors.back().bytes = bytes;
+            }
         }
 
         void vertex(uint32_t slot, VkBuffer handle, VkDeviceSize offset)
@@ -243,9 +247,18 @@ namespace Eugenix::Vulkan
                 row.resources.push_back(_index);
             }
             if (arguments)
+            {
                 row.resources.push_back({Role::Arguments, Access::Input, 0, 0, 0, command.offset, {}, arguments});
+                const auto bytes = command.kind == Kind::Mesh ? sizeof(VkDrawMeshTasksIndirectCommandEXT) :
+                                                               sizeof(VkDrawIndexedIndirectCommand);
+                if (command.count)
+                    row.resources.back().bytes = VkDeviceSize(command.count - 1) * command.stride + bytes;
+            }
             if (counter)
+            {
                 row.resources.push_back({Role::Counter, Access::Input, 0, 0, 0, command.countOffset, {}, counter});
+                row.resources.back().bytes = sizeof(uint32_t);
+            }
             row.resources.insert(row.resources.end(), _descriptors.begin(), _descriptors.end());
         }
 

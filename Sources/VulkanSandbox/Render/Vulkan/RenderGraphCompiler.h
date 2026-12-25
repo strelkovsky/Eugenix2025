@@ -8,11 +8,11 @@
 #include <optional>
 #include <set>
 #include <vector>
-#include "Result.h"
+#include "RenderGraphRanges.h"
 
 namespace Eugenix::Vulkan
 {
-    // A single queue, whole buffers and at most one writable image per pass.
+    // A single queue, disjoint byte ranges and one writable image view per pass.
     // Version 0 imports an image. Versions after the first preserve the previous
     // contents (attachment LOAD or an in-place storage image update).
     template<class Operation>
@@ -27,13 +27,14 @@ namespace Eugenix::Vulkan
         {
             Image image{};
             size_t number = 1;
+            GraphImageRange range{};
             auto operator<=>(const Version&) const = default;
         };
 
         static constexpr Version noImage{SIZE_MAX, 0};
 
-        // Use synchronization2 masks directly. One use combines all roles of a physical
-        // buffer within a pass (e.g. indirect arguments and mesh shader storage).
+        // Use synchronization2 masks directly. One use combines all roles of an
+        // overlapping byte range within a pass (e.g. indirect arguments and mesh shader storage).
         struct BufferScope
         {
             VkPipelineStageFlags2 stages{};
@@ -59,12 +60,14 @@ namespace Eugenix::Vulkan
         {
             size_t slot, version;
             BufferScope scope;
+            GraphBufferRange range{};
         };
 
         struct BufferBarrier
         {
             size_t slot;
             BufferScope src, dst;
+            GraphBufferRange range{};
         };
 
         struct Pass
@@ -82,7 +85,7 @@ namespace Eugenix::Vulkan
         {
             Pass pass;
             std::vector<size_t> predecessors; // Indices in the compiled plan.
-            std::vector<Image> sampleBefore, sampleAfter;
+            std::vector<GraphImageSlice> sampleBefore, sampleAfter;
             std::vector<BufferBarrier> bufferBefore;
 
             bool compute() const { return pass.kind == Kind::Compute; }
@@ -100,17 +103,37 @@ namespace Eugenix::Vulkan
             bool exported{};
         };
 
+        using BufferKey = std::pair<size_t, VkDeviceSize>; // Slot and first byte of a partition.
+
         struct Plan
         {
-            std::vector<Image> sampleImports;
+            std::vector<GraphImageSlice> sampleImports;
             std::vector<Step> steps;
             std::vector<Interval> intervals, bufferIntervals;
+            std::map<GraphImageSlice, Interval> slices;
+            std::map<BufferKey, Interval> segments;
             size_t bufferBarriers{};
             size_t culled{}, edges{}, transitions{};
         };
 
         explicit RenderGraphCompiler(size_t images, size_t buffers = 0)
-            : _imported(images), _buffers(buffers) {}
+            : _imported(images), _shapes(images), _sizes(buffers, VK_WHOLE_SIZE), _buffers(buffers) {}
+
+        Result<> describeImage(Image image, uint32_t levels, uint32_t layers)
+        {
+            if (image >= _shapes.size() || !levels || levels > 32 || !layers || layers == VK_REMAINING_ARRAY_LAYERS)
+                return fail(ErrorKind::Initialization, "Invalid image dimensions");
+            _shapes[image] = {levels, layers};
+            return {};
+        }
+
+        Result<> describeBuffer(size_t slot, VkDeviceSize bytes)
+        {
+            if (slot >= _sizes.size() || !bytes || bytes == VK_WHOLE_SIZE)
+                return fail(ErrorKind::Initialization, "Invalid buffer size");
+            _sizes[slot] = bytes;
+            return {};
+        }
 
         // Version zero belongs to the caller. An empty scope denotes an already visible input.
         Result<> importBuffer(size_t slot, BufferScope previous = {})
@@ -133,40 +156,74 @@ namespace Eugenix::Vulkan
 
         Result<Plan> compile(std::initializer_list<Image> exports) const
         {
-            using BufferVersion = std::pair<size_t, size_t>;
+            using BufferVersion = std::pair<BufferKey, size_t>;
+            using ImageVersion = std::pair<GraphImageSlice, size_t>;
+            struct Accesses
+            {
+                std::vector<ImageVersion> inputs;
+                std::vector<GraphImageSlice> outputs;
+                std::vector<BufferUse> buffers;
+            };
+            std::vector<Accesses> accesses(_passes.size());
             std::map<BufferVersion, size_t> bufferWriters;
-            std::map<Version, size_t> writers;
-            std::vector<size_t> latest(_imported.size());
+            std::map<ImageVersion, size_t> writers;
+            std::map<GraphImageSlice, size_t> latest;
+            std::vector<GraphBufferPartition> partitions;
+            for (auto size : _sizes)
+                partitions.emplace_back(size);
+            for (const auto& pass : _passes)
+                for (const auto& use : pass.buffers)
+                    if (use.slot >= partitions.size() || !use.scope.valid() || !partitions[use.slot].add(use.range))
+                        return fail(ErrorKind::Initialization, "Invalid buffer scope or range");
+
             for (size_t i = 0; i < _passes.size(); ++i)
             {
-                std::set<size_t> seen;
-                for (const auto& use : _passes[i].buffers)
+                auto& view = accesses[i];
+                const auto& pass = _passes[i];
+                for (const auto& use : pass.buffers)
+                    partitions[use.slot].visit(use.range, [&](GraphBufferRange range)
+                    {
+                        view.buffers.push_back({use.slot, use.version, use.scope, range});
+                    });
+                std::set<BufferKey> seen;
+                for (const auto& use : view.buffers)
                 {
-                    if (use.slot >= _buffers.size() || !seen.insert(use.slot).second ||
-                        !use.scope.valid())
-                        return fail(ErrorKind::Initialization, "Invalid or duplicate buffer use");
+                    const BufferKey key{use.slot, use.range.offset};
+                    if (!seen.insert(key).second)
+                        return fail(ErrorKind::Initialization, "Overlapping buffer uses in one pass");
                     if (use.scope.writes() && (!use.version ||
-                        !bufferWriters.emplace(BufferVersion{use.slot, use.version}, i).second))
+                        !bufferWriters.emplace(BufferVersion{key, use.version}, i).second))
                         return fail(ErrorKind::Initialization, "Invalid or duplicate buffer writer");
                 }
-                const auto out = _passes[i].output;
-                if (_passes[i].inputs.size() > maxInputs)
+
+                if (pass.inputs.size() > maxInputs)
                     return fail(ErrorKind::Initialization, "Too many sampled inputs for a graph pass");
+                for (const auto& input : pass.inputs)
+                    if (input.image >= _shapes.size() || !_shapes[input.image].visit(input.image, input.range,
+                        [&](GraphImageSlice slice) { view.inputs.emplace_back(slice, input.number); }))
+                        return fail(ErrorKind::Initialization, "Invalid sampled image range");
+
+                const auto out = pass.output;
                 if (out == noImage)
                     continue;
-                if (out.image >= _imported.size() || _imported[out.image] != Import::None || !out.number)
+                if (out.image >= _imported.size() || _imported[out.image] != Import::None || !out.number ||
+                    !_shapes[out.image].visit(out.image, out.range,
+                        [&](GraphImageSlice slice) { view.outputs.push_back(slice); }))
                     return fail(ErrorKind::Initialization, "Invalid graph output or write to an import");
-                if (!writers.emplace(out, i).second)
-                    return fail(ErrorKind::Initialization, "Multiple writers for one image version");
-                latest[out.image] = std::max(latest[out.image], out.number);
+                for (auto slice : view.outputs)
+                {
+                    if (!writers.emplace(ImageVersion{slice, out.number}, i).second)
+                        return fail(ErrorKind::Initialization, "Multiple writers for one image slice version");
+                    latest[slice] = std::max(latest[slice], out.number);
+                }
             }
 
             std::vector<std::set<size_t>> dependencies(_passes.size());
             for (size_t i = 0; i < _passes.size(); ++i)
             {
-                const auto& pass = _passes[i];
-                const auto out = pass.output;
-                for (const auto& use : pass.buffers)
+                const auto& view = accesses[i];
+                const auto out = _passes[i].output;
+                for (const auto& use : view.buffers)
                 {
                     const bool write = use.scope.writes();
                     const auto version = use.version - size_t(write);
@@ -176,25 +233,26 @@ namespace Eugenix::Vulkan
                             return fail(ErrorKind::Initialization, "Missing imported buffer");
                         continue;
                     }
-                    const auto producer = bufferWriters.find({use.slot, version});
+                    const auto producer = bufferWriters.find({{use.slot, use.range.offset}, version});
                     if (producer == bufferWriters.end())
                         return fail(ErrorKind::Initialization, "Missing buffer version");
                     dependencies[i].insert(producer->second);
                 }
                 if (out.number > 1)
+                    for (auto slice : view.outputs)
+                    {
+                        const auto prev = writers.find({slice, out.number - 1});
+                        if (prev == writers.end())
+                            return fail(ErrorKind::Initialization, "Missing prior image slice version");
+                        dependencies[i].insert(prev->second);
+                    }
+                for (auto [slice, version] : view.inputs)
                 {
-                    const auto prev = writers.find({out.image, out.number - 1});
-                    if (prev == writers.end())
-                        return fail(ErrorKind::Initialization, "Missing prior image version for read-modify-write");
-                    dependencies[i].insert(prev->second);
-                }
-                for (auto input : pass.inputs)
-                {
-                    if (input.image >= _imported.size() || input.image == out.image)
-                        return fail(ErrorKind::Initialization, "Invalid input or attachment feedback loop");
-                    if (!input.number && _imported[input.image] != Import::None)
+                    if (std::ranges::binary_search(view.outputs, slice))
+                        return fail(ErrorKind::Initialization, "Overlapping sampled and writable image views");
+                    if (!version && _imported[slice.image] != Import::None)
                         continue;
-                    const auto producer = writers.find(input);
+                    const auto producer = writers.find({slice, version});
                     if (producer == writers.end())
                         return fail(ErrorKind::Initialization, "Sampled image has no producer");
                     dependencies[i].insert(producer->second);
@@ -213,10 +271,23 @@ namespace Eugenix::Vulkan
                 return fail(ErrorKind::Initialization, "Graph has no outputs");
             for (Image image : exports)
             {
-                if (image >= latest.size() || !latest[image])
-                    return fail(ErrorKind::Initialization, "Missing graph export");
+                if (image >= _shapes.size())
+                    return fail(ErrorKind::Initialization, "Invalid graph export");
                 plan.intervals[image].exported = true;
-                pending.push_back(writers.at({image, latest[image]}));
+                bool missing = false;
+                _shapes[image].visit(image, {}, [&](GraphImageSlice slice)
+                {
+                    const auto version = latest.find(slice);
+                    if (version == latest.end())
+                    {
+                        missing = true;
+                        return;
+                    }
+                    plan.slices[slice].exported = true;
+                    pending.push_back(writers.at({slice, version->second}));
+                });
+                if (missing)
+                    return fail(ErrorKind::Initialization, "Incomplete image export");
             }
             std::set<size_t> live;
             while (!pending.empty())
@@ -230,18 +301,18 @@ namespace Eugenix::Vulkan
 
             // Finish all reads of a physical slot before the next pass updates it.
             for (auto id : live)
-                for (auto input : _passes[id].inputs)
+                for (auto [slice, version] : accesses[id].inputs)
                 {
-                    const auto next = writers.find({input.image, input.number + 1});
+                    const auto next = writers.find({slice, version + 1});
                     if (next != writers.end() && live.contains(next->second))
                         dependencies[next->second].insert(id);
                 }
 
             for (auto id : live)
-                for (const auto& use : _passes[id].buffers)
+                for (const auto& use : accesses[id].buffers)
                     if (!use.scope.writes())
                     {
-                        const auto next = bufferWriters.find({use.slot, use.version + 1});
+                        const auto next = bufferWriters.find({{use.slot, use.range.offset}, use.version + 1});
                         if (next != bufferWriters.end() && live.contains(next->second))
                             dependencies[next->second].insert(id);
                     }
@@ -249,15 +320,11 @@ namespace Eugenix::Vulkan
             // Track all readers since the last write. A subsequent overwrite must wait
             // for each of them, including indirect fetch and mesh/task shader reads.
             struct State { BufferScope writer, readers, lastRead; };
-            std::vector<State> states(_buffers.size());
-            for (size_t i = 0; i < _buffers.size(); ++i)
-                if (_buffers[i])
-                    states[i].writer = *_buffers[i];
+            std::map<BufferKey, State> states;
 
             // Stable topological order keeps independent passes in declaration order.
             std::vector<size_t> order(_passes.size(), SIZE_MAX);
-            std::set<Image> dirty;
-            std::vector<size_t> written(_imported.size());
+            std::map<GraphImageSlice, size_t> dirty;
             while (!live.empty())
             {
                 const auto ready = std::ranges::find_if(live, [&](size_t id)
@@ -275,12 +342,20 @@ namespace Eugenix::Vulkan
                     step.predecessors.push_back(order[dep]);
                 plan.edges += step.predecessors.size();
 
-                for (const auto& buffer : step.pass.buffers)
+                const auto touch = [index](Interval& interval)
                 {
-                    auto& interval = plan.bufferIntervals[buffer.slot];
                     interval.first = std::min(interval.first, index);
                     interval.last = index;
-                    auto& state = states[buffer.slot];
+                };
+                for (const auto& buffer : accesses[id].buffers)
+                {
+                    const BufferKey key{buffer.slot, buffer.range.offset};
+                    touch(plan.bufferIntervals[buffer.slot]);
+                    touch(plan.segments[key]);
+                    auto [it, first] = states.try_emplace(key);
+                    auto& state = it->second;
+                    if (first && _buffers[buffer.slot])
+                        state.writer = *_buffers[buffer.slot];
                     auto src = state.writer;
                     if (buffer.scope.writes())
                     {
@@ -298,29 +373,38 @@ namespace Eugenix::Vulkan
                         state.readers.include(buffer.scope);
                     }
                     if (src.stages)
-                        step.bufferBefore.push_back({buffer.slot, src, buffer.scope});
+                    {
+                        auto& barriers = step.bufferBefore;
+                        if (!barriers.empty())
+                        {
+                            auto& last = barriers.back();
+                            if (last.slot == buffer.slot && last.src == src && last.dst == buffer.scope &&
+                                last.range.end(VK_WHOLE_SIZE) == buffer.range.offset)
+                            {
+                                last.range.bytes = buffer.range.bytes == VK_WHOLE_SIZE ? VK_WHOLE_SIZE :
+                                                   last.range.bytes + buffer.range.bytes;
+                                continue;
+                            }
+                        }
+                        barriers.push_back({buffer.slot, src, buffer.scope, buffer.range});
+                    }
                 }
                 plan.bufferBarriers += step.bufferBefore.size();
 
-                const auto use = [&](Image image)
+                for (auto [slice, version] : accesses[id].inputs)
                 {
-                    auto& interval = plan.intervals[image];
-                    interval.first = std::min(interval.first, index);
-                    interval.last = index;
-                };
-                for (auto input : step.pass.inputs)
-                {
-                    use(input.image);
-                    if (dirty.erase(input.image))
-                        step.sampleBefore.push_back(input.image);
+                    touch(plan.intervals[slice.image]);
+                    touch(plan.slices[slice]);
+                    if (dirty.erase(slice))
+                        step.sampleBefore.push_back(slice);
                 }
-                if (step.pass.output != noImage)
+                for (auto slice : accesses[id].outputs)
                 {
-                    use(step.pass.output.image);
-                    dirty.insert(step.pass.output.image);
-                    written[step.pass.output.image] = step.pass.output.number;
-                    ++plan.transitions;
+                    touch(plan.intervals[slice.image]);
+                    touch(plan.slices[slice]);
+                    dirty[slice] = step.pass.output.number;
                 }
+                plan.transitions += !accesses[id].outputs.empty();
                 // Publish completed writes before timestamps and at graph exit. Keep an
                 // in-place compute chain in GENERAL across a timestamp. Each dispatch
                 // still emits its output barrier, even for GENERAL -> GENERAL.
@@ -328,14 +412,13 @@ namespace Eugenix::Vulkan
                 {
                     for (auto it = dirty.begin(); it != dirty.end();)
                     {
-                        const auto image = *it;
-                        const auto next = writers.find({image, written[image] + 1});
+                        const auto next = writers.find({it->first, it->second + 1});
                         if (next != writers.end() && live.contains(next->second) &&
                             _passes[next->second].kind == Kind::Compute)
                             ++it;
                         else
                         {
-                            step.sampleAfter.push_back(image);
+                            step.sampleAfter.push_back(it->first);
                             it = dirty.erase(it);
                         }
                     }
@@ -344,15 +427,17 @@ namespace Eugenix::Vulkan
             }
             // The producer publishes imported attachments before its timestamp. Sampled
             // imports (including previous-frame histories) already have the required layout.
-            for (Image i = 0; i < _imported.size(); ++i)
-                if (_imported[i] == Import::Attachment && plan.intervals[i].first != SIZE_MAX)
-                    plan.sampleImports.push_back(i);
+            for (const auto& [slice, interval] : plan.slices)
+                if (_imported[slice.image] == Import::Attachment && interval.first != SIZE_MAX)
+                    plan.sampleImports.push_back(slice);
             plan.transitions += plan.sampleImports.size();
             return plan;
         }
 
       private:
         std::vector<Import> _imported;
+        std::vector<GraphImageShape> _shapes;
+        std::vector<VkDeviceSize> _sizes;
         std::vector<std::optional<BufferScope>> _buffers;
         std::vector<Pass> _passes;
     };

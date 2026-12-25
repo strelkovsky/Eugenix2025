@@ -16,7 +16,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         };
         struct Key
         {
-            bool bindless{}, hiz{}, temporal{}, parents{}, packed{}, mesh{}, task{}, triangleStats{};
+            bool bindless{}, hiz{}, temporal{}, parents{}, packed{}, mesh{}, task{}, triangleStats{}, ranges{};
             bool operator==(const Key&) const = default;
         };
 
@@ -31,6 +31,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr Scope update{read.stages, read.access | write.access};
         static constexpr Scope indirect{VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT, VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT};
         static constexpr Scope host{VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT};
+
+        // BistroGather.comp starts with a uvec4 header, then two uvec4s for task
+        // counters and two for triangle counters, followed by the visible list.
+        static constexpr GraphBufferRange header{0, 16}, counters{16, 64}, visible{80, VK_WHOLE_SIZE};
 
         static Result<Plan> compile(Key key)
         {
@@ -56,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
 
             const bool copy = key.task || key.triangleStats;
-            size_t groups = 0, commands = 0, gathered = 0;
+            size_t groups = 0, commands = 0, gathered = 0, statistics = 1;
             const auto stream = [&](Stream part)
             {
                 const bool late = part == Stream::Late;
@@ -69,6 +73,33 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     {{Groups, groups, late && key.packed ? update : read},
                      {Primitives, size_t(inlineHistory), inlineHistory ? update : read},
                      {Commands, ++commands, write}, {part == Stream::Early ? EarlyCounters : Counters, 1, write}});
+                if (key.mesh && key.ranges)
+                {
+                    // Early/single clears both counter sets. Late preserves them.
+                    ++gathered;
+                    std::vector<Use> gather{{Groups, groups, read}, {Commands, commands, read},
+                                            {Gathered, gathered, write, header}, {Gathered, gathered, write, visible}};
+                    if (!late)
+                        gather.push_back({Gathered, statistics, write, counters});
+                    add({Action::Gather, part}, Kind::Compute, std::move(gather));
+
+                    const Scope list{key.task ? VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT :
+                                                VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT, read.access};
+                    Scope fetch = indirect;
+                    fetch.include(list);
+                    std::vector<Use> draw{{Gathered, gathered, fetch, header}, {Gathered, gathered, list, visible}};
+                    if (copy)
+                    {
+                        Scope atomic{};
+                        if (key.task)
+                            atomic.include({VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT, update.access});
+                        if (key.triangleStats)
+                            atomic.include({VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT, update.access});
+                        draw.push_back({Gathered, ++statistics, atomic, counters});
+                    }
+                    add({Action::Draw, part}, Kind::Graphics, std::move(draw), true);
+                    return;
+                }
                 if (key.bindless)
                     add({Action::Gather, part}, Kind::Compute,
                         {{Groups, groups, read}, {Commands, commands, read}, {Gathered, ++gathered, write}});
@@ -97,7 +128,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (copy)
             {
                 add({Action::Copy}, Kind::Copy,
-                    {{Gathered, gathered, {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT}},
+                    {{Gathered, key.ranges ? statistics : gathered,
+                      {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT}, key.ranges ? counters : GraphBufferRange{}},
                      {Readback, 1, {VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT}}});
                 results.push_back({Readback, 1, host});
             }

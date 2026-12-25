@@ -304,6 +304,8 @@ namespace Eugenix::Vulkan
                         label += std::format("   mip {} / layer {}", r.mip, r.layer);
                     if (r.offset)
                         label += std::format("   +{} B", r.offset);
+                    if (r.bytes && r.bytes != VK_WHOLE_SIZE)
+                        label += std::format("   {} B", r.bytes);
                     if (ImGui::Selectable(label.c_str()) || (first && shortcut(ImGuiKey_O)))
                         resources.select({r.name, int(r.mip), int(r.layer), size_t(r.offset)});
                     first = false;
