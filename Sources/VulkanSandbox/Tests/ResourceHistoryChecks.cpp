@@ -157,6 +157,14 @@ int main()
     CHECK(edge.offset == 8 && edge.bytes == 16 && edge.dstAccess == VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
     history.clear();
 
+    // A logical buffer inherits the block ID and size, but keeps its own binding range.
+    snapshot.allocations[1].resource.buffer = reinterpret_cast<VkBuffer>(uintptr_t(5));
+    snapshot.allocations[1].resource.bindings = {{buffer, 16, 12}};
+    history.push({103}, {}, list, snapshot);
+    const auto& slice = history.at(0).items.at("Args");
+    CHECK(slice.allocation == 6 && slice.bytes == 32 && slice.bindingOffset == 16 && slice.bindingBytes == 12);
+    history.clear();
+
     // Check truncation and the aggregate budget independently of the 60-frame capacity.
     {
         ResourceEvents::Scope capture(&events, cmd);

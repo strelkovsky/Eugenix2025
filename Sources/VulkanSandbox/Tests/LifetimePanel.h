@@ -98,7 +98,8 @@ namespace Eugenix::Vulkan
                         _model.peak, _model.eligible, _model.groups, _model.savings, _model.untracked, f.omitted);
             size_t logged = 0;
             for (const auto& s : _model.spans)
-                if (s.used() && (++logged <= 8 || s.name == _name || f.items.at(s.name).transientFormat))
+                if (s.used() && (++logged <= 8 || s.name == _name || f.items.at(s.name).transientFormat ||
+                                 f.items.at(s.name).bindingBytes))
                     std::printf("  Lifetime %s nodes=%zu..%zu slot=%zu external=%d unknown=%d allocation=%llu shared=%d\n", s.name.c_str(),
                                 s.first + 1, s.last + 1, _model.candidate(s) ? s.slot + 1 : 0, s.external, s.unknown,
                                 f.items.at(s.name).allocation, s.shared);

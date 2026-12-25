@@ -134,6 +134,7 @@ namespace Eugenix::Vulkan
         }
 
       private:
+        friend class TransientBufferPool;
         VkDevice device{};
         size_t bytes{};
         VkBufferUsageFlags _usage{};

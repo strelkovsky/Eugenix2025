@@ -335,6 +335,9 @@ namespace Eugenix::Vulkan
             ImGui::TextColored(color(Access::Read), "%s", _name.c_str());
             ImGui::SameLine();
             ImGui::Text("%s   allocation #%llu   %llu B", item.image ? "Image" : "Buffer", item.allocation, item.bytes);
+            if (item.bindingBytes)
+                ImGui::TextDisabled("Buffer binding in block [%llu, %llu)", item.bindingOffset,
+                                    item.bindingOffset + item.bindingBytes);
             if (item.origin.line())
             {
                 const std::string_view path = item.origin.file_name();

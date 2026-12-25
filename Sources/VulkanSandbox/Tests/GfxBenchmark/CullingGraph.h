@@ -36,13 +36,30 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // counters and two for triangle counters, followed by the visible list.
         static constexpr GraphBufferRange header{0, 16}, counters{16, 64}, visible{80, VK_WHOLE_SIZE};
 
-        static Result<Plan> compile(Key key)
+        struct Sizes
+        {
+            VkDeviceSize commands{}, gathered{}, occluders{};
+            VkBufferUsageFlags address{};
+            bool operator==(const Sizes&) const = default;
+        };
+
+        static Result<Plan> compile(Key key, Sizes sizes)
         {
             if ((key.hiz && key.temporal) || ((key.hiz || key.temporal || key.mesh) && !key.bindless) ||
                 ((key.task || key.triangleStats) && !key.mesh) || ((key.parents || key.packed) && !key.temporal))
                 return fail(ErrorKind::Initialization, "Incompatible culling graph options");
 
             Compiler graph(0, Count);
+            if (sizes.commands)
+            {
+                const auto usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT | sizes.address;
+                EX_TRY(graph.transientBuffer(Commands, sizes.commands, usage));
+                if (key.bindless)
+                    EX_TRY(graph.transientBuffer(Gathered, sizes.gathered, usage));
+                if (key.hiz)
+                    EX_TRY(graph.transientBuffer(Occluders, sizes.occluders, usage));
+            }
             // Shared geometry can contain history from another frame slot. Other buffers
             // are private to the slot and are only reused after waiting for its fence.
             EX_TRY(graph.importBuffer(Groups, key.parents || key.packed ? update : Scope{}));
@@ -136,6 +153,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             add({Action::Host}, Kind::Host, std::move(results), true);
             return graph.compile({});
         }
+
+        static Result<Plan> compile(Key key) { return compile(key, {}); }
 
         static const char* name(Action action)
         {

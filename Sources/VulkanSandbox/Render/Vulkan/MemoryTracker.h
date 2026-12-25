@@ -34,6 +34,12 @@ namespace Eugenix::Vulkan::Memory
         return usage && !(usage & ~transfer) ? Kind::Transfer : Kind::Buffer;
     }
 
+    struct BufferBinding
+    {
+        VkBuffer buffer;
+        VkDeviceSize offset, bytes;
+    };
+
     struct Resource
     {
         Kind kind{};
@@ -43,6 +49,7 @@ namespace Eugenix::Vulkan::Memory
         VkBufferUsageFlags usage{};
         std::source_location origin{};
         VkImage alias{}; // Optional second image at the same offset, no additional allocation.
+        std::vector<BufferBinding> bindings; // All logical views of a transient buffer block.
     };
 
     struct Allocation

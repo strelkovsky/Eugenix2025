@@ -71,13 +71,20 @@ namespace Eugenix::Vulkan
                                                  const VkPhysicalDeviceMemoryProperties& properties,
                                                  VkMemoryRequirements requirements,
                                                  VkMemoryPropertyFlags flags, Memory::Resource resource,
-                                                 VkMemoryAllocateFlags allocationFlags = 0)
+                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedBuffer = false)
     {
         VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
         extra.flags = allocationFlags;
         VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         if (allocationFlags)
             alloc.pNext = &extra;
+        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+        if (dedicatedBuffer)
+        {
+            dedicated.buffer = resource.buffer;
+            dedicated.pNext = alloc.pNext;
+            alloc.pNext = &dedicated;
+        }
         alloc.allocationSize = requirements.size;
         EX_ASSIGN(alloc.memoryTypeIndex,
                   Vulkan::findMemoryType(properties, requirements.memoryTypeBits, flags));

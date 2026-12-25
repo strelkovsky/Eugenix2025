@@ -296,6 +296,9 @@ namespace Eugenix::Vulkan
 
         virtual void showShaderError() {}
 
+        // A draw preview can request any indirect buffer after the last graph pass.
+        bool inspectingBuffers() const { return _buffers.open; }
+
         bool inspectingImage(std::string_view name) const
         {
             return _inspector.open && _inspector.selected.name == name;

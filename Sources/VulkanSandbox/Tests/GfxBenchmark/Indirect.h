@@ -115,7 +115,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 {p.sphere.center, p.sphere.radius}};
     }
 
-    // Owned buffers stay in Renderer::buffers. Each frame slot is reused only after its fence.
+    // Command buffers may come from the frame's transient pool. Mapped counters
+    // stay in Renderer::buffers. Each frame slot is reused only after its fence.
     struct IndirectFrame
     {
         Buffer *commands{}, *counters{}, *gathered{};

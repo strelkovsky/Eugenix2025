@@ -28,6 +28,7 @@ namespace Eugenix::Vulkan
         struct Item
         {
             uint64_t allocation{}, bytes{};
+            VkDeviceSize bindingOffset{}, bindingBytes{};
             std::source_location origin;
             bool image{};
             VkFormat transientFormat{};
@@ -135,6 +136,13 @@ namespace Eugenix::Vulkan
                     item->origin = a.resource.origin;
                 };
                 attach(find(a.resource.image, a.resource.buffer));
+                for (const auto& binding : a.resource.bindings)
+                    if (auto* item = find({}, binding.buffer))
+                    {
+                        attach(item);
+                        item->bindingOffset = binding.offset;
+                        item->bindingBytes = binding.bytes;
+                    }
                 if (a.resource.alias)
                     attach(find(a.resource.alias, {}));
             }

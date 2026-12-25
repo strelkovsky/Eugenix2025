@@ -6,6 +6,7 @@
 #include "CullingGraph.h"
 #include "PyramidGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
+#include "Render/Vulkan/TransientBufferPool.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Viewpoint.h"
@@ -686,15 +687,19 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_gpuGroups, geometryBuffer(groups, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             EX_ASSIGN(_gpuPrimitives, geometryBuffer(primitives, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
 
+            const auto beforeCommands = _profiler.memory.geometry;
             _indirectFrames.resize(frameCount());
+            if (_poolCommands)
+                _commandPools.resize(frameCount());
             for (auto& slot : _indirectFrames)
             {
-                EX_ASSIGN(slot.commands, commandBuffer(slots));
+                if (!_poolCommands)
+                    EX_ASSIGN(slot.commands, commandBuffer(slots));
                 // Mesh streams reserve the indirect header and two sets of pass counters before visible[].
                 constexpr size_t prefix = sizeof(uvec4) + sizeof(Bistro::MeshCounters);
                 constexpr size_t stride = sizeof(VkDrawIndexedIndirectCommand);
                 const bool readback = _canTask || _canCountTriangles;
-                if (textureTable.size)
+                if (!_poolCommands && textureTable.size)
                 {
                     constexpr size_t meshSlots = (prefix + stride - 1) / stride;
                     EX_ASSIGN(slot.gathered, commandBuffer(capacity + (_drawMesh ? meshSlots : 1), readback));
@@ -709,13 +714,17 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 if (_canHiZ)
                 {
-                    EX_ASSIGN(slot.occluders, commandBuffer(_primitives.size()));
+                    if (!_poolCommands)
+                        EX_ASSIGN(slot.occluders, commandBuffer(_primitives.size()));
                     EX_ASSIGN(slot.earlyCounters, storage(batches * sizeof(Bistro::GroupSummary)));
                     EX_ASSIGN(slot.earlyResults, slot.earlyCounters->mapped<Bistro::GroupSummary>());
                 }
                 EX_ASSIGN(slot.counters, storage(batches * sizeof(Bistro::GroupSummary)));
                 EX_ASSIGN(slot.results, slot.counters->mapped<Bistro::GroupSummary>());
             }
+            if (!_poolCommands)
+                std::printf("Bistro command buffers | frameSlots=%u bytesPerSlot=%llu\n", frameCount(),
+                            (_profiler.memory.geometry - beforeCommands) / frameCount());
             return {};
         }
 
@@ -865,6 +874,11 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on, legacy or off");
             _aliasing = aliasing != "off";
             _graphAliasing = _aliasing && aliasing != "legacy" && _subresources;
+            const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
+            if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
+            _poolCommands = _graphAliasing && pool != "off";
+            _reuseCommands = _poolCommands && pool != "packed";
             const auto barriers = Bistro::environment("EUGENIX_BISTRO_BARRIERS");
             if (!barriers.empty() && barriers != "scoped" && barriers != "broad" && barriers != "batched")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be batched, scoped or broad");
@@ -1576,6 +1590,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (_frameIndex < _indirectFrames.size())
             {
+                // Keep the command catalog scoped to the acquired frame in both modes.
+                // Otherwise SampleApp also enumerates the other slot's unpooled buffers.
+                if (!_poolCommands)
+                    for (size_t i = 0; i < _indirectFrames.size(); ++i)
+                        if (i != _frameIndex)
+                        {
+                            const auto& other = _indirectFrames[i];
+                            for (auto* buffer : {other.commands, other.gathered, other.occluders})
+                                if (buffer)
+                                    list.known.insert(buffer);
+                        }
                 const auto& slot = _indirectFrames[_frameIndex];
                 list.add("Indirect commands", slot.commands);
                 list.add("Gathered commands", slot.gathered);
@@ -4430,22 +4455,70 @@ namespace Eugenix::Vulkan::Tutorial
 
         using Stream = CullingGraph::Stream;
 
+        CullingGraph::Sizes commandSizes(const Bistro::IndirectFrame& slot) const
+        {
+            if (!_poolCommands)
+                return {};
+            constexpr VkDeviceSize stride = sizeof(VkDrawIndexedIndirectCommand);
+            const VkDeviceSize capacity = slot.meshlets ? _meshletCount : _primitives.size();
+            const VkDeviceSize batches = slot.meshlets ? _batchMaterials.size() : _groups.size();
+            // The compact count follows the last primitive. Mesh gather writes
+            // uvec2 entries behind the header and both sets of counters.
+            const auto gathered = slot.meshShader ? CullingGraph::visible.offset + capacity * sizeof(uvec2) :
+                                                   (capacity + 1) * stride;
+            return {(capacity + (slot.compact ? batches : 0)) * stride, gathered,
+                    _primitives.size() * stride, addressUsage()};
+        }
+
         Result<> prepareCullingGraph(const Bistro::IndirectFrame& slot)
         {
             const bool history = slot.temporal && slot.meshlets;
             const CullingGraph::Key key{usesBindless(), slot.hiz, slot.temporal, history && _occlusionScope != 0,
                                         history && _packedHistory, slot.meshShader, slot.taskShader, slot.triangleStats, _subresources};
-            if (_cullingKey == key)
+            const auto sizes = commandSizes(slot);
+            if (_cullingKey == key && _commandSizes == sizes)
                 return {};
             if (_compiledBuffers)
             {
-                EX_ASSIGN(_cullingPlan, CullingGraph::compile(key));
+                EX_ASSIGN(_cullingPlan, CullingGraph::compile(key, sizes));
                 std::printf("Bistro Buffer graph compiled | passes=%zu edges=%zu barriers=%zu\n",
                             _cullingPlan.steps.size(), _cullingPlan.edges, _cullingPlan.bufferBarriers);
             }
             else
                 std::puts("Bistro Buffer graph manual");
+            _commandSizes = sizes;
             _cullingKey = key;
+            return {};
+        }
+
+        Result<> bindCommandPool(Bistro::IndirectFrame& slot)
+        {
+            using G = CullingGraph;
+            auto& pool = _commandPools[_frameIndex];
+            const bool pinned = slot.hiz && (inspectingImage("Occluder commands") || inspectingBuffers());
+            const bool reuse = _reuseCommands && !pinned;
+            const auto& requests = _cullingPlan.transientBuffers;
+            if (pool.matches(requests, reuse))
+                return {};
+
+            // Only the acquired frame slot is idle. Drop cached descriptor keys
+            // before the driver can recycle its old buffer handles.
+            const auto& layout = pool.layout();
+            if (layout.bytes && heaps)
+                heaps->invalidate();
+            _profiler.memory.geometry -= layout.bytes;
+            EX_TRY(pool.rebuild(_device, _deviceMemoryProperties, requests, reuse));
+            _profiler.memory.geometry += layout.bytes;
+            slot.commands = pool.find(G::Commands);
+            slot.occluders = pool.find(G::Occluders);
+            slot.gathered = pool.find(G::Gathered);
+            std::printf("Bistro buffer pool | frameSlot=%u buffers=%zu blocks=%zu separate=%llu bytes=%llu "
+                        "saved=%llu handoffs=%zu pinned=%d\n", unsigned(_frameIndex), requests.size(),
+                        pool.allocations(), layout.separate, layout.bytes, layout.separate - layout.bytes,
+                        layout.handoffs.size(), int(pinned));
+            for (size_t i = 0; i < requests.size(); ++i)
+                std::printf("Bistro buffer binding | slot=%zu offset=%llu bytes=%llu\n",
+                            requests[i].slot, layout.offsets[i], requests[i].bytes);
             return {};
         }
 
@@ -4458,6 +4531,31 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("Buffer graph   |   Manual");
                 return;
             }
+            constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
+                                          "Early counters", "Occluders", "Readback"};
+            static_assert(std::size(names) == CullingGraph::Count);
+            if (_poolCommands)
+            {
+                const auto& pool = _commandPools[_frameIndex];
+                const auto& block = pool.layout();
+                if (block.bytes)
+                {
+                    ImGui::TextDisabled("Buffer pool  |  Blocks %zu   %llu B   Saved %llu B",
+                                        pool.allocations(), block.bytes, block.separate - block.bytes);
+                    if (ImGui::IsItemHovered())
+                    {
+                        ImGui::BeginTooltip();
+                        ImGui::Text("Frame slot %u   /   Alias barriers %zu", unsigned(_frameIndex), block.handoffs.size());
+                        for (size_t i = 0; i < pool.requests().size(); ++i)
+                        {
+                            const auto& request = pool.requests()[i];
+                            ImGui::Text("%-14s [%llu, %llu)", names[request.slot], block.offsets[i],
+                                        block.offsets[i] + request.bytes);
+                        }
+                        ImGui::EndTooltip();
+                    }
+                }
+            }
             if (!ImGui::TreeNode("Buffer graph", "Buffer graph   |   %zu passes   %zu edges   %zu barriers",
                                  _cullingPlan.steps.size(), _cullingPlan.edges, _cullingPlan.bufferBarriers))
                 return;
@@ -4469,9 +4567,6 @@ namespace Eugenix::Vulkan::Tutorial
                             CullingGraph::name(op.action), step.pass.buffers.size(), step.bufferBefore.size());
                 if (ImGui::IsItemHovered())
                 {
-                    constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
-                                                  "Early counters", "Occluders", "Readback"};
-                    static_assert(std::size(names) == CullingGraph::Count);
                     ImGui::BeginTooltip();
                     ImGui::TextUnformatted("Declared buffer ranges in bytes");
                     ImGui::Separator();
@@ -4498,14 +4593,26 @@ namespace Eugenix::Vulkan::Tutorial
             static_assert(sizeof(uvec4) == CullingGraph::counters.offset);
             using G = CullingGraph;
             using Action = G::Action;
+            if (_poolCommands)
+                EX_TRY(bindCommandPool(slot));
             const std::array<Buffer*, G::Count> slots{
                 slot.meshlets ? _meshletGroups : _gpuGroups, slot.meshlets ? _meshlets : _gpuPrimitives,
                 slot.commands, slot.gathered, slot.counters, slot.earlyCounters, slot.occluders, slot.meshCounters};
 
             if (!slot.temporal && !slot.hiz)
                 EX_TRY(prepareDepth(p, nullptr)); // Keep the empty depth timing slots.
-            for (const auto& step : _cullingPlan.steps)
+            for (size_t i = 0; i < _cullingPlan.steps.size(); ++i)
             {
+                const auto& step = _cullingPlan.steps[i];
+                if (_poolCommands)
+                {
+                    const auto& handoffs = _commandPools[_frameIndex].layout().handoffs;
+                    if (const auto it = handoffs.find(i); it != handoffs.end())
+                    {
+                        const auto& b = it->second;
+                        barrier(b.srcStageMask, b.srcAccessMask, b.dstStageMask, b.dstAccessMask);
+                    }
+                }
                 EX_TRY(recordBufferBarriers(step, slots));
                 const auto [action, stream] = step.pass.op;
                 switch (action)
@@ -5072,6 +5179,7 @@ namespace Eugenix::Vulkan::Tutorial
         void releaseSample() override
         {
             _transients.clear();
+            _commandPools.clear();
             _meshQueries.destroy(_device);
             _rays.reset();
         }
@@ -6468,6 +6576,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<uint32_t> _batchMaterials;
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;
+        std::deque<TransientBufferPool> _commandPools;
+        CullingGraph::Sizes _commandSizes{};
+        bool _poolCommands{}, _reuseCommands{};
         Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
         Kernel<uvec4> _gather{"BistroGather.comp"};
         Kernel<Bistro::CullCamera> _occluders{"BistroOccluders.comp"};

@@ -8,7 +8,7 @@
 #include <optional>
 #include <set>
 #include <vector>
-#include "RenderGraphRanges.h"
+#include "GraphBufferAllocation.h"
 
 namespace Eugenix::Vulkan
 {
@@ -113,6 +113,12 @@ namespace Eugenix::Vulkan
             bool exported{};
         };
 
+        struct BufferInterval : Interval
+        {
+            GraphBufferRange range;
+            BufferScope scope;
+        };
+
         using BufferKey = std::pair<size_t, VkDeviceSize>; // Slot and first byte of a partition.
 
         struct Plan
@@ -120,9 +126,10 @@ namespace Eugenix::Vulkan
             std::vector<GraphImageSlice> sampleImports;
             std::vector<Step> steps;
             std::vector<GraphTransientSlot> transients;
+            std::vector<GraphTransientBuffer> transientBuffers;
             std::vector<Interval> intervals, bufferIntervals;
             std::map<GraphImageSlice, Interval> slices;
-            std::map<BufferKey, Interval> segments;
+            std::map<BufferKey, BufferInterval> segments;
             size_t bufferBarriers{};
             size_t culled{}, edges{}, transitions{};
         };
@@ -140,16 +147,28 @@ namespace Eugenix::Vulkan
 
         Result<> describeBuffer(size_t slot, VkDeviceSize bytes)
         {
-            if (slot >= _sizes.size() || !bytes || bytes == VK_WHOLE_SIZE)
+            if (slot >= _sizes.size() || !bytes || bytes == VK_WHOLE_SIZE || _transientBuffers.contains(slot))
                 return fail(ErrorKind::Initialization, "Invalid buffer size");
             _sizes[slot] = bytes;
+            return {};
+        }
+
+        Result<> transientBuffer(size_t slot, VkDeviceSize bytes, VkBufferUsageFlags usage)
+        {
+            constexpr auto allowed = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
+                                     VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            if (slot >= _buffers.size() || _buffers[slot] || !usage || (usage & ~allowed))
+                return fail(ErrorKind::Initialization, "Invalid graph transient buffer");
+            EX_TRY(describeBuffer(slot, bytes));
+            _transientBuffers.emplace(slot, usage);
             return {};
         }
 
         // Version zero belongs to the caller. An empty scope denotes an already visible input.
         Result<> importBuffer(size_t slot, BufferScope previous = {})
         {
-            if (slot >= _buffers.size() || _buffers[slot] || (previous != BufferScope{} && !previous.valid()))
+            if (slot >= _buffers.size() || _buffers[slot] || _transientBuffers.contains(slot) || (previous != BufferScope{} && !previous.valid()))
                 return fail(ErrorKind::Initialization, "Invalid graph buffer import");
             _buffers[slot] = previous;
             return {};
@@ -372,7 +391,10 @@ namespace Eugenix::Vulkan
                 {
                     const BufferKey key{buffer.slot, buffer.range.offset};
                     touch(plan.bufferIntervals[buffer.slot]);
-                    touch(plan.segments[key]);
+                    auto& segment = plan.segments[key];
+                    touch(segment);
+                    segment.range = buffer.range;
+                    segment.scope.include(buffer.scope);
                     auto [it, first] = states.try_emplace(key);
                     auto& state = it->second;
                     if (first && _buffers[buffer.slot])
@@ -455,11 +477,41 @@ namespace Eugenix::Vulkan
                 if (_imported[slice.image] == Import::Attachment && interval.first != SIZE_MAX)
                     plan.sampleImports.push_back(slice);
             plan.transitions += plan.sampleImports.size();
+            EX_TRY(planTransientBuffers(plan));
             EX_TRY(planTransients(plan));
             return plan;
         }
 
       private:
+        Result<> planTransientBuffers(Plan& plan) const
+        {
+            for (const auto& [slot, usage] : _transientBuffers)
+            {
+                if (plan.bufferIntervals[slot].first == SIZE_MAX)
+                    continue;
+                GraphTransientBuffer buffer{slot, _sizes[slot], usage};
+                auto it = plan.segments.lower_bound({slot, 0});
+                for (; it != plan.segments.end() && it->first.first == slot; ++it)
+                {
+                    const auto& life = it->second;
+                    const GraphTransientBuffer::Segment part{life.range, life.first, life.last,
+                                                               life.scope.stages, life.scope.access};
+                    if ((part.access & VK_ACCESS_2_HOST_READ_BIT) ||
+                        ((part.access & (VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)) &&
+                         !(usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) ||
+                        ((part.access & VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT) && !(usage & VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT)) ||
+                        ((part.access & VK_ACCESS_2_TRANSFER_READ_BIT) && !(usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT)) ||
+                        ((part.access & VK_ACCESS_2_TRANSFER_WRITE_BIT) && !(usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT)))
+                        return fail(ErrorKind::Initialization, "Incompatible transient buffer access");
+                    buffer.segments.push_back(part);
+                }
+                plan.transientBuffers.push_back(std::move(buffer));
+            }
+            return {};
+        }
+
+        std::map<size_t, VkBufferUsageFlags> _transientBuffers;
+
         Result<> planTransients(Plan& plan) const
         {
             std::vector<GraphTransientSlot> live;

@@ -178,9 +178,14 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             {
                 if (in.rangeBinding == i + 1 && !in.storageRanges.empty())
                     for (const auto& range : in.storageRanges)
-                        _passes.buffer(sources[i]->handle(), range.access, int(i + 1), range.offset, range.bytes);
+                    {
+                        // A whole tail stops at the descriptor end, even in a larger shared allocation.
+                        const auto bytes = range.bytes == VK_WHOLE_SIZE ? key.buffers[i + 1].range - range.offset :
+                                                                         range.bytes;
+                        _passes.buffer(sources[i]->handle(), range.access, int(i + 1), range.offset, bytes);
+                    }
                 else
-                    _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1));
+                    _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1), 0, key.buffers[i + 1].range);
             }
         for (uint32_t i = 0; i < 12; ++i)
             _passes.image(in.image(i), i == 7 ? PassInspector::Access::Target : PassInspector::Access::Input,

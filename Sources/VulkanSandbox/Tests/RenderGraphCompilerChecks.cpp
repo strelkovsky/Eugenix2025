@@ -272,5 +272,44 @@ int main()
     CHECK(toCopy.size() == 1 && toCopy.front().range == C::counters);
     for (const auto& edge : ranged->steps[4].bufferBefore)
         CHECK(edge.slot != C::Gathered || edge.range != C::counters);
-    std::puts("Image slices, byte ranges and render graph checks passed");
+    constexpr auto storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    Graph pooled(0, 3);
+    CHECK(!pooled.transientBuffer(0, VK_WHOLE_SIZE, storage));
+    CHECK(!pooled.transientBuffer(0, 64, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
+    CHECK(pooled.transientBuffer(0, 64, storage) && pooled.transientBuffer(1, 32, storage));
+    CHECK(!pooled.importBuffer(0) && !pooled.describeBuffer(0, 128));
+    CHECK(pooled.transientBuffer(2, 128, storage));
+    pooled.add({0, Graph::noImage, {}, false, compute, {{0, 1, write}}});
+    pooled.add({1, Graph::noImage, {}, false, compute, {{0, 1, read, {32, 32}}, {1, 1, write}}, true});
+    pooled.add({2, Graph::noImage, {}, false, compute, {{2, 1, write}}});
+    const auto liveBuffers = pooled.compile({});
+    CHECK(liveBuffers && liveBuffers->transientBuffers.size() == 2 && liveBuffers->culled == 1);
+    const auto& requests = liveBuffers->transientBuffers;
+    CHECK(requests[0].segments.size() == 2 && requests[0].segments[0].range.bytes == 32);
+    // The second pass reads the upper half, so only the lower half can be recycled.
+    VkMemoryRequirements req[]{{64, 16, 1}, {32, 128, 1}};
+    auto layout = GraphBufferAllocation::pack(requests, req, true);
+    CHECK(layout && layout->bytes == 64 && layout->offsets[1] == 0 && layout->handoffs.contains(1));
+    CHECK(layout->handoffs.at(1).srcAccessMask == write.access);
+    auto disjoint = GraphBufferAllocation::pack(requests, req, false);
+    CHECK(disjoint && disjoint->offsets[1] == 128 && disjoint->bytes == 160 && disjoint->handoffs.empty());
+    req[1].alignment = 0;
+    CHECK(!GraphBufferAllocation::pack(requests, req, true));
+    req[1].alignment = 128;
+    req[0].size = UINT64_MAX - 32;
+    CHECK(!GraphBufferAllocation::pack(requests, req, false));
+    Graph mapped(0, 1);
+    CHECK(mapped.transientBuffer(0, 32, storage));
+    mapped.add({0, Graph::noImage, {}, false, compute, {{0, 1, write}}});
+    mapped.add({1, Graph::noImage, {}, false, Graph::Kind::Host, {{0, 1, {C::host.stages, C::host.access}}}, true});
+    CHECK(!mapped.compile({}));
+    auto depth = C::compile({.bindless = true, .hiz = true}, {120, 80, 72});
+    CHECK(depth && depth->transientBuffers.size() == 3);
+    const VkMemoryRequirements sizes[]{{128, 64, 1}, {96, 64, 1}, {80, 16, 1}};
+    auto slab = GraphBufferAllocation::pack(depth->transientBuffers, sizes, true);
+    CHECK(slab && slab->offsets[0] == 0 && slab->offsets[1] == 128 && slab->offsets[2] == 0);
+    CHECK(slab->bytes == 224 && slab->separate == 304 && slab->handoffs.size() == 1);
+    CHECK(slab->handoffs.at(2).srcStageMask == (indirect.stages | write.stages));
+    CHECK(slab->handoffs.at(2).dstAccessMask & write.access);
+    std::puts("Image slices, byte ranges and transient allocation checks passed");
 }

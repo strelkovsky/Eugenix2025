@@ -24,7 +24,8 @@ def capture(exe, env, *options):
 
 def check(exe, folder):
     env = environment("performance", lighting="pbr", ao="temporal", shadows="pcss")
-    env.update(EUGENIX_BISTRO_SHADING="deferred", EUGENIX_BISTRO_BARRIERS="batched",
+    # Keep command capacity identical while comparing only image allocations.
+    env.update(EUGENIX_BISTRO_BUFFER_POOL="off", EUGENIX_BISTRO_SHADING="deferred", EUGENIX_BISTRO_BARRIERS="batched",
                EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder), EUGENIX_BISTRO_ALIASING="off")
     kind, saved, baseline, _ = capture(exe, env)
     if kind != "separate" or saved:

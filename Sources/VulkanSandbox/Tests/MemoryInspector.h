@@ -330,8 +330,19 @@ namespace Eugenix::Vulkan
                     continue;
 
                 const auto* name = a.resource.image ? lookup(images, a.resource.image) : lookup(buffers, a.resource.buffer);
-                if (_filter.PassFilter(name ? name->c_str() : names[kind]))
-                    rows.emplace_back(&a, name);
+                if (!_filter.PassFilter(name ? name->c_str() : names[kind]))
+                {
+                    name = nullptr;
+                    for (const auto& binding : a.resource.bindings)
+                        if (auto* alias = lookup(buffers, binding.buffer); alias && _filter.PassFilter(alias->c_str()))
+                        {
+                            name = alias;
+                            break;
+                        }
+                    if (!name)
+                        continue;
+                }
+                rows.emplace_back(&a, name);
             }
 
             ImGuiListClipper clipper;
@@ -339,12 +350,13 @@ namespace Eugenix::Vulkan
             while (clipper.Step())
             {
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-                    allocationRow(*rows[i].first, rows[i].second, inspector);
+                    allocationRow(*rows[i].first, rows[i].second, inspector, buffers);
             }
             ImGui::EndTable();
         }
 
-        void allocationRow(const Memory::Allocation& a, const std::string* name, ResourceInspector& inspector) const
+        void allocationRow(const Memory::Allocation& a, const std::string* name, ResourceInspector& inspector,
+                           const std::unordered_map<VkBuffer, const std::string*>& buffers) const
         {
             const auto kind = size_t(a.resource.kind);
             const bool recent = _mark && a.id > _mark->created;
@@ -367,6 +379,12 @@ namespace Eugenix::Vulkan
                 ImGui::BeginTooltip();
                 ImGui::Text("%s   #%llu", name ? name->c_str() : names[kind], a.id);
                 ImGui::Text("%llu bytes   /   memory type %u", a.bytes, a.type);
+                for (const auto& binding : a.resource.bindings)
+                {
+                    const auto it = buffers.find(binding.buffer);
+                    ImGui::Text("%s   [%llu, %llu)", it == buffers.end() ? "Buffer" : it->second->c_str(),
+                                binding.offset, binding.offset + binding.bytes);
+                }
                 if (a.resource.alias)
                     ImGui::TextUnformatted("Transient image pair / shared allocation");
                 const auto size = a.resource.extent;
