@@ -14,8 +14,8 @@ int main()
     const auto buffer = reinterpret_cast<VkBuffer>(uintptr_t(3));
     struct Image { VkImage handle() const { return reinterpret_cast<VkImage>(uintptr_t(2)); } } texture;
     struct Buffer { VkBuffer handle() const { return reinterpret_cast<VkBuffer>(uintptr_t(3)); } } data;
-    struct Entry { std::string name; Image* image{}; Buffer* buffer{}; };
-    const Entry list[] = {{"Color", &texture}, {"Args", nullptr, &data}};
+    struct Entry { std::string name; Image* image{}; Buffer* buffer{}; VkFormat transientFormat{}; };
+    const Entry list[] = {{"Color", &texture, nullptr, VK_FORMAT_R8G8B8A8_UNORM}, {"Args", nullptr, &data}};
     std::map<VkImage, const std::string*> images{{image, &list[0].name}};
     std::map<VkBuffer, const std::string*> buffers{{buffer, &list[1].name}};
     Memory::Snapshot snapshot;
@@ -58,6 +58,7 @@ int main()
     const auto& f = history.at(0);
     const auto& color = f.items.find("Color")->second;
     const auto& args = f.items.find("Args")->second;
+    CHECK(color.transientFormat == VK_FORMAT_R8G8B8A8_UNORM && !args.transientFormat);
     CHECK(color.allocation == 5 && color.reads == 1 && color.writes == 2 && color.barriers == 1);
     CHECK(color.links.size() == 4 && color.links[0].binding->slot == 12 && color.links[0].pass == 1);
     CHECK(color.links[1].access == Access::Barrier && !color.links[1].pass);

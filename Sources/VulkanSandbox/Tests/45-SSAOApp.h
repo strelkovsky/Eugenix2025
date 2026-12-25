@@ -45,8 +45,8 @@ namespace Eugenix::Vulkan::Tutorial
         void sampleResources(ResourceCatalog& list) override
         {
             list.gbuffer(_normal, _albedo, _position);
-            list.add("SSAO raw", _raw);
-            list.add("SSAO filtered", _filtered);
+            list.transient("SSAO raw", _raw);
+            list.transient("SSAO filtered", _filtered);
         }
 
         Result<> resizeSample() override

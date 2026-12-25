@@ -1,5 +1,6 @@
 #pragma once
 
+#include "LifetimePanel.h"
 #include "SyncInspector.h"
 #include "ResourceHistory.h"
 
@@ -18,8 +19,9 @@ namespace Eugenix::Vulkan
         bool open{};
         RenderGraphPanel graph;
         SyncInspector sync;
+        LifetimePanel lifetimes;
 
-        bool visible() const { return open || graph.open || sync.open; }
+        bool visible() const { return open || graph.open || sync.open || lifetimes.open; }
 
         ResourceEvents* begin()
         {
@@ -53,6 +55,7 @@ namespace Eugenix::Vulkan
             _visible.clear();
             graph.reset();
             sync.reset();
+            lifetimes.reset();
             _target = SyncAnalysis::none;
             _history.clear();
             _events = {};
@@ -80,6 +83,12 @@ namespace Eugenix::Vulkan
                     _paused = true;
                     select(std::exchange(graph.viewHistory, {}));
                 }
+            }
+            if (lifetimes.open)
+            {
+                lifetimes.draw(_history, _cursor, _paused, graph, [&] { toolbar(); });
+                if (!lifetimes.historyName.empty())
+                    select(std::exchange(lifetimes.historyName, {}));
             }
             if (sync.open)
             {
@@ -315,6 +324,12 @@ namespace Eugenix::Vulkan
             {
                 _paused = true;
                 sync.select(_name);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Lifetimes"))
+            {
+                _paused = true;
+                lifetimes.select(_name);
             }
             ImGui::SameLine();
             ImGui::TextColored(color(Access::Read), "%s", _name.c_str());

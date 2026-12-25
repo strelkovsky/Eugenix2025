@@ -30,6 +30,8 @@ namespace Eugenix::Vulkan
             uint64_t allocation{}, bytes{};
             std::source_location origin;
             bool image{};
+            VkFormat transientFormat{};
+            uint32_t memoryType{};
             std::vector<Link> links;
             size_t reads{}, writes{}, storage{}, barriers{};
 
@@ -105,6 +107,7 @@ namespace Eugenix::Vulkan
             {
                 auto& item = f.items[entry.name];
                 item.image = entry.image != nullptr;
+                item.transientFormat = entry.transientFormat;
                 if (item.image)
                     images.emplace(entry.image->handle(), &item);
                 else
@@ -125,6 +128,7 @@ namespace Eugenix::Vulkan
                 {
                     item->allocation = a.id;
                     item->bytes = a.bytes;
+                    item->memoryType = a.type;
                     item->origin = a.resource.origin;
                 }
 

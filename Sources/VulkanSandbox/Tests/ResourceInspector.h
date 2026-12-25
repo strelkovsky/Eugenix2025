@@ -19,6 +19,7 @@ namespace Eugenix::Vulkan
             Texture* image{};
             const Buffer* buffer{};
             BufferView::PositionDecoder position;
+            VkFormat transientFormat{};
         };
         std::vector<Entry> entries;
         std::unordered_set<const void*> known;
@@ -30,6 +31,16 @@ namespace Eugenix::Vulkan
                 entries.push_back({std::move(name), image});
         }
 
+        // Opt in only when the contents are never carried between frames.
+        void transient(std::string name, Texture* image)
+        {
+            const auto count = entries.size();
+            add(std::move(name), image);
+            if (entries.size() != count && image->layers == 1 && image->levels == 1 && image->slices() == 1 &&
+                image->samples == VK_SAMPLE_COUNT_1_BIT && image->format != depthFormat && image->format != VK_FORMAT_D32_SFLOAT)
+                entries.back().transientFormat = image->format;
+        }
+
         void add(std::string name, const Buffer* buffer, BufferView::PositionDecoder position = {})
         {
             if (buffer && known.insert(buffer).second && buffer->handle())
@@ -38,10 +49,10 @@ namespace Eugenix::Vulkan
 
         void gbuffer(Texture* normals, Texture* albedo, Texture* position, Texture* uv = nullptr)
         {
-            add("G-Buffer albedo", albedo);
-            add("G-Buffer normals", normals);
-            add(position && position->format == VK_FORMAT_D32_SFLOAT ? "G-Buffer depth" : "G-Buffer position", position);
-            add("G-Buffer UV", uv);
+            transient("G-Buffer albedo", albedo);
+            transient("G-Buffer normals", normals);
+            transient(position && position->format == VK_FORMAT_D32_SFLOAT ? "G-Buffer depth" : "G-Buffer position", position);
+            transient("G-Buffer UV", uv);
         }
 
         static const char* type(const Buffer& buffer)

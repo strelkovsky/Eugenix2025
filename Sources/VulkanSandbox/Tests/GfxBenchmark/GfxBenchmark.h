@@ -1510,24 +1510,30 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_targets)
                 return;
             const auto& targets = *_targets;
-            list.add("Bistro color", targets.sceneColor);
+            list.transient("Bistro color", targets.sceneColor);
             list.add("Bistro depth", targets.depth);
-            list.add("G-Buffer base + roughness", targets.gbuffer[0]);
-            list.add("G-Buffer packed normals", targets.gbuffer[1]);
-            list.add("G-Buffer emission + metal", targets.gbuffer[2]);
-            list.add("HDR lighting", targets.hdr);
+            list.transient("G-Buffer base + roughness", targets.gbuffer[0]);
+            list.transient("G-Buffer packed normals", targets.gbuffer[1]);
+            list.transient("G-Buffer emission + metal", targets.gbuffer[2]);
+            list.transient("HDR lighting", targets.hdr);
             list.add("Depth pyramid", targets.pyramid);
             list.add("Shadow atlas", targets.atlas);
-            list.add("Sun mask", targets.sunMask);
-            list.add("Filtered shadow", targets.filteredMask);
+            list.transient("Sun mask", targets.sunMask);
+            list.transient("Filtered shadow", targets.filteredMask);
+            // SSR color can rotate into the temporal history.
             list.add("SSR color", targets.ssrColor);
             list.add("SSR receiver", targets.ssrReceiver);
             list.add("SSR reference", targets.ssrReference);
-            list.add("GTAO raw", targets.aoRaw);
-            list.add("Atmosphere", targets.air);
-            list.add("Lens", targets.lens);
+            list.transient("DOF near", _nearField);
+            list.transient("Display motion", _displayMotion);
+            list.transient("Display scratch", _displayScratch);
+            for (size_t i = 0; i < _taaHistory.size(); ++i)
+                list.add(std::format("TAA history {}", i), _taaHistory[i]);
+            list.transient("GTAO raw", targets.aoRaw);
+            list.transient("Atmosphere", targets.air);
+            list.transient("Lens", targets.lens);
             for (size_t i = 0; i < targets.bloom.size(); ++i)
-                list.add(std::format("Bloom {}", i), targets.bloom[i]);
+                list.transient(std::format("Bloom {}", i), targets.bloom[i]);
             for (size_t i = 0; i < targets.shadowHistory.size(); ++i)
             {
                 list.add(std::format("Shadow history {}", i), targets.shadowHistory[i]);

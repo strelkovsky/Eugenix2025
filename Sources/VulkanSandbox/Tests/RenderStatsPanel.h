@@ -97,8 +97,9 @@ namespace Eugenix::Vulkan
                 ImGui::SameLine(158);
                 ImGui::TextDisabled("[F3]");
                 ImGui::TextDisabled("Ctrl+F3 resources / Ctrl+F4 timeline");
-                ImGui::TextDisabled("Ctrl+M memory +P pipelines +Y sync");
-                ImGui::TextDisabled("Ctrl+J draw +G mesh +H log +N graph");
+                ImGui::TextDisabled("Ctrl+M memory +P pipelines");
+                ImGui::TextDisabled("Ctrl+J draw +G mesh +H log");
+                ImGui::TextDisabled("Ctrl+N graph +Y sync +L lifetimes");
                 if (shaderShortcuts)
                     ImGui::TextDisabled("GLSL  Ctrl+F5 reload / Ctrl+F6 watch");
                 ImGui::Separator();
