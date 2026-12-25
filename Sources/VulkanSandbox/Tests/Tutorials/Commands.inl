@@ -166,6 +166,19 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     if (in.camera)
         key.buffers[5] = in.camera->descriptor();
 
+    // Capture the logical bindings even on descriptor-cache hits and descriptor heap paths.
+    if (_passes.active())
+    {
+        _passes.buffer(key.buffers[0].buffer);
+        _passes.buffer(key.buffers[5].buffer);
+        for (uint32_t i = 0; i < in.storageAccess.size(); ++i)
+            if (sources[i])
+                _passes.buffer(sources[i]->handle(), in.storageAccess[i]);
+        for (uint32_t i = 0; i < 12; ++i)
+            _passes.image(in.image(i), i == 7 ? PassInspector::Access::Target : PassInspector::Access::Input,
+                          in.mip(i));
+    }
+
     uint32_t sampledImages = 0;
     for (uint32_t i = 5; i <= 12; i++)
     {
@@ -284,6 +297,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     auto& pipeline = kernels[name];
     if (!pipeline)
         EX_ASSIGN(pipeline, createCompute(name, table, _reload.directory()));
+    _passes.begin(cmd, _stats.drawCalls, name, {x, y, z});
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
     if (table && !heaps)
@@ -301,6 +315,7 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     }
     vkCmdDispatch(cmd, x, y, z);
     ++_stats.dispatches;
+    _passes.end(cmd, _stats.drawCalls);
     barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,
             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
     return {};

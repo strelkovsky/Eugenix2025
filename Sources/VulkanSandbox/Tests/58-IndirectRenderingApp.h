@@ -73,6 +73,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_settings.indirect)
             {
                 EX_TRY(bindDraw());
+                _passes.buffer(_drawCommands->handle());
                 vkCmdDrawIndexedIndirect(cmd, _drawCommands->handle(), 0, _batch.count,
                                          sizeof(VkDrawIndexedIndirectCommand));
                 ++_stats.drawCalls;

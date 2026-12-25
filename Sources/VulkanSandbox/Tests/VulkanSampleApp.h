@@ -15,6 +15,7 @@
 #include "ImGuiLayer.h"
 #include "ShaderReload.h"
 #include "ResourceInspector.h"
+#include "PassInspector.h"
 #include "RenderStatsPanel.h"
 #include "Benchmark/Recorder.h"
 
@@ -47,6 +48,8 @@ namespace Eugenix::Vulkan
             _inspector.open = !selection.name.empty();
             _inspector.selected = std::move(selection);
         }
+
+        void showPasses() { _passes.open = true; }
 
         void hideUi() { _ui.visible = false; }
 
@@ -125,6 +128,7 @@ namespace Eugenix::Vulkan
         bool _visualTest{};
         Render::QueueDebug _queueDebug;
         ImGuiLayer _ui;
+        PassInspector _passes;
         Capture::CameraRecorder _cameraRecorder;
 
         DebugUtils _debug;
@@ -145,12 +149,14 @@ namespace Eugenix::Vulkan
 
         void bindVertexBuffer(VkCommandBuffer cmd, uint32_t slot, VkBuffer buffer, VkDeviceSize offset)
         {
+            _passes.buffer(buffer);
             if (_commandState.vertex(slot, buffer, offset))
                 vkCmdBindVertexBuffers(cmd, slot, 1, &buffer, &offset);
         }
 
         void bindIndexBuffer(VkCommandBuffer cmd, VkBuffer buffer, VkDeviceSize offset, VkIndexType type)
         {
+            _passes.buffer(buffer);
             if (_commandState.index(buffer, offset, type))
                 vkCmdBindIndexBuffer(cmd, buffer, offset, type);
         }
@@ -226,12 +232,15 @@ namespace Eugenix::Vulkan
 
         void inspectFrame(VkCommandBuffer cmd)
         {
-            if (_inspector.requested())
+            if (_passes.recording() || _inspector.requested())
             {
                 // A sample may rebuild its targets during render. Resolve the name against the new objects.
                 ResourceCatalog list;
                 resources(list);
-                _inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
+                if (_passes.recording())
+                    _passes.finish(cmd, list);
+                if (_inspector.requested())
+                    _inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
             }
         }
 
@@ -261,6 +270,9 @@ namespace Eugenix::Vulkan
                                 reloadEnabled() && !_reload.bistro);
                     if (_ui.visible && !_benchmark && !_visualTest && !_renderDoc.automated())
                     {
+                        if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F4, false))
+                            _passes.open = !_passes.open;
+                        _passes.draw(_inspector);
                         if (ctrl && ImGui::IsKeyPressed(ImGuiKey_F3, false))
                             _inspector.open = !_inspector.open;
                         if (_inspector.open)
@@ -270,6 +282,8 @@ namespace Eugenix::Vulkan
                             _inspector.draw(list, _device, _deviceMemoryProperties,
                                             _frames[_frameIndex].commands, _frameIndex);
                         }
+                        EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
+                                             frameCount(), _frames[_frameIndex].commands, _frameIndex));
                     }
                     return {};
                 });
@@ -381,6 +395,7 @@ namespace Eugenix::Vulkan
 
         void destroyPresentation()
         {
+            _passes.detach(_device);
             _inspector.detach(_device);
             _ui.detach();
             releasePresentation();
@@ -525,6 +540,7 @@ namespace Eugenix::Vulkan
             EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
 
+            EX_TRY(_passes.complete(_device, _frameIndex));
             _inspector.complete(_device, _frameIndex);
             EX_TRY(checkCapture(_capture.complete(_frameIndex)));
             EX_TRY(resolveFrame());

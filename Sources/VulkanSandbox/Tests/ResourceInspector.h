@@ -68,6 +68,16 @@ namespace Eugenix::Vulkan
         Selection selected;
         bool open{};
 
+        void select(Selection resource)
+        {
+            selected = std::move(resource);
+            open = _focus = _orient = true;
+            _filter.Clear();
+            _channel = 0;
+            _gain = 0;
+            invalidate();
+        }
+
         void detach(VkDevice device)
         {
             if (_descriptor)
@@ -167,6 +177,9 @@ namespace Eugenix::Vulkan
         {
             _request = false;
             _lastUse = slot;
+            if (_focus)
+                ImGui::SetNextWindowFocus();
+            _focus = false;
             auto size = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowSize({std::min(946.f, size.x - 24), std::min(640.f, size.y - 24)}, ImGuiCond_Appearing);
             ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
@@ -272,7 +285,7 @@ namespace Eugenix::Vulkan
         std::vector<uint32_t> _rgba;
         VkSampler _sampler{};
         VkDescriptorSet _descriptor{};
-        bool _orient = true, _live = true, _ready{}, _request{}, _discard{}, _dirty{}, _fit = true, _flip{};
+        bool _focus{}, _orient = true, _live = true, _ready{}, _request{}, _discard{}, _dirty{}, _fit = true, _flip{};
         int _channel{}, _mode{};
         float _gain{};
         double _next{};

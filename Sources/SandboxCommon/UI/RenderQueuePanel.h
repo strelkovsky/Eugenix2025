@@ -32,16 +32,16 @@ namespace Eugenix::Sandbox::UI
             row(index, stats.index);
     }
 
-    inline void DrawQueueInspector(Render::QueueDebug& debug, bool allowFreezeKey = true)
+    inline void DrawQueueInspector(Render::QueueDebug& debug, bool allowShortcuts = true)
     {
-        if (ImGui::IsKeyPressed(ImGuiKey_F4, false))
+        if (allowShortcuts && ImGui::IsKeyPressed(ImGuiKey_F4, false))
         {
             if (debug.enabled)
                 debug.Close();
             else
                 debug.enabled = true;
         }
-        if (allowFreezeKey && ImGui::IsKeyPressed(ImGuiKey_F5, false))
+        if (allowShortcuts && ImGui::IsKeyPressed(ImGuiKey_F5, false))
         {
             debug.enabled = true;
             debug.freeze = !debug.freeze;

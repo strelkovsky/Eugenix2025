@@ -153,10 +153,21 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        void sampleResources(ResourceCatalog& list) override
+        {
+            list.add("Matrix weights", _weights);
+            list.add("Input vectors", _inputs);
+            list.add("Compute products", _plain.output);
+            list.add("Cooperative products", _nv.output);
+        }
+
         Result<> runKernel(Kernel& kernel, const char* name)
         {
             markPass(cmd, name);
-            EX_TRY(dispatch(name, {_weights, _inputs, kernel.output}, {}, batch / 64));
+            using Access = PassInspector::Access;
+            Inputs inputs{_weights, _inputs, kernel.output};
+            inputs.storageAccess = {Access::Input, Access::Input, Access::Target};
+            EX_TRY(dispatch(name, inputs, {}, batch / 64));
             return gpuCheckpoint(cmd);
         }
 

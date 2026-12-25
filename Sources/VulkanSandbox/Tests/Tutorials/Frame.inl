@@ -43,7 +43,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     _stats.dynamicUniforms = drawUniforms[_frameIndex].stats();
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
     _debug.pass(cmd, "ImGui and presentation");
-    beginRendering({&screen}, nullptr, true);
+    beginRendering({&screen}, nullptr, true, nullptr, 0, false, "ImGui and presentation");
     _ui.draw(cmd);
     end();
     screen.transition(cmd, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);

@@ -1529,6 +1529,19 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add(std::format("GI history {}", i), targets.giHistory[i]);
                 list.add(std::format("AO history {}", i), targets.aoHistory[i]);
             }
+            if (_frameIndex < _indirectFrames.size())
+            {
+                const auto& slot = _indirectFrames[_frameIndex];
+                list.add("Indirect commands", slot.commands);
+                list.add("Gathered commands", slot.gathered);
+                list.add("Occluder commands", slot.occluders);
+                list.add("Early counters", slot.earlyCounters);
+                list.add("Visibility counters", slot.counters);
+            }
+            if (_frameIndex < _exposureSlots.size())
+                list.add("Metered exposure", _exposureSlots[_frameIndex].buffer);
+            list.add("Exposure histogram", _histogram);
+            list.add("Primitive groups", _gpuGroups);
             list.add("Bistro vertices", _city.streams[0]);
             list.add("Bistro indices", _city.indices);
             list.add("Materials", _gpuMaterials);
@@ -4077,6 +4090,8 @@ namespace Eugenix::Vulkan::Tutorial
             _occluders.params = _cull.params;
             bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
                         .auxiliary = slot.earlyCounters};
+            using Access = PassInspector::Access;
+            bindings.storageAccess = {Access::Input, Access::Input, Access::Target, Access::Target};
             EX_TRY(run(_occluders, uint32_t(_groups.size())));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Depth commands, before the occluder draw.
@@ -4087,6 +4102,7 @@ namespace Eugenix::Vulkan::Tutorial
             _depthOnly.params = p;
             cameraFiltering(_depthOnly.params);
             EX_TRY(bindDraw());
+            _passes.buffer(slot.occluders->handle());
             vkCmdDrawIndexedIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
                                      sizeof(VkDrawIndexedIndirectCommand));
             ++_stats.drawCalls;
@@ -4315,6 +4331,9 @@ namespace Eugenix::Vulkan::Tutorial
                         .auxiliary = stream == Stream::Early ? slot.earlyCounters : slot.counters};
             if (slot.hiz || stream == Stream::Late)
                 bindings.textures[0] = useSpd() ? _targets->atlas : _targets->pyramid;
+            using Access = PassInspector::Access;
+            // Temporal variants can also write visibility history to the first two buffers.
+            bindings.storageAccess = {Access::Storage, Access::Storage, Access::Target, Access::Target};
             // Renderer::dispatch publishes compute writes to subsequent indirect reads.
             EX_TRY(run(_cull, batches));
             if (slot.profile.enabled)
@@ -4326,6 +4345,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                    : "BistroGather.comp";
                 _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
                 bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
+                bindings.storageAccess = {Access::Input, Access::Input, Access::Target};
                 EX_TRY(run(_gather, batches));
                 if (slot.profile.enabled)
                     EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
@@ -4348,6 +4368,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 EX_TRY(bindDraw());
                 const auto commands = slot.gathered->handle();
+                _passes.buffer(commands);
                 if (slot.meshShader)
                 {
                     const uint32_t query = _frameIndex * 2 + (stream == Stream::Late);
@@ -4365,6 +4386,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
 
+            _passes.buffer(slot.commands->handle());
             for (size_t i = 0; i < _groups.size(); ++i)
             {
                 const auto& group = _groups[i];
@@ -5305,7 +5327,9 @@ namespace Eugenix::Vulkan::Tutorial
             settings.params = vec4(_run.finished ? _previewDelta : 1.f / 60.f,
                                    exposureCompensation(), _darkRate, _brightRate);
             settings.mode = ivec4(meterWidth * meterHeight, int(_meterValid), 0, 0);
-            EX_TRY(dispatch("BistroExposure.comp", {.vertices = _histogram, .instances = slot.buffer}, settings, 1));
+            EX_TRY(dispatch("BistroExposure.comp", {.vertices = _histogram, .instances = slot.buffer,
+                                                    .storageAccess = {PassInspector::Access::Storage,
+                                                                      PassInspector::Access::Target}}, settings, 1));
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             _meterValid = true;

@@ -124,6 +124,8 @@ namespace Eugenix::Vulkan::Tutorial
         DynamicUniformSlice constants{};
         // Optional single-level view for the first sampled image (binding 5).
         uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
+        // Descriptor type alone cannot distinguish readonly from writeonly storage buffers.
+        std::array<PassInspector::Access, 4> storageAccess{};
 
         // Indices in DescriptorKey::images, starting at set 0 binding 5.
         Texture* image(uint32_t index) const
@@ -263,8 +265,29 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
-                            Texture* resolve = nullptr, int face = 0, bool preserveDepth = false)
+                            Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
+                            std::string_view label = {})
         {
+            if (_passes.recording())
+            {
+                _passes.begin(cmd, _stats.drawCalls, label);
+                for (auto* color : colors)
+                {
+                    if (color == &screen)
+                        _passes.backbuffer();
+                    else
+                    {
+                        const auto layer = color->layers == 6 ? unsigned(face) : 0u;
+                        _passes.image(color, PassInspector::Access::Target, 0, layer);
+                        if (load)
+                            _passes.image(color, PassInspector::Access::Input, 0, layer);
+                    }
+                }
+                _passes.image(resolve, PassInspector::Access::Target);
+                _passes.image(depth, PassInspector::Access::Target);
+                if (load || preserveDepth)
+                    _passes.image(depth, PassInspector::Access::Input);
+            }
             pass = {};
             auto target = colors.size() ? *colors.begin() : depth;
             auto size = target->extent;
@@ -317,6 +340,7 @@ namespace Eugenix::Vulkan::Tutorial
         void end()
         {
             vkCmdEndRendering(cmd);
+            _passes.end(cmd, _stats.drawCalls);
         }
 
         static bool affected(const Program& p, const std::set<std::string>& changed)
@@ -373,6 +397,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<VkPipeline> graphics(Program p)
         {
+            if (_passes.active())
+            {
+                _passes.shader(p.fragment);
+                _passes.shader(p.vertex);
+                _passes.shader(p.geometry);
+                _passes.shader(p.patch);
+                _passes.shader(p.task);
+            }
             p.formats = pass.formats;
             p.depth = pass.depth;
             p.samples = pass.samples;

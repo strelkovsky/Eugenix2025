@@ -153,7 +153,21 @@ namespace Eugenix::Vulkan
 				_animationStart = std::chrono::steady_clock::now();
 			EX_TRY(updateFrame(_frameIndex));
 			++_animationFrame;
+			// Legacy samples draw ImGui inside their single render pass.
+			if (_passes.recording())
+			{
+				_passes.begin(frame.commands, _stats.drawCalls, _config.window.title);
+				_passes.backbuffer();
+				ResourceCatalog list;
+				resources(list);
+				for (const auto& entry : list.entries)
+					if (entry.image)
+						_passes.image(entry.image, PassInspector::Access::Input);
+					else
+						_passes.buffer(entry.buffer->handle());
+			}
 			EX_TRY(recordCommandBuffers(frame.commands, imageIndex));
+			_passes.end(frame.commands, _stats.drawCalls);
 			inspectFrame(frame.commands);
 			return {};
 		}
