@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan
         struct Pass
         {
             std::string name, suffix;
-            bool screen{};
+            bool screen{}, screenLoad{};
             std::vector<Resource> targets;
         };
 
@@ -137,10 +137,13 @@ namespace Eugenix::Vulkan
                 _frame.passes.back().suffix = std::move(text);
         }
 
-        void screen()
+        void screen(bool load = false)
         {
             if (_active)
+            {
                 _frame.passes.back().screen = true;
+                _frame.passes.back().screenLoad = load;
+            }
         }
 
         void image(VkImage handle, Access access, uint32_t mip, uint32_t layer, int binding,

@@ -219,7 +219,7 @@ namespace
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
         inline static Benchmark::Options benchmark;
-        inline static bool visualTest{}, passes{}, memory{}, pipelines{}, draws{}, buffers{}, history{};
+        inline static bool visualTest{}, passes{}, memory{}, pipelines{}, draws{}, buffers{}, history{}, graph{};
         inline static ResourceInspector::Selection resource;
 
         static void List(bool tutorialsOnly)
@@ -255,6 +255,8 @@ namespace
                 app->showBuffers();
             if (history)
                 app->showHistory(resource.name);
+            if (graph)
+                app->showGraph(resource.name);
             if (visualTest)
                 app->configureVisualTest(capture.fps);
             if (!benchmark.csv.empty())
@@ -386,6 +388,11 @@ int main(int argc, char** argv)
             renderDoc.open |= key == "--renderdoc-open";
             continue;
         }
+        if (key == "--graph")
+        {
+            TestRunner::graph = true;
+            continue;
+        }
         if (key == "--history")
         {
             TestRunner::history = true;
@@ -511,7 +518,7 @@ int main(int argc, char** argv)
     if (resource.name.empty() && (resource.mip || resource.layer))
         return 2;
     if ((TestRunner::passes || TestRunner::memory || TestRunner::pipelines ||
-         TestRunner::draws || TestRunner::buffers || TestRunner::history ||
+         TestRunner::draws || TestRunner::buffers || TestRunner::history || TestRunner::graph ||
          !resource.name.empty()) &&
         (!test || hideUi || TestRunner::visualTest || !benchmark.csv.empty() || renderDoc.enabled))
         return 2;

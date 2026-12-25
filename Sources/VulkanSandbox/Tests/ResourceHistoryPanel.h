@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DrawInspector.h"
+#include "RenderGraphPanel.h"
 #include "ResourceHistory.h"
 
 namespace Eugenix::Vulkan
@@ -16,14 +16,15 @@ namespace Eugenix::Vulkan
 
       public:
         bool open{};
+        RenderGraphPanel graph;
 
         ResourceEvents* begin()
         {
-            _started = open && !_paused;
+            _started = (open || graph.open) && !_paused;
             return _started ? &_events : nullptr;
         }
 
-        bool recording() const { return _started && open && !_paused; }
+        bool recording() const { return _started && (open || graph.open) && !_paused; }
 
         void finish(VkDevice device, const ResourceCatalog& list, DrawTrace& trace, bool keepTrace)
         {
@@ -46,6 +47,7 @@ namespace Eugenix::Vulkan
         void reset()
         {
             _visible.clear();
+            graph.reset();
             _history.clear();
             _events = {};
             _memory = {};
@@ -53,14 +55,31 @@ namespace Eugenix::Vulkan
             _cursor = 0;
         }
 
+        // Both views share the same cursor. A jump to a resource pins the exact graph frame.
         void draw(ResourceInspector& inspector, DrawInspector& draws)
         {
-            if (!open)
+            if (!open && !graph.open)
             {
                 if (_history.size())
                     reset();
                 return;
             }
+            if (open)
+                historyWindow(inspector, draws);
+            if (graph.open)
+            {
+                graph.draw(_history, _cursor, draws, [&] { toolbar(); });
+                if (!graph.viewHistory.empty())
+                {
+                    _paused = true;
+                    select(std::exchange(graph.viewHistory, {}));
+                }
+            }
+        }
+
+      private:
+        void historyWindow(ResourceInspector& inspector, DrawInspector& draws)
+        {
             const auto size = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowSize({std::min(1180.f, size.x - 24), std::min(668.f, size.y - 24)}, ImGuiCond_Appearing);
             ImGui::SetNextWindowPos({size.x * .5f, size.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
@@ -98,7 +117,6 @@ namespace Eugenix::Vulkan
             ImGui::PopStyleColor();
         }
 
-      private:
         History _history;
         Memory::Snapshot _memory;
         ResourceEvents _events;
@@ -272,6 +290,12 @@ namespace Eugenix::Vulkan
                 std::fflush(stdout);
                 _logged = true;
             }
+            if (ImGui::Button("Graph"))
+            {
+                _paused = true;
+                graph.select(_name);
+            }
+            ImGui::SameLine();
             ImGui::TextColored(color(Access::Read), "%s", _name.c_str());
             ImGui::SameLine();
             ImGui::Text("%s   allocation #%llu   %llu B", item.image ? "Image" : "Buffer", item.allocation, item.bytes);
@@ -388,6 +412,15 @@ namespace Eugenix::Vulkan
             ImGui::Separator();
             if (ImGui::Button("Inspect live resource  Ctrl+O") || shortcut(ImGuiKey_O))
                 inspector.select({_name, int(mip), int(layer), size_t(offset)});
+            if (link.pass)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button("Pass in graph"))
+                {
+                    _paused = true;
+                    graph.select(_name, link.pass);
+                }
+            }
             if (r)
             {
                 ImGui::SameLine();

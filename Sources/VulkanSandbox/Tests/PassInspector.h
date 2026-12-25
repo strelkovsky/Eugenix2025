@@ -101,9 +101,9 @@ namespace Eugenix::Vulkan
                 _bindings.back().insert({access, {}, handle});
         }
 
-        void backbuffer()
+        void backbuffer(bool load = false)
         {
-            calls.screen();
+            calls.screen(load);
             if (_pass)
                 _pass->screen = true;
         }

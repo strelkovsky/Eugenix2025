@@ -16,6 +16,7 @@ namespace Eugenix::Vulkan
         struct Event
         {
             Op op{};
+            size_t afterPass{}; // Insert standalone transfers even when the previous pass had no draws.
             size_t before{}, pass{}; // Number of preceding draws/dispatches and 1-based pass (0 outside).
             VkImage image{};
             VkBuffer buffer{};
@@ -37,7 +38,7 @@ namespace Eugenix::Vulkan
                 if (log)
                 {
                     log->events.clear();
-                    log->omitted = log->before = log->pass = 0;
+                    log->omitted = log->before = log->pass = log->completed = 0;
                     log->command = cmd;
                 }
             }
@@ -75,6 +76,8 @@ namespace Eugenix::Vulkan
         {
             if (current)
             {
+                if (!number && current->pass)
+                    current->completed = current->pass;
                 current->pass = number;
                 current->resolve = {};
                 for (auto& image : current->attachments)
@@ -98,6 +101,7 @@ namespace Eugenix::Vulkan
                 return;
             }
             e.before = current->before;
+            e.afterPass = current->completed;
             e.pass = current->pass;
             current->events.push_back(e);
         }
@@ -120,6 +124,6 @@ namespace Eugenix::Vulkan
         inline static thread_local ResourceEvents* current{};
         VkImage attachments[5]{}, resolve{};
         VkCommandBuffer command{};
-        size_t before{}, pass{};
+        size_t before{}, pass{}, completed{};
     };
 } // namespace Eugenix::Vulkan

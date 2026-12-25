@@ -279,7 +279,7 @@ namespace Eugenix::Vulkan::Tutorial
                 for (auto* color : colors)
                 {
                     if (color == &screen)
-                        _passes.backbuffer();
+                        _passes.backbuffer(load);
                     else
                     {
                         const auto layer = color->layers == 6 ? unsigned(face) : 0u;
