@@ -388,6 +388,41 @@ int main()
     CHECK(frame && depends(Stage::Cull, Stage::MaxDepth) && !depends(Stage::MinDepth, Stage::MaxDepth));
     layouts = FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens);
     CHECK(layouts && layouts->mipBarriers == 3);
+    // One schedule covers history, optional training captures and the half-resolution scratch slots.
+    key.effects = {.expanded = true, .temporalSSR = true, .keepTrace = true, .reference = true,
+                   .gtao = true, .temporalAO = true, .sharedAO = true};
+    frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && !frame->culled && depends(Stage::SSRTemporal, Stage::SSRTrace));
+    CHECK(depends(Stage::SSRSpatial, Stage::SSRTemporal) && depends(Stage::SSRSpatial, Stage::SSRReference));
+    CHECK(depends(Stage::SSRSpatial, Stage::SSRTrace) && depends(Stage::GIResolve, Stage::SSRSpatial));
+    CHECK(depends(Stage::GIFilter, Stage::GITrace) && depends(Stage::GIResolve, Stage::GIFilter));
+    CHECK(depends(Stage::AOTrace, Stage::GIResolve) && depends(Stage::AOTemporal, Stage::AOTrace));
+    CHECK(depends(Stage::Air, Stage::AOTemporal) && depends(Stage::Bloom, Stage::GIFilter));
+    layouts = FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens);
+    CHECK(layouts && layouts->steps.size() == frame->steps.size());
+    for (size_t i = 0; i < frame->steps.size(); ++i)
+    {
+        const auto& step = frame->steps[i];
+        const auto stage = step.pass.op.stage;
+        if (stage == Stage::Air)
+            CHECK(step.pass.output.number == 3 && !step.load());
+        if (stage == Stage::Bloom && !step.pass.op.index)
+            CHECK(step.pass.output.number == 2 && !step.load());
+        if (stage == Stage::SSRSpatial)
+        {
+            CHECK(layouts->steps[i].before.back().slot == F::Receiver);
+            CHECK(layouts->steps[i].after.size() == 1 && layouts->steps[i].after[0].slot == F::Receiver);
+        }
+    }
+    key.effects = {.expanded = true, .temporalGI = true, .bounceOnly = true, .gtao = true};
+    frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && !frame->culled && depends(Stage::Air, Stage::AOTrace));
+    CHECK(depends(Stage::GIResolve, Stage::SSRTrace) && depends(Stage::GIResolve, Stage::GIFilter));
+    CHECK(frame->intervals[F::PreviousGI].first != SIZE_MAX && frame->intervals[F::PreviousAO].first == SIZE_MAX);
+    CHECK(frame->intervals[F::Trace].first == SIZE_MAX && frame->intervals[F::SSRHistory].first == SIZE_MAX);
+    CHECK(FrameImageLayouts::compile(key, *frame, *depth, *lighting, *lens));
+    key.effects.sharedAO = true;
+    CHECK(!F::compile(key, *depth, *lighting, *lens));
     auto direct = F::compile({.sky = true, .exposure = true}, {}, {}, *BloomGraph::compile(Bloom::Classic));
     CHECK(direct && !direct->culled && direct->transientBuffers.empty());
     CHECK(direct->steps.front().pass.op.stage == Stage::Direct && direct->steps.back().pass.op.stage == Stage::Composite);

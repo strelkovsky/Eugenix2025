@@ -15,7 +15,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         using B = BloomGraph;
         enum class Stage
         {
-            Direct, Cull, MaxDepth, Lighting, Contacts, MinDepth, SSR, GI, Air, Sky,
+            Direct, Cull, MaxDepth, Lighting, Contacts, MinDepth, SSR, GI,
+            SSRReference, SSRTrace, SSRTemporal, SSRSpatial, GITrace, GIFilter, GIResolve, AOTrace, AOTemporal,
+            Air, Sky,
             Histogram, Exposure, Rain, Bloom, Composite, Velocity, Resolve, Focus, Blur, Drops
         };
 
@@ -37,11 +39,20 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         enum Image : size_t
         {
             Surface = L::Depth, Pyramid = L::Count, Atlas, Reflected, Air, Composite, Velocity,
-            Resolved, Focused, Blurred, Drops, Glow
+            Resolved, Focused, Blurred, Drops, Glow,
+            Trace = Glow + B::imageCount, Reference, SSRHistory, PreviousSSR, PreviousReceiver, Receiver,
+            GIHistory, PreviousGI, AORaw, AOHistory, PreviousAO, ImageCount
         };
         enum BufferId : size_t { Histogram = C::Count, History, Meter, BufferCount };
         static constexpr uint32_t meterWidth = 16, meterHeight = 9, meterBins = 64;
         static constexpr VkDeviceSize histogramBytes = meterWidth * meterHeight * meterBins * sizeof(uint32_t);
+        struct Effects
+        {
+            bool expanded{}, temporalSSR{}, keepTrace{}, reference{};
+            bool temporalGI{}, bounceOnly{}, gtao{}, temporalAO{}, sharedAO{};
+            bool operator==(const Effects&) const = default;
+        };
+
         struct Key
         {
             std::optional<C::Key> culling;
@@ -51,13 +62,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             uint32_t levels{};
             bool spd{}, ssr{}, gi{}, sky{}, exposure{}, rain{};
             bool velocity{}, resolve{}, focus{}, blur{}, drops{}, surfaceData{};
+            Effects effects{};
             bool operator==(const Key&) const = default;
         };
 
         static const char* name(Stage stage)
         {
             constexpr const char* names[]{"Direct draw", "Culling", "Max depth", "Lighting", "Contacts", "Min depth",
-                                          "SSR", "SSGI", "Atmosphere", "Sky", "Histogram", "Exposure", "Rain",
+                                          "SSR", "SSGI", "SSR reference", "SSR trace", "SSR temporal", "SSR spatial",
+                                          "SSGI trace", "SSGI filter", "SSGI resolve", "GTAO horizons", "GTAO temporal",
+                                          "Atmosphere", "Sky", "Histogram", "Exposure", "Rain",
                                           "Bloom", "Composite", "Velocity", "TAA", "Depth of field", "Motion blur", "Drops"};
             static_assert(std::size(names) == size_t(Stage::Drops) + 1);
             return names[size_t(stage)];
@@ -66,7 +80,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static Result<Plan> compile(const Key& key, const C::Plan& culling, const L::Plan& lighting,
                                     const B::Plan& bloom)
         {
-            Compiler graph(Glow + B::imageCount, BufferCount);
+            const auto& fx = key.effects;
+            if ((!fx.expanded && fx != Effects{}) || (fx.temporalSSR && !key.ssr) || (fx.keepTrace && !fx.temporalSSR) ||
+                (fx.reference && !fx.keepTrace) || ((fx.temporalGI || fx.bounceOnly) && !key.gi) ||
+                (fx.temporalAO && !fx.gtao) || (fx.sharedAO && !fx.temporalAO))
+                return fail(ErrorKind::Initialization, "Inconsistent frame graph screen effects");
+            Compiler graph(ImageCount, BufferCount);
             const auto scope = [](C::Scope s) { return Scope{s.stages, s.access}; };
             const auto none = Compiler::noImage;
             Version surface{Surface, 0};
@@ -156,14 +175,32 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 graph.add({{Stage::Contacts}, scene, {surface}, true});
             }
 
+            // GI traces the lit, unreflected HDR. Its resolve blends into the current scene.
+            const Version lit = scene;
             if (key.ssr)
             {
                 const auto depth = pyramid(Stage::MinDepth);
-                graph.add({{Stage::SSR}, {Reflected}, {scene, surface, depth}, true, Kind::Compute});
+                if (fx.reference)
+                    graph.add({{Stage::SSRReference}, {Reference}, {lit, surface, depth}, false, Kind::Compute});
+                const auto trace = fx.temporalSSR ? Trace : Reflected;
+                graph.add({{fx.expanded ? Stage::SSRTrace : Stage::SSR}, {trace}, {lit, surface, depth}, true, Kind::Compute});
+                if (fx.temporalSSR)
+                {
+                    EX_TRY(graph.importImage(PreviousSSR));
+                    EX_TRY(graph.importImage(PreviousReceiver));
+                    graph.add({{Stage::SSRTemporal}, {SSRHistory}, {{Trace}, surface, {PreviousSSR, 0}, {PreviousReceiver, 0}},
+                               true, Kind::Compute});
+                    // Spatial also refreshes the receiver MRT for the next frame.
+                    Pass spatial{{Stage::SSRSpatial}, {Reflected}, {lit, surface, {SSRHistory}}, true};
+                    if (fx.keepTrace)
+                        spatial.inputs.push_back({Trace});
+                    if (fx.reference)
+                        spatial.inputs.push_back({Reference});
+                    graph.add(std::move(spatial));
+                }
                 scene = {Reflected};
             }
-            // In-place blends preserve the prior color. In forward mode it can be part of Surface.
-            const auto blend = [&](Stage stage)
+            const auto blend = [&](Stage stage, Version extra = Compiler::noImage)
             {
                 ++scene.number;
                 Pass pass{{stage}, scene, {}, true};
@@ -171,11 +208,51 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     pass.inputs.push_back(surface);
                 else
                     surface = scene;
+                pass.discard = stage == Stage::GIResolve && fx.bounceOnly;
+                if (extra != none)
+                    pass.inputs.push_back(extra);
                 graph.add(std::move(pass));
             };
-            if (key.gi)
+
+            // Track successive occupants of the same scratch storage as new versions.
+            // Full replacement still waits for the last reader, but does not LOAD old pixels.
+            size_t airVersion = 0;
+            if (key.gi && fx.expanded)
+            {
+                graph.add({{Stage::GITrace}, {Glow}, {lit, surface}, true});
+                const Version filtered = fx.temporalGI ? Version{GIHistory} : Version{Air, ++airVersion};
+                Pass filter{{Stage::GIFilter}, filtered, {surface, {Glow}}, true};
+                if (fx.temporalGI)
+                {
+                    EX_TRY(graph.importImage(PreviousGI));
+                    filter.inputs.push_back({PreviousGI, 0});
+                }
+                graph.add(std::move(filter));
+                blend(Stage::GIResolve, filtered);
+            }
+            else if (key.gi)
                 blend(Stage::GI);
-            graph.add({{Stage::Air}, {Air}, {surface}, true});
+
+            Version visibility = none;
+            if (fx.gtao)
+            {
+                visibility = fx.sharedAO ? Version{Air, ++airVersion} : Version{AORaw};
+                Pass horizons{{Stage::AOTrace}, visibility, {surface}, true};
+                horizons.discard = true;
+                graph.add(std::move(horizons));
+                if (fx.temporalAO)
+                {
+                    EX_TRY(graph.importImage(PreviousAO));
+                    graph.add({{Stage::AOTemporal}, {AOHistory}, {surface, visibility, {PreviousAO, 0}}, true});
+                    visibility = {AOHistory};
+                }
+            }
+            const Version air{Air, ++airVersion};
+            Pass atmosphere{{Stage::Air}, air, {surface}, true};
+            atmosphere.discard = true;
+            if (visibility != none)
+                atmosphere.inputs.push_back(visibility);
+            graph.add(std::move(atmosphere));
             if (key.sky)
                 blend(Stage::Sky);
 
@@ -199,18 +276,24 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (key.rain)
                 blend(Stage::Rain);
 
-            Pass composite{{Stage::Composite}, {Composite}, {scene, surface, {Air}}, true};
+            Pass composite{{Stage::Composite}, {Composite}, {scene, surface, air}, true};
             if (key.exposure)
                 composite.buffers.push_back(metered);
+            const auto glow = [&](B::Version v)
+            {
+                const bool reused = fx.expanded && key.gi && v.image == 0;
+                return Version{Glow + v.image, v.number + size_t(reused)};
+            };
             std::array<Version, B::imageCount> latest{};
             for (size_t i = 0; i < bloom.steps.size(); ++i)
             {
                 const auto& local = bloom.steps[i].pass;
-                Version output{Glow + local.output.image, local.output.number};
+                const auto output = glow(local.output);
                 latest[local.output.image] = output;
                 Pass pass{{Stage::Bloom, i}, output, {}, local.checkpoint};
+                pass.discard = local.output.number == 1;
                 for (auto v : local.inputs)
-                    pass.inputs.push_back(v.image == B::source ? scene : Version{Glow + v.image, v.number});
+                    pass.inputs.push_back(v.image == B::source ? scene : glow(v));
                 if (key.exposure && (local.op == B::Op::Down || local.op == B::Op::Lens))
                     pass.buffers.push_back(metered);
                 graph.add(std::move(pass));

@@ -19,6 +19,7 @@ def compare(exe, folder, case, pyramid, shadows, lighting="pbr"):
                       sky="physical", weather="rain" if active else "off",
                       ssr="on" if active else "off", exposure="manual",
                       bloom="lens" if active else "classic", ssgi="temporal" if active else "off")
+    env["EUGENIX_BISTRO_PASSES"] = "grouped"
     env.update(EUGENIX_BISTRO_GRAPH="unified", EUGENIX_BISTRO_BARRIERS="batched",
                EUGENIX_BISTRO_PYRAMID=pyramid, EUGENIX_BISTRO_OCCLUSION="on",
                EUGENIX_BISTRO_TRIANGLES="stats", EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))

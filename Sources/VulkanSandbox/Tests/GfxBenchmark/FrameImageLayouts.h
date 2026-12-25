@@ -15,8 +15,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         using A = GraphImageLayouts::Access;
         using Stage = F::Stage;
         // The raw trace is published before temporal filtering can rotate its binding.
-        static constexpr size_t trace = F::Glow + B::imageCount;
-        static constexpr size_t count = trace + 1;
+        static constexpr size_t trace = F::Trace;
+        static constexpr size_t count = F::ImageCount;
 
         static const char* name(size_t slot)
         {
@@ -25,7 +25,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                            "Depth pyramid", "Depth atlas", "SSR color", "Atmosphere", "Composite",
                                            "Velocity", "Resolved", "Focused", "Blurred", "Drops",
                                            "Bloom 0", "Bloom 1", "Bloom 2", "Bloom 3", "Bloom 4", "Bloom 5",
-                                           "Bloom source", "Lens", "SSR trace"};
+                                           "Bloom source", "Lens", "SSR trace", "SSR reference", "SSR history",
+                                           "Previous SSR", "Previous receiver", "SSR receiver", "GI history",
+                                           "Previous GI", "GTAO raw", "AO history", "Previous AO"};
             static_assert(std::size(labels) == count);
             return labels[slot];
         }
@@ -34,6 +36,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                                        const CullingGraph::Plan& culling,
                                                        const L::Plan& lighting, const B::Plan& bloom)
         {
+            const auto& fx = key.effects;
             const bool forward = key.lighting.shading == Shading::Forward;
             const size_t scene = key.ssr ? size_t(F::Reflected) : size_t(L::HDR);
             std::vector<GraphImageLayouts::Uses> uses(frame.steps.size());
@@ -96,21 +99,76 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         sample(L::Lit);
                         views.push_back({L::HDR, A::Color});
                         break;
+                    case Stage::SSRReference:
+                    case Stage::SSRTrace:
                     case Stage::SSR:
                         sample(F::Pyramid);
                         surface(A::Sample);
                         sample(L::Depth);
                         sample(L::HDR);
-                        views.push_back({trace, A::Store});
+                        views.push_back({stage == Stage::SSR ? trace : pass.output.image, A::Store});
                         break;
+                    case Stage::SSRTemporal:
+                        sample(F::Trace);
+                        sample(F::PreviousSSR);
+                        sample(F::PreviousReceiver);
+                        sample(L::Depth);
+                        surface(A::Sample);
+                        views.push_back({F::SSRHistory, A::Store});
+                        break;
+                    case Stage::SSRSpatial:
+                        sample(F::SSRHistory);
+                        if (fx.keepTrace)
+                            sample(F::Trace);
+                        if (fx.reference)
+                            sample(F::Reference);
+                        sample(L::HDR);
+                        surface(A::Sample);
+                        sample(L::Depth);
+                        views.push_back({F::Reflected, A::Color});
+                        views.push_back({F::Receiver, A::Color});
+                        break;
+                    case Stage::GITrace:
                     case Stage::GI:
                         surface(A::Sample);
                         sample(L::Depth);
                         sample(L::HDR);
+                        if (stage == Stage::GITrace)
+                            views.push_back({F::Glow, A::Color});
+                        break;
+                    case Stage::GIFilter:
+                        sample(F::Glow);
+                        sample(L::Depth);
+                        sample(L::Normal);
+                        if (fx.temporalGI)
+                            sample(F::PreviousGI);
+                        views.push_back({pass.output.image, A::Color});
+                        break;
+                    case Stage::GIResolve:
+                        sample(fx.temporalGI ? F::GIHistory : F::Air);
+                        surface(A::Sample);
+                        sample(L::Depth);
+                        views.push_back({scene, pass.discard ? A::Color : A::LoadColor});
+                        break;
+                    case Stage::AOTrace:
+                        sample(L::Depth);
+                        sample(L::Normal);
+                        // Sharing the Air allocation does not share its VkImage or layout.
+                        views.push_back({F::AORaw, A::Color});
+                        break;
+                    case Stage::AOTemporal:
+                        sample(F::AORaw);
+                        sample(F::PreviousAO);
+                        sample(L::Depth);
+                        views.push_back({F::AOHistory, A::Color});
                         break;
                     case Stage::Air:
                         sample(L::Depth);
                         surface(A::Sample);
+                        if (fx.gtao)
+                            sample(fx.temporalAO ? F::AOHistory : F::AORaw);
+                        if (fx.expanded)
+                            views.push_back({F::Air, A::Color});
                         break;
                     case Stage::Sky:
                     case Stage::Rain:
@@ -123,7 +181,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     case Stage::Bloom:
                         for (auto input : bloom.steps[index].pass.inputs)
                             sample(input.image == B::source ? scene : F::Glow + input.image);
-                        views.push_back({pass.output.image, pass.output.number > 1 ? A::LoadColor : A::Color});
+                        views.push_back({pass.output.image, frame.steps[i].load() ? A::LoadColor : A::Color});
                         break;
                     case Stage::Composite:
                         sample(scene);

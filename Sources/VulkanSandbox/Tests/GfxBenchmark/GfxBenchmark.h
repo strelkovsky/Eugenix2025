@@ -862,6 +862,11 @@ namespace Eugenix::Vulkan::Tutorial
             const auto layouts = Bistro::environment("EUGENIX_BISTRO_LAYOUTS");
             if (!layouts.empty() && layouts != "auto" && layouts != "local")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_LAYOUTS must be auto or local");
+            const auto passes = Bistro::environment("EUGENIX_BISTRO_PASSES");
+            if (!passes.empty() && passes != "expanded" && passes != "grouped")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_PASSES must be expanded or grouped");
+            _expanded = _unified && passes != "grouped";
+            std::printf("Bistro screen passes %s\n", _expanded ? "expanded" : "grouped");
             _autoLayouts = _unified && layouts != "local";
             std::printf("Bistro image layouts %s\n", _autoLayouts ? "auto" : "local");
             _compiledGraph = graph != "manual";
@@ -5522,7 +5527,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (!_autoLayouts)
                 return screenPass(pass, p, target, inputs, maps, exposure);
-            return recordScreenPass(pass, p, target, inputs, maps, exposure, {}, false, true);
+            return recordScreenPass(pass, p, target, inputs, maps, exposure, {},
+                                    pass.program.blend != Blend::Opaque, true);
         }
 
         Result<> drawContactShadows(const Params& p)
@@ -5536,45 +5542,85 @@ namespace Eugenix::Vulkan::Tutorial
             return vec4(phase, float(useVolumetrics()), _fogFalloff, _anisotropy);
         }
 
-        Result<> drawSSGI(Params p, Texture* sceneColor)
+        // Bind histories for the entire frame. Advance each pair only after its last current-frame use.
+        Result<> prepareScreenImages()
         {
-            // Trace against the lit HDR before SSR. Its color never includes the current bounce.
-            // These half-resolution targets are overwritten later by atmosphere and bloom.
-            auto* raw = _targets->bloom.front();
-            auto* filtered = _targets->air;
-            p.settings = vec4(_gi.radius, .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov)),
-                              float(_giFrame % 8), _gi.radianceLimit);
-            EX_TRY(screenPass(_giTrace, p, raw, _targets->surfaceInputs(_targets->hdr)));
-            EX_TRY(gpuCheckpoint(cmd));
-
-            if (_gi.temporal)
+            const auto size = _targets->air->extent;
+            const auto history = [&](auto& pair) -> Result<>
             {
-                if (!_targets->giHistory.front())
-                {
-                    for (auto& target : _targets->giHistory)
+                if (!pair.front())
+                    for (auto& target : pair)
                     {
-                        EX_ASSIGN(target, texture(raw->extent));
+                        EX_ASSIGN(target, texture(size));
                         _profiler.memory.targets += target->allocationBytes();
                     }
-                }
-                filtered = _targets->giHistory[_giFrame & 1];
+                return {};
+            };
+            if (useSSGI() && _gi.temporal)
+                EX_TRY(history(_targets->giHistory));
+            if (!useGTAO())
+                return {};
+
+            // Spatial AO is sampled during the atmosphere pass. Inspection extends its lifetime too.
+            const bool preserve = !temporalGTAO() || inspectingImage("GTAO raw");
+            if (!_targets->aoRaw || (_targets->sharedAO() && preserve))
+            {
+                if (_targets->sharedAO())
+                    std::puts("Bistro transient images separate | preserving GTAO raw | saved=0");
+                EX_ASSIGN(_targets->aoRaw, texture(size));
+                _profiler.memory.targets += _targets->aoRaw->allocationBytes();
             }
-            // A zero projection disables history for camera cuts and the spatial-only mode.
-            auto* previous = _giFrame ? _targets->giHistory[(_giFrame & 1) ^ 1] : raw;
-            const Reprojection frame{p.inverseVP, _giFrame ? _previousGiVP : mat4(0.f)};
-            EX_TRY(screenPass(_giFilter, frame, filtered,
-                              {nullptr, _targets->gbuffer[1], nullptr, _targets->depth, raw, previous}));
-            EX_TRY(gpuCheckpoint(cmd));
+            if (temporalGTAO())
+                EX_TRY(history(_targets->aoHistory));
+            return {};
+        }
+
+        template<class T>
+        Result<> effectPass(Pass<T>& pass, const T& p, Texture* target, const GraphInputs& inputs)
+        {
+            if (_expanded)
+                return frameScreenPass(pass, p, target, inputs);
+            return screenPass(pass, p, target, inputs);
+        }
+
+        Texture* previousGI() const
+        {
+            return _gi.temporal && _giFrame ? _targets->giHistory[(_giFrame & 1) ^ 1] : _targets->bloom.front();
+        }
+
+        Texture* filteredGI() const
+        {
+            return _gi.temporal ? _targets->giHistory[_giFrame & 1] : _targets->air;
+        }
+
+        Result<> traceGI(Params p)
+        {
+            markPass(cmd, "SSGI trace");
+            p.settings = vec4(_gi.radius, .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov)),
+                              float(_giFrame % 8), _gi.radianceLimit);
+            return effectPass(_giTrace, p, _targets->bloom.front(), _targets->surfaceInputs(_targets->hdr));
+        }
+
+        Result<> filterGI(const Params& p)
+        {
+            markPass(cmd, _gi.temporal ? "SSGI temporal" : "SSGI spatial");
+            const Reprojection frame{p.inverseVP, _gi.temporal && _giFrame ? _previousGiVP : mat4(0.f)};
+            return effectPass(_giFilter, frame, filteredGI(),
+                              {nullptr, _targets->gbuffer[1], nullptr, _targets->depth, _targets->bloom.front(), previousGI()});
+        }
+
+        Result<> resolveGI(Params p, Texture* sceneColor)
+        {
+            markPass(cmd, "SSGI resolve");
+            p.settings = vec4(1.f / cameraNear, 1.f / cameraFar, _gi.intensity, float(_gi.view));
+            _giResolve.program.blend = _gi.view ? Blend::Opaque : Blend::Add;
+            EX_TRY(effectPass(_giResolve, p, sceneColor, _targets->surfaceInputs(filteredGI())));
             if (_gi.temporal)
             {
                 _previousGiVP = p.vp;
                 ++_giFrame;
             }
-
-            // The receiver's diffuse reflectance is evaluated per full-resolution pixel.
-            p.settings = vec4(1.f / cameraNear, 1.f / cameraFar, _gi.intensity, float(_gi.view));
-            _giResolve.program.blend = _gi.view ? Blend::Opaque : Blend::Add;
-            return screenPass(_giResolve, p, sceneColor, _targets->surfaceInputs(filtered));
+            return {};
         }
 
         Result<> prepareCloudShadow(Params& p)
@@ -5602,60 +5648,45 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Texture* previousAO() const
+        {
+            return _aoFrame ? _targets->aoHistory[(_aoFrame & 1) ^ 1] : _targets->aoRaw;
+        }
+
+        Result<> traceAO(Params p)
+        {
+            markPass(cmd, "GTAO horizons");
+            p.settings = vec4(_aoRadius, .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov)),
+                              float(_aoFrame % 8), 0);
+            return effectPass(_gtao, p, _targets->aoRaw, {nullptr, _targets->gbuffer[1], nullptr, _targets->depth});
+        }
+
+        Result<> filterAO(const Params& p)
+        {
+            markPass(cmd, "GTAO temporal");
+            const Reprojection frame{p.inverseVP, _aoFrame ? _previousAOVP : mat4(0.f)};
+            return effectPass(_gtaoTemporal, frame, _targets->aoHistory[_aoFrame & 1],
+                              {nullptr, nullptr, nullptr, _targets->depth, _targets->aoRaw, previousAO()});
+        }
+
         Result<> drawAtmosphere(Params p)
         {
-            Texture* visibility = _targets->depth; // Valid fallback for the original SSAO branch.
-            if (useGTAO())
-            {
-                const auto size = _targets->air->extent;
-                // Spatial GTAO is sampled while atmosphere is written. Inspection also needs
-                // raw AO after postprocessing. Keep the independent target until the next resize.
-                const bool preserve = !temporalGTAO() || inspectingImage("GTAO raw");
-                if (!_targets->aoRaw || (_targets->sharedAO() && preserve))
-                {
-                    if (_targets->sharedAO())
-                        std::puts("Bistro transient images separate | preserving GTAO raw | saved=0");
-                    EX_ASSIGN(_targets->aoRaw, texture(size));
-                    _profiler.memory.targets += _targets->aoRaw->allocationBytes();
-                }
-                auto trace = p;
-                trace.settings = vec4(_aoRadius, .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov)),
-                                      float(_aoFrame % 8), 0);
-                EX_TRY(screenPass(_gtao, trace, _targets->aoRaw, {nullptr, _targets->gbuffer[1], nullptr, _targets->depth}));
-                EX_TRY(gpuCheckpoint(cmd));
-                visibility = _targets->aoRaw;
-
-                if (temporalGTAO())
-                {
-                    if (!_targets->aoHistory.front())
-                    {
-                        for (auto& target : _targets->aoHistory)
-                        {
-                            EX_ASSIGN(target, texture(size));
-                            _profiler.memory.targets += target->allocationBytes();
-                        }
-                    }
-                    // Ordered on the graphics queue. On a cut the zero matrix rejects all old samples.
-                    auto* current = _targets->aoHistory[_aoFrame & 1];
-                    auto* previous = _aoFrame ? _targets->aoHistory[(_aoFrame & 1) ^ 1] : _targets->aoRaw;
-                    const Reprojection frame{p.inverseVP, _aoFrame ? _previousAOVP : mat4(0.f)};
-                    EX_TRY(screenPass(_gtaoTemporal, frame, current,
-                                      {nullptr, nullptr, nullptr, _targets->depth, _targets->aoRaw, previous}));
-                    EX_TRY(gpuCheckpoint(cmd));
-                    visibility = current;
-                    _previousAOVP = p.vp;
-                    ++_aoFrame;
-                }
-            }
-
+            markPass(cmd, "Atmosphere");
+            auto* visibility = temporalGTAO() ? _targets->aoHistory[_aoFrame & 1] :
+                               useGTAO() ? _targets->aoRaw : _targets->depth;
             if (useGodRays() && useClouds())
                 EX_TRY(prepareCloudShadow(p));
             p.settings.w = useGTAO() ? 1.f : 0.f;
             p.material = fogParameters(useTAA() ? float((_taaFrame * 3) % 8) * .125f : 0.f);
-            // The temporal pass has consumed raw AO and published visibility in an independent history.
-            return screenPass(_atmosphere, p, _targets->air,
+            EX_TRY(effectPass(_atmosphere, p, _targets->air,
                               {_targets->depth, _shadow, visibility, (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow,
-                               useGodRays() && useClouds() ? _cloudShadow : _shadow});
+                               useGodRays() && useClouds() ? _cloudShadow : _shadow}));
+            if (temporalGTAO())
+            {
+                _previousAOVP = p.vp;
+                ++_aoFrame;
+            }
+            return {};
         }
 
         const char* ssrFilterName() const
@@ -5665,30 +5696,84 @@ namespace Eugenix::Vulkan::Tutorial
             return _config.vulkan.fp16VectorWidth ? "NV" : "SCALAR";
         }
 
-        Result<> denoiseReflections(const Params& p, bool capture)
+        bool captureSSR() const
         {
-            // Ordered on the graphics queue, independently of shadow history and frame slots.
-            // On a cut the zero matrix rejects history. Bind valid images even on frame zero.
+            return useTemporalSSR() && _ssrCapture.scheduled(_run.submitted, _run.warmup, _run.samples);
+        }
+
+        Params reflectionParams(Params p)
+        {
+            // The reference, trace and reconstruction must see the same stochastic sequence index.
+            const float phase = _stochasticSSR ? float(_ssrSequence++ & 0x00ffffffu) : 0.f;
+            p.settings = vec4(_ssrDistance, cameraNear, useTemporalSSR() ? 1.f : 0.f, phase);
+            return p;
+        }
+
+        Result<> traceReflections(const Params& p, bool reference)
+        {
+            auto* output = reference ? _targets->ssrReference : _targets->ssrColor;
+            const bool managed = _autoLayouts && (!reference || _expanded);
+            if (reference)
+                EX_TRY(_ssrCapture.begin(_frameIndex, _run.submitted, unsigned(_lastShot), _stochasticSSR));
+            if (!managed)
+                output->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = _targets->surfaceInputs(_targets->hdr), .output = output,
+                        .sync = ComputeSync::ImageTransition};
+            bindEnvironment();
+            bindings.cube = _targets->pyramid;
+            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
+            const char* trace = _stochasticSSR ? "BistroSSRStochastic.comp" : "BistroSSR.comp";
+            const char* golden = _stochasticSSR ? "BistroSSRStochasticReference.comp" : "BistroSSRReference.comp";
+            EX_TRY(run(Kernel<Params>{reference ? golden : trace, p}, grid.width, grid.height));
+            if (!managed)
+                sample(output);
+            return {};
+        }
+
+        Texture* previousSSR() const
+        {
+            return _ssrFrame ? _targets->ssrHistory[(_ssrFrame & 1) ^ 1] : _targets->ssrColor;
+        }
+
+        Texture* previousReceiver() const
+        {
+            return _ssrFrame ? _targets->ssrReceiver : _targets->ssrColor;
+        }
+
+        Result<> temporalReflections(const Params& p)
+        {
+            markPass(cmd, "SSR temporal");
             auto* current = _targets->ssrHistory[_ssrFrame & 1];
-            auto* previous = _ssrFrame ? _targets->ssrHistory[(_ssrFrame & 1) ^ 1] : _targets->ssrColor;
             const Reprojection frame{p.inverseVP, _ssrFrame ? _previousSSRVP : mat4(0.f)};
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
-            current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            auto* receiver = _ssrFrame ? _targets->ssrReceiver : _targets->ssrColor;
-            bindings = {.textures = {_targets->gbuffer[0], _targets->gbuffer[1], receiver,
-                                     _targets->depth, _targets->ssrColor, previous},
+            if (!_expanded || !_autoLayouts)
+                current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            bindings = {.textures = {_targets->gbuffer[0], _targets->gbuffer[1], previousReceiver(),
+                                     _targets->depth, _targets->ssrColor, previousSSR()},
                         .output = current, .sync = ComputeSync::ImageTransition};
             const char* temporal = _stochasticSSR ? "BistroSSRStochasticTemporal.comp" : "BistroSSRTemporal.comp";
             EX_TRY(run(Kernel<Reprojection>{temporal, frame}, grid.width, grid.height));
-            sample(current);
-            EX_TRY(gpuCheckpoint(cmd));
+            if (!_expanded || !_autoLayouts)
+                sample(current);
+            return {};
+        }
 
-            // After reprojection the previous history is dead. Reuse it for composition
-            // when the spatial shader needs both the raw trace and the temporal result.
-            auto* raw = _neuralSSR || capture ? _targets->ssrColor : nullptr;
-            if (raw)
+        // Rotation happens only after reprojection and before resolving the spatial MRT layouts.
+        void prepareSpatialSSR(bool keepTrace)
+        {
+            if (keepTrace)
                 std::swap(_targets->ssrColor, _targets->ssrHistory[(_ssrFrame & 1) ^ 1]);
-            begin({_targets->ssrColor, _targets->ssrReceiver});
+        }
+
+        Result<> spatialReflections(const Params& p, bool capture)
+        {
+            auto* current = _targets->ssrHistory[_ssrFrame & 1];
+            auto* raw = _neuralSSR || capture ? _targets->ssrHistory[(_ssrFrame & 1) ^ 1] : nullptr;
+            const bool managed = _expanded && _autoLayouts;
+            if (managed)
+                beginPrepared({_targets->ssrColor, _targets->ssrReceiver}, nullptr, false);
+            else
+                begin({_targets->ssrColor, _targets->ssrReceiver});
             bindings = {.vertices = _neuralSSR ? _ssrWeights[_stochasticSSR ? 1 : 0] : nullptr,
                         .instances = capture ? _ssrCapture.records : nullptr,
                         .textures = {_targets->gbuffer[0], _targets->gbuffer[1], _targets->hdr,
@@ -5696,8 +5781,7 @@ namespace Eugenix::Vulkan::Tutorial
                         .cube = raw};
             _ssrSpatial.program.fragment = capture ? std::format("BistroSSR_{}_capture.frag", ssrFilterName()) :
                 _neuralSSR ? std::format("BistroSSR_{}.frag", ssrFilterName()) : "BistroSSRSpatial.frag";
-            if (_neuralSSR)
-                markPass(cmd, "Neural spatial SSR");
+            markPass(cmd, _neuralSSR ? "Neural spatial SSR" : "SSR spatial");
             select(_quad);
             use(_ssrSpatial);
             _ssrSpatial.params = p;
@@ -5706,53 +5790,36 @@ namespace Eugenix::Vulkan::Tutorial
             if (capture)
                 barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-            sampleTogether({_targets->ssrColor, _targets->ssrReceiver});
+            if (!managed)
+                sampleTogether({_targets->ssrColor, _targets->ssrReceiver});
             _previousSSRVP = p.vp;
             ++_ssrFrame;
-            EX_TRY(gpuCheckpoint(cmd));
             return {};
         }
 
-        Result<> reflectScreen(Params p, std::span<GraphImageLayouts::Barrier> publish = {})
+        Result<> reflectScreen(const Params& p, std::span<GraphImageLayouts::Barrier> publish = {})
         {
             if (!_unified)
             {
                 EX_TRY(buildPyramid(true));
                 EX_TRY(gpuCheckpoint(cmd));
             }
-            // Binding 11 is a 2D depth pyramid in this kernel. The local and global
-            // specular maps retain their usual slots in the four-image table.
-            if (!_autoLayouts)
-                _targets->ssrColor->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = _targets->surfaceInputs(_targets->hdr), .output = _targets->ssrColor,
-                        .sync = ComputeSync::ImageTransition};
-            bindEnvironment();
-            bindings.cube = _targets->pyramid;
-            // The sequence advances even with temporal filtering disabled for raw comparisons.
-            const float phase = _stochasticSSR ? float(_ssrSequence++ & 0x00ffffffu) : 0.f;
-            p.settings = vec4(_ssrDistance, cameraNear, useTemporalSSR() ? 1.f : 0.f, phase);
-            const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
-            const bool capture = useTemporalSSR() &&
-                _ssrCapture.scheduled(_run.submitted, _run.warmup, _run.samples);
+            const auto reflection = reflectionParams(p);
+            const bool capture = captureSSR();
             if (capture)
-            {
-                EX_TRY(_ssrCapture.begin(_frameIndex, _run.submitted, unsigned(_lastShot), _stochasticSSR));
-                _targets->ssrReference->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-                bindings.output = _targets->ssrReference;
-                const char* reference = _stochasticSSR ? "BistroSSRStochasticReference.comp" : "BistroSSRReference.comp";
-                EX_TRY(run(Kernel<Params>{reference, p}, grid.width, grid.height));
-                sample(_targets->ssrReference);
-                bindings.output = _targets->ssrColor;
-            }
-            const char* trace = _stochasticSSR ? "BistroSSRStochastic.comp" : "BistroSSR.comp";
-            EX_TRY(run(Kernel<Params>{trace, p}, grid.width, grid.height));
+                EX_TRY(traceReflections(reflection, true));
+            EX_TRY(traceReflections(reflection, false));
             if (_autoLayouts)
                 EX_TRY(recordImageBarriers(publish, [this](size_t id) { return frameImage(id); }));
-            else
-                sample(_targets->ssrColor);
             EX_TRY(gpuCheckpoint(cmd));
             if (useTemporalSSR())
-                EX_TRY(denoiseReflections(p, capture));
+            {
+                EX_TRY(temporalReflections(reflection));
+                EX_TRY(gpuCheckpoint(cmd));
+                prepareSpatialSSR(_neuralSSR || capture);
+                EX_TRY(spatialReflections(reflection, capture));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             return {};
         }
 
@@ -6569,11 +6636,38 @@ namespace Eugenix::Vulkan::Tutorial
                         markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
                     return reflectScreen(p);
                 case Stage::GI:
-                    markPass(cmd, "SSGI");
-                    EX_TRY(drawSSGI(p, sceneColor));
+                    EX_TRY(traceGI(p));
+                    EX_TRY(gpuCheckpoint(cmd));
+                    EX_TRY(filterGI(p));
+                    EX_TRY(gpuCheckpoint(cmd));
+                    EX_TRY(resolveGI(p, sceneColor));
+                    break;
+                case Stage::GITrace:
+                    EX_TRY(traceGI(p));
+                    break;
+                case Stage::GIFilter:
+                    EX_TRY(filterGI(p));
+                    break;
+                case Stage::GIResolve:
+                    EX_TRY(resolveGI(p, sceneColor));
+                    break;
+                case Stage::AOTrace:
+                    EX_TRY(traceAO(p));
+                    break;
+                case Stage::AOTemporal:
+                    EX_TRY(filterAO(p));
                     break;
                 case Stage::Air:
-                    markPass(cmd, "Atmosphere");
+                    if (!_expanded && useGTAO())
+                    {
+                        EX_TRY(traceAO(p));
+                        EX_TRY(gpuCheckpoint(cmd));
+                        if (temporalGTAO())
+                        {
+                            EX_TRY(filterAO(p));
+                            EX_TRY(gpuCheckpoint(cmd));
+                        }
+                    }
                     EX_TRY(drawAtmosphere(p));
                     break;
                 case Stage::Sky:
@@ -6675,11 +6769,24 @@ namespace Eugenix::Vulkan::Tutorial
             const auto half = (std::max(_renderExtent.width, _renderExtent.height) + 1) / 2;
             const auto lighting = usesGBuffer() ? *_lightingKey :
                                   LightingGraph::Key{Shading::Forward, Bistro::PassMode::Forward, useContacts(), false};
+            FrameGraph::Effects effects{};
+            if (_expanded)
+            {
+                effects.expanded = true;
+                effects.temporalSSR = useTemporalSSR();
+                effects.reference = captureSSR();
+                effects.keepTrace = effects.temporalSSR && (_neuralSSR || effects.reference);
+                effects.temporalGI = useSSGI() && _gi.temporal;
+                effects.bounceOnly = useSSGI() && _gi.view;
+                effects.gtao = useGTAO();
+                effects.temporalAO = temporalGTAO();
+                effects.sharedAO = effects.temporalAO && _targets->sharedAO();
+            }
             const FrameGraph::Key key{
                 indirect ? _cullingKey : std::nullopt, indirect ? _commandSizes : CullingGraph::Sizes{},
                 lighting, activeBloom(), uint32_t(std::bit_width(half)), useSpd(), useSSR(), useSSGI(),
                 drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
-                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData()};
+                useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects};
             if (_frameKey == key)
                 return {};
             EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
@@ -6713,8 +6820,18 @@ namespace Eugenix::Vulkan::Tutorial
                 case F::Pyramid: return _targets->pyramid;
                 case F::Atlas: return _targets->atlas;
                 case F::Air: return _targets->air;
-                case Bistro::FrameImageLayouts::trace:
+                case F::Trace:
                 case F::Reflected: return _targets->ssrColor;
+                case F::Reference: return _targets->ssrReference;
+                case F::SSRHistory: return _targets->ssrHistory[_ssrFrame & 1];
+                case F::PreviousSSR: return previousSSR();
+                case F::PreviousReceiver: return previousReceiver();
+                case F::Receiver: return _targets->ssrReceiver;
+                case F::GIHistory: return filteredGI();
+                case F::PreviousGI: return previousGI();
+                case F::AORaw: return _targets->aoRaw;
+                case F::AOHistory: return _targets->aoHistory[_aoFrame & 1];
+                case F::PreviousAO: return previousAO();
                 default: return nullptr;
             }
         }
@@ -6746,6 +6863,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& step = _framePlan.steps[i];
                 const auto [stage, index] = step.pass.op;
                 auto* name = FrameGraph::name(stage);
+                if (stage == Stage::GIFilter)
+                    name = _frameKey->effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
                 if (stage == Stage::Cull)
                     name = CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
                 if (stage == Stage::Lighting)
@@ -6818,7 +6937,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (!slot.temporal && !slot.hiz)
                 EX_TRY(prepareDepth(p, nullptr)); // Empty depth timings for direct and single-stream draws.
 
-            const auto resolve = [this](size_t id) { return frameImage(id); };
+            // The raw trace stays in the same image when spatial SSR rotates its output binding.
+            const auto resolve = [this, trace = _targets->ssrColor](size_t id)
+            {
+                return id == FrameGraph::Trace ? trace : frameImage(id);
+            };
+            const auto reflection = _expanded && useSSR() ? reflectionParams(p) : p;
+            const auto& effects = _frameKey->effects;
             DynamicUniformSlice constants{};
             for (size_t i = 0; i < _framePlan.steps.size(); ++i)
             {
@@ -6827,6 +6952,8 @@ namespace Eugenix::Vulkan::Tutorial
                     aliasHandoff(i);
                 if (!step.pass.buffers.empty())
                     EX_TRY(recordBufferBarriers(step, slots));
+                if (step.pass.op.stage == Stage::SSRSpatial)
+                    prepareSpatialSSR(effects.keepTrace);
                 if (_autoLayouts)
                 {
                     EX_TRY(prepareFrameImages(p, step.pass.op));
@@ -6860,6 +6987,20 @@ namespace Eugenix::Vulkan::Tutorial
                         EX_TRY(buildPyramid(stage == Stage::MinDepth, index));
                         if (step.pass.checkpoint)
                             EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Stage::SSRReference:
+                    case Stage::SSRTrace:
+                        EX_TRY(traceReflections(reflection, stage == Stage::SSRReference));
+                        if (step.pass.checkpoint)
+                            EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Stage::SSRTemporal:
+                        EX_TRY(temporalReflections(reflection));
+                        EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Stage::SSRSpatial:
+                        EX_TRY(spatialReflections(reflection, effects.reference));
+                        EX_TRY(gpuCheckpoint(cmd));
                         break;
                     case Stage::SSR:
                         // Publish the trace before the temporal pass swaps the color binding.
@@ -6930,6 +7071,7 @@ namespace Eugenix::Vulkan::Tutorial
             const float phase = checkerboardShadows() ? Bistro::shadowPhase(_renderExtent, _shadowFrame) : 0.f;
             Bistro::Visibility visibility;
             EX_TRY(prepareGBuffer());
+            EX_TRY(prepareScreenImages());
             if (usesGBuffer())
                 EX_TRY(prepareLightingGraph());
             markPass(cmd, "City geometry and raster shadows");
@@ -7153,7 +7295,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<FrameGraph::Key> _frameKey;
         FrameGraph::Plan _framePlan;
         GraphImageLayouts::Plan _layoutPlan;
-        bool _autoLayouts{}, _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
+        bool _expanded{}, _autoLayouts{}, _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
         Bistro::PyramidGraph::Plan _probePlan, _pyramidPlan;
         std::optional<CullingGraph::Key> _cullingKey;
         CullingGraph::Plan _cullingPlan;

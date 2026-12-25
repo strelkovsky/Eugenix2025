@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan
 
     // A single queue, disjoint byte ranges and one writable image view per pass.
     // Version 0 imports an image. Versions after the first preserve the previous
-    // contents (attachment LOAD or an in-place storage image update).
+    // contents unless the pass explicitly discards them after the last reader.
     template<class Operation>
     class RenderGraphCompiler
     {
@@ -89,6 +89,7 @@ namespace Eugenix::Vulkan
             Kind kind = Kind::Graphics;
             std::vector<BufferUse> buffers;
             bool sideEffect{}; // External draw, readback or another root without an exported image.
+            bool discard{}; // Overwrite a reused slot while retaining version ordering.
         };
 
         struct Step
@@ -99,8 +100,8 @@ namespace Eugenix::Vulkan
             std::vector<BufferBarrier> bufferBefore;
 
             bool compute() const { return pass.kind == Kind::Compute; }
-            bool load() const { return !compute() && pass.output.number > 1; }
-            bool updateStorage() const { return compute() && pass.output.number > 1; }
+            bool load() const { return !compute() && !pass.discard && pass.output.number > 1; }
+            bool updateStorage() const { return compute() && !pass.discard && pass.output.number > 1; }
             VkImageLayout outputLayout() const
             {
                 return compute() ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

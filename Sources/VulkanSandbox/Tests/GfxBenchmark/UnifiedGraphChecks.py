@@ -22,6 +22,7 @@ def check(exe, folder, case, pyramid, shadows):
     shots.mkdir()
     env = environment(case, lighting="pbr", shadows=shadows, aa="taa", exposure="auto",
                       ssr="on", ssgi="temporal", bloom="lens", dof="tour", motion_blur="cinema")
+    env["EUGENIX_BISTRO_PASSES"] = "grouped"
     env.update(EUGENIX_BISTRO_LAYOUTS="local", EUGENIX_BISTRO_BARRIERS="batched", EUGENIX_BISTRO_PYRAMID=pyramid,
                EUGENIX_BISTRO_OCCLUSION="on", EUGENIX_BISTRO_TRIANGLES="stats",
                EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))
