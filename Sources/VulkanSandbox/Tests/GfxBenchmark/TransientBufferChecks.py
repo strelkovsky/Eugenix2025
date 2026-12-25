@@ -55,7 +55,7 @@ def capture(exe, env, mode, *, inspect=False):
 
 def check(exe, folder, submission):
     env = environment(submission + ":deferred", lighting="pbr", shadows="pcss")
-    env.update(EUGENIX_BISTRO_GRAPH="compiled", EUGENIX_BISTRO_BARRIERS="batched",
+    env.update(EUGENIX_BISTRO_GRAPH="split", EUGENIX_BISTRO_BARRIERS="batched",
                EUGENIX_BISTRO_TRIANGLES="stats", EUGENIX_BISTRO_OCCLUSION="on",
                EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))
     shots = folder / submission

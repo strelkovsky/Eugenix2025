@@ -33,7 +33,7 @@ def verify(log, shared, pinned=False):
 def check(exe, folder, shadows, shading, profile):
     env = environment("performance", lighting="pbr", ao="temporal", shadows=shadows)
     # Keep command capacity identical while comparing only image allocations.
-    env.update(EUGENIX_BISTRO_BUFFER_POOL="off", EUGENIX_BISTRO_SHADING=shading, EUGENIX_BISTRO_GRAPH="compiled",
+    env.update(EUGENIX_BISTRO_BUFFER_POOL="off", EUGENIX_BISTRO_SHADING=shading, EUGENIX_BISTRO_GRAPH="split",
                EUGENIX_BISTRO_SHADOW_PROFILER=profile, EUGENIX_BISTRO_BARRIERS="batched",
                EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))
     shots = folder / shadows

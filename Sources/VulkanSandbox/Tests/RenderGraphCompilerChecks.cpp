@@ -2,6 +2,7 @@
 #include "GfxBenchmark/LightingGraph.h"
 #include "GfxBenchmark/CullingGraph.h"
 #include "GfxBenchmark/PyramidGraph.h"
+#include "GfxBenchmark/FrameGraph.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -311,5 +312,48 @@ int main()
     CHECK(slab->bytes == 224 && slab->separate == 304 && slab->handoffs.size() == 1);
     CHECK(slab->handoffs.at(2).srcStageMask == (indirect.stages | write.stages));
     CHECK(slab->handoffs.at(2).dstAccessMask & write.access);
-    std::puts("Image slices, byte ranges and transient allocation checks passed");
+    using F = FrameGraph;
+    using Stage = F::Stage;
+    F::Key key{.culling = C::Key{.bindless = true, .hiz = true}, .sizes = {120, 80, 72},
+               .lighting = {Shading::Compute, PassMode::Checkerboard, false, true, 640, 360},
+               .bloom = Bloom::Lens, .levels = 4, .ssr = true, .gi = true, .sky = true,
+               .exposure = true, .rain = true, .velocity = true, .resolve = true,
+               .focus = true, .blur = true, .drops = true};
+    auto lighting = LightingGraph::compile(key.lighting);
+    auto lens = BloomGraph::compile(key.bloom);
+    CHECK(lighting && lens);
+    auto frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && !frame->culled && frame->steps.back().pass.op.stage == Stage::Drops);
+    CHECK(frame->transients.size() == 1 && frame->transientBuffers.size() == 4);
+    CHECK(frame->bufferIntervals[C::Gathered].last < frame->bufferIntervals[F::Histogram].first);
+    CHECK(frame->steps[frame->bufferIntervals[F::Histogram].last].pass.op.stage == Stage::Exposure);
+    const auto depends = [&](Stage consumer, Stage producer)
+    {
+        for (const auto& step : frame->steps)
+            if (step.pass.op.stage == consumer)
+                for (auto index : step.predecessors)
+                    if (frame->steps[index].pass.op.stage == producer)
+                        return true;
+        return false;
+    };
+    CHECK(depends(Stage::Cull, Stage::MaxDepth) && depends(Stage::MinDepth, Stage::MaxDepth));
+    CHECK(depends(Stage::Lighting, Stage::Cull) && depends(Stage::SSR, Stage::MinDepth));
+    CHECK(depends(Stage::Rain, Stage::Histogram) && depends(Stage::Bloom, Stage::Exposure));
+    CHECK(depends(Stage::Composite, Stage::Bloom) && depends(Stage::Composite, Stage::Exposure));
+    size_t publications = 0;
+    for (const auto& step : frame->steps)
+        for (const auto& edge : step.bufferBefore)
+            if (edge.slot == F::Meter)
+            {
+                CHECK((edge.dst.access & C::host.access) && (edge.dst.access & C::read.access));
+                ++publications;
+            }
+    CHECK(publications == 1);
+    key.spd = true;
+    frame = F::compile(key, *depth, *lighting, *lens);
+    CHECK(frame && depends(Stage::Cull, Stage::MaxDepth) && !depends(Stage::MinDepth, Stage::MaxDepth));
+    auto direct = F::compile({.sky = true, .exposure = true}, {}, {}, *BloomGraph::compile(Bloom::Classic));
+    CHECK(direct && !direct->culled && direct->transientBuffers.empty());
+    CHECK(direct->steps.front().pass.op.stage == Stage::Direct && direct->steps.back().pass.op.stage == Stage::Composite);
+    std::puts("Image slices, byte ranges, transient allocation and unified frame graph checks passed");
 }

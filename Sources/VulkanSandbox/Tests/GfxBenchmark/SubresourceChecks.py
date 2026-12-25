@@ -27,19 +27,19 @@ def compare(exe, folder, submission):
     shots = folder / submission
     shots.mkdir()
     stats = {}
-    for mode in ("whole", "compiled"):
+    for mode in ("whole", "split"):
         env["EUGENIX_BISTRO_GRAPH"] = mode
         log = run(exe, env, "--frames", "12", "--sync", "--graph")
         if f"Bistro {submission} unavailable" in log or "Bistro GPU indirect unavailable" in log:
             print("Unsupported submission", submission, flush=True)
             return False
-        expected = "Bistro subresources " + ("on | probe faces=6" if mode == "compiled" else "off")
+        expected = "Bistro subresources " + ("on | probe faces=6" if mode == "split" else "off")
         if expected not in log or "Render graph: frame=0" not in log:
             raise RuntimeError(log[-2500:])
         startup = counters(log, "GPU sync:")
         frame = stats[mode] = counters(log, "GPU sync steady:")
         print(submission, mode, "nonzero layers", startup["nonzeroLayers"], frame, flush=True)
-        if mode == "compiled":
+        if mode == "split":
             plan = re.search(r"Bistro pyramid graph \| levels=(\d+) edges=(\d+)", log)
             if not plan or int(plan[1]) != int(plan[2]) + 1 or frame["singleMip"] < int(plan[2]):
                 raise RuntimeError("Missing depth mip dependencies")
@@ -51,12 +51,12 @@ def compare(exe, folder, submission):
         if expected not in run(exe, env, "--frames", "86", *options):
             raise RuntimeError(f"Visual run did not use {mode}")
 
-    before, after = stats["whole"], stats["compiled"]
+    before, after = stats["whole"], stats["split"]
     if after["review"] > before["review"] or after["global"] >= before["global"]:
         raise RuntimeError(f"Unexpected dependencies: {stats}")
     if before["global"] - after["global"] != after["singleMip"] - before["singleMip"]:
         raise RuntimeError(f"Expected one image barrier per replaced global barrier: {stats}")
-    diff = difference(exe, shots / "whole.png", shots / "compiled.png", shots / "diff.png", 0, 10)
+    diff = difference(exe, shots / "whole.png", shots / "split.png", shots / "diff.png", 0, 10)
     print("Bistro subresources frame 83", submission, diff, flush=True)
     if diff["changed"]:
         raise RuntimeError(f"Subresource tracking changed pixels in {submission}")

@@ -1,10 +1,7 @@
 #pragma once
 
 #include "GeometryCache.h"
-#include "BloomGraph.h"
-#include "LightingGraph.h"
-#include "CullingGraph.h"
-#include "PyramidGraph.h"
+#include "FrameGraph.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "Render/Vulkan/TransientBufferPool.h"
 #include "RayScene.h"
@@ -857,8 +854,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto graph = Bistro::environment("EUGENIX_BISTRO_GRAPH");
-            if (!graph.empty() && graph != "compiled" && graph != "whole" && graph != "images" && graph != "manual")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be compiled, whole, images or manual");
+            if (!graph.empty() && graph != "compiled" && graph != "unified" && graph != "split" &&
+                graph != "whole" && graph != "images" && graph != "manual")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_GRAPH must be unified, compiled, split, whole, images or manual");
+            _unified = graph.empty() || graph == "unified" || graph == "compiled";
+            std::printf("Bistro frame graph %s\n", _unified ? "unified" : "split");
             _compiledGraph = graph != "manual";
             _compiledBuffers = _compiledGraph && graph != "images";
             _subresources = _compiledBuffers && graph != "whole";
@@ -1524,6 +1524,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         using Resolution = Bistro::DynamicResolution;
+        using FrameGraph = Bistro::FrameGraph;
+        using Stage = FrameGraph::Stage;
         using BloomGraph = Bistro::BloomGraph;
         using LightingGraph = Bistro::LightingGraph;
         using CullingGraph = Bistro::CullingGraph;
@@ -1612,6 +1614,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_frameIndex < _exposureSlots.size())
                 list.add("Metered exposure", _exposureSlots[_frameIndex].buffer);
             list.add("Exposure histogram", _histogram);
+            list.add("Exposure history", _exposureHistory);
             list.add("Primitive groups", _gpuGroups);
             BufferView::PositionDecoder decode;
             if (_city.layout.strides[0] == 16)
@@ -1963,7 +1966,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool useAutoExposure() const
         {
-            return _histogram && _autoExposure && useCameraEffects();
+            return _exposureHistory && _autoExposure && useCameraEffects();
         }
 
         using Bloom = Bistro::Bloom;
@@ -2606,7 +2609,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _bloomMode = Bloom((size_t(_bloomMode) + 1) % std::size(bloomModes));
                 restart();
             }
-            if (shortcuts && _pbr && _histogram && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
+            if (shortcuts && _pbr && _exposureHistory && ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
             {
                 _autoExposure = !_autoExposure;
                 restart();
@@ -3014,15 +3017,20 @@ namespace Eugenix::Vulkan::Tutorial
                     if (ImGui::IsItemHovered())
                     {
                         ImGui::BeginTooltip();
-                        for (const auto& slot : _lightingPlan.transients)
+                        for (const auto& slot : _unified ? _framePlan.transients : _lightingPlan.transients)
                         {
                             for (auto id : {slot.owner, slot.alias})
                             {
                                 if (id == SIZE_MAX)
                                     continue;
-                                const auto& life = _lightingPlan.intervals[id];
+                                const auto range = [id](const auto& plan)
+                                {
+                                    const auto& life = plan.intervals[id];
+                                    return std::pair{life.first + 1, life.last + 1};
+                                };
+                                const auto [first, last] = _unified ? range(_framePlan) : range(_lightingPlan);
                                 ImGui::Text("%s   passes %zu..%zu   %ux%u", id == LightingGraph::Raw ?
-                                            "Sun mask" : "Filtered shadow", life.first + 1, life.last + 1,
+                                            "Sun mask" : "Filtered shadow", first, last,
                                             slot.extent.width, slot.extent.height);
                             }
                         }
@@ -3032,6 +3040,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_subresources)
                     ImGui::TextDisabled("Subresources   |   %zu faces   %zu depth mips   %s", _probePlan.steps.size(),
                                         _pyramidPlan.steps.size(), usesMeshShader() ? "Mesh ranges" : "");
+                frameGraphPanel();
                 cullingGraphPanel();
                 lightingGraphPanel();
                 bloomGraphPanel();
@@ -3488,7 +3497,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::TextDisabled("FXAA in diagnostic views");
                     if (useMotionVectors() && ImGui::Checkbox("Moving sphere test", &_motionTest))
                         restart();
-                    if (_pbr && _histogram && ImGui::Checkbox("Auto exposure (Backspace)", &_autoExposure))
+                    if (_pbr && _exposureHistory && ImGui::Checkbox("Auto exposure (Backspace)", &_autoExposure))
                         restart();
                     if (useAutoExposure())
                     {
@@ -3504,7 +3513,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::SliderFloat("Adapt to light (1/s)", &_brightRate, .2f, 8.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                     }
-                    else if (!_pbr || !_autoExposure || !_histogram)
+                    else if (!_pbr || !_autoExposure || !_exposureHistory)
                         ImGui::SliderFloat("Exposure", &_exposure, .2f, 2.5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     if (useCameraEffects() && _dof.controls(_focus))
                         restart();
@@ -4271,7 +4280,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> buildPyramid(bool reflections = false)
+        Result<> buildPyramid(bool reflections = false, size_t only = SIZE_MAX)
         {
             // Culling reads maximum depth before the late draws. SSR can now reuse
             // the mip allocation for minimum depth from the complete camera image.
@@ -4293,9 +4302,11 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(_pyramidPlan, Bistro::PyramidGraph::reduce(pyramid->levels));
                 std::printf("Bistro pyramid graph | levels=%u edges=%zu\n", pyramid->levels, _pyramidPlan.edges);
             }
-            pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            auto size = pyramid->extent;
-            for (uint32_t i = 0; i < pyramid->levels; ++i)
+            const auto first = only == SIZE_MAX ? 0u : uint32_t(only);
+            const auto last = only == SIZE_MAX ? pyramid->levels : first + 1;
+            if (!first)
+                pyramid->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
+            for (uint32_t i = first; i < last; ++i)
             {
                 const auto* step = _subresources ? &_pyramidPlan.steps[i] : nullptr;
                 const uint32_t level = step ? step->pass.output.range.mip : i;
@@ -4309,12 +4320,14 @@ namespace Eugenix::Vulkan::Tutorial
                 inputs.output = _targets->pyramid;
                 inputs.outputLevel = level;
                 inputs.sync = step ? ComputeSync::ImageTransition : ComputeSync::SampleNextMip;
+                const VkExtent2D size{std::max(1u, pyramid->extent.width >> level),
+                                      std::max(1u, pyramid->extent.height >> level)};
                 EX_TRY(dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp",
                                 inputs, {}, (size.width + 7) / 8,
                                 (size.height + 7) / 8));
-                size = {std::max(1u, size.width / 2), std::max(1u, size.height / 2)};
             }
-            sample(_targets->pyramid);
+            if (last == pyramid->levels)
+                sample(pyramid);
             return {};
         }
 
@@ -4363,7 +4376,7 @@ namespace Eugenix::Vulkan::Tutorial
             return _packedHistory ? indexedPacked : indexed;
         }
 
-        Result<> drawIndirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
+        Result<> prepareIndirectFrame(const Params& p, float focalPixels)
         {
             auto& slot = _indirectFrames[_frameIndex];
             const Render::QueueFrustum frustum(_stableVP, Math::Frustum::NearNO, _stats.queue.frustumCulling,
@@ -4411,7 +4424,12 @@ namespace Eugenix::Vulkan::Tutorial
                 _cull.params.sideScale = {scale(0), scale(1)};
             }
 
-            EX_TRY(prepareCullingGraph(slot));
+            return prepareCullingGraph(slot);
+        }
+
+        Result<> drawIndirect(const Params& p, Bistro::Visibility& visibility)
+        {
+            auto& slot = _indirectFrames[_frameIndex];
             if (_compiledBuffers)
                 EX_TRY(recordCullingGraph(p, slot, visibility));
             else if (slot.temporal)
@@ -4443,6 +4461,12 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareDepth(p, slot.hiz ? &slot : nullptr));
                 EX_TRY(drawManualStream(p, slot, visibility, Stream::Single));
             }
+            finishIndirect(slot);
+            return {};
+        }
+
+        void finishIndirect(Bistro::IndirectFrame& slot)
+        {
             if (!_run.finished)
             {
                 _run.temporal = slot.temporal;
@@ -4450,7 +4474,6 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _historyValid = slot.temporal;
             slot.pending = true;
-            return {};
         }
 
         using Stream = CullingGraph::Stream;
@@ -4495,9 +4518,11 @@ namespace Eugenix::Vulkan::Tutorial
         {
             using G = CullingGraph;
             auto& pool = _commandPools[_frameIndex];
-            const bool pinned = slot.hiz && (inspectingImage("Occluder commands") || inspectingBuffers());
+            const bool pinned = (slot.hiz && (inspectingImage("Occluder commands") || inspectingBuffers())) ||
+                                (_unified && useAutoExposure() && (inspectingBuffers() ||
+                                 inspectingImage("Indirect commands") || inspectingImage("Gathered commands")));
             const bool reuse = _reuseCommands && !pinned;
-            const auto& requests = _cullingPlan.transientBuffers;
+            const auto& requests = _unified ? _framePlan.transientBuffers : _cullingPlan.transientBuffers;
             if (pool.matches(requests, reuse))
                 return {};
 
@@ -4532,8 +4557,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             }
             constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
-                                          "Early counters", "Occluders", "Readback"};
-            static_assert(std::size(names) == CullingGraph::Count);
+                                          "Early counters", "Occluders", "Readback", "Histogram"};
+            static_assert(std::size(names) == FrameGraph::Histogram + 1);
             if (_poolCommands)
             {
                 const auto& pool = _commandPools[_frameIndex];
@@ -4587,72 +4612,92 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TreePop();
         }
 
+        void aliasHandoff(size_t index)
+        {
+            const auto& handoffs = _commandPools[_frameIndex].layout().handoffs;
+            if (const auto it = handoffs.find(index); it != handoffs.end())
+            {
+                const auto& b = it->second;
+                barrier(b.srcStageMask, b.srcAccessMask, b.dstStageMask, b.dstAccessMask);
+            }
+        }
+
+        auto frameBuffers(const Bistro::IndirectFrame& slot)
+        {
+            return std::array<Buffer*, FrameGraph::BufferCount>{
+                slot.meshlets ? _meshletGroups : _gpuGroups, slot.meshlets ? _meshlets : _gpuPrimitives,
+                slot.commands, slot.gathered, slot.counters, slot.earlyCounters, slot.occluders, slot.meshCounters,
+                _histogram, _exposureHistory, _exposureSlots[_frameIndex].buffer};
+        }
+
         Result<> recordCullingGraph(const Params& p, Bistro::IndirectFrame& slot, Bistro::Visibility& visibility)
         {
-            static_assert(sizeof(Bistro::MeshCounters) == CullingGraph::counters.bytes);
-            static_assert(sizeof(uvec4) == CullingGraph::counters.offset);
-            using G = CullingGraph;
-            using Action = G::Action;
             if (_poolCommands)
                 EX_TRY(bindCommandPool(slot));
-            const std::array<Buffer*, G::Count> slots{
-                slot.meshlets ? _meshletGroups : _gpuGroups, slot.meshlets ? _meshlets : _gpuPrimitives,
-                slot.commands, slot.gathered, slot.counters, slot.earlyCounters, slot.occluders, slot.meshCounters};
-
+            const auto slots = frameBuffers(slot);
             if (!slot.temporal && !slot.hiz)
-                EX_TRY(prepareDepth(p, nullptr)); // Keep the empty depth timing slots.
+                EX_TRY(prepareDepth(p, nullptr));
             for (size_t i = 0; i < _cullingPlan.steps.size(); ++i)
             {
                 const auto& step = _cullingPlan.steps[i];
                 if (_poolCommands)
-                {
-                    const auto& handoffs = _commandPools[_frameIndex].layout().handoffs;
-                    if (const auto it = handoffs.find(i); it != handoffs.end())
-                    {
-                        const auto& b = it->second;
-                        barrier(b.srcStageMask, b.srcAccessMask, b.dstStageMask, b.dstAccessMask);
-                    }
-                }
+                    aliasHandoff(i);
                 EX_TRY(recordBufferBarriers(step, slots));
-                const auto [action, stream] = step.pass.op;
-                switch (action)
-                {
-                    case Action::DepthCull:
-                        EX_TRY(cullOccluders(slot));
-                        break;
-                    case Action::DepthDraw:
-                        EX_TRY(drawOccluders(p, slot));
-                        EX_TRY(gpuCheckpoint(cmd));
+                EX_TRY(recordCullingStep(step.pass.op, p, slot, visibility));
+            }
+            return {};
+        }
+
+        Result<> recordCullingStep(CullingGraph::Op op, const Params& p, Bistro::IndirectFrame& slot,
+                                   Bistro::Visibility& visibility)
+        {
+            static_assert(sizeof(Bistro::MeshCounters) == CullingGraph::counters.bytes);
+            static_assert(sizeof(uvec4) == CullingGraph::counters.offset);
+            using Action = CullingGraph::Action;
+            const auto [action, stream] = op;
+            switch (action)
+            {
+                case Action::DepthCull:
+                    EX_TRY(cullOccluders(slot));
+                    break;
+                case Action::DepthDraw:
+                    EX_TRY(drawOccluders(p, slot));
+                    EX_TRY(gpuCheckpoint(cmd));
+                    if (!_unified)
+                    {
                         EX_TRY(buildPyramid());
                         EX_TRY(gpuCheckpoint(cmd));
-                        break;
-                    case Action::Parents:
-                        EX_TRY(cullParents());
-                        break;
-                    case Action::Cull:
-                        EX_TRY(cullStream(slot, stream));
-                        break;
-                    case Action::Gather:
-                        EX_TRY(gatherStream(slot, stream));
-                        break;
-                    case Action::Draw:
-                        EX_TRY(drawStream(p, slot, visibility, stream));
-                        end(); // Buffer barriers must be recorded outside dynamic rendering.
-                        if (stream == Stream::Early)
+                    }
+                    break;
+                case Action::Parents:
+                    EX_TRY(cullParents());
+                    break;
+                case Action::Cull:
+                    EX_TRY(cullStream(slot, stream));
+                    break;
+                case Action::Gather:
+                    EX_TRY(gatherStream(slot, stream));
+                    break;
+                case Action::Draw:
+                    EX_TRY(drawStream(p, slot, visibility, stream));
+                    end(); // Buffer barriers must be recorded outside dynamic rendering.
+                    if (stream == Stream::Early)
+                    {
+                        sample(_targets->depth);
+                        EX_TRY(gpuCheckpoint(cmd));
+                        if (!_unified)
                         {
-                            sample(_targets->depth);
-                            EX_TRY(gpuCheckpoint(cmd));
                             EX_TRY(buildPyramid());
                             EX_TRY(gpuCheckpoint(cmd));
                         }
-                        break;
-                    case Action::Copy:
-                        copyMeshCounters(slot);
-                        break;
-                    case Action::Host:
-                        // The CPU consumes the mapped summaries after the frame slot fence.
-                        break;
-                }
+                    }
+                    break;
+                case Action::Copy:
+                    copyMeshCounters(slot);
+                    break;
+                case Action::Host:
+                    // The CPU consumes the mapped summaries after the frame slot fence.
+                    break;
             }
             return {};
         }
@@ -5037,7 +5082,7 @@ namespace Eugenix::Vulkan::Tutorial
             return gpuCheckpoint(cmd);
         }
 
-        Result<> renderCity(const Params& p, Bistro::Visibility& visibility)
+        Result<> prepareCity(const Params& p)
         {
             select(_city);
             if (!_lightingReady)
@@ -5082,9 +5127,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (useCSM())
                 EX_TRY(updateCascades(p));
 
-            const float focalPixels = .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov));
+            return {};
+        }
+
+        Result<> renderCity(const Params& p, float focalPixels, Bistro::Visibility& visibility)
+        {
             if (_submission != Submission::Direct)
-                EX_TRY(drawIndirect(p, focalPixels, visibility));
+                EX_TRY(drawIndirect(p, visibility));
             else
             {
                 EX_TRY(prepareDepth(p, nullptr));
@@ -5105,6 +5154,11 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
+            return publishCity();
+        }
+
+        Result<> publishCity()
+        {
             Texture::Batch batch(cmd, batchBarriers);
             if (_compiledGraph && usesGBuffer())
             {
@@ -5626,8 +5680,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> reflectScreen(Params p)
         {
-            EX_TRY(buildPyramid(true));
-            EX_TRY(gpuCheckpoint(cmd));
+            if (!_unified)
+            {
+                EX_TRY(buildPyramid(true));
+                EX_TRY(gpuCheckpoint(cmd));
+            }
             // Binding 11 is a 2D depth pyramid in this kernel. The local and global
             // specular maps retain their usual slots in the four-image table.
             _targets->ssrColor->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -5794,7 +5851,18 @@ namespace Eugenix::Vulkan::Tutorial
             bool pending{};
         };
 
-        static constexpr uint32_t meterWidth = 16, meterHeight = 9, meterBins = 64;
+        static constexpr auto meterWidth = FrameGraph::meterWidth, meterHeight = FrameGraph::meterHeight;
+
+        Result<Buffer*> meterBuffer(VkDeviceSize bytes)
+        {
+            auto& buffer = buffers.emplace_back();
+            EX_TRY(buffer.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+                               VK_BUFFER_USAGE_TRANSFER_SRC_BIT | addressUsage(), nullptr, BufferMemory::DeviceLocal));
+            VkMemoryRequirements requirements{};
+            vkGetBufferMemoryRequirements(_device, buffer.handle(), &requirements);
+            _profiler.memory.lighting += requirements.size;
+            return &buffer;
+        }
 
         Result<> prepareExposure()
         {
@@ -5818,32 +5886,50 @@ namespace Eugenix::Vulkan::Tutorial
                 std::puts("Bistro auto exposure unavailable on graphics queue, using manual exposure");
                 return {};
             }
-            // One persistent EV followed by per-tile counts. The ordered graphics queue owns history.
-            constexpr size_t bytes = sizeof(float) + meterWidth * meterHeight * meterBins * sizeof(uint32_t);
-            _histogram = &buffers.emplace_back();
-            EX_TRY(_histogram->init(_device, _deviceMemoryProperties, bytes,
-                                    VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage(), nullptr,
-                                    BufferMemory::DeviceLocal));
-            account(*_histogram);
+            // Adaptation outlives the frame slot. The tile counts are fully overwritten each frame.
+            EX_ASSIGN(_exposureHistory, meterBuffer(sizeof(float)));
             return {};
         }
 
-        Result<> meterExposure(Texture* hdrColor)
+        Result<> bindHistogram(bool pooled)
+        {
+            _histogram = nullptr;
+            if (!useAutoExposure())
+                return {};
+            if (pooled)
+                _histogram = _commandPools[_frameIndex].find(FrameGraph::Histogram);
+            else
+            {
+                if (!_fallbackHistogram)
+                    EX_ASSIGN(_fallbackHistogram, meterBuffer(FrameGraph::histogramBytes));
+                _histogram = _fallbackHistogram;
+            }
+            return {};
+        }
+
+        Result<> buildHistogram(Texture* hdrColor)
+        {
+            return dispatch("BistroHistogram.comp", {.vertices = _histogram, .textures = {hdrColor},
+                            .storageAccess = {PassInspector::Access::Target},
+                            .sync = _unified ? ComputeSync::BufferGraph : ComputeSync::Global},
+                            {}, meterWidth, meterHeight);
+        }
+
+        Result<> meterExposure()
         {
             auto& slot = _exposureSlots[_frameIndex];
-            // Exclude bloom and local fog. dispatch() orders the histogram, reduction and fragment reads.
-            EX_TRY(dispatch("BistroHistogram.comp", {.vertices = _histogram, .textures = {hdrColor}},
-                            {}, meterWidth, meterHeight));
             // Tours advance by camera samples, independently of GPU speed. Keep adapting across cuts.
             Push settings;
             settings.params = vec4(_run.finished ? _previewDelta : 1.f / 60.f,
                                    exposureCompensation(), _darkRate, _brightRate);
             settings.mode = ivec4(meterWidth * meterHeight, int(_meterValid), 0, 0);
+            using Access = PassInspector::Access;
             EX_TRY(dispatch("BistroExposure.comp", {.vertices = _histogram, .instances = slot.buffer,
-                                                    .storageAccess = {PassInspector::Access::Storage,
-                                                                      PassInspector::Access::Target}}, settings, 1));
-            barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
-                    VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
+                            .extra = _exposureHistory, .storageAccess = {Access::Input, Access::Target, Access::ReadWrite},
+                            .sync = _unified ? ComputeSync::BufferGraph : ComputeSync::Global}, settings, 1));
+            if (!_unified)
+                barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             _meterValid = true;
             slot.frame = _run.submitted;
             slot.pending = true;
@@ -5853,9 +5939,12 @@ namespace Eugenix::Vulkan::Tutorial
         // Resolve logical slots every frame. A cached plan owns neither DRS targets nor history handles.
         using GraphInputs = std::array<Texture*, 6>;
         template<class Plan, class Images, class Label, class Record>
-        Result<> recordGraph(const Plan& plan, const Images& slots, Label label, Record record)
+        Result<> recordGraph(const Plan& plan, const Images& slots, size_t only, Label label, Record record)
         {
-            for (const auto& step : plan.steps)
+            std::span steps{plan.steps};
+            if (only != SIZE_MAX)
+                steps = steps.subspan(only, 1);
+            for (const auto& step : steps)
             {
                 // Lighting and Bloom use whole views. Mip and face schedules have
                 // separate recorders that select individual Vulkan image views.
@@ -5946,7 +6035,8 @@ namespace Eugenix::Vulkan::Tutorial
             auto& usage = _targets->lightingUsage;
             const size_t previous = usage.images;
             EX_ASSIGN(usage, _transients.realize(_physicalDevice, _device, _deviceMemoryProperties, imageBarriers,
-                                                 _lightingPlan.transients, bindings, _graphAliasing && !preserve));
+                                                 _unified ? _framePlan.transients : _lightingPlan.transients,
+                                                 bindings, _graphAliasing && !preserve));
             _targets->sunMask = bindings[G::Raw];
             _targets->filteredMask = bindings[G::Filtered];
             _profiler.memory.targets += usage.added;
@@ -5966,11 +6056,11 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawLightingGraph(const Params& p, float phase)
+        Result<> drawLightingGraph(const Params& p, float phase, DynamicUniformSlice& constants, size_t only)
         {
             using G = LightingGraph;
             using Op = G::Op;
-            if (_rayEnabled)
+            if (_rayEnabled && (only == SIZE_MAX || !only))
             {
                 markPass(cmd, "Ray shadows");
                 EX_TRY(prepareRayShadows(p));
@@ -5984,7 +6074,6 @@ namespace Eugenix::Vulkan::Tutorial
                 gb[0], gb[1], gb[2], _targets->depth, _shadow, previousShadow(), _targets->sunMask,
                 _targets->shadowHistory[_shadowFrame & 1], _targets->filteredMask, _targets->sceneColor, _targets->hdr};
             const auto sampling = raySampling(phase);
-            DynamicUniformSlice constants{};
             const auto label = [&](Op op)
             {
                 if (op == Op::Temporal)
@@ -5992,7 +6081,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (op == Op::Light || op == Op::Contacts)
                     markPass(cmd, G::name(op));
             };
-            return recordGraph(_lightingPlan, slots, label,
+            return recordGraph(_lightingPlan, slots, only, label,
                 [&](const G::Compiler::Step& step, Texture* target, const GraphInputs& in,
                     std::span<Texture* const> before) -> Result<>
             {
@@ -6100,7 +6189,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::TreePop();
         }
 
-        Result<> drawBloom(Texture* sceneColor, const Params& p)
+        Result<> drawBloom(Texture* sceneColor, const Params& p, size_t only)
         {
             const auto mode = activeBloom();
             const auto& plan = _bloomPlans[size_t(mode)];
@@ -6124,7 +6213,7 @@ namespace Eugenix::Vulkan::Tutorial
             imagesById[BloomGraph::lens] = _targets->lens;
             const float exposure = useAutoExposure() ? 0.f : _exposure;
             auto* meter = _exposureSlots[_frameIndex].buffer;
-            return recordGraph(plan, imagesById, [](BloomGraph::Op) {},
+            return recordGraph(plan, imagesById, only, [](BloomGraph::Op) {},
                 [&](const BloomGraph::Compiler::Step& step, Texture* target, const GraphInputs& inputs,
                     std::span<Texture* const> before) -> Result<>
             {
@@ -6363,6 +6452,300 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Result<> compositeFrame(const Params& p, float phase, Texture* sceneColor)
+        {
+            markPass(cmd, "Composite");
+            if (usesGBuffer() && _run.finished && _inspect)
+            {
+                auto view = p;
+                view.settings.w = float(_inspect);
+                view.material.w = phase;
+                const auto inputs = lightingInputs(view, rawShadowView());
+                EX_TRY(screenPass(_inspector, view, _targets->sceneColor, inputs));
+            }
+            else
+            {
+                auto post = p;
+                // Keep HDR until the last optical pass, including on the FXAA path.
+                const bool keepHDR = useMotionVectors() || useDepthOfField();
+                post.material = fogParameters(keepHDR ? 1.f : useAutoExposure() ? -1.f : 0.f);
+                // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
+                const bool debugAlbedo = _meshletView && usesGBuffer();
+                if (_meshletView)
+                    post.settings.w = debugAlbedo ? 2.f : 1.f;
+                else if (showLocalShadows())
+                    post.settings.w = 8.f;
+                else if (showShadowView())
+                    post.settings.w = 7.f;
+                else if (showBounce())
+                    post.settings.w = 1.f;
+                else if (_aoView)
+                    post.settings.w = 4.f;
+                else if (showContacts() || (useSSR() && _ssrMask))
+                    post.settings.w = 3.f;
+                else if (volumeView())
+                    post.settings.w = float(4 + volumeView());
+                auto* input = debugAlbedo ? _targets->gbuffer[0] : showContacts() ? _targets->hdr : sceneColor;
+                const auto mode = activeBloom();
+                const size_t first = mode == Bloom::Classic ? 1 : 0;
+                // Negative values select the new composition. Positive values are diagnostic views.
+                if (mode != Bloom::Classic)
+                    post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
+                auto* last = mode == Bloom::Lens ? _targets->lens : _targets->bloom[first + 2];
+                auto* nearGlow = showLocalShadows() ? _lampAtlas : _targets->bloom[first];
+                EX_TRY(screenPass(_post, post, _targets->sceneColor,
+                                  {input, _targets->depth, _targets->air, nearGlow, _targets->bloom[first + 1], last},
+                                  useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
+                                  _exposureSlots[_frameIndex].buffer));
+            }
+            EX_TRY(gpuCheckpoint(cmd)); // Composite
+            return {};
+        }
+
+        Result<> recordEffect(Stage stage, size_t index, const Params& p, float phase)
+        {
+            // Temporal SSR swaps the current image during recording.
+            auto* sceneColor = useSSR() ? _targets->ssrColor : _targets->hdr;
+            switch (stage)
+            {
+                case Stage::SSR:
+                    if (!_unified)
+                        markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
+                    return reflectScreen(p);
+                case Stage::GI:
+                    markPass(cmd, "SSGI");
+                    EX_TRY(drawSSGI(p, sceneColor));
+                    break;
+                case Stage::Air:
+                    markPass(cmd, "Atmosphere");
+                    EX_TRY(drawAtmosphere(p));
+                    break;
+                case Stage::Sky:
+                    begin({sceneColor}, _targets->depth, true);
+                    EX_TRY(drawSky(p, false));
+                    end();
+                    sampleTogether({sceneColor, _targets->depth});
+                    break;
+                case Stage::Histogram:
+                    markPass(cmd, "Exposure");
+                    return buildHistogram(sceneColor);
+                case Stage::Exposure:
+                    EX_TRY(meterExposure());
+                    break;
+                case Stage::Rain:
+                    EX_TRY(drawRainStreaks(p, sceneColor));
+                    break;
+                case Stage::Bloom:
+                    if (!index || index == SIZE_MAX)
+                        markPass(cmd, "Bloom");
+                    return drawBloom(sceneColor, p, index);
+                case Stage::Composite:
+                    return compositeFrame(p, phase, sceneColor);
+                case Stage::Velocity:
+                    markPass(cmd, "Motion vectors");
+                    EX_TRY(motionVectors(_targets->hdr, p));
+                    break;
+                case Stage::Resolve:
+                    markPass(cmd, "Temporal resolve");
+                    EX_TRY(resolveTAA());
+                    break;
+                case Stage::Focus:
+                    markPass(cmd, "Depth of field");
+                    EX_TRY(depthOfField());
+                    break;
+                case Stage::Blur:
+                    markPass(cmd, "Motion blur");
+                    EX_TRY(motionBlur());
+                    break;
+                case Stage::Drops:
+                {
+                    // Both scratch targets are free after motion blur. Keep the TAA history clean.
+                    auto* target = result == color ? displayMotion() : color;
+                    const vec4 lens(_weather.seconds, _dropDensity, _dropRefraction, float(useTAA()));
+                    EX_TRY(screenPass(_dropletPass, lens, target, {result}));
+                    result = target;
+                    break;
+                }
+                default:
+                    return fail(ErrorKind::InvalidState, "Unknown frame effect");
+            }
+            return gpuCheckpoint(cmd);
+        }
+
+        Result<> recordSplitFrame(const Params& p, float focalPixels, float phase, Bistro::Visibility& visibility)
+        {
+            EX_TRY(bindHistogram(false));
+            EX_TRY(renderCity(p, focalPixels, visibility));
+            EX_TRY(gpuCheckpoint(cmd));
+            DynamicUniformSlice constants{};
+            if (_compiledGraph && usesGBuffer())
+                EX_TRY(drawLightingGraph(p, phase, constants, SIZE_MAX));
+            else
+                EX_TRY(drawLightingManual(p, phase));
+            const auto effect = [&](Stage stage) { return recordEffect(stage, SIZE_MAX, p, phase); };
+            if (useSSR())
+                EX_TRY(effect(Stage::SSR));
+            if (useSSGI())
+                EX_TRY(effect(Stage::GI));
+            EX_TRY(effect(Stage::Air));
+            if (drawSkyBackground())
+                EX_TRY(effect(Stage::Sky));
+            if (useAutoExposure())
+            {
+                EX_TRY(effect(Stage::Histogram));
+                EX_TRY(effect(Stage::Exposure));
+            }
+            if (drawRain())
+                EX_TRY(effect(Stage::Rain));
+            EX_TRY(effect(Stage::Bloom));
+            EX_TRY(effect(Stage::Composite));
+            if (useMotionVectors())
+                EX_TRY(effect(Stage::Velocity));
+            if (useTAA())
+                EX_TRY(effect(Stage::Resolve));
+            if (useDepthOfField())
+                EX_TRY(effect(Stage::Focus));
+            if (useMotionBlur())
+                EX_TRY(effect(Stage::Blur));
+            if (drawDroplets())
+                EX_TRY(effect(Stage::Drops));
+            return {};
+        }
+
+        Result<> prepareFrameGraph()
+        {
+            const bool indirect = _submission != Submission::Direct;
+            const auto half = (std::max(_renderExtent.width, _renderExtent.height) + 1) / 2;
+            const auto lighting = usesGBuffer() ? *_lightingKey :
+                                  LightingGraph::Key{Shading::Forward, Bistro::PassMode::Forward, useContacts(), false};
+            const FrameGraph::Key key{
+                indirect ? _cullingKey : std::nullopt, indirect ? _commandSizes : CullingGraph::Sizes{},
+                lighting, activeBloom(), uint32_t(std::bit_width(half)), useSpd(), useSSR(), useSSGI(),
+                drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
+                useDepthOfField(), useMotionBlur(), drawDroplets()};
+            if (_frameKey == key)
+                return {};
+            EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
+            _frameKey = key;
+            std::printf("Bistro unified plan | passes=%zu edges=%zu barriers=%zu buffers=%zu images=%zu\n",
+                        _framePlan.steps.size(), _framePlan.edges, _framePlan.bufferBarriers,
+                        _framePlan.transientBuffers.size(), _framePlan.transients.size());
+            return {};
+        }
+
+        void frameGraphPanel() const
+        {
+            if (!_unified || !_frameKey || !ImGui::TreeNode("Frame graph",
+                    "Unified frame graph   |   %zu passes   %zu edges   %zu buffer barriers",
+                    _framePlan.steps.size(), _framePlan.edges, _framePlan.bufferBarriers))
+                return;
+            for (size_t i = 0; i < _framePlan.steps.size(); ++i)
+            {
+                const auto& step = _framePlan.steps[i];
+                const auto [stage, index] = step.pass.op;
+                auto* name = FrameGraph::name(stage);
+                if (stage == Stage::Cull)
+                    name = CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
+                if (stage == Stage::Lighting)
+                    name = LightingGraph::name(_lightingPlan.steps[index].pass.op);
+                if (stage == Stage::Bloom)
+                    name = BloomGraph::name(_bloomPlans[size_t(_frameKey->bloom)].steps[index].pass.op);
+                const bool alias = _frameKey->culling && _poolCommands &&
+                                   _commandPools[_frameIndex].layout().handoffs.contains(i);
+                const bool atlas = stage == Stage::MaxDepth && _frameKey->spd;
+                const bool mip = !atlas && (stage == Stage::MaxDepth || stage == Stage::MinDepth);
+                if (atlas)
+                    name = "Max depth (SPD)";
+                ImGui::Text("%2zu  %-19s", i + 1, name);
+                if (mip)
+                {
+                    ImGui::SameLine(135);
+                    ImGui::Text("mip %zu", index);
+                }
+                ImGui::SameLine(200);
+                ImGui::Text("Deps %2zu   Buffer barriers %zu %s", step.predecessors.size(),
+                            step.bufferBefore.size(), alias ? "+ alias" : "");
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    ImGui::Text("Pass %zu   /   %s", i + 1, FrameGraph::name(stage));
+                    if (mip)
+                        ImGui::Text("Level %zu", index);
+                    if (alias)
+                        ImGui::TextUnformatted("Memory barrier before reusing buffer storage");
+                    for (auto dep : step.predecessors)
+                        ImGui::Text("  <- %zu  %s", dep + 1, FrameGraph::name(_framePlan.steps[dep].pass.op.stage));
+                    ImGui::EndTooltip();
+                }
+            }
+            ImGui::TreePop();
+        }
+
+        Result<> recordFrameGraph(const Params& p, float focalPixels, float phase, Bistro::Visibility& visibility)
+        {
+            EX_TRY(prepareFrameGraph());
+            const bool indirect = _frameKey->culling.has_value();
+            Bistro::IndirectFrame empty{};
+            auto& slot = indirect ? _indirectFrames[_frameIndex] : empty;
+            const bool pooled = indirect && _poolCommands;
+            if (pooled)
+                EX_TRY(bindCommandPool(slot));
+            EX_TRY(bindHistogram(pooled));
+            const auto slots = frameBuffers(slot);
+            if (!slot.temporal && !slot.hiz)
+                EX_TRY(prepareDepth(p, nullptr)); // Empty depth timings for direct and single-stream draws.
+
+            DynamicUniformSlice constants{};
+            for (size_t i = 0; i < _framePlan.steps.size(); ++i)
+            {
+                const auto& step = _framePlan.steps[i];
+                if (pooled)
+                    aliasHandoff(i);
+                if (!step.pass.buffers.empty())
+                    EX_TRY(recordBufferBarriers(step, slots));
+                const auto [stage, index] = step.pass.op;
+                switch (stage)
+                {
+                    case Stage::Direct:
+                        EX_TRY(drawDirect(p, focalPixels, visibility));
+                        end();
+                        EX_TRY(publishCity());
+                        EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Stage::Cull:
+                    {
+                        const auto op = _cullingPlan.steps[index].pass.op;
+                        EX_TRY(recordCullingStep(op, p, slot, visibility));
+                        if (op.action == CullingGraph::Action::Host)
+                        {
+                            finishIndirect(slot);
+                            EX_TRY(publishCity());
+                            EX_TRY(gpuCheckpoint(cmd));
+                        }
+                        break;
+                    }
+                    case Stage::MaxDepth:
+                    case Stage::MinDepth:
+                        if (stage == Stage::MinDepth && index == 0)
+                            markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
+                        EX_TRY(buildPyramid(stage == Stage::MinDepth, index));
+                        if (step.pass.checkpoint)
+                            EX_TRY(gpuCheckpoint(cmd));
+                        break;
+                    case Stage::Lighting:
+                        EX_TRY(drawLightingGraph(p, phase, constants, index));
+                        break;
+                    case Stage::Contacts:
+                        EX_TRY(drawLightingManual(p, phase));
+                        break;
+                    default:
+                        EX_TRY(recordEffect(stage, index, p, phase));
+                        break;
+                }
+            }
+            return {};
+        }
+
         Result<> drawSample() override
         {
             EX_TRY(_ssrCapture.complete(_frameIndex));
@@ -6410,132 +6793,18 @@ namespace Eugenix::Vulkan::Tutorial
             if (usesGBuffer())
                 EX_TRY(prepareLightingGraph());
             markPass(cmd, "City geometry and raster shadows");
-            EX_TRY(renderCity(p, visibility));
-            EX_TRY(gpuCheckpoint(cmd)); // Forward shading or G-Buffer, including the late geometry pass.
-            if (_compiledGraph && usesGBuffer())
-                EX_TRY(drawLightingGraph(p, phase));
-            else
-                EX_TRY(drawLightingManual(p, phase));
-            if (useSSR())
-            {
-                markPass(cmd, _stochasticSSR ? "Stochastic SSR" : "SSR");
-                EX_TRY(reflectScreen(p));
-            }
-            auto* sceneColor = useSSR() ? _targets->ssrColor : _targets->hdr;
-            if (useSSGI())
-            {
-                markPass(cmd, "SSGI");
-                EX_TRY(drawSSGI(p, sceneColor));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            else
+            EX_TRY(prepareCity(p));
+            const float focalPixels = .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov));
+            if (_submission != Submission::Direct)
+                EX_TRY(prepareIndirectFrame(p, focalPixels));
+            if (!useSSGI())
                 _giFrame = 0;
-            markPass(cmd, "Atmosphere");
-            EX_TRY(drawAtmosphere(p));
-            EX_TRY(gpuCheckpoint(cmd));
-            if (drawSkyBackground())
-            {
-                // Add the disc after SSR but before bloom, local fog and temporal resolve.
-                begin({sceneColor}, _targets->depth, true);
-                EX_TRY(drawSky(p, false));
-                end();
-                sampleTogether({sceneColor, _targets->depth});
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (useAutoExposure())
-            {
-                markPass(cmd, "Exposure");
-                EX_TRY(meterExposure(sceneColor));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            else
+            if (!useAutoExposure())
                 _meterValid = false;
-            if (drawRain())
-            {
-                EX_TRY(drawRainStreaks(p, sceneColor));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            markPass(cmd, "Bloom");
-            EX_TRY(drawBloom(sceneColor, p));
-            markPass(cmd, "Composite");
-            if (usesGBuffer() && _run.finished && _inspect)
-            {
-                auto view = p;
-                view.settings.w = float(_inspect);
-                view.material.w = phase;
-                const auto inputs = lightingInputs(view, rawShadowView());
-                EX_TRY(screenPass(_inspector, view, _targets->sceneColor, inputs));
-            }
+            if (_unified)
+                EX_TRY(recordFrameGraph(p, focalPixels, phase, visibility));
             else
-            {
-                auto post = p;
-                // Keep HDR until the last optical pass, including on the FXAA path.
-                const bool keepHDR = useMotionVectors() || useDepthOfField();
-                post.material = fogParameters(keepHDR ? 1.f : useAutoExposure() ? -1.f : 0.f);
-                // Forward writes linear color. The G-Buffer stores square-root encoded albedo.
-                const bool debugAlbedo = _meshletView && usesGBuffer();
-                if (_meshletView)
-                    post.settings.w = debugAlbedo ? 2.f : 1.f;
-                else if (showLocalShadows())
-                    post.settings.w = 8.f;
-                else if (showShadowView())
-                    post.settings.w = 7.f;
-                else if (showBounce())
-                    post.settings.w = 1.f;
-                else if (_aoView)
-                    post.settings.w = 4.f;
-                else if (showContacts() || (useSSR() && _ssrMask))
-                    post.settings.w = 3.f;
-                else if (volumeView())
-                    post.settings.w = float(4 + volumeView());
-                auto* input = debugAlbedo ? _targets->gbuffer[0] : showContacts() ? _targets->hdr : sceneColor;
-                const auto mode = activeBloom();
-                const size_t first = mode == Bloom::Classic ? 1 : 0;
-                // Negative values select the new composition. Positive values are diagnostic views.
-                if (mode != Bloom::Classic)
-                    post.settings.w = mode == Bloom::Lens ? -2.f : -1.f;
-                auto* last = mode == Bloom::Lens ? _targets->lens : _targets->bloom[first + 2];
-                auto* nearGlow = showLocalShadows() ? _lampAtlas : _targets->bloom[first];
-                EX_TRY(screenPass(_post, post, _targets->sceneColor,
-                                  {input, _targets->depth, _targets->air, nearGlow, _targets->bloom[first + 1], last},
-                                  useGTAO() ? ScreenMaps::Ambient : ScreenMaps::None,
-                                  _exposureSlots[_frameIndex].buffer));
-            }
-            EX_TRY(gpuCheckpoint(cmd)); // Composite
-            if (useMotionVectors())
-            {
-                // All lighting consumers are done. Reuse the HDR target for velocity and depth.
-                markPass(cmd, "Motion vectors");
-                EX_TRY(motionVectors(_targets->hdr, p));
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (useTAA())
-            {
-                markPass(cmd, "Temporal resolve");
-                EX_TRY(resolveTAA());
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (useDepthOfField())
-            {
-                markPass(cmd, "Depth of field");
-                EX_TRY(depthOfField());
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (useMotionBlur())
-            {
-                markPass(cmd, "Motion blur");
-                EX_TRY(motionBlur());
-                EX_TRY(gpuCheckpoint(cmd));
-            }
-            if (drawDroplets())
-            {
-                // Both scratch targets are free after motion blur. Keep the TAA history clean.
-                auto* target = result == color ? displayMotion() : color;
-                const vec4 lens(_weather.seconds, _dropDensity, _dropRefraction, float(useTAA()));
-                EX_TRY(screenPass(_dropletPass, lens, target, {result}));
-                result = target;
-                EX_TRY(gpuCheckpoint(cmd));
-            }
+                EX_TRY(recordSplitFrame(p, focalPixels, phase, visibility));
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
             if (useGrading() && _grade.dirty)
                 EX_TRY(bakeGrading());
@@ -6601,7 +6870,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::ColorGrading _grade;
         Texture* _gradeLut{};
         std::vector<ExposureSlot> _exposureSlots;
-        Buffer* _histogram{};
+        Buffer *_histogram{}, *_fallbackHistogram{}, *_exposureHistory{};
         std::optional<vec4> _meterReading;
         bool _autoExposure = true, _traceExposure{}, _meterValid{};
         float _previewDelta{}, _compensation{}, _darkRate = 1.5f, _brightRate = 4.f;
@@ -6741,7 +7010,9 @@ namespace Eugenix::Vulkan::Tutorial
         Render::RenderQueue _queue;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
         static constexpr size_t classicLevels = BloomGraph::classicLevels;
-        bool _compiledGraph{}, _compiledBuffers{}, _subresources{};
+        std::optional<FrameGraph::Key> _frameKey;
+        FrameGraph::Plan _framePlan;
+        bool _unified{}, _compiledGraph{}, _compiledBuffers{}, _subresources{};
         Bistro::PyramidGraph::Plan _probePlan, _pyramidPlan;
         std::optional<CullingGraph::Key> _cullingKey;
         CullingGraph::Plan _cullingPlan;
