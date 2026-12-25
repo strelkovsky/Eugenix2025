@@ -14,6 +14,10 @@ namespace Eugenix::Vulkan
         enum class Op { Barrier, Global, CopyRead, CopyWrite, Upload, Update, Fill, BlitRead, BlitWrite,
                         Load, Clear, Resolve };
         static constexpr size_t limit = 32768;
+        struct BarrierStats
+        {
+            unsigned calls{}, batches{}, saved{}, largest{};
+        };
         struct Event
         {
             Op op{};
@@ -28,8 +32,10 @@ namespace Eugenix::Vulkan
             VkAccessFlags2 srcAccess{}, dstAccess{};
             std::source_location origin{};
             bool swapchain{}, depth{};
+            unsigned call{}, batchIndex{}, batchSize{}; // 1-based, zero for legacy commands.
         };
         std::vector<Event> events;
+        BarrierStats barriers;
         size_t omitted{};
 
         class Scope
@@ -41,6 +47,7 @@ namespace Eugenix::Vulkan
                 if (log)
                 {
                     log->events.clear();
+                    log->barriers = {};
                     log->omitted = log->before = log->pass = log->completed = 0;
                     log->command = cmd;
                 }
@@ -110,13 +117,45 @@ namespace Eugenix::Vulkan
         }
 
         static void barrier(VkCommandBuffer cmd, const auto& b, VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst,
-                            std::source_location origin = std::source_location::current(), bool swapchain = false)
+                            std::source_location origin = std::source_location::current(), bool swapchain = false,
+                            unsigned call = 0, unsigned index = 0, unsigned count = 0)
         {
             const auto& range = b.subresourceRange;
             add(cmd, {.op = Op::Barrier, .image = b.image, .mip = range.baseMipLevel, .levels = range.levelCount,
                       .layer = range.baseArrayLayer, .layers = range.layerCount, .from = b.oldLayout, .to = b.newLayout,
                       .srcStage = src, .dstStage = dst, .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask,
-                      .origin = origin, .swapchain = swapchain});
+                      .origin = origin, .swapchain = swapchain, .call = call, .batchIndex = index, .batchSize = count});
+        }
+
+        // Record the actual call before catalog filtering, keeping one history event per dependency.
+        static void barriers2(VkCommandBuffer cmd, const VkDependencyInfo& info,
+                              std::source_location origin = std::source_location::current(), bool swapchain = false)
+        {
+            if (!current || current->command != cmd)
+                return;
+            auto& stats = current->barriers;
+            const auto call = ++stats.calls;
+            const auto count = info.imageMemoryBarrierCount + info.memoryBarrierCount;
+            if (count > 1)
+            {
+                ++stats.batches;
+                stats.saved += count - 1;
+                if (stats.largest < count)
+                    stats.largest = count;
+            }
+            unsigned index = 0;
+            for (unsigned i = 0; i < info.memoryBarrierCount; ++i)
+            {
+                const auto& b = info.pMemoryBarriers[i];
+                add(cmd, {.op = Op::Global, .srcStage = b.srcStageMask, .dstStage = b.dstStageMask,
+                          .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask, .origin = origin,
+                          .call = call, .batchIndex = ++index, .batchSize = count});
+            }
+            for (unsigned i = 0; i < info.imageMemoryBarrierCount; ++i)
+            {
+                const auto& b = info.pImageMemoryBarriers[i];
+                barrier(cmd, b, b.srcStageMask, b.dstStageMask, origin, swapchain, call, ++index, count);
+            }
         }
 
         static void copy(VkCommandBuffer cmd, VkBuffer src, VkBuffer dst, VkBufferCopy region)

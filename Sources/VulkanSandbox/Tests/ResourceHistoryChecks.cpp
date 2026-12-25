@@ -92,6 +92,36 @@ int main()
     history.clear();
     CHECK(history.size() == 0);
 
+    // A batch is one command, even when a member is absent from the sample catalog.
+    {
+        ResourceEvents::Scope capture(&events, cmd);
+        VkImageMemoryBarrier2 group[2]{};
+        group[0].image = reinterpret_cast<VkImage>(uintptr_t(4));
+        group[1].image = image;
+        group[1].subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 2, 1, 0, 1};
+        group[1].dstStageMask = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
+        group[1].dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
+        VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        info.imageMemoryBarrierCount = 2;
+        info.pImageMemoryBarriers = group;
+        ResourceEvents::barriers2({}, info); // Different command buffer.
+        ResourceEvents::barriers2(cmd, info);
+        VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+        info.imageMemoryBarrierCount = 0;
+        info.memoryBarrierCount = 1;
+        info.pMemoryBarriers = &memory;
+        ResourceEvents::barriers2(cmd, info);
+    }
+    CHECK(events.events.size() == 3 && events.events[0].call == 1 && events.events[0].batchIndex == 1);
+    history.push({100}, events, list, snapshot);
+    const auto& captured = history.at(0);
+    CHECK(captured.barriers.calls == 2 && captured.barriers.batches == 1);
+    CHECK(captured.barriers.saved == 1 && captured.barriers.largest == 2);
+    CHECK(captured.events.size() == 2 && captured.events[0].call == 1 && captured.events[1].call == 2);
+    CHECK(captured.events[0].batchIndex == 2 && captured.events[0].batchSize == 2 && captured.events[0].mip == 2);
+    CHECK(captured.events[0].dstAccess == VK_ACCESS_2_SHADER_SAMPLED_READ_BIT && captured.events[1].batchSize == 1);
+    history.clear();
+
     // Check truncation and the aggregate budget independently of the 60-frame capacity.
     {
         ResourceEvents::Scope capture(&events, cmd);
@@ -99,6 +129,7 @@ int main()
             ResourceEvents::add(cmd, {.op = Op::Global});
     }
     CHECK(events.omitted == 1 && events.events.size() == ResourceEvents::limit);
+    CHECK(!events.barriers.calls && !events.barriers.saved);
     const auto retained = ResourceHistory::budget / (ResourceEvents::limit + 2);
     for (size_t i = 0; i <= retained; ++i)
         history.push({i}, events, list, snapshot);

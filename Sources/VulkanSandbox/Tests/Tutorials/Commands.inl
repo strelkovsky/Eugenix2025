@@ -271,8 +271,7 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
     VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     info.memoryBarrierCount = 1;
     info.pMemoryBarriers = &memory;
-    ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Global, .srcStage = srcStage, .dstStage = dstStage,
-                              .srcAccess = src, .dstAccess = dst, .origin = origin});
+    ResourceEvents::barriers2(cmd, info, origin);
     vkCmdPipelineBarrier2(cmd, &info);
 }
 

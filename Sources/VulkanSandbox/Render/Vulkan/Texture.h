@@ -183,21 +183,57 @@ namespace Eugenix::Vulkan
                 layout = next;
                 return;
             }
-            // Each offscreen pass consumes complete images, including all six cube faces.
-            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = image;
-            b.subresourceRange = {aspect, 0, levels, 0, layers};
-            b.oldLayout = layout;
-            b.newLayout = next;
-            ImageScope::apply(b, mode);
-            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            dep.imageMemoryBarrierCount = 1;
-            dep.pImageMemoryBarriers = &b;
-            ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask, origin, !device);
-            vkCmdPipelineBarrier2(cmd, &dep);
+            const auto b = imageBarrier(next);
+            submit(cmd, &b, 1, origin, !device);
             layout = next;
         }
+
+        // A group contains only adjacent, independent whole-image transitions. Keep it
+        // local to one pass boundary. No Vulkan command may be recorded between adds.
+        class Batch
+        {
+          public:
+            Batch(VkCommandBuffer cmd, bool enabled, std::source_location origin = std::source_location::current())
+                : _cmd(cmd), _enabled(enabled), _origin(origin) {}
+            Batch(const Batch&) = delete;
+            Batch& operator=(const Batch&) = delete;
+            ~Batch() { flush(); }
+
+            void add(Texture* texture, VkImageLayout next)
+            {
+                if (!_enabled || !texture->device || texture->mode != BarrierMode::FragmentCompute)
+                {
+                    flush();
+                    texture->transition(_cmd, next, _origin);
+                    return;
+                }
+                // A second use of the same image must observe the first transition.
+                if (_count == _images.size())
+                    flush();
+                for (unsigned i = 0; i < _count; ++i)
+                    if (_images[i].image == texture->image)
+                    {
+                        flush();
+                        break;
+                    }
+                _images[_count++] = texture->imageBarrier(next);
+                texture->layout = next;
+            }
+
+          private:
+            void flush()
+            {
+                if (_count)
+                    submit(_cmd, _images.data(), _count, _origin, false);
+                _count = 0;
+            }
+
+            VkCommandBuffer _cmd;
+            bool _enabled;
+            std::source_location _origin;
+            std::array<VkImageMemoryBarrier2, 6> _images; // Four colors, resolve and depth.
+            unsigned _count{};
+        };
 
         Result<> upload(VkCommandBuffer cmd, const Buffer& source)
         {
@@ -247,6 +283,29 @@ namespace Eugenix::Vulkan
         std::array<VkImageView, 6> faces{};
 
       private:
+        VkImageMemoryBarrier2 imageBarrier(VkImageLayout next) const
+        {
+            // Each offscreen pass consumes complete images, including all six cube faces.
+            VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.image = image;
+            b.subresourceRange = {aspect, 0, levels, 0, layers};
+            b.oldLayout = layout;
+            b.newLayout = next;
+            ImageScope::apply(b, mode);
+            return b;
+        }
+
+        static void submit(VkCommandBuffer cmd, const VkImageMemoryBarrier2* images, unsigned count,
+                           std::source_location origin, bool swapchain)
+        {
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.imageMemoryBarrierCount = count;
+            dep.pImageMemoryBarriers = images;
+            ResourceEvents::barriers2(cmd, dep, origin, swapchain);
+            vkCmdPipelineBarrier2(cmd, &dep);
+        }
+
         BarrierMode mode = BarrierMode::Synchronization2;
         uint32_t depthSlices = 1;
 
@@ -316,11 +375,7 @@ namespace Eugenix::Vulkan
                 }
                 b.image = image;
                 b.subresourceRange = {aspect, first, count, 0, layers};
-                VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-                dep.imageMemoryBarrierCount = 1;
-                dep.pImageMemoryBarriers = &b;
-                ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask);
-                vkCmdPipelineBarrier2(cmd, &dep);
+                submit(cmd, &b, 1, std::source_location::current(), false);
             };
             VkOffset3D size{int(extent.width), int(extent.height), 1};
             for (uint32_t level = 1; level < levels; level++)

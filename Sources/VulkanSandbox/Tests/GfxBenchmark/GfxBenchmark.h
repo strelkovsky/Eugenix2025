@@ -843,10 +843,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             const auto barriers = Bistro::environment("EUGENIX_BISTRO_BARRIERS");
-            if (!barriers.empty() && barriers != "scoped" && barriers != "broad")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be scoped or broad");
+            if (!barriers.empty() && barriers != "scoped" && barriers != "broad" && barriers != "batched")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BARRIERS must be batched, scoped or broad");
             imageBarriers = barriers == "broad" ? BarrierMode::Synchronization2 : BarrierMode::FragmentCompute;
-            std::printf("Bistro barriers %s\n", imageBarriers == BarrierMode::FragmentCompute ? "scoped" : "broad");
+            batchBarriers = barriers.empty() || barriers == "batched";
+            std::printf("Bistro barriers %s\n", batchBarriers ? "batched" : barriers.c_str());
 
             const auto pom = Bistro::environment("EUGENIX_BISTRO_POM");
             if (!pom.empty())
@@ -2913,7 +2914,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled("Performance preset   |   %s / %s",
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
                 ImGui::TextDisabled("Image barriers   |   %s",
-                                    imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
+                                    batchBarriers ? "Batched" : imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
                 drawPipelineStats();
                 if (!_reload.status.empty())
                 {
@@ -4704,26 +4705,39 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
+            Texture::Batch batch(cmd, batchBarriers);
             if (needsSurfaceData())
-            {
                 for (auto* target : _targets->gbuffer)
-                    sample(target);
-            }
+                    batch.add(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             if (!usesGBuffer())
-                sample(lightingTarget());
-            sample(_targets->depth);
+                batch.add(lightingTarget(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            batch.add(_targets->depth, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             return {};
         }
 
         enum class ScreenMaps { None, Environment, Ambient };
 
+        // Only consecutive fullscreen passes may share this state. Publish the last
+        // result before any other command, including a profiler checkpoint.
+        struct ScreenChain
+        {
+            Texture* previous{};
+        };
+
+        void finishChain(ScreenChain& chain)
+        {
+            if (chain.previous)
+                sample(std::exchange(chain.previous, nullptr));
+        }
+
         template <class T>
         Result<> screenPass(Pass<T>& pass, const T& p, Texture* target,
                             std::array<Texture*, 6> inputs, ScreenMaps maps = ScreenMaps::None,
-                            Buffer* exposure = nullptr)
+                            Buffer* exposure = nullptr, ScreenChain* chain = nullptr)
         {
             // The upsample pass blends into the existing finer level. Opaque passes clear it.
-            begin({target}, nullptr, pass.program.blend != Blend::Opaque);
+            begin({target}, nullptr, pass.program.blend != Blend::Opaque, nullptr, 0, false,
+                  chain ? chain->previous : nullptr);
             bindings = {.instances = exposure};
             bindings.textures = inputs;
             if (maps == ScreenMaps::Environment)
@@ -4739,7 +4753,10 @@ namespace Eugenix::Vulkan::Tutorial
             pass.params = p;
             EX_TRY(vertices(3));
             end();
-            sample(target);
+            if (chain && batchBarriers)
+                chain->previous = target;
+            else
+                sample(target);
             return {};
         }
 
@@ -5121,8 +5138,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (capture)
                 barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
-            sample(_targets->ssrColor);
-            sample(_targets->ssrReceiver);
+            sampleTogether({_targets->ssrColor, _targets->ssrReceiver});
             _previousSSRVP = p.vp;
             ++_ssrFrame;
             EX_TRY(gpuCheckpoint(cmd));
@@ -5198,8 +5214,7 @@ namespace Eugenix::Vulkan::Tutorial
                                       vec4(_jitterUV, 0, 0)};
             EX_TRY(vertices(3));
             end();
-            sample(_targets->sceneColor);
-            sample(velocity);
+            sampleTogether({_targets->sceneColor, velocity});
             return {};
         }
 
@@ -5279,8 +5294,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _tsrMotion.params = frame;
                 EX_TRY(vertices(3));
                 end();
-                sample(result);
-                sample(_displayMotion);
+                sampleTogether({result, _displayMotion});
             }
             else
             {
@@ -5361,15 +5375,17 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto mode = activeBloom();
             auto* source = sceneColor;
+            ScreenChain chain;
             if (mode == Bloom::Classic)
             {
                 for (size_t i = 0; i < classicLevels; ++i)
                 {
                     auto down = p;
                     down.settings.w = i == 0 ? 1.f : 0.f;
-                    EX_TRY(screenPass(_down, down, _targets->bloom[i], {source}));
+                    EX_TRY(screenPass(_down, down, _targets->bloom[i], {source}, ScreenMaps::None, nullptr, &chain));
                     source = _targets->bloom[i];
                 }
+                finishChain(chain);
                 return gpuCheckpoint(cmd);
             }
 
@@ -5378,14 +5394,16 @@ namespace Eugenix::Vulkan::Tutorial
             for (auto* level : _targets->bloom)
             {
                 const vec4 filter(_bloomThreshold, _bloomKnee, exposure, float(source == sceneColor));
-                EX_TRY(screenPass(_bloomDown, filter, level, {source}, ScreenMaps::None, meter));
+                EX_TRY(screenPass(_bloomDown, filter, level, {source}, ScreenMaps::None, meter, &chain));
                 source = level;
             }
 
             // Preserve the half-size highlights for the lens. Post combines them with the quarter-size glow.
             const vec4 tent(_bloomRadius, .78f, 0, 0);
             for (size_t i = _targets->bloom.size() - 1; i > 1; --i)
-                EX_TRY(screenPass(_bloomUp, tent, _targets->bloom[i - 1], {_targets->bloom[i]}));
+                EX_TRY(screenPass(_bloomUp, tent, _targets->bloom[i - 1], {_targets->bloom[i]},
+                                  ScreenMaps::None, nullptr, &chain));
+            finishChain(chain);
             EX_TRY(gpuCheckpoint(cmd));
             if (mode == Bloom::Lens)
             {
@@ -5514,8 +5532,7 @@ namespace Eugenix::Vulkan::Tutorial
             _bokeh.params = frame;
             EX_TRY(vertices(3));
             end();
-            sample(farField);
-            sample(_nearField);
+            sampleTogether({farField, _nearField});
 
             auto* target = useTAA() ? color : useMotionBlur() ? _targets->ssrColor : _targets->hdr;
             EX_TRY(screenPass(_dofResolve, frame, target, {result, depths, farField, _nearField},
@@ -5554,8 +5571,7 @@ namespace Eugenix::Vulkan::Tutorial
             _rain.params = p;
             EX_TRY(vertices(6, Bistro::Weather::drops));
             end();
-            sample(sceneColor);
-            sample(_targets->depth);
+            sampleTogether({sceneColor, _targets->depth});
             return {};
         }
 
@@ -5653,8 +5669,7 @@ namespace Eugenix::Vulkan::Tutorial
                 begin({sceneColor}, _targets->depth, true);
                 EX_TRY(drawSky(p, false));
                 end();
-                sample(sceneColor);
-                sample(_targets->depth);
+                sampleTogether({sceneColor, _targets->depth});
                 EX_TRY(gpuCheckpoint(cmd));
             }
             if (useAutoExposure())

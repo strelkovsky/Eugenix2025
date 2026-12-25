@@ -50,6 +50,7 @@ namespace Eugenix::Vulkan
             std::vector<Event> events;
             std::vector<Link> global, swapchain;
             size_t omitted{}, weight{};
+            ResourceEvents::BarrierStats barriers;
 
             // Half-open byte intervals for buffers and one layer interval per image mip.
             void ranges(const Item& item, const Link& link, auto range) const
@@ -97,6 +98,7 @@ namespace Eugenix::Vulkan
             auto& f = _frames.emplace_back();
             f.calls = std::move(calls);
             f.omitted = log.omitted + f.calls.omitted;
+            f.barriers = log.barriers;
             std::unordered_map<VkImage, Item*> images;
             std::unordered_map<VkBuffer, Item*> buffers;
             for (const auto& entry : catalog)

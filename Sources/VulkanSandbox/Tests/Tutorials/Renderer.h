@@ -188,6 +188,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
         bool firstDispatch{};
         BarrierMode imageBarriers = BarrierMode::Synchronization2;
+        bool batchBarriers{};
         uint32_t maxDraws = 512;
         VkDeviceSize uniformBytesPerDraw = 256;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
@@ -268,16 +269,25 @@ namespace Eugenix::Vulkan::Tutorial
             t->transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
+        void sampleTogether(std::initializer_list<Texture*> targets,
+                            std::source_location origin = std::source_location::current())
+        {
+            Texture::Batch batch(cmd, batchBarriers, origin);
+            for (auto* target : targets)
+                batch.add(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+
         void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
-                   Texture* resolve = nullptr, int face = 0, bool preserveDepth = false)
+                   Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
+                   Texture* previousOutput = nullptr)
         {
             ++_stats.passes;
-            beginRendering(colors, depth, load, resolve, face, preserveDepth);
+            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, previousOutput);
         }
 
         void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
                             Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                            std::string_view label = {})
+                            std::string_view label = {}, Texture* previousOutput = nullptr)
         {
             if (_passes.recording())
             {
@@ -306,10 +316,21 @@ namespace Eugenix::Vulkan::Tutorial
             VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
             info.renderArea.extent = size;
             info.layerCount = colors.size() ? 1u : depth->layers;
+            {
+                Texture::Batch batch(cmd, batchBarriers);
+                if (previousOutput)
+                    batch.add(previousOutput, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                for (auto* t : colors)
+                    batch.add(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                if (resolve)
+                    batch.add(resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+                if (depth)
+                    batch.add(depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            }
+
             VkRenderingAttachmentInfo color[4]{};
             for (auto t : colors)
             {
-                t->transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 pass.formats[info.colorAttachmentCount] = t->format;
                 auto& out = color[info.colorAttachmentCount++];
                 out.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
@@ -322,7 +343,6 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (resolve)
             {
-                resolve->transition(cmd, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
                 color[0].resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
                 color[0].resolveImageView = resolve->view;
                 color[0].resolveImageLayout = resolve->layout;
@@ -332,7 +352,6 @@ namespace Eugenix::Vulkan::Tutorial
             if (depth)
             {
                 pass.depth = depth->format;
-                depth->transition(cmd, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
                 z.imageView = depth->view;
                 z.imageLayout = depth->layout;
                 z.loadOp = (load || preserveDepth) ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;

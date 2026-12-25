@@ -169,10 +169,12 @@ namespace Eugenix::Vulkan
             if (initial || _frame == 8)
             {
                 std::printf("%s frame=%llu images=%zu global=%zu wide=%zu repeated=%zu pairs=%zu "
-                            "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu\n",
+                            "review=%zu unknown=%zu omitted=%zu limited=%d linked=%zu "
+                            "calls2=%u batches=%u saved=%u largest=%u\n",
                             initial ? "GPU sync:" : "GPU sync steady:", _frame, _audit.images,
                             _audit.globals, _audit.broad, _audit.repeated, _audit.dependencies.size(),
-                            _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked);
+                            _audit.review, _audit.unknown, f.omitted, int(_audit.limited), _audit.linked,
+                            f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest);
                 for (size_t i = 0; initial && i < std::min<size_t>(_audit.dependencies.size(), 12); ++i)
                 {
                     const auto& d = _audit.dependencies[i];
@@ -225,6 +227,13 @@ namespace Eugenix::Vulkan
                 stat("Review", _audit.review, _audit.review ? coral : green, "Access pairs without a direct or linked scope match");
                 ImGui::EndTable();
             }
+            if (f.barriers.calls)
+            {
+                ImGui::TextColored(blue, "vkCmdPipelineBarrier2   %u calls    |    %u batches    |    %u calls saved    |    Largest batch %u",
+                                   f.barriers.calls, f.barriers.batches, f.barriers.saved, f.barriers.largest);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Recorded synchronization2 calls before resource filtering. Savings vs. one call per barrier.");
+            }
             if (f.omitted || _audit.limited)
                 ImGui::TextColored(coral, "%s", f.omitted ? "Incomplete trace. Access pair analysis skipped." :
                                    "Analysis budget reached. Access pair list is partial.");
@@ -250,7 +259,7 @@ namespace Eugenix::Vulkan
             ImGui::SameLine();
             ImGui::SetNextItemWidth(148);
             ImGui::Combo("##Kind", &_mode, _pairs ? "All pairs\0Review only\0RAW\0WAR\0WAW\0Direct\0Linked\0" :
-                         "All barriers\0Wide stages\0Generic access\0Repeat candidates\0Images\0Global memory\0");
+                         "All barriers\0Wide stages\0Generic access\0Repeat candidates\0Images\0Global memory\0Batched images\0");
             ImGui::SameLine();
             if (!_resource.empty())
             {
@@ -290,7 +299,8 @@ namespace Eugenix::Vulkan
                     const auto& e = f.events[b.event];
                     if ((!_resource.empty() && _resource != b.name) || (_mode == 1 && !b.broad) ||
                         (_mode == 2 && !b.generic) || (_mode == 3 && !b.repeated) ||
-                        (_mode == 4 && e.op == Op::Global) || (_mode == 5 && e.op != Op::Global))
+                        (_mode == 4 && e.op == Op::Global) || (_mode == 5 && e.op != Op::Global) ||
+                        (_mode == 6 && (e.op != Op::Barrier || e.batchSize < 2)))
                         continue;
                     if (!_filter.IsActive() || matches(b.name) || matches(location(f, e)) || matches(transition(e)))
                         _visible.push_back(i);
@@ -312,11 +322,13 @@ namespace Eugenix::Vulkan
                 return;
             }
             const auto height = std::max(95.f, ImGui::GetContentRegionAvail().y - 230);
-            if (ImGui::BeginTable(_pairs ? "Pairs" : "Barriers", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+            if (ImGui::BeginTable(_pairs ? "Pairs" : "Barriers", _pairs ? 6 : 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                                   ImGuiTableFlags_Resizable, {0, height}))
             {
                 ImGui::TableSetupScrollFreeze(0, 1);
                 ImGui::TableSetupColumn("#", ImGuiTableColumnFlags_WidthFixed, 39);
+                if (!_pairs)
+                    ImGui::TableSetupColumn("Call #", ImGuiTableColumnFlags_WidthFixed, 90);
                 ImGui::TableSetupColumn("Resource", ImGuiTableColumnFlags_WidthStretch, 1.f);
                 ImGui::TableSetupColumn(_pairs ? "Earlier access" : "Position", ImGuiTableColumnFlags_WidthStretch, 1.15f);
                 ImGui::TableSetupColumn(_pairs ? "Later access" : "Transition", ImGuiTableColumnFlags_WidthStretch, 1.35f);
@@ -369,6 +381,13 @@ namespace Eugenix::Vulkan
         static void barrierRow(const Frame& f, const Audit::Barrier& b)
         {
             const auto& e = f.events[b.event];
+            ImGui::TableNextColumn();
+            if (e.batchSize > 1)
+                ImGui::TextColored(blue, "%u  [%u/%u]", e.call, e.batchIndex, e.batchSize);
+            else if (e.call)
+                ImGui::Text("%u", e.call);
+            else
+                ImGui::TextDisabled("Core");
             column(b.name);
             column(location(f, e));
             column(transition(e));
@@ -431,6 +450,8 @@ namespace Eugenix::Vulkan
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("%s:%u\n%s", path.data(), e.origin.line(), e.origin.function_name());
             }
+            if (e.batchSize > 1)
+                ImGui::TextColored(blue, "vkCmdPipelineBarrier2 #%u    Image %u of %u", e.call, e.batchIndex, e.batchSize);
             if (e.op == Op::Barrier)
                 ImGui::TextWrapped("%s    Mip %u (%u)    Layer %u (%u)", transition(e).c_str(), e.mip, e.levels, e.layer, e.layers);
             else

@@ -381,7 +381,7 @@ def measure(case, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exe")
-    parser.add_argument("--barriers", choices=("scoped", "broad"), default="scoped")
+    parser.add_argument("--barriers", choices=("batched", "scoped", "broad"), default="batched")
     parser.add_argument("--cases", nargs="+", type=parse_case, default=["direct:forward", "performance"])
     parser.add_argument("--lighting", choices=("legacy", "pbr"), default="legacy",
                         help="Default to stage 64 lighting for historical comparisons")

@@ -1,4 +1,4 @@
-"""Compare Bistro's conservative and scoped barriers on the same recorded tour."""
+"""Compare Bistro's conservative, scoped and batched barriers on the same recorded tour."""
 from pathlib import Path
 import re
 import subprocess
@@ -26,7 +26,7 @@ def run(exe, env, *options):
 
 def check(exe, folder):
     stats = {}
-    for mode in ("broad", "scoped"):
+    for mode in ("broad", "scoped", "batched"):
         env = environment("performance", lighting="pbr", ssr="on", shadows="pcss")
         env.update(EUGENIX_BISTRO_SHADING="deferred", EUGENIX_BISTRO_BARRIERS=mode,
                    EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))
@@ -45,10 +45,21 @@ def check(exe, folder):
         raise RuntimeError(f"Different resource usage: {stats}")
     if scoped["wide"] >= broad["wide"] or scoped["global"] >= broad["global"]:
         raise RuntimeError(f"No reduction in broad or global barriers: {stats}")
-    diff = difference(exe, folder / "broad.png", folder / "scoped.png", folder / "diff.png", 0, 10)
-    print("Bistro frame 83", diff, flush=True)
-    if diff["changed"]:
-        raise RuntimeError("Barrier modes produced different pixels")
+    batched = stats["batched"]
+    for key in ("images", "global", "wide", "repeated", "pairs", "review", "unknown", "linked"):
+        if scoped[key] != batched[key]:
+            raise RuntimeError(f"Batching changed {key}: {stats}")
+    if scoped["batches"] or scoped["saved"] or not batched["batches"] or batched["largest"] < 4:
+        raise RuntimeError(f"Expected a batched G-Buffer and depth: {stats}")
+    if not batched["saved"] or scoped["calls2"] != batched["calls2"] + batched["saved"]:
+        raise RuntimeError(f"Unexpected pipeline barrier count: {stats}")
+
+    for before, after in (("broad", "scoped"), ("scoped", "batched")):
+        diff = difference(exe, folder / (before + ".png"), folder / (after + ".png"),
+                          folder / (after + "-diff.png"), 0, 10)
+        print("Bistro frame 83", before, after, diff, flush=True)
+        if diff["changed"]:
+            raise RuntimeError("Barrier modes produced different pixels")
 
 
 if __name__ == "__main__":
