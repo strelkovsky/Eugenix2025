@@ -261,7 +261,7 @@ Result<> draw(const Program& program, const Inputs& inputs, const Push& values, 
 }
 
 void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStageFlags2 dstStage,
-             VkAccessFlags2 dst)
+             VkAccessFlags2 dst, std::source_location origin = std::source_location::current())
 {
     VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
     memory.srcStageMask = srcStage;
@@ -272,7 +272,7 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
     info.memoryBarrierCount = 1;
     info.pMemoryBarriers = &memory;
     ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Global, .srcStage = srcStage, .dstStage = dstStage,
-                              .srcAccess = src, .dstAccess = dst});
+                              .srcAccess = src, .dstAccess = dst, .origin = origin});
     vkCmdPipelineBarrier2(cmd, &info);
 }
 

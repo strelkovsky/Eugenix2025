@@ -121,25 +121,7 @@ namespace Eugenix::Vulkan
                         if (writing || discard || link.access == Access::Storage)
                             versions.assign(first, end, writing ? id : none);
                     };
-                    if (item.image)
-                    {
-                        const auto mip = r ? r->mip : e->mip;
-                        const auto levels = r ? r->levels : e->levels;
-                        const auto layer = r ? r->layer : e->layer;
-                        const auto layers = r ? r->layers : e->layers;
-                        for (unsigned j = 0; j < levels; ++j)
-                        {
-                            const uint64_t first = (uint64_t(mip + j) << 32) + layer;
-                            range(first, first + layers);
-                        }
-                    }
-                    else
-                    {
-                        const auto offset = r ? r->offset : e->offset;
-                        const auto bytes = e ? e->bytes : 0;
-                        // A descriptor or vertex stream has a known base but not a measured shader footprint.
-                        range(offset, bytes && bytes < UINT64_MAX - offset ? offset + bytes : UINT64_MAX);
-                    }
+                    frame.ranges(item, link, range);
                 }
             }
         }

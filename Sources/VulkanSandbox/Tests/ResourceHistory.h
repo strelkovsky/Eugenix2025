@@ -48,8 +48,34 @@ namespace Eugenix::Vulkan
             DrawTrace::Frame calls;
             std::map<std::string, Item, std::less<>> items;
             std::vector<Event> events;
-            std::vector<Link> global;
+            std::vector<Link> global, swapchain;
             size_t omitted{}, weight{};
+
+            // Half-open byte intervals for buffers and one layer interval per image mip.
+            void ranges(const Item& item, const Link& link, auto range) const
+            {
+                const auto* r = link.binding;
+                const auto* e = r ? nullptr : &events[link.index];
+                if (item.image)
+                {
+                    const auto mip = r ? r->mip : e->mip;
+                    const auto levels = r ? r->levels : e->levels;
+                    const auto layer = r ? r->layer : e->layer;
+                    const auto layers = r ? r->layers : e->layers;
+                    for (unsigned j = 0; j < levels; ++j)
+                    {
+                        const uint64_t first = (uint64_t(mip + j) << 32) + layer;
+                        range(first, first + layers);
+                    }
+                }
+                else
+                {
+                    const auto offset = r ? r->offset : e->offset;
+                    const auto bytes = e ? e->bytes : 0;
+                    // A descriptor or vertex stream has a known base but not a measured shader footprint.
+                    range(offset, bytes && bytes < UINT64_MAX - offset ? offset + bytes : UINT64_MAX);
+                }
+            }
 
             Frame() = default;
             Frame(const Frame&) = delete;
@@ -107,7 +133,7 @@ namespace Eugenix::Vulkan
                 {
                     auto event = log.events[next++];
                     auto* item = find(event.image, event.buffer);
-                    if (!item && event.op != Op::Global)
+                    if (!item && !event.swapchain && event.op != Op::Global)
                         continue;
                     event.image = {};
                     event.buffer = {};
@@ -115,6 +141,8 @@ namespace Eugenix::Vulkan
                     f.events.push_back(event);
                     if (item)
                         item->add(link);
+                    else if (event.swapchain)
+                        f.swapchain.push_back(link);
                     else
                         f.global.push_back(link);
                 }

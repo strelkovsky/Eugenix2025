@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RenderGraphPanel.h"
+#include "SyncInspector.h"
 #include "ResourceHistory.h"
 
 namespace Eugenix::Vulkan
@@ -17,14 +17,17 @@ namespace Eugenix::Vulkan
       public:
         bool open{};
         RenderGraphPanel graph;
+        SyncInspector sync;
+
+        bool visible() const { return open || graph.open || sync.open; }
 
         ResourceEvents* begin()
         {
-            _started = (open || graph.open) && !_paused;
+            _started = visible() && !_paused;
             return _started ? &_events : nullptr;
         }
 
-        bool recording() const { return _started && (open || graph.open) && !_paused; }
+        bool recording() const { return _started && visible() && !_paused; }
 
         void finish(VkDevice device, const ResourceCatalog& list, DrawTrace& trace, bool keepTrace)
         {
@@ -41,6 +44,7 @@ namespace Eugenix::Vulkan
             _access = 0;
             _focus = open = true;
             _selected = 0;
+            _target = SyncAnalysis::none;
             _logged = false;
         }
 
@@ -48,6 +52,8 @@ namespace Eugenix::Vulkan
         {
             _visible.clear();
             graph.reset();
+            sync.reset();
+            _target = SyncAnalysis::none;
             _history.clear();
             _events = {};
             _memory = {};
@@ -55,10 +61,10 @@ namespace Eugenix::Vulkan
             _cursor = 0;
         }
 
-        // Both views share the same cursor. A jump to a resource pins the exact graph frame.
+        // All views share the same cursor. A jump pins the selected frame.
         void draw(ResourceInspector& inspector, DrawInspector& draws)
         {
-            if (!open && !graph.open)
+            if (!visible())
             {
                 if (_history.size())
                     reset();
@@ -73,6 +79,15 @@ namespace Eugenix::Vulkan
                 {
                     _paused = true;
                     select(std::exchange(graph.viewHistory, {}));
+                }
+            }
+            if (sync.open)
+            {
+                sync.draw(_history, _cursor, _paused, graph, [&] { toolbar(); });
+                if (!sync.historyName.empty())
+                {
+                    select(std::exchange(sync.historyName, {}));
+                    _target = std::exchange(sync.historyOrder, SyncAnalysis::none);
                 }
             }
         }
@@ -124,7 +139,7 @@ namespace Eugenix::Vulkan
         ImGuiTextFilter _filter;
         int _cursor{}, _access{};
         bool _started{}, _paused{}, _focus{}, _logged{}, _global{};
-        size_t _selected{};
+        size_t _selected{}, _target = SyncAnalysis::none;
         std::vector<Link> _visible;
 
         static bool shortcut(ImGuiKey key)
@@ -296,6 +311,12 @@ namespace Eugenix::Vulkan
                 graph.select(_name);
             }
             ImGui::SameLine();
+            if (ImGui::Button("Sync"))
+            {
+                _paused = true;
+                sync.select(_name);
+            }
+            ImGui::SameLine();
             ImGui::TextColored(color(Access::Read), "%s", _name.c_str());
             ImGui::SameLine();
             ImGui::Text("%s   allocation #%llu   %llu B", item.image ? "Image" : "Buffer", item.allocation, item.bytes);
@@ -341,6 +362,11 @@ namespace Eugenix::Vulkan
             }
             while (_global && next < f.global.size())
                 append(f.global[next++]);
+            if (_target != SyncAnalysis::none)
+            {
+                auto where = std::ranges::find(_visible, _target, &Link::order);
+                _selected = size_t(where - _visible.begin());
+            }
             if (_selected >= _visible.size())
                 _selected = 0;
             if (ImGui::BeginTable("Uses", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable,
@@ -354,9 +380,12 @@ namespace Eugenix::Vulkan
                 ImGui::TableHeadersRow();
                 ImGuiListClipper clipper;
                 clipper.Begin(int(_visible.size()));
+                if (_target != SyncAnalysis::none && _selected < _visible.size())
+                    clipper.IncludeItemByIndex(int(_selected));
                 while (clipper.Step())
                     for (int j = clipper.DisplayStart; j < clipper.DisplayEnd; ++j)
                         row(f, j);
+                _target = SyncAnalysis::none;
                 ImGui::EndTable();
             }
             if (_visible.empty())
@@ -370,6 +399,8 @@ namespace Eugenix::Vulkan
             const auto& link = _visible[index];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
+            if (_target == link.order)
+                ImGui::SetScrollHereY();
             ImGui::PushID(index);
             ImGui::PushStyleColor(ImGuiCol_Text, color(link.access));
             if (ImGui::Selectable(label(link.access), _selected == size_t(index), ImGuiSelectableFlags_SpanAllColumns))
@@ -412,6 +443,15 @@ namespace Eugenix::Vulkan
             ImGui::Separator();
             if (ImGui::Button("Inspect live resource  Ctrl+O") || shortcut(ImGuiKey_O))
                 inspector.select({_name, int(mip), int(layer), size_t(offset)});
+            if (link.access == Access::Barrier || link.access == Access::Global)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button("Inspect barrier"))
+                {
+                    _paused = true;
+                    sync.select(link.access == Access::Global ? std::string{} : _name, link.order);
+                }
+            }
             if (link.pass)
             {
                 ImGui::SameLine();

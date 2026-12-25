@@ -177,11 +177,12 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        void transition(VkCommandBuffer cmd, VkImageLayout next)
+        void transition(VkCommandBuffer cmd, VkImageLayout next,
+                        std::source_location origin = std::source_location::current())
         {
             if (mode == BarrierMode::Core)
             {
-                transitionCore(cmd, next);
+                transitionCore(cmd, next, origin);
                 layout = next;
                 return;
             }
@@ -199,7 +200,7 @@ namespace Eugenix::Vulkan
             VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
             dep.imageMemoryBarrierCount = 1;
             dep.pImageMemoryBarriers = &b;
-            ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask);
+            ResourceEvents::barrier(cmd, b, b.srcStageMask, b.dstStageMask, origin, !device);
             vkCmdPipelineBarrier2(cmd, &dep);
             layout = next;
         }
@@ -272,7 +273,7 @@ namespace Eugenix::Vulkan
         }
 
         // The original samples do not request the synchronization2 device feature.
-        void transitionCore(VkCommandBuffer cmd, VkImageLayout next)
+        void transitionCore(VkCommandBuffer cmd, VkImageLayout next, std::source_location origin)
         {
             VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
@@ -297,7 +298,7 @@ namespace Eugenix::Vulkan
                 barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
                 barrier.dstAccessMask = 0;
             }
-            ResourceEvents::barrier(cmd, barrier, src, dst);
+            ResourceEvents::barrier(cmd, barrier, src, dst, origin, !device);
             vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         }
 

@@ -47,7 +47,8 @@ namespace Eugenix::Vulkan
                                         VK_ACCESS_SHADER_READ_BIT;
                 ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Global, .srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT,
                                           .dstStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                          .srcAccess = barrier.srcAccessMask, .dstAccess = barrier.dstAccessMask});
+                                          .srcAccess = barrier.srcAccessMask, .dstAccess = barrier.dstAccessMask,
+                                          .origin = std::source_location::current()});
                 vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
                                      0, 1, &barrier, 0, nullptr, 0, nullptr);
             }

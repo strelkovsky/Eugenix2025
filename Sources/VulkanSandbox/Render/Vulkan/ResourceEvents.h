@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vulkan/vulkan.h>
+#include <source_location>
 #include <vector>
 
 namespace Eugenix::Vulkan
@@ -25,6 +26,8 @@ namespace Eugenix::Vulkan
             VkImageLayout from{}, to{};
             VkPipelineStageFlags2 srcStage{}, dstStage{};
             VkAccessFlags2 srcAccess{}, dstAccess{};
+            std::source_location origin{};
+            bool swapchain{}, depth{};
         };
         std::vector<Event> events;
         size_t omitted{};
@@ -57,13 +60,13 @@ namespace Eugenix::Vulkan
             current->attachments[slot] = image;
             if (resolve)
                 current->resolve = resolve;
-            add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers});
+            add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers, .depth = slot == 4});
         }
 
         static void clear(VkCommandBuffer cmd, unsigned slot)
         {
             if (current && slot < 5 && current->attachments[slot])
-                add(cmd, {.op = Op::Clear, .image = current->attachments[slot]});
+                add(cmd, {.op = Op::Clear, .image = current->attachments[slot], .depth = slot == 4});
         }
 
         static void endRendering(VkCommandBuffer cmd)
@@ -106,12 +109,14 @@ namespace Eugenix::Vulkan
             current->events.push_back(e);
         }
 
-        static void barrier(VkCommandBuffer cmd, const auto& b, VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst)
+        static void barrier(VkCommandBuffer cmd, const auto& b, VkPipelineStageFlags2 src, VkPipelineStageFlags2 dst,
+                            std::source_location origin = std::source_location::current(), bool swapchain = false)
         {
             const auto& range = b.subresourceRange;
             add(cmd, {.op = Op::Barrier, .image = b.image, .mip = range.baseMipLevel, .levels = range.levelCount,
                       .layer = range.baseArrayLayer, .layers = range.layerCount, .from = b.oldLayout, .to = b.newLayout,
-                      .srcStage = src, .dstStage = dst, .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask});
+                      .srcStage = src, .dstStage = dst, .srcAccess = b.srcAccessMask, .dstAccess = b.dstAccessMask,
+                      .origin = origin, .swapchain = swapchain});
         }
 
         static void copy(VkCommandBuffer cmd, VkBuffer src, VkBuffer dst, VkBufferCopy region)

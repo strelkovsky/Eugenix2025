@@ -58,6 +58,10 @@ namespace Eugenix::Vulkan
         void showBuffers() { _buffers.select(); }
         void showHistory(std::string name) { _history.select(std::move(name)); }
         void showGraph(std::string name) { _history.graph.select(std::move(name)); }
+        void showSync(std::string name, bool pairs)
+        {
+            _history.sync.select(std::move(name), SyncAnalysis::none, pairs);
+        }
 
         void hideUi() { _ui.visible = false; }
 
@@ -398,6 +402,13 @@ namespace Eugenix::Vulkan
                                 _history.graph.open = false;
                             else
                                 _history.graph.select();
+                        }
+                        if (ctrl && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Y, false))
+                        {
+                            if (_history.sync.open)
+                                _history.sync.open = false;
+                            else
+                                _history.sync.select();
                         }
                         _history.draw(_inspector, _draws);
                         if (_history.recording() && !_passes.calls.recording())
