@@ -5,7 +5,8 @@
 #include "GfxBenchmark/FrameImageLayouts.h"
 #include "Render/Vulkan/GraphImageCache.h"
 #include "Render/Vulkan/GraphImageBudget.h"
-#include "Render/Vulkan/GraphMemoryProfiler.h"
+#include "Render/Vulkan/GraphMemoryCapture.h"
+#include <chrono>
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -657,6 +658,59 @@ int main()
         CHECK(profiler.latest().number == Profiler::capacity + 8 && profiler.events().size() == Profiler::eventCapacity);
         CHECK(profiler.totals().allocated - profiler.totals().evicted - profiler.totals().reset == 300);
         CHECK(frozen.size() == 5 && frozen.latest().blocks->front().id == 1 && frozen.totals().peak == 300);
+    }
+
+    {
+        using Capture = GraphMemoryCapture;
+        using Profile = GraphMemoryProfiler;
+        using State = Profile::State;
+        Profile::Map first{{Victim::Images, 1, 200, State::Active, 1, 3},
+                           {Victim::Buffers, 1, 100, State::Active, 0, 1}};
+        Profile::Map second{{Victim::Images, 1, 200, State::Cached, 1, 3},
+                            {Victim::Images, 2, 300, State::Active, 2, 1},
+                            {Victim::Buffers, 2, 100, State::Active, 0, 1}};
+        GraphMemoryContext scene{1920, 1080, 2, "mdi", "deferred", "gtao", "lens", 7};
+        Capture a{17, {1, {{200, 100}, {200, 100}, 500}, std::make_shared<Profile::Map>(first), 300, 0, scene}};
+        Capture b{17, {2, {{500, 100}, {300, 100}, 500, 100, 1}, std::make_shared<Profile::Map>(second), 400, 100, scene}};
+        CHECK(a.compare(a).rows.empty());
+        const auto diff = a.compare(b);
+        CHECK(diff.identities && diff.rows.size() == 4 && diff.rows.front().delta() == 300);
+        int64_t net{};
+        for (const auto& row : diff.rows)
+            net += row.delta();
+        CHECK(net == 300 && b.compare(a).rows.front().delta() == -300);
+        // A new launch may assign the same IDs to unrelated blocks.
+        b.session = 18;
+        const auto foreign = a.compare(b);
+        CHECK(!foreign.identities && foreign.rows.size() == 3);
+        CHECK(std::ranges::all_of(foreign.rows, [](const auto& row) { return row.key().pool == Victim::Images; }));
+        auto unchanged = a;
+        unchanged.session = 18;
+        first.back().id = 999;
+        unchanged.frame.blocks = std::make_shared<Profile::Map>(first);
+        CHECK(a.compare(unchanged).rows.empty());
+
+        std::error_code ec;
+        const auto folder = std::filesystem::temp_directory_path(ec);
+        CHECK(!ec);
+        auto file = folder / ("Bistro capture " + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".rgmem");
+        CHECK(b.save(file) && !a.save(file));
+        const auto loaded = Capture::load(file);
+        CHECK(loaded && loaded->session == b.session && loaded->frame.number == b.frame.number &&
+              loaded->frame.context == scene && loaded->frame.stats == b.frame.stats &&
+              *loaded->frame.blocks == second && loaded->frame.added == 400 && loaded->frame.evicted == 100);
+        std::ofstream(file, std::ios::app) << "extra";
+        CHECK(!Capture::load(file));
+        for (const auto* data : {"BistroGraphMemory 2\n", "BistroGraphMemory 1\nframe 1 1 1 1 1\n",
+                                 "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 9000",
+                                 "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 2 active 1 1",
+                                 "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 2 0 2 0 0 0 0 0 blocks 2 image 1 1 active 1 1 image 1 1 active 2 1"})
+        {
+            std::ofstream(file) << data;
+            CHECK(!Capture::load(file));
+        }
+        CHECK(std::filesystem::remove(file, ec) && !ec);
+        CHECK(!Capture::load(file));
     }
 
     // Slot 0 has retired. The second heap is still in flight on slot 1.

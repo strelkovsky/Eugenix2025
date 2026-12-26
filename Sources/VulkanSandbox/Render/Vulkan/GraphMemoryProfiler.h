@@ -7,6 +7,14 @@
 
 namespace Eugenix::Vulkan
 {
+    struct GraphMemoryContext
+    {
+        uint32_t width{}, height{}, slots{};
+        std::string submission, shading, ao, bloom;
+        uint32_t effects{};
+        bool operator==(const GraphMemoryContext&) const = default;
+    };
+
     // Post-balance snapshots only. No entry retains Vulkan handles or a reference
     // to the pools, so a selected frame survives eviction, resize and slot reuse.
     class GraphMemoryProfiler
@@ -34,6 +42,7 @@ namespace Eugenix::Vulkan
             Stats stats{};
             std::shared_ptr<const Map> blocks;
             VkDeviceSize added{}, evicted{};
+            GraphMemoryContext context;
         };
 
         struct Event
@@ -62,13 +71,14 @@ namespace Eugenix::Vulkan
 
         // Reuse scratch storage on every frame. Retain a new immutable map only
         // when a block changes ownership, state or identity.
-        void sample(uint64_t number, Stats stats, auto&& visit)
+        void sample(uint64_t number, Stats stats, auto&& visit, GraphMemoryContext context = {})
         {
             if (_frames.empty())
                 _frames.reserve(capacity);
             _scratch.clear();
             visit(_scratch);
             Frame frame{number, stats};
+            frame.context = std::move(context);
             if (!size() || _scratch != *latest().blocks)
             {
                 if (size())

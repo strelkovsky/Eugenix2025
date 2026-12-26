@@ -917,6 +917,11 @@ namespace Eugenix::Vulkan::Tutorial
                                                                      GraphMemoryManager::defaultLimit));
             EX_ASSIGN(_memoryManager.images, GraphMemoryBudget::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET"),
                                                                GraphMemoryBudget::imageLimit));
+            const auto captureDir = Bistro::environment("EUGENIX_BISTRO_MEMORY_DIR");
+            const auto memoryPath = captureDir.empty() ?
+                (std::filesystem::path(SANDBOX_ASSETS) / "../../Build/BistroMemory").lexically_normal() :
+                std::filesystem::path(captureDir);
+            EX_TRY(_memoryPanel.comparison.configure(memoryPath, Bistro::environment("EUGENIX_BISTRO_MEMORY_CAPTURE")));
             const auto bufferBudget = Bistro::environment("EUGENIX_BISTRO_BUFFER_BUDGET");
             if (bufferBudget == "0")
                 _memoryManager.buffers = {0, false};
@@ -2326,7 +2331,11 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto state = slot == SIZE_MAX ? State::Cached : State::Active;
                     blocks.push_back({Pool::Buffers, id, bytes, state, slot, allocations});
                 });
-            });
+            }, {_renderExtent.width, _renderExtent.height, frameCount(),
+                Bistro::submissionName(_submission), Bistro::shadingName(_shading),
+                aoModes[_pbr ? _aoMode : 0], bloomModes[size_t(activeBloom())],
+                unsigned(useDepthOfField()) | (unsigned(useMotionBlur()) << 1) | (unsigned(useSSR()) << 2) |
+                (unsigned(useSSGI()) << 3) | (unsigned(useAutoExposure()) << 4)});
         }
 
         void printGraphMemoryProfile() const
@@ -7798,7 +7807,10 @@ namespace Eugenix::Vulkan::Tutorial
             else
                 EX_TRY(recordSplitFrame(p, focalPixels, phase, visibility));
             if (_optimizeScratch || (_poolCommands && !_indirectFrames.empty()))
+            {
                 reportGraphMemory();
+                EX_TRY(_memoryPanel.comparison.captureRequested(_memoryProfile.latest()));
+            }
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
             if (useGrading() && _grade.dirty)
                 EX_TRY(bakeGrading());

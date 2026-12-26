@@ -1,0 +1,206 @@
+#pragma once
+
+#include <charconv>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <locale>
+#include <map>
+#include <set>
+#include <tuple>
+#include "GraphMemoryProfiler.h"
+
+namespace Eugenix::Vulkan
+{
+    // One immutable, post-balance frame. IDs identify resources only inside a run.
+    struct GraphMemoryCapture
+    {
+        using History = GraphMemoryProfiler;
+        using Pool = History::Pool;
+        using State = History::State;
+        using Block = History::Block;
+        using Frame = History::Frame;
+        using Path = std::filesystem::path;
+
+        uint64_t session{};
+        Frame frame;
+
+        struct Row
+        {
+            Block a{}, b{};
+            size_t before{}, after{};
+
+            int64_t delta() const { return int64_t(b.bytes * after) - int64_t(a.bytes * before); }
+            const Block& key() const { return before ? a : b; }
+        };
+
+        struct Comparison
+        {
+            bool identities{};
+            std::vector<Row> rows;
+        };
+
+        Comparison compare(const GraphMemoryCapture& other) const
+        {
+            Comparison result{session == other.session};
+            // Across runs compare multiplicities, never coincident IDs or heap slots.
+            using Key = std::tuple<Pool, uint64_t, VkDeviceSize, State, size_t>;
+            std::map<Key, Row> rows;
+            const auto collect = [&](const Frame& source, bool first)
+            {
+                for (const auto& block : *source.blocks)
+                {
+                    const Key key = result.identities ? Key{block.pool, block.id, 0, State::Active, 0}
+                                                      : Key{block.pool, 0, block.bytes, block.state, block.count};
+                    auto& row = rows[key];
+                    (first ? row.a : row.b) = block;
+                    ++(first ? row.before : row.after);
+                }
+            };
+            collect(frame, true);
+            collect(other.frame, false);
+            for (const auto& [key, row] : rows)
+                if (row.before != row.after || (result.identities && row.a != row.b))
+                    result.rows.push_back(row);
+
+            std::stable_sort(result.rows.begin(), result.rows.end(), [](const Row& a, const Row& b)
+            {
+                return std::abs(a.delta()) > std::abs(b.delta());
+            });
+            return result;
+        }
+
+        static const char* state(State value)
+        {
+            return value == State::Active ? "active" : value == State::Pending ? "pending" : "cached";
+        }
+
+        Result<> save(const Path& path) const
+        {
+            if (!valid())
+                return fail(ErrorKind::InvalidState, "Inconsistent graph memory snapshot");
+            std::error_code ec;
+            if (path.has_parent_path())
+                std::filesystem::create_directories(path.parent_path(), ec);
+            if (ec)
+                return fail(ErrorKind::Asset, "Cannot create memory capture directory");
+            std::ofstream out(path, std::ios::noreplace | std::ios::binary);
+            if (!out)
+                return fail(ErrorKind::Asset, "File exists or cannot be created.");
+            out.imbue(std::locale::classic());
+            const auto& c = frame.context;
+            const auto& s = frame.stats;
+            out << "BistroGraphMemory 1\n"
+                << "frame " << session << ' ' << frame.number << ' ' << c.width << ' ' << c.height << ' ' << c.slots << '\n'
+                << "scene " << c.submission << ' ' << c.shading << ' ' << c.ao << ' ' << c.bloom << ' ' << c.effects << '\n'
+                << "memory " << s.limit << ' ' << s.resident.images << ' ' << s.resident.buffers << ' '
+                << s.active.images << ' ' << s.active.buffers << ' ' << s.evictions << ' ' << s.freed << ' '
+                << frame.added << ' ' << frame.evicted << '\n'
+                << "blocks " << frame.blocks->size() << '\n';
+            for (const auto& block : *frame.blocks)
+                out << (block.pool == Pool::Images ? "image" : "buffer") << ' ' << block.id << ' ' << block.bytes
+                    << ' ' << state(block.state) << ' ' << block.slot << ' ' << block.count << '\n';
+            out.close();
+            if (!out)
+            {
+                std::filesystem::remove(path, ec);
+                return fail(ErrorKind::Asset, "Failed to write memory snapshot");
+            }
+            return {};
+        }
+
+        static Result<GraphMemoryCapture> load(const Path& path)
+        {
+            std::error_code ec;
+            if (!std::filesystem::is_regular_file(path, ec))
+                return fail(ErrorKind::Asset, "Cannot open memory snapshot");
+            std::ifstream in(path, std::ios::binary | std::ios::ate);
+            if (!in || in.tellg() <= 0 || in.tellg() > 1024 * 1024)
+                return fail(ErrorKind::Asset, "Missing, empty or oversized memory snapshot");
+            in.seekg(0);
+            in.imbue(std::locale::classic());
+            std::string word;
+            const auto tag = [&](const char* token) { return in >> word && word == token; };
+            const auto read = [&](auto& value)
+            {
+                if (!(in >> word))
+                    return false;
+                const auto end = word.data() + word.size();
+                const auto parsed = std::from_chars(word.data(), end, value);
+                return parsed.ec == std::errc{} && parsed.ptr == end;
+            };
+            const auto invalid = [] { return fail(ErrorKind::Asset, "Malformed or inconsistent memory snapshot"); };
+            if (!tag("BistroGraphMemory") || !tag("1"))
+                return fail(ErrorKind::Asset, "Unsupported memory capture format");
+
+            GraphMemoryCapture capture;
+            auto& f = capture.frame;
+            auto& c = f.context;
+            auto& s = f.stats;
+            size_t count{};
+            if (!tag("frame") || !read(capture.session) || !read(f.number) || !read(c.width) || !read(c.height) ||
+                !read(c.slots) || !tag("scene") || !(in >> c.submission >> c.shading >> c.ao >> c.bloom) ||
+                !read(c.effects) || !tag("memory") || !read(s.limit) || !read(s.resident.images) ||
+                !read(s.resident.buffers) || !read(s.active.images) || !read(s.active.buffers) ||
+                !read(s.evictions) || !read(s.freed) || !read(f.added) || !read(f.evicted) ||
+                !tag("blocks") || !read(count) || count > maxBlocks)
+                return invalid();
+
+            auto map = std::make_shared<History::Map>();
+            for (size_t i = 0; i < count; ++i)
+            {
+                Block block{};
+                if (!(in >> word) || (word != "image" && word != "buffer"))
+                    return invalid();
+                block.pool = word == "image" ? Pool::Images : Pool::Buffers;
+                if (!read(block.id) || !read(block.bytes) || !(in >> word) ||
+                    (word != "active" && word != "cached" && word != "pending"))
+                    return invalid();
+                block.state = word == "active" ? State::Active : word == "cached" ? State::Cached : State::Pending;
+                if (!read(block.slot) || !read(block.count))
+                    return invalid();
+                map->push_back(block);
+            }
+            f.blocks = std::move(map);
+            if (!(in >> std::ws).eof() || in.bad() || !capture.valid())
+                return invalid();
+            return capture;
+        }
+
+      private:
+        static constexpr size_t maxBlocks = 8192;
+
+        bool valid() const
+        {
+            const auto& c = frame.context;
+            if (!session || !frame.number || !c.width || !c.height || !c.slots || c.effects > 31 ||
+                !frame.blocks || frame.blocks->size() > maxBlocks)
+                return false;
+            for (const auto* token : {&c.submission, &c.shading, &c.ao, &c.bloom})
+                if (token->empty() || token->size() > 32 ||
+                    token->find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_-") != std::string::npos)
+                    return false;
+
+            GraphMemoryManager::Usage resident{}, active{};
+            std::set<std::pair<Pool, uint64_t>> ids, slots;
+            for (const auto& block : *frame.blocks)
+            {
+                const bool image = block.pool == Pool::Images;
+                const bool used = block.state == State::Active;
+                if ((!image && block.pool != Pool::Buffers) || !block.id || !block.count || !block.bytes ||
+                    block.bytes > INT64_MAX - resident.total() || !ids.emplace(block.pool, block.id).second)
+                    return false;
+                if (image ? (!block.slot || block.slot == SIZE_MAX) :
+                            (block.state == State::Pending || (used ? block.slot >= c.slots : block.slot != SIZE_MAX)))
+                    return false;
+                if (block.slot != SIZE_MAX && !slots.emplace(block.pool, block.slot).second)
+                    return false;
+                (image ? resident.images : resident.buffers) += block.bytes;
+                if (used)
+                    (image ? active.images : active.buffers) += block.bytes;
+            }
+            return resident == frame.stats.resident && active == frame.stats.active &&
+                   frame.added <= resident.total() && frame.evicted <= frame.stats.freed;
+        }
+    };
+} // namespace Eugenix::Vulkan

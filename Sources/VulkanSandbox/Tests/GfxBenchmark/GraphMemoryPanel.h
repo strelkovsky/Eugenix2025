@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <optional>
 #include <imgui.h>
-#include "Render/Vulkan/GraphMemoryProfiler.h"
+#include "GraphMemoryComparison.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -26,6 +26,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
       public:
         bool visible{};
+        GraphMemoryComparison comparison;
 
         void draw(const History& live)
         {
@@ -37,7 +38,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
             const auto screen = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowPos({std::max(16.f, screen.x - 808.f), 32}, ImGuiCond_FirstUseEver);
-            ImGui::SetNextWindowSize({std::min(780.f, screen.x - 32), std::min(758.f, screen.y - 64)}, ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize({std::min(780.f, screen.x - 32), std::min(802.f, screen.y - 64)}, ImGuiCond_FirstUseEver);
             ImGui::SetNextWindowSizeConstraints({600, 380}, {FLT_MAX, FLT_MAX});
             ImGui::SetNextWindowBgAlpha(.97f);
             if (ImGui::Begin("Bistro  /  Render Graph Memory", &visible))
@@ -120,6 +121,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             else
                 ImGui::TextDisabled("Budget %.2f MiB   Free %.2f MiB", mib(stats.limit), mib(stats.limit - total));
 
+            if (comparison.controls(frame))
+                return;
             ImGui::SeparatorText("Resident blocks");
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(image), "Images %.2f MiB", mib(stats.resident.images));
             ImGui::SameLine();

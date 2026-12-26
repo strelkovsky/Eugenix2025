@@ -79,6 +79,34 @@ def verify_profile(log, final, frames):
     print("profile", profile, flush=True)
 
 
+def verify_captures(folder, snapshots):
+    captures = sorted(folder.glob("*.rgmem"))
+    if len(captures) != 3:
+        raise RuntimeError(f"Expected three memory captures, got {captures}")
+    session = None
+    for path, number, mode in zip(captures, (2, 26, 42), ("meshlets", "mdi", "meshlets")):
+        lines = path.read_text().splitlines()
+        tag, run, frame, width, height, slots = lines[1].split()
+        if (lines[0] != "BistroGraphMemory 1" or tag != "frame" or int(frame) != number or
+                (session and session != run) or int(slots) != 2 or not int(width) or not int(height) or
+                lines[2].split()[:3] != ["scene", mode, "deferred"]):
+            raise RuntimeError(f"Incorrect capture context: {lines[:3]}")
+        session = run
+        stats = next(row for row in reversed(snapshots) if row["frame"] <= number)
+        keys = ("limit", "images", "buffers", "imageActive", "bufferActive", "evicted", "freed")
+        if list(map(int, lines[3].split()[1:8])) != [stats[key] for key in keys]:
+            raise RuntimeError(f"Captured totals differ from the selected frame: {lines[3]} {stats}")
+        blocks = [line.split() for line in lines[5:]]
+        if int(lines[4].split()[1]) != len(blocks) or len({tuple(row[:2]) for row in blocks}) != len(blocks):
+            raise RuntimeError(f"Incorrect block count or repeated ID in {path}")
+        for kind in ("image", "buffer"):
+            sizes = [(int(row[2]), row[3]) for row in blocks if row[0] == kind]
+            if (sum(size for size, _ in sizes) != stats[kind + "s"] or
+                    sum(size for size, state in sizes if state == "active") != stats[kind + "Active"]):
+                raise RuntimeError(f"Incorrect {kind} block totals in {path}")
+        print("snapshot", frame, mode, len(blocks), "blocks", stats["resident"], "bytes", flush=True)
+
+
 def check(exe, root):
     env = settings(root, "meshlets:deferred", dict(tsr="75", ssgi="spatial", motion_blur="cinema",
                                                   dof="tour", ssr="off", exposure="auto"))
@@ -89,12 +117,19 @@ def check(exe, root):
     frame = 8 * len(actions) + 83
     for policy in ("off", "auto", "52", "1"):
         env["EUGENIX_BISTRO_GRAPH_BUDGET"] = policy
+        if policy == "52":
+            folder = root / "Saved captures"
+            env.update(EUGENIX_BISTRO_MEMORY_CAPTURE="2,26,42", EUGENIX_BISTRO_MEMORY_DIR=str(folder))
+        else:
+            env.pop("EUGENIX_BISTRO_MEMORY_CAPTURE", None)
         shot = root / (policy + ".png")
         log = run(exe, env, "--frames", str(frame + 3), *screenshot_options(shot, frame, visual=True, ui=False))
         if "Bistro meshlets unavailable" in log or "Bistro GPU indirect unavailable" in log:
             sys.exit(77)
         rows = verify(log, policy)
         verify_profile(log, rows[-1], frame + 3)
+        if policy == "52":
+            verify_captures(folder, rows)
         if policy == "off":
             reference = rows[-1]
             continue
