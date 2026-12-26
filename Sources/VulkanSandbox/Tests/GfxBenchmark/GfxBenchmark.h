@@ -893,6 +893,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_ALIASING must be on, legacy or off");
             _aliasing = aliasing != "off";
             _graphAliasing = _aliasing && aliasing != "legacy" && _subresources;
+            const auto images = Bistro::environment("EUGENIX_BISTRO_IMAGE_POOL");
+            if (!images.empty() && images != "auto" && images != "fixed" && images != "separate")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_POOL must be auto, fixed or separate");
+            // Grouped and local recorders can use images which are invisible to the layout plan.
+            _planScratch = _autoLayouts && _expanded && _cameraPasses && _graphAliasing && images != "fixed";
+            _shareScratch = _planScratch && images != "separate";
             const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
             if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
@@ -1593,6 +1599,10 @@ namespace Eugenix::Vulkan::Tutorial
             list.add("SSR receiver", targets.ssrReceiver);
             list.add("SSR reference", targets.ssrReference);
             list.transient("DOF near", _nearField);
+            list.transient("DOF packed", _displayPacked);
+            list.transient("DOF far", _displayFar);
+            list.transient("Motion tiles", _displayTiles);
+            list.transient("Motion neighbors", _displayNeighbors);
             list.transient("Display motion", _displayMotion);
             list.transient("Display scratch", _displayScratch);
             for (size_t i = 0; i < _taaHistory.size(); ++i)
@@ -1711,6 +1721,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _local.ready = _lightingReady = false;
             }
             _transients.clear();
+            _scratchPool.clear();
+            _scratchTarget = nullptr;
+            _scratchBlocks.clear();
+            _scratchUsage = {};
+            _scratchResident = 0;
             _targetSets = {};
             _targets = nullptr;
             _taaHistory = {};
@@ -1750,6 +1765,14 @@ namespace Eugenix::Vulkan::Tutorial
             _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->depth->handle(), "Bistro depth");
             if (_requestSpd && !_canSpd)
                 std::puts("Bistro spd unavailable, using mips");
+            _bloomUp.program.blend = Blend::Alpha;
+            auto& targets = _profiler.memory.targets;
+            targets += _targets->hdr->allocationBytes() + _targets->depth->allocationBytes();
+            if (_targets->sceneColor != color)
+                targets += _targets->sceneColor->allocationBytes();
+            if (_planScratch)
+                return {};
+
             auto size = _renderExtent;
             for (auto& level : _targets->bloom)
             {
@@ -1757,7 +1780,6 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(level, texture(size));
             }
             EX_ASSIGN(_targets->lens, texture(_targets->bloom[1]->extent));
-            _bloomUp.program.blend = Blend::Alpha;
             const auto half = _targets->bloom.front()->extent;
             if (_aliasing && temporalGTAO() && !inspectingImage("GTAO raw"))
             {
@@ -1776,11 +1798,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::printf("Bistro transient images %s | %ux%u | saved=%llu\n",
                         _targets->sharedAO() ? "shared" : "separate", half.width, half.height,
                         _targets->sharedAO() ? _targets->air->allocationBytes() : 0ull);
-            auto& targets = _profiler.memory.targets;
-            targets += _targets->hdr->allocationBytes() + _targets->depth->allocationBytes() +
-                       _targets->air->allocationBytes() + _targets->lens->allocationBytes();
-            if (_targets->sceneColor != color)
-                targets += _targets->sceneColor->allocationBytes();
+            targets += _targets->air->allocationBytes() + _targets->lens->allocationBytes();
             for (const auto* level : _targets->bloom)
                 targets += level->allocationBytes();
             return {};
@@ -3018,7 +3036,9 @@ namespace Eugenix::Vulkan::Tutorial
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
                 ImGui::TextDisabled("Barriers   |   %s",
                                     batchBarriers ? "Batched" : imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
-                if (_targets && useGTAO())
+                if (_targets && _planScratch)
+                    scratchPanel();
+                else if (_targets && useGTAO())
                 {
                     if (_targets->sharedAO())
                         ImGui::TextDisabled("Transient images   |   GTAO + atmosphere share %.2f MiB",
@@ -5271,6 +5291,7 @@ namespace Eugenix::Vulkan::Tutorial
         void releaseSample() override
         {
             _transients.clear();
+            _scratchPool.clear();
             _commandPools.clear();
             _meshQueries.destroy(_device);
             _rays.reset();
@@ -5552,7 +5573,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Bind histories for the entire frame. Advance each pair only after its last current-frame use.
         Result<> prepareScreenImages()
         {
-            const auto size = _targets->air->extent;
+            const VkExtent2D size{std::max(1u, _renderExtent.width / 2), std::max(1u, _renderExtent.height / 2)};
             const auto history = [&](auto& pair) -> Result<>
             {
                 if (!pair.front())
@@ -5570,7 +5591,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             // Spatial AO is sampled during the atmosphere pass. Inspection extends its lifetime too.
             const bool preserve = !temporalGTAO() || inspectingImage("GTAO raw");
-            if (!_targets->aoRaw || (_targets->sharedAO() && preserve))
+            if (!_planScratch && (!_targets->aoRaw || (_targets->sharedAO() && preserve)))
             {
                 if (_targets->sharedAO())
                     std::puts("Bistro transient images separate | preserving GTAO raw | saved=0");
@@ -5954,6 +5975,10 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(displayTarget(target));
             if (exportDisplayMotion())
                 EX_TRY(displayTarget(_displayMotion));
+            if (useTSR() && useMotionBlur() && useDepthOfField())
+                EX_TRY(displayTarget(_displayScratch));
+            if (_planScratch)
+                return {};
             if (useDepthOfField())
             {
                 if (useTSR())
@@ -5967,8 +5992,6 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 EX_TRY(displayTarget(_displayTiles, 8));
                 EX_TRY(displayTarget(_displayNeighbors, 4));
-                if (useDepthOfField())
-                    EX_TRY(displayTarget(_displayScratch));
             }
             return {};
         }
@@ -6903,6 +6926,110 @@ namespace Eugenix::Vulkan::Tutorial
             return pins;
         }
 
+        size_t inspectedScratch() const
+        {
+            using F = FrameGraph;
+            for (auto id : {F::Air, F::AORaw, F::Packed, F::FarField, F::NearField, F::Tiles, F::Neighbors})
+                if (inspectingImage(Bistro::FrameImageLayouts::name(id)))
+                    return id;
+            for (size_t i = 0; i < BloomGraph::imageCount; ++i)
+                if (inspectingImage(Bistro::FrameImageLayouts::name(F::Glow + i)))
+                    return F::Glow + i;
+            return SIZE_MAX;
+        }
+
+        Result<> bindScratchImages(bool recompiled)
+        {
+            if (!_planScratch)
+                return {};
+            const size_t pinned = inspectedScratch();
+            if (!recompiled && _scratchTarget == _targets && pinned == _scratchPinned)
+                return {};
+
+            using F = FrameGraph;
+            using Images = Bistro::FrameImageLayouts;
+            std::vector<GraphImageLayouts::Request> requests;
+            const auto request = [&](size_t slot, unsigned divisor, bool display = false)
+            {
+                const auto size = display ? extent : _renderExtent;
+                const VkExtent2D dims{std::max(1u, size.width / divisor), std::max(1u, size.height / divisor)};
+                requests.push_back({slot, dims, hdr, !_shareScratch || pinned == slot, display});
+            };
+
+            // Declare sizes, never pair names. History, exported color and rotating SSR
+            // bindings cannot be discarded at the start of every frame.
+            request(F::Air, 2);
+            request(F::AORaw, 2);
+            for (size_t i = 0; i < BloomGraph::levels; ++i)
+                request(F::Glow + i, 2u << i);
+            request(F::Glow + BloomGraph::lens, 4);
+            request(F::NearField, 2, useTSR());
+            request(F::Packed, 2, true);
+            request(F::FarField, 2, true);
+            request(F::Tiles, 8, true);
+            request(F::Neighbors, 4, true);
+            EX_ASSIGN(_scratchBlocks, GraphImageLayouts::allocate(_layoutPlan, requests));
+
+            std::array<Texture*, F::ImageCount> slots{};
+            EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
+                                                               imageBarriers, _scratchBlocks, slots));
+            _targets->air = slots[F::Air];
+            _targets->aoRaw = slots[F::AORaw];
+            for (size_t i = 0; i < BloomGraph::levels; ++i)
+                _targets->bloom[i] = slots[F::Glow + i];
+            _targets->lens = slots[F::Glow + BloomGraph::lens];
+            _nearField = slots[F::NearField];
+            _displayPacked = slots[F::Packed];
+            _displayFar = slots[F::FarField];
+            _displayTiles = slots[F::Tiles];
+            _displayNeighbors = slots[F::Neighbors];
+            _scratchTarget = _targets;
+            _scratchPinned = pinned;
+            _profiler.memory.targets += _scratchUsage.added;
+            _scratchResident += _scratchUsage.added;
+            std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d | %ux%u\n",
+                        _shareScratch ? "auto" : "separate", _scratchUsage.images, _scratchUsage.allocations,
+                        _scratchUsage.saved, _scratchResident, int(pinned != SIZE_MAX), _renderExtent.width, _renderExtent.height);
+            for (const auto& block : _scratchBlocks)
+            {
+                const auto a = block.owner.slot;
+                const auto b = block.alias.slot;
+                _debug.name(VK_OBJECT_TYPE_IMAGE, slots[a]->handle(), Images::name(a));
+                if (b == SIZE_MAX)
+                    continue;
+                _debug.name(VK_OBJECT_TYPE_IMAGE, slots[b]->handle(), Images::name(b));
+                std::printf("Bistro image alias | %s + %s\n", Images::name(a), Images::name(b));
+            }
+            return {};
+        }
+
+        void scratchPanel() const
+        {
+            ImGui::TextDisabled("Image pool   |   %zu images   %zu blocks   %.2f MiB saved",
+                                _scratchUsage.images, _scratchUsage.allocations, Bistro::VideoMemory::mib(_scratchUsage.saved));
+            if (!ImGui::IsItemHovered())
+                return;
+            ImGui::BeginTooltip();
+            ImGui::Text("Cached until resize   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident));
+            for (size_t i = 0; i < _scratchBlocks.size(); ++i)
+            {
+                const auto& block = _scratchBlocks[i];
+                for (auto id : {block.owner.slot, block.alias.slot})
+                {
+                    if (id == SIZE_MAX)
+                        continue;
+                    ImGui::Text("%zu   %-18s%s", i + 1, Bistro::FrameImageLayouts::name(id),
+                                id == _scratchPinned ? " pinned" : "");
+                    for (auto range : _layoutPlan.lifetimes[id].ranges)
+                    {
+                        ImGui::SameLine();
+                        ImGui::Text("%zu..%zu", range.first + 1, range.last + 1);
+                    }
+                }
+            }
+            ImGui::EndTooltip();
+        }
+
         Result<> prepareFrameGraph()
         {
             const bool indirect = _submission != Submission::Direct;
@@ -6940,7 +7067,7 @@ namespace Eugenix::Vulkan::Tutorial
                 drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
                 useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects, camera, output, pins};
             if (_frameKey == key)
-                return {};
+                return bindScratchImages(false);
             EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
             if (_autoLayouts)
             {
@@ -6949,6 +7076,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro image plan | writes=%zu reads=%zu mips=%zu inPlace=%zu\n",
                             _layoutPlan.writes, _layoutPlan.reads, _layoutPlan.mipBarriers, _layoutPlan.inPlace);
             }
+            EX_TRY(bindScratchImages(true));
             _frameKey = key;
             std::printf("Bistro pass culling %s | declared=%zu live=%zu culled=%zu pinned=%d\n",
                         _passCulling ? "on" : "off", _framePlan.steps.size() + _framePlan.culled,
@@ -7400,7 +7528,13 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Bistro::PassLayout> _timingSlots;
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
-        TransientImagePool _transients;
+        TransientImagePool _transients, _scratchPool;
+        bool _planScratch{}, _shareScratch{};
+        const SceneTargets* _scratchTarget{};
+        size_t _scratchPinned = SIZE_MAX;
+        VkDeviceSize _scratchResident{};
+        std::vector<GraphImageLayouts::Allocation> _scratchBlocks;
+        TransientImagePool::Usage _scratchUsage{};
         bool _aliasing{}, _graphAliasing{};
         Texture *_displayMotion{}, *_displayScratch{};
         Texture *_displayTiles{}, *_displayNeighbors{}, *_displayPacked{}, *_displayFar{};

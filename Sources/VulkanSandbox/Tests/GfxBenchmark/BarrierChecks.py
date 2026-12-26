@@ -49,9 +49,13 @@ def check(exe, folder):
     for key in ("images", "global", "wide", "repeated", "pairs", "review", "unknown", "linked"):
         if scoped[key] != batched[key]:
             raise RuntimeError(f"Batching changed {key}: {stats}")
-    if scoped["batches"] or scoped["saved"] or not batched["batches"] or batched["largest"] < 4:
+    # An alias handoff always submits memory and layout barriers together.
+    if scoped["batches"] != scoped["saved"] or scoped["largest"] > 2:
+        raise RuntimeError(f"Unexpected grouping outside alias handoffs: {stats}")
+    if batched["batches"] <= scoped["batches"] or batched["largest"] < 4:
         raise RuntimeError(f"Expected a batched G-Buffer and depth: {stats}")
-    if not batched["saved"] or scoped["calls2"] != batched["calls2"] + batched["saved"]:
+    delta = batched["saved"] - scoped["saved"]
+    if delta <= 0 or scoped["calls2"] != batched["calls2"] + delta:
         raise RuntimeError(f"Unexpected pipeline barrier count: {stats}")
 
     for before, after in (("broad", "scoped"), ("scoped", "batched")):

@@ -183,8 +183,9 @@ namespace Eugenix::Vulkan
                 layout = next;
                 return;
             }
+            const bool handoff = _alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED;
             const auto b = imageBarrier(next);
-            submit(cmd, &b, 1, origin, !device);
+            submit(cmd, &b, 1, origin, !device, handoff);
             layout = next;
         }
 
@@ -372,8 +373,8 @@ namespace Eugenix::Vulkan
             auto b = rangeBarrier(layout, next, 0, levels, 0, layers);
             if (_alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED)
             {
-                // Both images cover the exact same subresources. Discard on handoff, but
-                // still order the transition after all prior reads/writes (also across submits).
+                // The images overlap at offset zero, possibly with different extents.
+                // Discard on handoff and invalidate the previous occupant across submits.
                 b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 b.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
@@ -383,9 +384,20 @@ namespace Eugenix::Vulkan
         }
 
         static void submit(VkCommandBuffer cmd, const VkImageMemoryBarrier2* images, unsigned count,
-                           std::source_location origin, bool swapchain)
+                           std::source_location origin, bool swapchain, bool handoff = false)
         {
             VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            if (handoff)
+            {
+                // An image barrier on the new handle alone cannot cover the old handle's writes.
+                memory.srcStageMask = images->srcStageMask;
+                memory.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+                memory.dstStageMask = images->dstStageMask;
+                memory.dstAccessMask = images->dstAccessMask;
+                dep.memoryBarrierCount = 1;
+                dep.pMemoryBarriers = &memory;
+            }
             dep.imageMemoryBarrierCount = count;
             dep.pImageMemoryBarriers = images;
             ResourceEvents::barriers2(cmd, dep, origin, swapchain);

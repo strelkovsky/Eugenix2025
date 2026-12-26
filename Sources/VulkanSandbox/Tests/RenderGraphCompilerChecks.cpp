@@ -389,6 +389,43 @@ int main()
                                     {{0, A::Sample}}, {{0, A::Store}}, {{0, A::Update}}};
     auto compiledLayouts = Layouts::compile(1, sequence);
     CHECK(compiledLayouts && compiledLayouts->writes == 4 && compiledLayouts->reads == 2);
+    const auto& periods = compiledLayouts->lifetimes.front().ranges;
+    CHECK(periods.size() == 2 && periods[0].last == 3 && periods[1].first == 4 && periods[1].last == 5);
+
+    // Air is used for GI first, then fully replaced after the AO read. A LOAD
+    // instead of the second discard would keep the old contents live through AO.
+    const auto scratchPlan = [](A second)
+    {
+        const Layouts::Uses uses[]{{{0, A::Color}}, {{0, A::Sample}}, {{1, A::Color}},
+                                   {{1, A::Sample}}, {{0, second}}, {{0, A::Sample}}};
+        return Layouts::compile(3, uses);
+    };
+    constexpr auto format = VK_FORMAT_R16G16B16A16_SFLOAT;
+    Layouts::Request images[]{{0, {960, 540}, format}, {1, {480, 270}, format}, {2, {64, 64}, format}};
+    const auto reuseAir = scratchPlan(A::Color);
+    CHECK(reuseAir);
+    auto blocks = Layouts::allocate(*reuseAir, images);
+    CHECK(blocks && blocks->size() == 1 && blocks->front().alias.slot == 1);
+    const auto retainedAir = scratchPlan(A::LoadColor);
+    CHECK(retainedAir && Layouts::allocate(*retainedAir, images)->size() == 2);
+    images[1].pinned = true;
+    CHECK(Layouts::allocate(*reuseAir, images)->size() == 2);
+    images[1] = {1, {480, 270}, format, false, true};
+    CHECK(Layouts::allocate(*reuseAir, images)->size() == 2);
+    images[1] = {1, {480, 270}, VK_FORMAT_R32_SFLOAT};
+    CHECK(Layouts::allocate(*reuseAir, images)->size() == 2);
+    images[1].format = format;
+    const Layouts::Uses simultaneous[]{{{0, A::Color}}, {{0, A::Sample}, {1, A::Color}}};
+    const auto overlap = Layouts::compile(3, simultaneous);
+    CHECK(overlap && Layouts::allocate(*overlap, images)->size() == 2);
+    const Layouts::Uses history[]{{{0, A::Sample}, {1, A::Color}}};
+    const auto importedLayout = Layouts::compile(3, history);
+    CHECK(importedLayout && !Layouts::allocate(*importedLayout, images));
+    images[1].slot = 0;
+    CHECK(!Layouts::allocate(*reuseAir, images));
+    images[1].slot = 3;
+    CHECK(!Layouts::allocate(*reuseAir, images));
+
     const auto& boundaries = compiledLayouts->steps;
     CHECK(boundaries[0].after.empty() && boundaries[1].before[0].required(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));
     CHECK(boundaries[2].before.size() == 1 && boundaries[3].before.empty());

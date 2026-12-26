@@ -13,7 +13,9 @@ def camera_env(folder, case, aa, tsr, focus, blur, rain, sphere, view, layouts):
                       ssr="off", ssgi="off", ao="temporal", exposure="manual", bloom="lens",
                       dof=focus, motion_blur=blur, weather="rain" if rain else "off",
                       droplets="on" if rain else "off")
-    env.update(EUGENIX_BISTRO_GRAPH="unified", EUGENIX_BISTRO_LAYOUTS=layouts, EUGENIX_BISTRO_PASSES="expanded",
+    # Hold the allocation strategy constant when comparing grouped and expanded recorders.
+    env.update(EUGENIX_BISTRO_IMAGE_POOL="fixed", EUGENIX_BISTRO_GRAPH="unified",
+               EUGENIX_BISTRO_LAYOUTS=layouts, EUGENIX_BISTRO_PASSES="expanded",
                EUGENIX_BISTRO_MOTION_TEST="on" if sphere else "off", EUGENIX_BISTRO_MOTION_VIEW="on" if view else "off",
                EUGENIX_BISTRO_BARRIERS="batched", EUGENIX_VK_PIPELINE_CACHE_DIR=str(folder))
     return env

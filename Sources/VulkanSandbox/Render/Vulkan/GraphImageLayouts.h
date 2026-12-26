@@ -2,6 +2,7 @@
 
 #include "ImageScope.h"
 #include "Result.h"
+#include <algorithm>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -42,11 +43,89 @@ namespace Eugenix::Vulkan
             std::vector<Barrier> before, after;
         };
 
+        // Inclusive ranges for physical image views, after MRT expansion and pass culling.
+        // A discard starts a new lifetime. LOAD, updates and reads keep the old one live.
+        struct Range
+        {
+            size_t first, last;
+        };
+
+        struct Lifetime
+        {
+            bool imported{};
+            std::vector<Range> ranges;
+
+            bool overlaps(const Lifetime& other) const
+            {
+                for (auto a : ranges)
+                    for (auto b : other.ranges)
+                        if (a.first <= b.last && b.first <= a.last)
+                            return true;
+                return false;
+            }
+        };
+
         struct Plan
         {
             std::vector<Boundary> steps;
+            std::vector<Lifetime> lifetimes;
             size_t writes{}, reads{}, mipBarriers{}, inPlace{};
         };
+
+        // Only single-mip, single-layer, fully overwritten scratch images are candidates.
+        // Domains keep display-sized allocations stable when dynamic resolution changes.
+        struct Request
+        {
+            size_t slot;
+            VkExtent2D extent;
+            VkFormat format;
+            bool pinned{}, display{};
+        };
+
+        struct Allocation
+        {
+            Request owner;
+            Request alias{SIZE_MAX};
+        };
+
+        static Result<std::vector<Allocation>> allocate(const Plan& plan, std::span<const Request> requests)
+        {
+            std::vector<Request> live;
+            for (const auto& image : requests)
+            {
+                if (image.slot >= plan.lifetimes.size() || !image.extent.width || !image.extent.height ||
+                    image.format == VK_FORMAT_UNDEFINED)
+                    return fail(ErrorKind::Initialization, "Invalid scratch image description");
+                const auto& life = plan.lifetimes[image.slot];
+                if (life.ranges.empty())
+                    continue;
+                if (life.imported || std::ranges::find(live, image.slot, &Request::slot) != live.end())
+                    return fail(ErrorKind::Initialization, "Imported or duplicate scratch image");
+                live.push_back(image);
+            }
+
+            // Match larger images first. The Vulkan pool checks actual memory requirements.
+            std::stable_sort(live.begin(), live.end(), [](const Request& a, const Request& b)
+            {
+                return uint64_t(a.extent.width) * a.extent.height > uint64_t(b.extent.width) * b.extent.height;
+            });
+            std::vector<Allocation> blocks;
+            for (const auto& image : live)
+            {
+                const auto match = std::ranges::find_if(blocks, [&](const Allocation& block)
+                {
+                    const auto& owner = block.owner;
+                    return block.alias.slot == SIZE_MAX && !owner.pinned && !image.pinned &&
+                           owner.format == image.format && owner.display == image.display &&
+                           !plan.lifetimes[owner.slot].overlaps(plan.lifetimes[image.slot]);
+                });
+                if (match == blocks.end())
+                    blocks.push_back({image});
+                else
+                    match->alias = image;
+            }
+            return blocks;
+        }
 
         using Uses = std::vector<Use>;
         static Result<Plan> compile(size_t slots, std::span<const Uses> passes)
@@ -60,6 +139,7 @@ namespace Eugenix::Vulkan
             std::vector<State> states(slots);
             Plan plan;
             plan.steps.resize(passes.size());
+            plan.lifetimes.resize(slots);
             constexpr auto sampled = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             for (size_t i = 0; i < passes.size(); ++i)
             {
@@ -105,6 +185,14 @@ namespace Eugenix::Vulkan
                         if (load && !first && state.access != Access::Sample)
                             ++plan.inPlace;
                     }
+                    auto& life = plan.lifetimes[slot];
+                    const bool discard = access == Access::Color || access == Access::Depth || access == Access::Store;
+                    if (first)
+                        life.imported = !discard;
+                    if (first || discard)
+                        life.ranges.push_back({i, i});
+                    else
+                        life.ranges.back().last = i;
                     state = {i, access, mip};
                 }
             }

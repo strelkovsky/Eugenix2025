@@ -2,6 +2,8 @@
 
 #include <deque>
 #include <span>
+#include <vector>
+#include "GraphImageLayouts.h"
 #include "RenderGraphCompiler.h"
 #include "Texture.h"
 
@@ -17,6 +19,7 @@ namespace Eugenix::Vulkan
             // Destruction order matters: release the borrowed image before its backing store.
             Texture owner;
             Texture alias;
+            VkDeviceSize saved{};
         };
 
         struct Usage
@@ -88,11 +91,94 @@ namespace Eugenix::Vulkan
             return usage;
         }
 
+        // Rebind a complete scratch set on plan changes. This pool is separate from the
+        // lighting cache. Never release a view that may belong to a pending submission.
+        Result<Usage> bindScratch(VkPhysicalDevice gpu, VkDevice device,
+                                  const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
+                                  std::vector<GraphImageLayouts::Allocation>& blocks, std::span<Texture*> bindings,
+                                  std::source_location origin = std::source_location::current())
+        {
+            Usage usage;
+            std::ranges::fill(bindings, nullptr);
+            const auto matches = [&](const Texture& image, const GraphImageLayouts::Request& request)
+            {
+                return image.format == request.format && image.extent.width == request.extent.width &&
+                       image.extent.height == request.extent.height && std::ranges::find(bindings, &image) == bindings.end();
+            };
+            // Reserve matching pairs before any single image borrows a cached owner.
+            const auto planned = blocks.size();
+            for (size_t i = 0; i < planned; ++i)
+            {
+                auto& [a, b] = blocks[i];
+                if (a.slot >= bindings.size() || (b.slot != SIZE_MAX && b.slot >= bindings.size()))
+                    return fail(ErrorKind::InvalidState, "Missing scratch image binding");
+                if (b.slot == SIZE_MAX)
+                    continue;
+                Slot* pair{};
+                for (auto& cached : _slots)
+                    if (matches(cached.owner, a) && matches(cached.alias, b))
+                    {
+                        pair = &cached;
+                        break;
+                    }
+                if (!pair)
+                {
+                    EX_ASSIGN(pair, createPair(gpu, device, properties, a.extent, mode, a.format, origin, b.extent));
+                    if (!pair)
+                    {
+                        // Keep the inspector's block list in sync with the physical bindings.
+                        const auto independent = b;
+                        b = {SIZE_MAX};
+                        blocks.push_back({independent});
+                        continue;
+                    }
+                    usage.added += pair->owner.allocationBytes();
+                }
+                bindings[a.slot] = &pair->owner;
+                bindings[b.slot] = &pair->alias;
+                usage.images += 2;
+                ++usage.allocations;
+                usage.saved += pair->saved;
+            }
+
+            for (const auto& block : blocks)
+                for (const auto& image : {block.owner, block.alias})
+                {
+                    if (image.slot == SIZE_MAX || bindings[image.slot])
+                        continue;
+                    auto& target = bindings[image.slot];
+                    for (auto& cached : _independent)
+                        if (matches(cached, image))
+                        {
+                            target = &cached;
+                            break;
+                        }
+                    if (!target)
+                        for (auto& cached : _slots)
+                            if (matches(cached.owner, image))
+                            {
+                                target = &cached.owner;
+                                break;
+                            }
+                    if (!target)
+                    {
+                        target = &_independent.emplace_back();
+                        EX_TRY(target->init(device, properties, image.extent, image.format, 1, VK_SAMPLE_COUNT_1_BIT,
+                                            1, mode, VK_IMAGE_USAGE_STORAGE_BIT, origin));
+                        usage.added += target->allocationBytes();
+                    }
+                    ++usage.images;
+                    ++usage.allocations;
+                }
+            return usage;
+        }
+
         // A null slot means that the caller should use independent render targets.
         Result<Slot*> createPair(VkPhysicalDevice gpu, VkDevice device,
                                  const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D extent,
                                  BarrierMode mode, VkFormat format = hdr,
-                                 std::source_location origin = std::source_location::current())
+                                 std::source_location origin = std::source_location::current(),
+                                 VkExtent2D aliasExtent = {})
         {
             if (mode == BarrierMode::Core)
                 return nullptr;
@@ -114,7 +200,10 @@ namespace Eugenix::Vulkan
             if (status == VK_ERROR_FORMAT_NOT_SUPPORTED)
                 return nullptr;
             EX_TRY(checkResult(status, "vkGetPhysicalDeviceImageFormatProperties"));
+            if (!aliasExtent.width)
+                aliasExtent = extent;
             if (extent.width > limits.maxExtent.width || extent.height > limits.maxExtent.height ||
+                aliasExtent.width > limits.maxExtent.width || aliasExtent.height > limits.maxExtent.height ||
                 !(limits.sampleCounts & ci.samples))
                 return nullptr;
 
@@ -124,7 +213,8 @@ namespace Eugenix::Vulkan
             for (auto* target : {&slot.owner, &slot.alias})
             {
                 target->device = device;
-                target->extent = extent;
+                target->extent = target == &slot.owner ? extent : aliasExtent;
+                ci.extent = {target->extent.width, target->extent.height, 1};
                 target->format = ci.format;
                 target->mode = mode;
                 EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &target->image), "vkCreateImage (transient)"));
@@ -142,6 +232,7 @@ namespace Eugenix::Vulkan
                 // Both images are bound at offset zero, aligned for either requirement.
                 shared.memoryTypeBits &= req.memoryRequirements.memoryTypeBits;
                 shared.size = std::max(shared.size, req.memoryRequirements.size);
+                slot.saved += req.memoryRequirements.size;
             }
             constexpr auto flags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
             if (!findMemoryType(properties, shared.memoryTypeBits, flags))
@@ -150,6 +241,8 @@ namespace Eugenix::Vulkan
                 return nullptr;
             }
 
+            slot.saved -= shared.size;
+            ci.extent = {extent.width, extent.height, 1};
             const Memory::Resource resource{.kind = Memory::Kind::Image, .image = slot.owner.image,
                                             .extent = ci.extent, .origin = origin, .alias = slot.alias.image};
             EX_ASSIGN(slot.owner.memory, allocateMemory(device, properties, shared, flags, resource));
