@@ -20,7 +20,7 @@ def capture(exe, root, mode, native):
     env = settings(root, "direct:deferred", options)
     cycle = ["ao"] * 3 + ["bloom"] * 3
     actions = cycle * 2 + ["ao", "ao"]
-    env.update(EUGENIX_BISTRO_ALIASING="on", EUGENIX_BISTRO_IMAGE_CACHE=mode,
+    env.update(EUGENIX_BISTRO_ALIASING="on", EUGENIX_BISTRO_IMAGE_CACHE=mode, EUGENIX_BISTRO_IMAGE_BUDGET="off",
                EUGENIX_BISTRO_EFFECT_REPLAY=",".join(actions))
     # Each control restarts the tour. Capture frame 83 of the final spatial GTAO run.
     frame = 8 * len(actions) + 83

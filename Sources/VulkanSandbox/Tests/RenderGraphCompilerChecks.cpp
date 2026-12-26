@@ -4,6 +4,7 @@
 #include "GfxBenchmark/PyramidGraph.h"
 #include "GfxBenchmark/FrameImageLayouts.h"
 #include "Render/Vulkan/GraphImageCache.h"
+#include "Render/Vulkan/GraphImageBudget.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -542,6 +543,55 @@ int main()
     CHECK(Cache::assign({{{tiny}}}, cachedSizes, cached)[0].region == SIZE_MAX);
     CHECK(!cached[0].accepts({{129, 16, 2}}) && !cached[0].accepts({{64, 32, 2}}));
     CHECK(!cached[0].accepts({{64, 16, 1}}) && !cached[0].accepts({{64, 16, 2}, false, true}));
+
+    // Freeing the largest heap requires passing over an otherwise exact match.
+    Cache::Region pressure[]{{128, 0, 1, false, false, {{large.extent, format}}, 0, 256},
+                             {128, 0, 1, false, true, {{tiny.extent, format}}, 0, 256},
+                             {64, 0, 1, false, false, {{small.extent, format}}, 1, 512}};
+    assignment = Cache::assign({{{large}}, {{small}}}, cachedSizes, pressure);
+    CHECK(assignment[1].region == 2);
+    assignment = Cache::assign({{{large}}, {{small}}}, cachedSizes, pressure, 256);
+    CHECK(assignment[0].region == 0 && assignment[1].region == 1 && assignment[1].missing == 1);
+    pressure[1].extend = false;
+    assignment = Cache::assign({{{large}}, {{small}}}, cachedSizes, pressure, 1);
+    CHECK(assignment[0].region == 0 && assignment[1].region == 2);
+
+    // The automatic cap reserves driver headroom, without subtracting resident heaps twice.
+    using Budget = GraphImageBudget;
+    const auto automatic = Budget::Policy::parse("auto");
+    CHECK(automatic && automatic->automatic && automatic->limit(0, 0, 0) == 64 * Budget::MiB);
+    CHECK(automatic->limit(1000, 980, 100) == 20 && automatic->limit(1000, 950, 30) == 0);
+    CHECK(automatic->limit(1000, 10, 200) == 900);
+    CHECK(Budget::Policy::parse("") && Budget::Policy::parse("off")->limit(1000, 999, 0) == UINT64_MAX);
+    const auto fixedBudget = Budget::Policy::parse("16");
+    CHECK(fixedBudget && fixedBudget->limit(1000, 980, 100) == 16 * Budget::MiB);
+    for (const auto* invalid : {"0", "-1", "1.5", "16MiB", "17592186044416", "unknown"})
+        CHECK(!Budget::Policy::parse(invalid));
+
+    // Slot 0 has retired. The second heap is still in flight on slot 1.
+    Budget timeline;
+    CHECK(timeline.record(0) == 1 && timeline.record(1) == 2);
+    Budget::Entry resident[]{{4, 20, 2}, {7, 10, 1}, {9, 40, 3}};
+    CHECK(timeline.victims(resident, 70).empty());
+    timeline.complete(0);
+    CHECK(timeline.record(0) == 3);
+    const auto ready = timeline.victims(resident, 70);
+    CHECK(ready.size() == 1 && ready.front().heap == 7);
+    timeline.complete(1);
+    CHECK(timeline.victims(resident, 0).empty());
+    const auto oldest = timeline.victims(resident, 10);
+    CHECK(oldest.size() == 1 && oldest.front().heap == 7);
+    const auto both = timeline.victims(resident, 11);
+    CHECK(both.size() == 2 && both.back().heap == 4);
+    timeline.complete(0);
+    // Even after the last fence, the current plan must survive unchanged.
+    CHECK(timeline.completed == 3 && timeline.victims(resident, UINT64_MAX).size() == 2);
+    timeline = {};
+    timeline.complete(1);
+    CHECK(!timeline.issued && !timeline.completed);
+    CHECK(timeline.record(0) == 1);
+    timeline.complete(0);
+    CHECK(timeline.victims(resident, 70).empty());
 
     // Place strict alignments first. Only the common device-local memory types survive.
     using Heap = GraphImageHeap;

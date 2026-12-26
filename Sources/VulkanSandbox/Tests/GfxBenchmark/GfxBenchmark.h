@@ -911,6 +911,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!imageCache.empty() && imageCache != "auto" && imageCache != "prefix")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_CACHE must be auto or prefix");
             _reuseScratch = _optimizeScratch && imageCache != "prefix";
+            EX_ASSIGN(_scratchPolicy, GraphImageBudget::Policy::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET")));
             if (_visualTest)
             {
                 const auto replay = Bistro::environment("EUGENIX_BISTRO_EFFECT_REPLAY");
@@ -918,9 +919,14 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     const auto end = remaining.find(',');
                     const auto action = remaining.substr(0, end);
-                    if (action != "ao" && action != "bloom")
-                        return fail(ErrorKind::Initialization, "Expected ao or bloom in EUGENIX_BISTRO_EFFECT_REPLAY");
-                    _effectReplay.push_back(action == "ao" ? Effect::AO : Effect::Bloom);
+                    if (action == "ao")
+                        _effectReplay.push_back(Effect::AO);
+                    else if (action == "bloom")
+                        _effectReplay.push_back(Effect::Bloom);
+                    else if (action == "blur")
+                        _effectReplay.push_back(Effect::Blur);
+                    else
+                        return fail(ErrorKind::Initialization, "Expected ao, bloom or blur in EUGENIX_BISTRO_EFFECT_REPLAY");
                     if (end == std::string_view::npos)
                         break;
                     remaining.remove_prefix(end + 1);
@@ -1754,6 +1760,9 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchUsage = {};
             _scratchStats = {};
             _scratchResident = 0;
+            _scratchBudget = {};
+            _scratchEvictions = 0;
+            _scratchFreed = 0;
             _targetSets = {};
             _targets = nullptr;
             _taaHistory = {};
@@ -1771,6 +1780,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (_targets && next == _activeLevel)
                 return {};
 
+            // Scratch views are borrowed from the current plan. A dormant DRS
+            // level may outlive their heap and will bind fresh views on return.
+            if (_targets && _planScratch)
+            {
+                _targets->air = _targets->aoRaw = _targets->lens = nullptr;
+                _targets->bloom.fill(nullptr);
+            }
             _activeLevel = next;
             _targets = &_targetSets[next];
             // Reprojection at display resolution and camera/object motion survive.
@@ -2194,11 +2210,43 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _profiler.memory.local = DeviceLocalMemory::query(_physicalDevice, _deviceMemoryProperties,
                                                               _config.vulkan.memoryBudget);
+            const auto& local = _profiler.memory.local;
+            const auto limit = _scratchPolicy.limit(local.budget, local.usage, _scratchResident);
+            if (limit < _scratchLimit && _scratchUsage.bytes > limit)
+                _scratchTarget = nullptr; // Retry placement if driver headroom shrank.
+            _scratchLimit = limit;
             _nextMemoryUpdate = glfwGetTime() + .5;
+        }
+
+        void collectScratch()
+        {
+            _scratchBudget.complete(_frameIndex);
+            if (_scratchPolicy.automatic && _config.vulkan.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
+                refreshMemory();
+            if (_scratchResident <= _scratchLimit || _scratchResident <= _scratchUsage.bytes)
+                return;
+
+            const auto evicted = _scratchPool.trim(_scratchBudget, _scratchResident - _scratchLimit);
+            // Drop host keys before the driver can recycle any view handles.
+            if (!evicted.empty() && heaps)
+                heaps->invalidate();
+            for (const auto& entry : evicted)
+            {
+                _profiler.memory.targets -= entry.bytes;
+                _scratchResident -= entry.bytes;
+                _scratchFreed += entry.bytes;
+                ++_scratchEvictions;
+                std::printf("Bistro image eviction | heap=%zu bytes=%llu last=%llu completed=%llu issued=%llu "
+                            "resident=%llu active=%llu limit=%llu\n",
+                            entry.heap + 1, entry.bytes, entry.lastUse, _scratchBudget.completed, _scratchBudget.issued,
+                            _scratchResident, _scratchUsage.bytes, _scratchLimit);
+            }
         }
 
         void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
+            if (_optimizeScratch)
+                collectScratch();
             auto& meter = _exposureSlots[_frameIndex];
             if (meter.pending)
             {
@@ -2648,7 +2696,7 @@ namespace Eugenix::Vulkan::Tutorial
                 changeLighting();
             }
             _previewDelta = std::clamp(dt, 0.f, .25f);
-            if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Comma, false))
+            if (useCameraEffects() && (effect == Effect::Blur || (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Comma, false))))
             {
                 if (io.KeyShift)
                     _blur.select((_blur.preset + 1) % IM_ARRAYSIZE(_blur.names));
@@ -7022,7 +7070,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             std::array<Texture*, F::ImageCount> slots{};
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
-                                                               imageBarriers, _scratchBlocks, slots, _packScratch, _reuseScratch));
+                                                               imageBarriers, _scratchBlocks, slots, _packScratch, _reuseScratch,
+                                                               _scratchResident > _scratchLimit ? _scratchLimit : UINT64_MAX));
             _targets->air = slots[F::Air];
             _targets->aoRaw = slots[F::AORaw];
             for (size_t i = 0; i < BloomGraph::levels; ++i)
@@ -7050,6 +7099,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro image cache %s | reused=%zu hits=%zu extended=%zu added=%llu resident=%llu\n",
                             _reuseScratch ? "auto" : "prefix", usage.reused, usage.hits, usage.extended,
                             usage.added, _scratchResident);
+            if (_optimizeScratch)
+                std::printf("Bistro image budget %s | limit=%llu active=%llu resident=%llu evicted=%zu freed=%llu\n",
+                            scratchBudgetMode(), _scratchLimit, usage.bytes, _scratchResident, _scratchEvictions, _scratchFreed);
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
                         "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
                         mode, usage.images, usage.ranges.size(),
@@ -7076,6 +7128,11 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        const char* scratchBudgetMode() const
+        {
+            return _scratchPolicy.automatic ? "auto" : _scratchLimit == UINT64_MAX ? "off" : "fixed";
+        }
+
         void scratchPanel() const
         {
             const auto& usage = _scratchUsage;
@@ -7099,6 +7156,13 @@ namespace Eugenix::Vulkan::Tutorial
                                     Bistro::VideoMemory::mib(_scratchResident));
                 hovered |= ImGui::IsItemHovered();
             }
+            if (_optimizeScratch && _scratchLimit != UINT64_MAX)
+            {
+                ImGui::TextDisabled("Cache budget |   %s %.2f MiB   %zu evicted   %.2f MiB freed",
+                                    scratchBudgetMode(), Bistro::VideoMemory::mib(_scratchLimit), _scratchEvictions,
+                                    Bistro::VideoMemory::mib(_scratchFreed));
+                hovered |= ImGui::IsItemHovered();
+            }
             if (!hovered)
                 return;
             ImGui::BeginTooltip();
@@ -7108,7 +7172,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (_optimizeScratch)
                 ImGui::TextUnformatted("Optimizer compares cold heaps. Image pool includes cached bindings.");
             ImGui::Text("Padding   %llu B", usage.padding);
-            ImGui::Text("Cached until resize   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident));
+            ImGui::Text("Inactive heaps   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident - usage.bytes));
+            if (_optimizeScratch && _scratchResident > _scratchLimit)
+                ImGui::TextUnformatted("Over budget. Active and in-flight heaps stay resident.");
             for (size_t i = 0; i < _scratchBlocks.size(); ++i)
             {
                 const auto& block = _scratchBlocks[i];
@@ -7342,6 +7408,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> recordFrameGraph(const Params& p, float focalPixels, float phase, Bistro::Visibility& visibility)
         {
             EX_TRY(prepareFrameGraph());
+            if (_optimizeScratch)
+                _scratchPool.touch(_scratchUsage, _scratchBudget.record(_frameIndex));
             const bool indirect = _frameKey->culling.has_value();
             Bistro::IndirectFrame empty{};
             auto& slot = indirect ? _indirectFrames[_frameIndex] : empty;
@@ -7630,13 +7698,17 @@ namespace Eugenix::Vulkan::Tutorial
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
         bool _planScratch{}, _shareScratch{}, _packScratch{}, _multiScratch{};
-        enum class Effect { None, AO, Bloom };
+        enum class Effect { None, AO, Bloom, Blur };
         std::deque<Effect> _effectReplay;
         bool _optimizeScratch{}, _reuseScratch{}, _scratchDRS{};
         GraphImageOptimizer::Stats _scratchStats{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
-        VkDeviceSize _scratchResident{};
+        GraphImageBudget::Policy _scratchPolicy;
+        GraphImageBudget _scratchBudget;
+        size_t _scratchEvictions{};
+        VkDeviceSize _scratchLimit = GraphImageBudget::defaultLimit;
+        VkDeviceSize _scratchResident{}, _scratchFreed{};
         std::vector<GraphImageLayouts::Allocation> _scratchBlocks;
         TransientImagePool::Usage _scratchUsage{};
         bool _aliasing{}, _graphAliasing{};

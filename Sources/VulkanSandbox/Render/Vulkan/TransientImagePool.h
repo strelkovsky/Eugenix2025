@@ -1,6 +1,9 @@
 #pragma once
 
 #include <deque>
+#include <list>
+#include <memory>
+#include "GraphImageBudget.h"
 #include <span>
 #include <vector>
 #include "GraphImageCache.h"
@@ -154,7 +157,8 @@ namespace Eugenix::Vulkan
         Result<Usage> bindScratch(VkPhysicalDevice gpu, VkDevice device,
                                   const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
                                   std::vector<GraphImageLayouts::Allocation>& blocks, std::span<Texture*> bindings,
-                                  bool pack, bool reuse, std::source_location origin = std::source_location::current())
+                                  bool pack, bool reuse, VkDeviceSize limit,
+                                  std::source_location origin = std::source_location::current())
         {
             Usage usage;
             std::ranges::fill(bindings, nullptr);
@@ -170,6 +174,7 @@ namespace Eugenix::Vulkan
                     return fail(ErrorKind::InvalidState, "Empty scratch region");
 
             std::vector<GraphImageCache::Region> cache;
+            std::vector<Slot*> cachedSlots;
             std::vector<GraphImageCache::Match> assignment;
             if (reuse)
             {
@@ -177,17 +182,20 @@ namespace Eugenix::Vulkan
                 {
                     if (slot.heap == SIZE_MAX)
                         return fail(ErrorKind::InvalidState, "Unbound scratch cache entry");
-                    GraphImageCache::Region entry{slot.region.requirements.size, slot.offset, _heaps[slot.heap].type,
+                    GraphImageCache::Region entry{slot.region.requirements.size, slot.offset, _heaps[slot.heap]->type,
                                                   slot.region.display, slot.owner._region && !slot.region.dedicated};
                     for (size_t j = 0; j < slot.size(); ++j)
                         entry.views.push_back({slot.image(j).extent, slot.image(j).format});
+                    entry.heap = slot.heap;
+                    entry.heapBytes = _heaps[slot.heap]->bytes;
                     cache.push_back(std::move(entry));
+                    cachedSlots.push_back(&slot);
                 }
                 for (const auto& block : blocks)
                     for (const auto& image : block.images)
                         if (image.slot >= _sizes.size())
                             return fail(ErrorKind::InvalidState, "Missing cache image requirements");
-                assignment = GraphImageCache::assign(blocks, _sizes, cache);
+                assignment = GraphImageCache::assign(blocks, _sizes, cache, limit);
             }
 
             auto order = GraphImageOptimizer::bindingOrder(blocks);
@@ -203,7 +211,7 @@ namespace Eugenix::Vulkan
                 GraphImageCache::Match* match = index < assignment.size() ? &assignment[index] : nullptr;
                 if (match && match->region != SIZE_MAX)
                 {
-                    slot = &_slots[match->region];
+                    slot = cachedSlots[match->region];
                     for (size_t j = 0; j < group.size(); ++j)
                     {
                         if (match->views[j] != SIZE_MAX)
@@ -219,7 +227,7 @@ namespace Eugenix::Vulkan
                         EX_ASSIGN(actual, prepareImage(gpu, device, mode, group[j], &slot->state, image));
                         if (!cache[match->region].accepts(actual))
                             return fail(ErrorKind::InvalidState, "Cached image requirements changed");
-                        const auto memory = _heaps[slot->heap].memory;
+                        const auto memory = _heaps[slot->heap]->memory;
                         EX_TRY(image.bindImage(memory, slot->offset));
                         Memory::Tracker::imageBound(device, memory, {image.image, slot->offset, image.bindingBytes()});
                         ++usage.extended;
@@ -293,7 +301,14 @@ namespace Eugenix::Vulkan
                         resource.images.push_back({slot.image(j).image, offset, slot.image(j).bindingBytes()});
                 }
                 resource.image = resource.images.front().image;
-                auto& heap = _heaps.emplace_back();
+                // Recycle vacant indices without renumbering surviving bindings.
+                size_t heapIndex = 0;
+                while (heapIndex < _heaps.size() && _heaps[heapIndex])
+                    ++heapIndex;
+                if (heapIndex == _heaps.size())
+                    _heaps.emplace_back();
+                _heaps[heapIndex] = std::make_unique<Heap>();
+                auto& heap = *_heaps[heapIndex];
                 heap.device = device;
                 heap.bytes = block.requirements.size;
                 heap.padding = block.padding;
@@ -304,7 +319,7 @@ namespace Eugenix::Vulkan
                 for (auto [index, offset] : block.placements)
                 {
                     auto& slot = *pending[index];
-                    slot.heap = _heaps.size() - 1;
+                    slot.heap = heapIndex;
                     slot.offset = offset;
                     for (size_t j = 0; j < slot.size(); ++j)
                         EX_TRY(slot.image(j).bindImage(heap.memory, offset));
@@ -319,11 +334,34 @@ namespace Eugenix::Vulkan
                 {
                     seen[slot->heap] = true;
                     ++usage.allocations;
-                    usage.bytes += _heaps[slot->heap].bytes;
-                    usage.padding += _heaps[slot->heap].padding;
+                    usage.bytes += _heaps[slot->heap]->bytes;
+                    usage.padding += _heaps[slot->heap]->padding;
                 }
             }
             return usage;
+        }
+
+        // Mark every recording, including frames that reuse the same compiled plan.
+        void touch(const Usage& usage, uint64_t submission)
+        {
+            for (const auto& range : usage.ranges)
+                _heaps[range.heap]->lastUse = submission;
+        }
+
+        std::vector<GraphImageBudget::Entry> trim(const GraphImageBudget& budget, VkDeviceSize excess)
+        {
+            std::vector<GraphImageBudget::Entry> entries;
+            for (size_t i = 0; i < _heaps.size(); ++i)
+                if (const auto& heap = _heaps[i])
+                    entries.push_back({i, heap->bytes, heap->lastUse});
+            auto victims = budget.victims(entries, excess);
+            for (const auto& victim : victims)
+            {
+                // All views and alias states must die before their backing memory.
+                _slots.remove_if([&](const Slot& slot) { return slot.heap == victim.heap; });
+                _heaps[victim.heap].reset();
+            }
+            return victims;
         }
 
         // A null slot means that the caller should use independent render targets.
@@ -445,6 +483,7 @@ namespace Eugenix::Vulkan
             VkDeviceMemory memory{};
             VkDeviceSize bytes{}, padding{};
             uint32_t type{};
+            uint64_t lastUse{};
             Heap() = default;
             Heap(const Heap&) = delete;
             Heap& operator=(const Heap&) = delete;
@@ -461,8 +500,9 @@ namespace Eugenix::Vulkan
         std::vector<GraphImageOptimizer::Requirements> _sizes;
 
         // Destroy all images and views before releasing their backing memory.
-        std::deque<Heap> _heaps;
-        std::deque<Slot> _slots;
+        std::vector<std::unique_ptr<Heap>> _heaps;
+        // Erasing an idle region must not move any live Texture or AliasState.
+        std::list<Slot> _slots;
         std::deque<Texture> _independent;
     };
 } // namespace Eugenix::Vulkan

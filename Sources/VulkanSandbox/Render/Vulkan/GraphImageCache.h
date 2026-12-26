@@ -20,6 +20,8 @@ namespace Eugenix::Vulkan
             uint32_t type;
             bool display, extend;
             std::vector<Shape> views;
+            size_t heap{};
+            VkDeviceSize heapBytes{};
 
             bool accepts(const GraphImageHeap::Region& alias) const
             {
@@ -39,11 +41,10 @@ namespace Eugenix::Vulkan
 
         static std::vector<Match> assign(const GraphImageOptimizer::Blocks& blocks,
                                          std::span<const GraphImageOptimizer::Requirements> sizes,
-                                         std::span<const Region> cache)
+                                         std::span<const Region> cache, VkDeviceSize limit = UINT64_MAX)
         {
-            std::vector<Match> result(blocks.size());
             if (cache.empty())
-                return result;
+                return std::vector<Match>(blocks.size());
 
             std::vector<std::vector<Match>> choices(blocks.size());
             std::vector<VkDeviceSize> cost(blocks.size());
@@ -103,8 +104,65 @@ namespace Eugenix::Vulkan
             // reroute a previous assignment only if it can still be satisfied.
             auto order = GraphImageOptimizer::bindingOrder(blocks);
             std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return cost[a] > cost[b]; });
-            std::vector<size_t> owner(cache.size(), SIZE_MAX);
-            std::vector<bool> seen(cache.size());
+            std::vector<bool> allowed(cache.size(), true);
+            auto result = match(choices, order, allowed);
+            if (limit == UINT64_MAX)
+                return result;
+
+            // Prefer a complete assignment on fewer heaps under pressure. Removing
+            // an entire heap is useful only when no new allocation is required.
+            std::vector<size_t> active;
+            VkDeviceSize bytes = 0;
+            for (const auto& item : result)
+            {
+                if (item.region == SIZE_MAX)
+                    return result;
+                const auto& region = cache[item.region];
+                if (std::ranges::none_of(active, [&](size_t i) { return cache[i].heap == region.heap; }))
+                {
+                    active.push_back(item.region);
+                    bytes += region.heapBytes;
+                }
+            }
+            if (bytes <= limit)
+                return result;
+
+            std::stable_sort(active.begin(), active.end(), [&](size_t a, size_t b)
+            {
+                return cache[a].heapBytes > cache[b].heapBytes;
+            });
+            for (size_t i = 0; i < cache.size(); ++i)
+                allowed[i] = std::ranges::any_of(active, [&](size_t j) { return cache[i].heap == cache[j].heap; });
+            for (size_t index : active)
+            {
+                const auto allowHeap = [&](bool enabled)
+                {
+                    for (size_t i = 0; i < cache.size(); ++i)
+                        if (cache[i].heap == cache[index].heap)
+                            allowed[i] = enabled;
+                };
+                allowHeap(false);
+                auto compact = match(choices, order, allowed);
+                if (std::ranges::any_of(compact, [](const Match& item) { return item.region == SIZE_MAX; }))
+                {
+                    allowHeap(true);
+                    continue;
+                }
+                result = std::move(compact);
+                bytes -= cache[index].heapBytes;
+                if (bytes <= limit)
+                    break;
+            }
+            return result;
+        }
+
+      private:
+        static std::vector<Match> match(const std::vector<std::vector<Match>>& choices,
+                                        std::span<const size_t> order, const std::vector<bool>& allowed)
+        {
+            std::vector<Match> result(choices.size());
+            std::vector<size_t> owner(allowed.size(), SIZE_MAX);
+            std::vector<bool> seen(allowed.size());
             for (auto index : order)
             {
                 const auto place = [&](auto&& self, size_t i, bool extend) -> bool
@@ -112,7 +170,7 @@ namespace Eugenix::Vulkan
                     for (const auto& option : choices[i])
                     {
                         const auto j = option.region;
-                        if (seen[j] || (!extend && option.missing))
+                        if (!allowed[j] || seen[j] || (!extend && option.missing))
                             continue;
                         seen[j] = true;
                         if (owner[j] != SIZE_MAX && !self(self, owner[j], extend))
