@@ -343,9 +343,10 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         // Reuse a single material and uniform binding for multiple disjoint index ranges.
-        void drawIndexedBound(uint32_t n, uint32_t instances, uint32_t first, int base)
+        void drawIndexedBound(uint32_t n, uint32_t instances, uint32_t first, int base,
+                              uint32_t firstInstance = 0)
         {
-            issueIndexed(cmd, n, instances, first, base, 0);
+            issueIndexed(cmd, n, instances, first, base, firstInstance);
             _stats.draw(n, instances, active->inputTopology());
         }
         Result<> present() override

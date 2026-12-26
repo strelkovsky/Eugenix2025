@@ -220,6 +220,7 @@ namespace
     {
       public:
         inline static std::filesystem::path scenePath;
+        inline static bool grid{}, spin{}, noInstancing{};
         inline static Capture::Options capture;
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
@@ -245,8 +246,11 @@ namespace
         static int Run(const TestEntry& test, int frames, int inFlight, bool hideUi)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
-            auto app = scenePath.empty() ? test.make(test.title, frames)
-                                         : std::make_shared<GltfViewerApp>(test.title, frames, scenePath);
+            auto app = scenePath.empty() && !grid && !spin
+                     ? test.make(test.title, frames)
+                     : std::make_shared<GltfViewerApp>(test.title, frames, scenePath, grid, spin);
+            if (noInstancing)
+                app->disableInstancing();
             app->configureCapture(capture, test.key, renderDoc);
             app->inspect(resource);
             if (passes)
@@ -396,6 +400,18 @@ int main(int argc, char** argv)
         {
             renderDoc.enabled = true;
             renderDoc.open |= key == "--renderdoc-open";
+            continue;
+        }
+        if (key == "--grid" || key == "--spin" || key == "--no-instancing")
+        {
+            if (!test || test->key != "84")
+            {
+                std::cerr << "Use --grid, --spin and --no-instancing with sample 84.\n";
+                return 2;
+            }
+            TestRunner::grid |= key == "--grid";
+            TestRunner::spin |= key == "--spin";
+            TestRunner::noInstancing |= key == "--no-instancing";
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")

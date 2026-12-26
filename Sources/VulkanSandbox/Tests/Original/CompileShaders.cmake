@@ -177,7 +177,7 @@ file(READ "${bistro}/BistroShadowHistory.glsl" shadowHistory)
 file(READ "${bistro}/BistroShadowSampling.glsl" shadowSampling)
 file(READ "${bistro}/BistroRayUV.glsl" rayUV)
 file(READ "${bistro}/BistroOpacity.glsl" opacityHeader)
-foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroScenePresent.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
+foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro.frag BistroScenePresent.frag BistroDeferred.frag BistroShadow.vert BistroShadow.frag
                       BistroHeight.frag BistroCloudNoise.frag BistroCloudShadow.frag BistroSkyView.frag BistroSky.vert BistroSky.frag BistroRain.vert BistroRain.frag BistroDroplets.frag
                       BistroHistogram.comp BistroExposure.comp BistroGrade.comp
                       BistroDofPrefilter.frag BistroBokeh.frag BistroDofResolve.frag
@@ -262,6 +262,10 @@ foreach(name IN ITEMS Bistro.vert Bistro.task Bistro.mesh Bistro.frag BistroScen
         set(stage "${CMAKE_MATCH_1}")
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS" indexed "${source}")
         compile_stage("BistroBindless.${stage}" "${indexed}")
+    endif()
+    if(name STREQUAL "BistroGltf.vert")
+        string(REPLACE "#version 460" "#version 460\n#define SHADOW_PASS" gltfShadow "${source}")
+        compile_stage("BistroGltfShadow.vert" "${gltfShadow}")
     endif()
     if(name STREQUAL "Bistro.vert" OR name STREQUAL "BistroShadow.vert")
         string(REPLACE "#version 460" "#version 460\n#define PACKED_VERTICES" packed "${source}")

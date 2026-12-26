@@ -7,9 +7,10 @@ namespace Eugenix::Vulkan::Tutorial
     class GltfViewerApp final : public RasterLesson
     {
       public:
-        GltfViewerApp(const char* title, int frames, fs::path file = {}) : RasterLesson(title, frames),
-            _file(file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
-                               : std::move(file))
+        GltfViewerApp(const char* title, int frames, fs::path file = {}, bool grid = false, bool spin = false)
+            : RasterLesson(title, frames), _grid(grid), _spin(spin),
+              _file(file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
+                                 : std::move(file))
         {
             _config.window = {title, 1440, 900};
             _config.vulkan.demoteToHelper = true;
@@ -49,17 +50,27 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root));
             EX_ASSIGN(_shadow, texture({2048, 2048}, VK_FORMAT_D32_SFLOAT));
 
-            _nodes = scene->nodes.size();
-            _meshes = scene->meshes.size();
+            _treeSize = _scene.graph.size();
+            _objectCount = _scene.objects.size();
+            for (size_t i = 0; i < _treeSize; ++i)
+                _edits.push_back({_scene.graph[i].local});
+            EX_TRY(layoutGrid());
             _images = scene->images.size();
             std::printf("glTF scene | %zu nodes | %zu meshes | %zu instances | %zu materials | %zu images\n",
-                        _nodes, _meshes, _scene.primitives.size(), _scene.materials.size(), _images);
+                        scene->nodes.size(), _scene.ranges.size(), _scene.objects.size(), _scene.materials.size(), _images);
+            std::printf("glTF geometry | %u vertices | %u indices\n", _scene.vertexCount, _scene.indexCount);
             return {};
         }
 
         void update(float dt) override
         {
             moveCamera(_camera, dt);
+            if (_spin)
+            {
+                auto& angle = _edits[_selected].rotation.y;
+                angle = std::fmod(angle + 35.f * dt, 360.f);
+                apply(_selected);
+            }
         }
 
         Result<> drawSample() override
@@ -72,7 +83,15 @@ namespace Eugenix::Vulkan::Tutorial
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
-            return _renderer.forward(*this, _scene, view, {sun, light}, _shadow, _draws);
+            EX_TRY(_renderer.forward(*this, _scene, view, {sun, light}, _shadow, _draws));
+            if (!_reported)
+            {
+                const auto& stats = _scene.stats;
+                std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
+                            _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
+                _reported = true;
+            }
+            return {};
         }
 
         Result<> present() override
@@ -82,15 +101,153 @@ namespace Eugenix::Vulkan::Tutorial
             return fullscreen("BistroScenePresent.frag", {.textures = {result}}, push);
         }
 
+        struct Edit
+        {
+            mat4 rest;
+            vec3 translation{0}, rotation{0}, scaling{1};
+            bool visible = true;
+        };
+
+        // Preserve the imported matrix (including shear) and apply editable local deltas.
+        void apply(size_t id)
+        {
+            auto& graph = _scene.graph;
+            const auto& edit = _edits[id];
+            const bool root = !graph[id].parent;
+            mat4 placement(1.f);
+            if (root && _grid)
+            {
+                const auto cell = id / _treeSize;
+                const int slot = cell == 0 ? 4 : int(cell <= 4 ? cell - 1 : cell);
+                const vec3 center{1.25f * (slot % 3 - 1), 1.1f * (1 - slot / 3), 0};
+                placement = scale(translate(placement, center), vec3(.30f));
+            }
+
+            const auto rotation = mat4_cast(quat(radians(edit.rotation)));
+            const auto offset = translate(mat4(1), edit.translation);
+            // The synthetic root rotates the fitted scene around its center, not the file origin.
+            const auto local = root ? scale(offset * rotation, edit.scaling) * edit.rest
+                                    : scale(offset * edit.rest * rotation, edit.scaling);
+            graph.setLocal(id, placement * local);
+            graph.setVisible(id, edit.visible && (!root || id == 0 || _grid));
+        }
+
+        Result<> layoutGrid()
+        {
+            auto& graph = _scene.graph;
+            if (_grid && graph.size() == _treeSize)
+            {
+                // Duplicate only nodes and mesh references. The GPU geometry and materials stay shared.
+                for (int copy = 1; copy < 9; ++copy)
+                {
+                    const auto base = graph.size();
+                    for (size_t i = 0; i < _treeSize; ++i)
+                    {
+                        const auto parent = graph[i].parent;
+                        const auto name = i ? graph[i].name : "Copy " + std::to_string(copy);
+                        const auto rest = _edits[i].rest;
+                        if (!graph.add(name, parent ? std::optional(base + *parent) : std::nullopt, rest))
+                            return fail(ErrorKind::InvalidState, "Invalid grid hierarchy");
+                        _edits.push_back({rest});
+                    }
+                    for (size_t i = 0; i < _objectCount; ++i)
+                    {
+                        auto object = _scene.objects[i];
+                        object.node += base;
+                        _scene.objects.push_back(object);
+                    }
+                }
+            }
+
+            if (!_grid && _selected >= _treeSize)
+            {
+                _selected %= _treeSize;
+                _spin = false;
+            }
+            for (size_t i = 0; i < graph.size(); i += _treeSize)
+                apply(i);
+            return {};
+        }
+
+        void nodeEditor()
+        {
+            const auto& graph = _scene.graph;
+            const auto label = [&](size_t id)
+            {
+                const auto& node = graph[id];
+                return std::to_string(id) + "  " + (node.name.empty() ? "Node" : node.name);
+            };
+            const auto count = _grid ? graph.size() : _treeSize;
+            if (ImGui::BeginCombo("Node", label(_selected).c_str()))
+            {
+                ImGuiListClipper clipper;
+                clipper.Begin(int(count));
+                while (clipper.Step())
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(label(i).c_str(), size_t(i) == _selected))
+                        {
+                            _selected = i;
+                            _spin = false;
+                        }
+                        ImGui::PopID();
+                    }
+                ImGui::EndCombo();
+            }
+
+            const auto parent = graph[_selected].parent;
+            if (parent)
+            {
+                if (ImGui::SmallButton("Parent"))
+                {
+                    _selected = *parent;
+                    _spin = false;
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("%zu", *parent);
+            }
+
+            auto& edit = _edits[_selected];
+            bool changed = ImGui::Checkbox("Visible", &edit.visible);
+            ImGui::SameLine();
+            ImGui::Checkbox("Spin Y", &_spin);
+            changed |= ImGui::DragFloat3("Offset", value_ptr(edit.translation), .01f);
+            changed |= ImGui::DragFloat3("Rotation", value_ptr(edit.rotation), .5f);
+            changed |= ImGui::DragFloat3("Scale", value_ptr(edit.scaling), .01f, .01f, 20.f, "%.2f",
+                                         ImGuiSliderFlags_AlwaysClamp);
+            if (ImGui::Button("Reset node"))
+            {
+                _spin = false;
+                edit = Edit{edit.rest};
+                changed = true;
+            }
+            if (changed)
+                apply(_selected);
+        }
+
         Result<> drawGui() override
         {
             ImGui::SetNextWindowPos({16, 16}, ImGuiCond_FirstUseEver);
+            bool changed = false;
             if (ImGui::Begin("glTF Viewer", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
             {
                 ImGui::TextUnformatted(_file.filename().string().c_str());
-                ImGui::Text("%zu nodes  /  %zu meshes  /  %zu instances", _nodes, _meshes, _scene.primitives.size());
-                ImGui::Text("%zu materials  /  %zu images", _scene.materials.size(), _images);
-                ImGui::Text("%u draws  /  %u triangles", _draws.draws, _draws.triangles);
+                const size_t copies = _grid ? 9 : 1;
+                ImGui::Text("%zu nodes  /  %zu meshes  /  %zu instances", copies * _treeSize,
+                            _scene.ranges.size(), copies * _objectCount);
+                ImGui::Text("%zu materials  /  %zu images  /  %u vertices", _scene.materials.size(),
+                            _images, _scene.vertexCount);
+                const auto& stats = _scene.stats;
+                ImGui::Text("Camera   draws %u   visible %u", _draws.draws, stats.visible);
+                ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
+                ImGui::TextDisabled("%u triangles  /  %zu nodes updated", _draws.triangles, stats.changedNodes);
+                changed = ImGui::Checkbox("3 x 3 grid", &_grid);
+                ImGui::SameLine();
+                ImGui::Text("F9 Instancing %s", _stats.queue.autoInstance ? "on" : "off");
+                if (!changed && ImGui::CollapsingHeader("Scene graph", ImGuiTreeNodeFlags_DefaultOpen))
+                    nodeEditor();
+                ImGui::Separator();
                 ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f);
                 ImGui::SliderFloat("Sun height", &_elevation, .1f, 2.f);
                 ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
@@ -99,6 +256,8 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("WASD + right mouse button");
             }
             ImGui::End();
+            if (changed)
+                EX_TRY(layoutGrid());
             return {};
         }
 
@@ -111,12 +270,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {{0, 0, std::max(4.65f, distance)}, {0, 1, 0}, -90.f, 0.f, 2.f, .12f};
         }
 
+        bool _grid{}, _spin{}, _reported{};
         fs::path _file;
-        SceneRenderer _renderer{SceneRenderer::Materials::Gltf};
-        StaticScene _scene;
+        SceneRenderer _renderer;
+        InstancedScene _scene;
+        std::vector<Edit> _edits;
         SceneDrawStats _draws;
         Texture* _shadow{};
-        size_t _nodes{}, _meshes{}, _images{};
+        size_t _treeSize{}, _objectCount{}, _images{}, _selected{};
         static constexpr float verticalFov = 42.f;
         vec3 _extents{};
         Camera _camera;

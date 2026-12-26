@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StaticScene.h"
+#include "InstancedScene.h"
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Render/RenderQueue.h"
 
@@ -28,14 +29,6 @@ namespace Eugenix::Vulkan::Tutorial
     class SceneRenderer
     {
       public:
-        enum class Materials
-        {
-            Bistro,
-            Gltf
-        };
-
-        explicit SceneRenderer(Materials materials = Materials::Bistro) : _materials(materials) {}
-
         enum class Casters
         {
             All,
@@ -75,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 viewProjection; // Vulkan depth [0, 1].
         };
 
-        Result<> uploadGltf(RasterLesson& app, StaticScene& output, const Assets::Gltf::Scene& source,
+        Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1));
 
         Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
@@ -96,32 +89,50 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> forward(RasterLesson& app, const StaticScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats)
         {
-            Params p{};
-            p.vp = view.stableVP;
-            p.eye = view.eye;
-            p.sun = vec4(sun.direction, 0);
-            p.lightVP = sun.viewProjection;
-            p.shadowFilter.w = 1.f;
-            p.positionStep = vec4(1, 1, 1, -1);
-            p.specularAA = 1.f;
+            shadow.program.vertex = "BistroShadow.vert";
+            shadow.program.fragment = "BistroShadow.frag";
+            surface.program.vertex = "Bistro.vert";
+            surface.program.fragment = "BistroProbe.frag";
+            return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, bool depthOnly)
+            {
+                return depthOnly ? drawShadows(app, scene.view(), p, p.lightVP)
+                                 : draw(app, scene.view(), view, shadowMap, stats);
+            });
+        }
 
-            if (_materials == Materials::Gltf)
-                shadow.program.fragment = "BistroGltfShadow.frag";
-            app.select(scene.mesh);
-            app.begin({}, shadowMap);
-            auto casters = drawShadows(app, scene.view(), p, p.lightVP);
-            app.end();
-            if (!casters)
-                return casters;
-            app.sample(shadowMap);
+        Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+                         const Sun& sun, Texture* shadowMap, SceneDrawStats& stats)
+        {
+            stats = {};
+            EX_TRY(scene.update());
+            const auto bytes = 2 * scene.objects.size() * sizeof(InstancedScene::Transform);
+            if (!bytes)
+                return fail(ErrorKind::InvalidState, "No scene instances");
+            if (!scene.stream || scene.stream->size() < bytes)
+            {
+                VkPhysicalDeviceProperties props{};
+                vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+                if (bytes > props.limits.maxStorageBufferRange)
+                    return fail(ErrorKind::Unsupported, "Instance stream exceeds maxStorageBufferRange");
+                EX_ASSIGN(scene.stream, app.frameStorage(bytes));
+                scene.ordered.reserve(2 * scene.objects.size());
+            }
 
-            app.bindings = {.cube = shadowMap};
-            app.start();
-            surface.program.fragment = _materials == Materials::Gltf ? "BistroGltf.frag" : "BistroProbe.frag";
-            surface.params = p;
-            auto rendered = draw(app, scene.view(), view, shadowMap, stats);
-            app.end();
-            return rendered;
+            shadow.program.vertex = "BistroGltfShadow.vert";
+            shadow.program.fragment = "BistroGltfShadow.frag";
+            surface.program.vertex = "BistroGltf.vert";
+            surface.program.fragment = "BistroGltf.frag";
+            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, bool depthOnly)
+            {
+                if (depthOnly)
+                    shadow.params = p;
+                return drawInstances(app, scene, view, shadowMap, stats, depthOnly);
+            }));
+
+            // Commands are recorded but not yet submitted. Upload both visibility lists once.
+            if (!scene.ordered.empty())
+                EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * sizeof(InstancedScene::Transform)));
+            return {};
         }
 
         static Result<> bindMaterial(RasterLesson& app, Pass<Params>& pass, const SceneMaterial& m,
@@ -144,8 +155,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             app.use(surface);
             stats = {};
-            // Transparent draws need a depth key per instance, even with coarse culling enabled.
-            const auto parts = view.byMaterial && _materials != Materials::Gltf ? scene.groups : scene.primitives;
+            const auto parts = view.byMaterial ? scene.groups : scene.primitives;
             auto& queueStats = app._stats.queue;
             _queue.Begin(view.eye, parts.size(), Render::QueueSubmission::Direct,
                          {view.stableVP, Math::Frustum::NearNO, queueStats.frustumCulling, &app._queueDebug});
@@ -168,14 +178,6 @@ namespace Eugenix::Vulkan::Tutorial
             for (auto batch : _queue.Sorted(queueStats) | std::views::chunk_by(sameMaterial))
             {
                 const auto& material = scene.materials[batch.front().material];
-                if (_materials == Materials::Gltf)
-                {
-                    // RenderQueue orders transparent objects back-to-front after all opaque draws.
-                    surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
-                    surface.program.depthWrite = !material.transparent();
-                    app.bindings.textures[5] = material.occlusion;
-                    app.push(material.factors);
-                }
                 EX_TRY(bindMaterial(app, surface, material, shadowMap));
                 uint32_t first = 0, count = 0;
                 for (const auto& item : batch)
@@ -243,8 +245,6 @@ namespace Eugenix::Vulkan::Tutorial
                         shadow.params.material.x = float(foliage);
                         const auto& material = scene.materials[group.material];
                         app.bindings.textures[0] = material.albedo;
-                        if (_materials == Materials::Gltf)
-                            app.push(material.factors);
                         EX_TRY(app.bindDraw());
                         bound = true;
                     }
@@ -264,7 +264,116 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Materials _materials;
+        Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
+                               const Sun& sun, Texture* shadowMap, auto record)
+        {
+            Params p{};
+            p.vp = view.stableVP;
+            p.eye = view.eye;
+            p.sun = vec4(sun.direction, 0);
+            p.lightVP = sun.viewProjection;
+            p.shadowFilter.w = 1.f;
+            p.positionStep = vec4(1, 1, 1, -1);
+            p.specularAA = 1.f;
+
+            app.select(mesh);
+            app.bindings = {};
+            app.begin({}, shadowMap);
+            auto casters = record(p, true);
+            app.end();
+            if (!casters)
+                return casters;
+            app.sample(shadowMap);
+
+            app.bindings = {.cube = shadowMap};
+            app.start();
+            surface.program.blend = Blend::Opaque;
+            surface.program.depthWrite = true;
+            surface.params = p;
+            auto rendered = record(p, false);
+            app.end();
+            return rendered;
+        }
+
+        // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
+        Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+                               Texture* shadowMap, SceneDrawStats& stats, bool depthOnly)
+        {
+            auto& pass = depthOnly ? shadow : surface;
+            app.use(pass);
+            app.bindings.instances = scene.stream;
+            auto& queueStats = app._stats.queue;
+            queueStats.supportsInstancing = true;
+            const auto frustum = depthOnly ? Render::QueueFrustum(pass.params.lightVP, Math::Frustum::NearZO, true)
+                                           : Render::QueueFrustum(view.stableVP, Math::Frustum::NearNO,
+                                                                  queueStats.frustumCulling, &app._queueDebug);
+            _queue.Begin(view.eye, scene.objects.size(), Render::QueueSubmission::Direct, frustum);
+            for (const auto& object : scene.objects)
+            {
+                const auto& node = scene.graph[object.node];
+                const bool transparent = scene.materials[object.material].transparent();
+                if (!node.worldVisible || (depthOnly && transparent))
+                    continue;
+
+                const auto& bounds = scene.ranges[object.mesh].bounds;
+                const auto center = vec3(node.world * vec4(bounds.center, 1));
+                _queue.SubmitBounded({.layer = transparent ? Render::RenderLayer::Transparent
+                                                           : Render::RenderLayer::Opaque,
+                                      .material = object.material, .mesh = object.mesh, .model = node.world,
+                                      .dataIndex = uint32_t(object.node)}, bounds, center);
+            }
+
+            // Keep RenderStats and queue debugging scoped to camera visibility as in the static path.
+            for (const auto batch : _queue.Batches(Render::TransparentOrder::BackToFront,
+                                                   depthOnly ? nullptr : &queueStats))
+            {
+                const auto& first = batch.front();
+                const auto& range = scene.ranges[first.mesh];
+                const auto& material = scene.materials[first.material];
+                const auto start = uint32_t(scene.ordered.size());
+                for (const auto& item : batch)
+                    scene.ordered.push_back(scene.transforms[item.dataIndex]);
+                const auto count = uint32_t(scene.ordered.size()) - start;
+
+                app.push(material.factors);
+                if (depthOnly)
+                {
+                    app.bindings.textures[0] = material.albedo;
+                    EX_TRY(app.bindDraw());
+                }
+                else
+                {
+                    surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
+                    surface.program.depthWrite = !material.transparent();
+                    app.bindings.textures[5] = material.occlusion;
+                    EX_TRY(bindMaterial(app, surface, material, shadowMap));
+                }
+
+                const auto step = queueStats.autoInstance ? count : 1u;
+                for (uint32_t i = 0; i < count; i += step)
+                    app.drawIndexedBound(range.count, step, range.first, 0, start + i);
+
+                if (depthOnly)
+                {
+                    scene.stats.shadowCasters += count;
+                    scene.stats.shadowDraws += count / step;
+                }
+                else
+                {
+                    scene.stats.visible += count;
+                    stats.draws += count / step;
+                    stats.triangles += count * (range.count / 3);
+                    stats.visibleTriangles = stats.triangles;
+                    if (step > 1)
+                    {
+                        ++queueStats.instancedDraws;
+                        queueStats.instancedItems += count;
+                    }
+                }
+            }
+            return {};
+        }
+
         Render::RenderQueue _queue;
     };
 } // namespace Eugenix::Vulkan::Tutorial

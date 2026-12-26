@@ -7,12 +7,9 @@ namespace Eugenix::Vulkan::Tutorial
 {
     // One upload per (image, transfer function, addressing mode). The same image
     // can provide both linear metallic/roughness and occlusion data.
-    inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, StaticScene& output,
+    inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
                                              const Assets::Gltf::Scene& source, const mat4& root)
     {
-        if (_materials != Materials::Gltf)
-            return fail(ErrorKind::InvalidState, "glTF upload requires the glTF material pipeline");
-
         using Key = std::tuple<size_t, bool, bool>;
         std::map<Key, Texture*> cache;
         const auto texture = [&](const Assets::Gltf::Map& map, bool srgb) -> Result<Texture*>
@@ -56,13 +53,56 @@ namespace Eugenix::Vulkan::Tutorial
             target.factors.flags = {uint32_t(m.doubleSided), uint32_t(m.normal.image.has_value()), uint32_t(m.blend), 0};
         }
 
-        std::vector<SceneObject> objects;
-        objects.reserve(source.instances.size());
+        InstancedScene scene;
+        scene.materials = std::move(materials);
+        if (!scene.graph.add("Scene", std::nullopt, root))
+            return fail(ErrorKind::Asset, "Could not create glTF root");
+        for (const auto& node : source.nodes)
+        {
+            const size_t parent = node.parent ? *node.parent + 1 : 0;
+            if (!scene.graph.add(node.name, parent, node.local))
+                return fail(ErrorKind::Asset, "Invalid glTF parent");
+        }
+
+        // Pack each mesh exactly once. Its vertex positions, normals and bounds stay in local space.
+        Geometry::MeshData data;
+        for (const auto& mesh : source.meshes)
+        {
+            if (mesh.indices.empty() || mesh.indices.size() % 3 ||
+                mesh.vertices.size() > UINT32_MAX - data.vertices.size() ||
+                mesh.indices.size() > UINT32_MAX - data.indices.size())
+                return fail(ErrorKind::Asset, "Invalid glTF geometry size");
+            const auto bounds = mesh.Bounds();
+            if (!bounds)
+                return fail(ErrorKind::Asset, "Invalid glTF mesh bounds");
+
+            const auto base = uint32_t(data.vertices.size());
+            scene.ranges.push_back({uint32_t(data.indices.size()), uint32_t(mesh.indices.size()), bounds->box});
+            for (const auto& vertex : mesh.vertices)
+            {
+                const auto n2 = dot(vertex.normal, vertex.normal);
+                if (!std::isfinite(n2) || n2 <= 0.f)
+                    return fail(ErrorKind::Asset, "Invalid glTF vertex normal");
+            }
+            data.vertices.insert(data.vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+            for (auto index : mesh.indices)
+            {
+                if (index >= mesh.vertices.size())
+                    return fail(ErrorKind::Asset, "Invalid glTF index");
+                data.indices.push_back(base + index);
+            }
+        }
         for (const auto& instance : source.instances)
         {
-            objects.push_back({&source.meshes[instance.mesh], uint32_t(instance.material),
-                               root * source.nodes[instance.node].world});
+            if (instance.node >= source.nodes.size() || instance.mesh >= scene.ranges.size() ||
+                instance.material >= scene.materials.size())
+                return fail(ErrorKind::Asset, "Invalid glTF instance");
+            scene.objects.push_back({instance.node + 1, uint32_t(instance.mesh), uint32_t(instance.material)});
         }
-        return upload(app, output, objects, std::move(materials));
+
+        scene.vertexCount = uint32_t(data.vertices.size());
+        EX_TRY(app.uploadGeometry(data, Geometry::VertexFormat::Textured, scene.mesh, scene.indexCount));
+        output = std::move(scene);
+        return {};
     }
 } // namespace Eugenix::Vulkan::Tutorial

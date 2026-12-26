@@ -1,0 +1,83 @@
+#pragma once
+
+#include "RasterLesson.h"
+#include "Render/Vulkan/RenderScene.h"
+#include "Engine/Scene/SceneGraph.h"
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    struct InstancedScene
+    {
+        struct Range
+        {
+            uint32_t first, count;
+            Math::BoundingBox bounds;
+        };
+
+        struct Object
+        {
+            size_t node;
+            uint32_t mesh, material;
+        };
+
+        // std430, binding 2. Store the sign of the determinant in the unused column padding.
+        struct alignas(16) Transform
+        {
+            mat4 world;
+            vec4 normalX, normalY, normalZ;
+        };
+        static_assert(offsetof(Transform, normalX) == 64 && sizeof(Transform) == 112);
+
+        Eugenix::Scene::SceneGraph graph;
+        std::vector<Object> objects;
+        std::vector<SceneMaterial> materials;
+        std::vector<Range> ranges;
+        Mesh mesh;
+        uint32_t vertexCount{}, indexCount{};
+
+        struct Stats
+        {
+            size_t changedNodes{};
+            uint32_t visible{}, shadowCasters{}, shadowDraws{};
+        } stats;
+
+      private:
+        friend class SceneRenderer;
+
+        // Separate slices in the current frame buffer for the two different visibility lists.
+        Buffer* stream{};
+        std::vector<Transform> transforms;
+        std::vector<uint64_t> revisions;
+        std::vector<Transform> ordered;
+
+        Result<> update()
+        {
+            stats = {};
+            stats.changedNodes = graph.update();
+            transforms.resize(graph.size());
+            revisions.resize(graph.size());
+            ordered.clear();
+            for (size_t i = 0; i < graph.size(); ++i)
+            {
+                const auto& node = graph[i];
+                if (revisions[i] == node.revision || !node.worldVisible)
+                    continue;
+
+                const auto linear = mat3(node.world);
+                const auto det = determinant(linear);
+                if (!std::isfinite(det) || det == 0.f)
+                    return fail(ErrorKind::Asset, "Invalid instance transform: " + node.name);
+
+                const auto normals = transpose(inverse(linear));
+                for (int c = 0; c < 3; ++c)
+                    if (!std::isfinite(node.world[3][c]) || any(isnan(normals[c])) || any(isinf(normals[c])))
+                        return fail(ErrorKind::Asset, "Non-finite instance transform: " + node.name);
+
+                revisions[i] = node.revision;
+                transforms[i] = {node.world, vec4(normals[0], det < 0.f ? -1.f : 1.f),
+                                 vec4(normals[1], 0), vec4(normals[2], 0)};
+            }
+            return {};
+        }
+    };
+} // namespace Eugenix::Vulkan::Tutorial

@@ -1,3 +1,5 @@
+layout(location = 3) flat in uint mirrored;
+
 // Same layout in the shadow and forward passes. See MaterialFactors.
 layout(push_constant) uniform GltfMaterial
 {
@@ -9,6 +11,6 @@ layout(push_constant) uniform GltfMaterial
 
 bool rejectGltfSurface(float alpha)
 {
-    return (gltf.flags.x == 0u && !gl_FrontFacing) ||
+    return (gltf.flags.x == 0u && (gl_FrontFacing == (mirrored != 0u))) ||
            alpha * gltf.baseColor.a < gltf.emissionCutoff.w;
 }

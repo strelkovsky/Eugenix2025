@@ -196,6 +196,11 @@ if(BUILD_TESTING)
     target_include_directories(RenderQueueChecks PRIVATE .. ${deps}/glm)
     add_test(NAME SharedRenderQueue COMMAND RenderQueueChecks)
 
+    add_executable(SceneGraphChecks ../Engine/Scene/Tests/SceneGraphChecks.cpp)
+    target_compile_features(SceneGraphChecks PRIVATE cxx_std_23)
+    target_include_directories(SceneGraphChecks PRIVATE .. ${deps}/glm)
+    add_test(NAME SceneGraph COMMAND SceneGraphChecks)
+
     add_executable(SceneChecks ../SandboxCommon/Scenes/Tests/SceneChecks.cpp)
     target_compile_features(SceneChecks PRIVATE cxx_std_23)
     target_include_directories(SceneChecks PRIVATE .. ${deps}/glm)

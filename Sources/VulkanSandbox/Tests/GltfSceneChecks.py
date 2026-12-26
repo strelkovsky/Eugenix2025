@@ -84,10 +84,11 @@ def layers(folder, reverse):
     return path
 
 
-def render(exe, path, error=None, meshes=1):
-    target = path.with_suffix(".png")
+def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=()):
+    target = path.with_name(path.stem + variant + ".png")
+    instances = 18 if "--grid" in options else 2
     process = subprocess.run([exe, "84", "--scene", path.name, "--no-ui", "--visual-test",
-                              "--frames", "6", "--screenshot", target, "--shot-frame", "4"],
+                              "--frames", "10", "--screenshot", target, "--shot-frame", "8", *options],
                              cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
@@ -95,9 +96,29 @@ def render(exe, path, error=None, meshes=1):
     if error:
         if not process.returncode or error not in log:
             raise RuntimeError(log[-2000:])
-    elif process.returncode or f"{meshes} meshes | 2 instances | {meshes} materials | 1 images" not in log:
-        raise RuntimeError(log[-2000:])
+    else:
+        scene = f"{meshes} meshes | {instances} instances | {meshes} materials | 1 images"
+        if process.returncode or any(item not in log for item in (scene, *expected)):
+            raise RuntimeError(log[-3000:])
     return target
+
+
+def check_instancing(exe, path):
+    # The mirrored pair must use the same local vertex/index range even in nine separate trees.
+    geometry = "glTF geometry | 3 vertices | 3 indices"
+    batched = (geometry, "glTF draws | camera 1/18 | shadow 1/18")
+    direct = (geometry, "glTF draws | camera 18/18 | shadow 18/18")
+    grid = render(exe, path, variant="-grid", options=("--grid",), expected=batched)
+    animated = render(exe, path, variant="-animated", expected=batched,
+                      options=("--grid", "--spin", "--frames-in-flight", "2"))
+    separate = render(exe, path, variant="-direct", expected=direct,
+                      options=("--grid", "--spin", "--no-instancing", "--frames-in-flight", "1"))
+    if difference(exe, grid, animated, path.parent / "motion.png", 0, 15)["changed"] < 100:
+        raise RuntimeError("Root rotation did not update child transforms")
+    delta = difference(exe, animated, separate, path.parent / "instances.png", 0, 15)
+    if delta["changed"]:
+        raise RuntimeError(f"Instanced and individual draws differ: {delta}")
+    print("18 instances, 1 draw per pass, animated frames match", flush=True)
 
 
 if __name__ == "__main__":
@@ -106,6 +127,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         external = render(exe, fixture(folder, "nested.gltf"))
+        check_instancing(exe, folder / "nested.gltf")
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)
@@ -117,7 +139,8 @@ if __name__ == "__main__":
             raise RuntimeError(f"No visible geometry: {visible}")
         print("glTF and GLB match", visible, flush=True)
         # Fully transparent BLEND must leave exactly the same background as a rejected mask.
-        blended = render(exe, fixture(folder, "blend.gltf", blend=True))
+        blended = render(exe, fixture(folder, "blend.gltf", blend=True),
+                         expected=("glTF draws | camera 2/2 | shadow 0/0",))
         if difference(exe, masked, blended, folder / "alpha.png", 0, 15)["changed"]:
             raise RuntimeError("BLEND changed the background at zero alpha")
         front = render(exe, layers(folder, False), meshes=2)

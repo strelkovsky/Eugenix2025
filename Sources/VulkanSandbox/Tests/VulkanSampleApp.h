@@ -65,6 +65,7 @@ namespace Eugenix::Vulkan
         }
 
         void hideUi() { _ui.visible = false; }
+        void disableInstancing() { _panel.autoInstance = false; }
 
         void configureCapture(const Capture::Options& options, std::string_view key,
                               Capture::RenderDocOptions renderDoc = {})
