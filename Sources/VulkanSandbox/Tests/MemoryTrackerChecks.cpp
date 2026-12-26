@@ -53,6 +53,16 @@ int main()
     CHECK(t.heaps[0].count == 2 && t.heaps[1].bytes == 256);
     CHECK(view.allocations.size() == 3 && view.allocations.front().bytes == 1024);
 
+    // Extending a resident heap must refresh existing snapshots without changing its ID or bytes.
+    const auto image = reinterpret_cast<VkImage>(uintptr_t(12));
+    const auto id = view.allocations[1].id;
+    Tracker::imageBound(device, a, {image, 64, 128});
+    Tracker::read(device, view);
+    CHECK(t.created == 3 && !t.released && t.live.bytes == 1792 && t.bindingChanges == 1);
+    CHECK(view.allocations[1].id == id && view.allocations[1].resource.images.size() == 1);
+    const auto& binding = view.allocations[1].resource.images[0];
+    CHECK(binding.image == image && binding.offset == 64 && binding.bytes == 128);
+
     // Replacing an image at the same address leaves net usage unchanged.
     const auto mark = t.created;
     Tracker::released(device, a);

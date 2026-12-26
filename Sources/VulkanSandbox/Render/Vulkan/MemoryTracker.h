@@ -90,7 +90,7 @@ namespace Eugenix::Vulkan::Memory
     {
         Size live, local;
         VkDeviceSize peak{}, localPeak{};
-        uint64_t created{}, released{};
+        uint64_t created{}, released{}, bindingChanges{};
         std::array<Size, kinds> groups{};
         std::array<Size, VK_MAX_MEMORY_HEAPS> heaps{};
     };
@@ -134,6 +134,16 @@ namespace Eugenix::Vulkan::Memory
             t.heaps[heap].add(size);
         }
 
+        // Adding a view to a live heap changes its catalog without creating an allocation.
+        void addImage(VkDeviceMemory memory, ImageBinding image)
+        {
+            if (auto it = _live.find(memory); it != _live.end())
+            {
+                it->second.resource.images.push_back(image);
+                ++_totals.bindingChanges;
+            }
+        }
+
         void remove(VkDeviceMemory memory)
         {
             const auto found = _live.find(memory);
@@ -152,7 +162,8 @@ namespace Eugenix::Vulkan::Memory
 
         void read(Snapshot& snapshot) const
         {
-            if (snapshot.totals.created == _totals.created && snapshot.totals.released == _totals.released)
+            if (snapshot.totals.created == _totals.created && snapshot.totals.released == _totals.released &&
+                snapshot.totals.bindingChanges == _totals.bindingChanges)
                 return;
             snapshot.totals = _totals;
             snapshot.allocations.clear();
@@ -197,6 +208,13 @@ namespace Eugenix::Vulkan::Memory
             std::scoped_lock lock(_mutex);
             if (auto it = _devices.find(device); it != _devices.end())
                 it->second.add(memory, properties, info, resource);
+        }
+
+        static void imageBound(VkDevice device, VkDeviceMemory memory, ImageBinding image)
+        {
+            std::scoped_lock lock(_mutex);
+            if (auto it = _devices.find(device); it != _devices.end())
+                it->second.addImage(memory, image);
         }
 
         static void released(VkDevice device, VkDeviceMemory memory)

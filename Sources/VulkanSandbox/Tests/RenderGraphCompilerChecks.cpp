@@ -3,7 +3,7 @@
 #include "GfxBenchmark/CullingGraph.h"
 #include "GfxBenchmark/PyramidGraph.h"
 #include "GfxBenchmark/FrameImageLayouts.h"
-#include "Render/Vulkan/GraphImageOptimizer.h"
+#include "Render/Vulkan/GraphImageCache.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -513,6 +513,35 @@ int main()
     CHECK(domains);
     optimized = Optimizer::optimize(*schedule4, *domains, weights, true);
     CHECK(optimized && optimized->selected == 180 && domains->size() == 2);
+
+    // Cache lookup is by shape, not by position. Identical images still need distinct handles.
+    using Cache = GraphImageCache;
+    Optimizer::Requirements cachedSizes[4]{};
+    for (size_t i = 0; i < 4; ++i)
+        cachedSizes[i].single = cachedSizes[i].alias = {{128ull >> i, 16, 2}};
+    const Layouts::Request large{0, {128, 128}, format}, small{1, {64, 64}, format},
+                           tiny{2, {32, 32}, format}, sameSize{3, {64, 64}, format};
+    Cache::Region cached[]{{128, 16, 1, false, false, {{large.extent, format}, {small.extent, format}}},
+                           {128, 0, 1, false, false, {{large.extent, format}}}};
+    auto assignment = Cache::assign({{{large}}, {{small}}}, cachedSizes, cached);
+    CHECK(assignment[0].region == 1 && assignment[1].region == 0 && assignment[1].views[0] == 1);
+    assignment = Cache::assign({{{large}}, {{small}}, {{sameSize}}}, cachedSizes, cached);
+    CHECK(assignment[2].region == SIZE_MAX);
+    CHECK(Cache::assign({{{large, small, sameSize}}}, cachedSizes, cached)[0].region == SIZE_MAX);
+    cached[0].extend = true;
+    cached[0].views.push_back({small.extent, format});
+    assignment = Cache::assign({{{small, tiny, sameSize}}}, cachedSizes, cached);
+    CHECK(assignment[0].missing == 1 && assignment[0].views == std::vector<size_t>({1, SIZE_MAX, 2}));
+    // A cheaper local choice for the second group would displace a complete match.
+    auto alternatives = std::vector<Cache::Region>{cached[0], cached[1]};
+    alternatives[1].views[0].extent = small.extent;
+    alternatives[1].extend = true;
+    assignment = Cache::assign({{{large}}, {{small}}}, cachedSizes, alternatives);
+    CHECK(assignment[0].region == 0 && assignment[1].region == 1 && !assignment[0].missing);
+    cached[0].display = true;
+    CHECK(Cache::assign({{{tiny}}}, cachedSizes, cached)[0].region == SIZE_MAX);
+    CHECK(!cached[0].accepts({{129, 16, 2}}) && !cached[0].accepts({{64, 32, 2}}));
+    CHECK(!cached[0].accepts({{64, 16, 1}}) && !cached[0].accepts({{64, 16, 2}, false, true}));
 
     // Place strict alignments first. Only the common device-local memory types survive.
     using Heap = GraphImageHeap;

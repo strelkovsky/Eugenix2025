@@ -21,6 +21,7 @@
 #include "Engine/Math/Cubemap.h"
 #include <bit>
 #include <charconv>
+#include <deque>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -906,6 +907,25 @@ namespace Eugenix::Vulkan::Tutorial
             if (!strategy.empty() && strategy != "auto" && strategy != "first")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_STRATEGY must be auto or first");
             _optimizeScratch = _multiScratch && strategy != "first";
+            const auto imageCache = Bistro::environment("EUGENIX_BISTRO_IMAGE_CACHE");
+            if (!imageCache.empty() && imageCache != "auto" && imageCache != "prefix")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_CACHE must be auto or prefix");
+            _reuseScratch = _optimizeScratch && imageCache != "prefix";
+            if (_visualTest)
+            {
+                const auto replay = Bistro::environment("EUGENIX_BISTRO_EFFECT_REPLAY");
+                for (std::string_view remaining = replay; !remaining.empty();)
+                {
+                    const auto end = remaining.find(',');
+                    const auto action = remaining.substr(0, end);
+                    if (action != "ao" && action != "bloom")
+                        return fail(ErrorKind::Initialization, "Expected ao or bloom in EUGENIX_BISTRO_EFFECT_REPLAY");
+                    _effectReplay.push_back(action == "ao" ? Effect::AO : Effect::Bloom);
+                    if (end == std::string_view::npos)
+                        break;
+                    remaining.remove_prefix(end + 1);
+                }
+            }
             const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
             if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
@@ -2614,6 +2634,14 @@ namespace Eugenix::Vulkan::Tutorial
                 restart();
             const auto& io = ImGui::GetIO();
             const bool shortcuts = !io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive();
+            // Visual tests have no keyboard. Replay the same controls after eight
+            // submissions per setting, independent of CPU speed and preview time.
+            Effect effect = Effect::None;
+            if (!_effectReplay.empty() && _run.submitted == 8)
+            {
+                effect = _effectReplay.front();
+                _effectReplay.pop_front();
+            }
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_B, false))
             {
                 _pbr = !_pbr;
@@ -2647,7 +2675,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _grade.enabled = !_grade.enabled;
                 restart();
             }
-            if (shortcuts && useCameraEffects() && ImGui::IsKeyPressed(ImGuiKey_Enter, false))
+            if (useCameraEffects() && (effect == Effect::Bloom || (shortcuts && ImGui::IsKeyPressed(ImGuiKey_Enter, false))))
             {
                 _bloomMode = Bloom((size_t(_bloomMode) + 1) % std::size(bloomModes));
                 restart();
@@ -2846,7 +2874,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 restart();
             }
-            if (shortcuts && _pbr && ImGui::IsKeyPressed(ImGuiKey_G, false))
+            if (_pbr && (effect == Effect::AO || (shortcuts && ImGui::IsKeyPressed(ImGuiKey_G, false))))
             {
                 _aoMode = (_aoMode + 1) % int(std::size(aoModes));
                 restart();
@@ -6994,7 +7022,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             std::array<Texture*, F::ImageCount> slots{};
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
-                                                               imageBarriers, _scratchBlocks, slots, _packScratch));
+                                                               imageBarriers, _scratchBlocks, slots, _packScratch, _reuseScratch));
             _targets->air = slots[F::Air];
             _targets->aoRaw = slots[F::AORaw];
             for (size_t i = 0; i < BloomGraph::levels; ++i)
@@ -7018,6 +7046,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro image optimizer %s | first=%llu selected=%llu visited=%zu limited=%d drs=%d\n",
                             _scratchStats.strategy, _scratchStats.first, _scratchStats.selected,
                             _scratchStats.visited, int(_scratchStats.limited), int(_scratchDRS));
+            if (_optimizeScratch)
+                std::printf("Bistro image cache %s | reused=%zu hits=%zu extended=%zu added=%llu resident=%llu\n",
+                            _reuseScratch ? "auto" : "prefix", usage.reused, usage.hits, usage.extended,
+                            usage.added, _scratchResident);
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
                         "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
                         mode, usage.images, usage.ranges.size(),
@@ -7060,9 +7092,19 @@ namespace Eugenix::Vulkan::Tutorial
                                     _scratchStats.visited, _scratchStats.limited ? " (limit)" : "");
                 hovered |= ImGui::IsItemHovered();
             }
+            if (_optimizeScratch)
+            {
+                ImGui::TextDisabled("Image cache  |   %zu/%zu regions   +%.2f MiB   %.2f MiB resident",
+                                    usage.reused, usage.ranges.size(), Bistro::VideoMemory::mib(usage.added),
+                                    Bistro::VideoMemory::mib(_scratchResident));
+                hovered |= ImGui::IsItemHovered();
+            }
             if (!hovered)
                 return;
             ImGui::BeginTooltip();
+            if (_optimizeScratch)
+                ImGui::Text("Last plan (%s)   %zu cached views   %zu new views in cached regions",
+                            _reuseScratch ? "auto" : "prefix", usage.hits, usage.extended);
             if (_optimizeScratch)
                 ImGui::TextUnformatted("Optimizer compares cold heaps. Image pool includes cached bindings.");
             ImGui::Text("Padding   %llu B", usage.padding);
@@ -7588,7 +7630,9 @@ namespace Eugenix::Vulkan::Tutorial
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
         bool _planScratch{}, _shareScratch{}, _packScratch{}, _multiScratch{};
-        bool _optimizeScratch{}, _scratchDRS{};
+        enum class Effect { None, AO, Bloom };
+        std::deque<Effect> _effectReplay;
+        bool _optimizeScratch{}, _reuseScratch{}, _scratchDRS{};
         GraphImageOptimizer::Stats _scratchStats{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;

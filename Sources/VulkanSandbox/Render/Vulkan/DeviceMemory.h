@@ -71,7 +71,8 @@ namespace Eugenix::Vulkan
                                                  const VkPhysicalDeviceMemoryProperties& properties,
                                                  VkMemoryRequirements requirements,
                                                  VkMemoryPropertyFlags flags, Memory::Resource resource,
-                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedAllocation = false)
+                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedAllocation = false,
+                                                 uint32_t* allocatedType = nullptr)
     {
         VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
         extra.flags = allocationFlags;
@@ -92,6 +93,8 @@ namespace Eugenix::Vulkan
         VkDeviceMemory memory{};
         EX_TRY(checkResult(vkAllocateMemory(device, &alloc, nullptr, &memory), "vkAllocateMemory"));
         Memory::Tracker::allocated(device, memory, properties, alloc, resource);
+        if (allocatedType)
+            *allocatedType = alloc.memoryTypeIndex;
         return memory;
     }
 
