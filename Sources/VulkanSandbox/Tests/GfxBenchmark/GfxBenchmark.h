@@ -7,6 +7,7 @@
 #include "Render/Vulkan/GraphMemoryManager.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
+#include "GraphMemoryPanel.h"
 #include "Viewpoint.h"
 #include "ColorGrading.h"
 #include "DepthOfField.h"
@@ -1776,6 +1777,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchStats = {};
             _scratchResident = 0;
             _graphTimeline.drain();
+            _memoryProfile.resetImages();
             _scratchEvictions = 0;
             _scratchFreed = 0;
             _targetSets = {};
@@ -2305,9 +2307,53 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        void sampleGraphMemory(const GraphMemoryManager::Stats& stats)
+        {
+            using Pool = GraphMemoryProfiler::Pool;
+            using State = GraphMemoryProfiler::State;
+            _memoryProfile.sample(_graphTimeline.issued, stats, [&](auto& blocks)
+            {
+                if (_optimizeScratch)
+                    _scratchPool.visitHeaps([&](uint64_t id, VkDeviceSize bytes, uint64_t last, size_t heap, size_t regions)
+                    {
+                        const auto state = last == _graphTimeline.issued ? State::Active :
+                                           last > _graphTimeline.completed ? State::Pending : State::Cached;
+                        blocks.push_back({Pool::Images, id, bytes, state, heap + 1, regions});
+                    });
+
+                _commandPools.visitSets([&](uint64_t id, VkDeviceSize bytes, size_t slot, size_t allocations)
+                {
+                    const auto state = slot == SIZE_MAX ? State::Cached : State::Active;
+                    blocks.push_back({Pool::Buffers, id, bytes, state, slot, allocations});
+                });
+            });
+        }
+
+        void printGraphMemoryProfile() const
+        {
+            if (!_memoryProfile.size())
+                return;
+            const auto& totals = _memoryProfile.totals();
+            const auto& last = _memoryProfile.latest();
+            VkDeviceSize resident{}, active{};
+            for (const auto& block : *last.blocks)
+            {
+                resident += block.bytes;
+                if (block.state == GraphMemoryProfiler::State::Active)
+                    active += block.bytes;
+            }
+            std::printf("Bistro graph profile | frames=%llu history=%zu maps=%llu events=%zu peak=%llu "
+                        "allocations=%llu allocated=%llu evictions=%llu evicted=%llu reset=%llu reuses=%llu "
+                        "blocks=%zu resident=%llu active=%llu\n",
+                        totals.frames, _memoryProfile.size(), totals.maps, _memoryProfile.events().size(), totals.peak,
+                        totals.allocations, totals.allocated, totals.evictions, totals.evicted, totals.reset, totals.reuses,
+                        last.blocks->size(), resident, active);
+        }
+
         void reportGraphMemory()
         {
             const auto stats = graphMemoryStats();
+            sampleGraphMemory(stats);
             if (_lastMemory == stats)
                 return;
             _lastMemory = stats;
@@ -2321,7 +2367,7 @@ namespace Eugenix::Vulkan::Tutorial
                         resident - std::min(resident, stats.limit), stats.evictions, stats.freed);
         }
 
-        void graphMemoryPanel() const
+        void graphMemoryPanel()
         {
             const auto stats = graphMemoryStats();
             const auto resident = stats.resident.total();
@@ -2332,7 +2378,11 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("Graph memory |   %.2f / %.2f MiB   %s   %zu evicted",
                                     VideoMemory::mib(resident), VideoMemory::mib(stats.limit),
                                     _memoryManager.graph.mode(), stats.evictions);
-            if (!ImGui::IsItemHovered())
+            const bool hovered = ImGui::IsItemHovered();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Profile  Ctrl+U"))
+                _memoryPanel.visible = !_memoryPanel.visible;
+            if (!hovered)
                 return;
             ImGui::BeginTooltip();
             ImGui::Text("              Active       Resident");
@@ -2790,6 +2840,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 restart();
             const auto& io = ImGui::GetIO();
+            if (io.KeyCtrl && !io.WantTextInput && ImGui::IsKeyPressed(ImGuiKey_U, false))
+                _memoryPanel.visible = !_memoryPanel.visible;
             const bool shortcuts = !io.WantTextInput && !io.KeyAlt && !io.KeyCtrl && !ImGui::IsAnyItemActive();
             // Visual tests have no keyboard. Replay the same controls after eight
             // submissions per setting, independent of CPU speed and preview time.
@@ -3226,6 +3278,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
+            _memoryPanel.draw(_memoryProfile);
             if (!_panelVisible)
                 return {};
             ImGui::SetNextWindowPos({24, 24}, ImGuiCond_FirstUseEver);
@@ -5530,6 +5583,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void releaseSample() override
         {
+            printGraphMemoryProfile();
             _transients.clear();
             _scratchPool.clear();
             _commandPools.clear();
@@ -7787,6 +7841,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Bistro::IndirectFrame> _indirectFrames;
         TransientBufferCache _commandPools;
         GraphMemoryManager _memoryManager;
+        GraphMemoryProfiler _memoryProfile;
+        Bistro::GraphMemoryPanel _memoryPanel;
         std::optional<GraphMemoryManager::Stats> _lastMemory;
         VkDeviceSize _graphPeak{}, _graphFreed{};
         size_t _graphEvictions{};

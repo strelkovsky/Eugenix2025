@@ -1,0 +1,159 @@
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <vector>
+#include "GraphMemoryManager.h"
+
+namespace Eugenix::Vulkan
+{
+    // Post-balance snapshots only. No entry retains Vulkan handles or a reference
+    // to the pools, so a selected frame survives eviction, resize and slot reuse.
+    class GraphMemoryProfiler
+    {
+      public:
+        using Pool = GraphMemoryManager::Pool;
+        using Stats = GraphMemoryManager::Stats;
+        enum class State { Active, Pending, Cached };
+        enum class Action { Allocate, Cache, Reuse, Evict, Reset };
+
+        struct Block
+        {
+            Pool pool;
+            uint64_t id;
+            VkDeviceSize bytes;
+            State state;
+            size_t slot, count;
+            bool operator==(const Block&) const = default;
+        };
+        using Map = std::vector<Block>;
+
+        struct Frame
+        {
+            uint64_t number{};
+            Stats stats{};
+            std::shared_ptr<const Map> blocks;
+            VkDeviceSize added{}, evicted{};
+        };
+
+        struct Event
+        {
+            uint64_t frame;
+            Action action;
+            Block block;
+        };
+
+        struct Totals
+        {
+            uint64_t frames{}, allocations{}, evictions{}, reuses{}, maps{};
+            VkDeviceSize allocated{}, evicted{}, reset{}, peak{};
+        };
+
+        static constexpr size_t capacity = 600;
+        static constexpr size_t eventCapacity = 128;
+
+        size_t size() const { return _frames.size(); }
+        const Frame& at(size_t index) const { return _frames[(_first + index) % capacity]; }
+        const Frame& latest() const { return at(size() - 1); }
+        const auto& events() const { return _events; }
+        const Totals& totals() const { return _totals; }
+
+        void resetImages() { _reset = true; }
+
+        // Reuse scratch storage on every frame. Retain a new immutable map only
+        // when a block changes ownership, state or identity.
+        void sample(uint64_t number, Stats stats, auto&& visit)
+        {
+            if (_frames.empty())
+                _frames.reserve(capacity);
+            _scratch.clear();
+            visit(_scratch);
+            Frame frame{number, stats};
+            if (!size() || _scratch != *latest().blocks)
+            {
+                if (size())
+                    compare(frame, *latest().blocks);
+                else
+                    for (const auto& block : _scratch)
+                        record(frame, Action::Allocate, block);
+
+                frame.blocks = std::make_shared<const Map>(_scratch);
+                ++_totals.maps;
+            }
+            else
+                frame.blocks = latest().blocks;
+            _reset = false;
+            ++_totals.frames;
+            _totals.peak = std::max(_totals.peak, stats.resident.total());
+            if (size() < capacity)
+                _frames.push_back(std::move(frame));
+            else
+            {
+                _frames[_first] = std::move(frame);
+                _first = (_first + 1) % capacity;
+            }
+        }
+
+      private:
+        static const Block* find(const Map& map, const Block& key)
+        {
+            for (const auto& block : map)
+                if (block.pool == key.pool && block.id == key.id)
+                    return &block;
+            return nullptr;
+        }
+
+        void compare(Frame& frame, const Map& previous)
+        {
+            for (const auto& block : previous)
+                if (!find(_scratch, block))
+                    record(frame, _reset && block.pool == Pool::Images ? Action::Reset : Action::Evict, block);
+
+            for (const auto& block : _scratch)
+            {
+                const auto* old = find(previous, block);
+                if (!old)
+                    record(frame, Action::Allocate, block);
+                else if (old->state != State::Active && block.state == State::Active)
+                    record(frame, Action::Reuse, block);
+                else if (old->state == State::Active && block.state != State::Active)
+                    record(frame, Action::Cache, block);
+            }
+        }
+
+        void record(Frame& frame, Action action, const Block& block)
+        {
+            if (_events.size() == eventCapacity)
+                _events.pop_front();
+            _events.push_back({frame.number, action, block});
+            switch (action)
+            {
+            case Action::Allocate:
+                frame.added += block.bytes;
+                _totals.allocated += block.bytes;
+                ++_totals.allocations;
+                break;
+            case Action::Evict:
+                frame.evicted += block.bytes;
+                _totals.evicted += block.bytes;
+                ++_totals.evictions;
+                break;
+            case Action::Reset:
+                _totals.reset += block.bytes;
+                break;
+            case Action::Reuse:
+                ++_totals.reuses;
+                break;
+            case Action::Cache:
+                break;
+            }
+        }
+
+        Map _scratch;
+        std::vector<Frame> _frames;
+        std::deque<Event> _events;
+        Totals _totals;
+        size_t _first{};
+        bool _reset{};
+    };
+} // namespace Eugenix::Vulkan

@@ -5,7 +5,7 @@
 #include "GfxBenchmark/FrameImageLayouts.h"
 #include "Render/Vulkan/GraphImageCache.h"
 #include "Render/Vulkan/GraphImageBudget.h"
-#include "Render/Vulkan/GraphMemoryManager.h"
+#include "Render/Vulkan/GraphMemoryProfiler.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -613,6 +613,51 @@ int main()
     memoryManager.sample(0, 0, {});
     CHECK(memoryManager.next({65 * mib, 0}, 4, UINT64_MAX) == Victim::Images);
     CHECK(memoryManager.next({64 * mib, 30}, 4, 1) == Victim::None);
+
+    // A block ID is unique within a pool, even when heap or frame slots repeat.
+    {
+        using Profiler = GraphMemoryProfiler;
+        using State = Profiler::State;
+        Profiler profiler;
+        Profiler::Map map{{Victim::Images, 1, 200, State::Active, 1, 3},
+                          {Victim::Buffers, 1, 100, State::Active, 0, 1}};
+        const auto capture = [&](uint64_t number)
+        {
+            profiler.sample(number, {{200, 100}, {200, 100}, 500}, [&](auto& blocks) { blocks = map; });
+        };
+        capture(1);
+        capture(2);
+        CHECK(profiler.totals().maps == 1 && profiler.latest().blocks == profiler.at(0).blocks);
+        CHECK(profiler.at(0).added == 300 && profiler.latest().added == 0);
+        map[0].state = State::Pending;
+        capture(3);
+        CHECK(profiler.events().back().action == Profiler::Action::Cache);
+        map[0].state = State::Cached;
+        capture(4);
+        CHECK(profiler.events().size() == 3 && profiler.at(2).blocks->front().state == State::Pending);
+        map[0].state = State::Active;
+        capture(5);
+        CHECK(profiler.totals().reuses == 1);
+        const auto frozen = profiler;
+        map[0].id = 2;
+        map[1].id = 2;
+        capture(6);
+        CHECK(profiler.latest().evicted == 300 && profiler.latest().added == 300);
+        CHECK(profiler.totals().allocations == 4 && profiler.totals().evictions == 2);
+        profiler.resetImages();
+        map[0].id = 3;
+        capture(7);
+        CHECK(profiler.totals().reset == 200 && !profiler.latest().evicted);
+        for (size_t i = 8; i <= Profiler::capacity + 8; ++i)
+        {
+            map[1].id = i;
+            capture(i);
+        }
+        CHECK(profiler.size() == Profiler::capacity && profiler.at(0).number == 9);
+        CHECK(profiler.latest().number == Profiler::capacity + 8 && profiler.events().size() == Profiler::eventCapacity);
+        CHECK(profiler.totals().allocated - profiler.totals().evicted - profiler.totals().reset == 300);
+        CHECK(frozen.size() == 5 && frozen.latest().blocks->front().id == 1 && frozen.totals().peak == 300);
+    }
 
     // Slot 0 has retired. The second heap is still in flight on slot 1.
     Budget timeline;

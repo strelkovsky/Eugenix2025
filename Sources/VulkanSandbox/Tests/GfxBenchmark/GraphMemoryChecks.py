@@ -62,6 +62,23 @@ def verify(log, policy):
     return snapshots
 
 
+def verify_profile(log, final, frames):
+    profiles = [fields(line) for line in log.splitlines() if line.startswith("Bistro graph profile |")]
+    if len(profiles) != 1:
+        raise RuntimeError(f"Expected one graph profile: {profiles}")
+    profile = profiles[0]
+    for key in ("resident", "active", "peak"):
+        if profile[key] != final[key]:
+            raise RuntimeError(f"Block history differs from manager: {key} {profile} vs {final}")
+    if (profile["frames"] != frames or profile["history"] != min(frames, 600) or
+            not 1 < profile["maps"] < frames or not 0 < profile["events"] <= 128 or
+            profile["allocated"] - profile["evicted"] - profile["reset"] != profile["resident"] or
+            profile["evicted"] != final["freed"] or profile["evictions"] != final["evicted"] or
+            profile["allocations"] - profile["evictions"] != profile["blocks"] or profile["reset"]):
+        raise RuntimeError(f"Inconsistent frame history: {profile}")
+    print("profile", profile, flush=True)
+
+
 def check(exe, root):
     env = settings(root, "meshlets:deferred", dict(tsr="75", ssgi="spatial", motion_blur="cinema",
                                                   dof="tour", ssr="off", exposure="auto"))
@@ -77,6 +94,7 @@ def check(exe, root):
         if "Bistro meshlets unavailable" in log or "Bistro GPU indirect unavailable" in log:
             sys.exit(77)
         rows = verify(log, policy)
+        verify_profile(log, rows[-1], frame + 3)
         if policy == "off":
             reference = rows[-1]
             continue

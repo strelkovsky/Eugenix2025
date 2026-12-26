@@ -65,6 +65,7 @@ namespace Eugenix::Vulkan
             current.last = submission;
             if (hit != _idle.end())
             {
+                current.id = hit->id;
                 current.pool = std::move(hit->pool);
                 _idle.erase(hit);
                 _stats.idle -= current.pool->layout().bytes;
@@ -76,8 +77,18 @@ namespace Eugenix::Vulkan
             auto pool = std::make_unique<TransientBufferPool>();
             EX_TRY(pool->rebuild(device, properties, requests, reuse, reserve, origin));
             _stats.resident += pool->layout().bytes;
+            current.id = ++_nextSet;
             current.pool = std::move(pool);
             return Change::Created;
+        }
+
+        void visitSets(auto&& visit) const
+        {
+            for (size_t i = 0; i < _active.size(); ++i)
+                if (const auto& entry = _active[i]; entry.pool)
+                    visit(entry.id, entry.pool->layout().bytes, i, entry.pool->allocations());
+            for (const auto& entry : _idle)
+                visit(entry.id, entry.pool->layout().bytes, SIZE_MAX, entry.pool->allocations());
         }
 
         uint64_t oldest() const
@@ -100,11 +111,12 @@ namespace Eugenix::Vulkan
       private:
         struct Entry
         {
-            uint64_t last{};
+            uint64_t last{}, id{};
             std::unique_ptr<TransientBufferPool> pool;
         };
 
         std::vector<Entry> _active, _idle;
         Stats _stats;
+        uint64_t _nextSet{};
     };
 } // namespace Eugenix::Vulkan

@@ -311,6 +311,8 @@ namespace Eugenix::Vulkan
                 auto& heap = *_heaps[heapIndex];
                 heap.device = device;
                 heap.bytes = block.requirements.size;
+                heap.id = ++_nextHeap;
+                heap.regions = block.placements.size();
                 heap.padding = block.padding;
                 EX_ASSIGN(heap.memory, allocateMemory(device, properties, block.requirements,
                                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, std::move(resource),
@@ -346,6 +348,13 @@ namespace Eugenix::Vulkan
         {
             for (const auto& range : usage.ranges)
                 _heaps[range.heap]->lastUse = submission;
+        }
+
+        void visitHeaps(auto&& visit) const
+        {
+            for (size_t i = 0; i < _heaps.size(); ++i)
+                if (const auto& heap = _heaps[i])
+                    visit(heap->id, heap->bytes, heap->lastUse, i, heap->regions);
         }
 
         std::vector<GraphImageBudget::Entry> idle(const GraphImageBudget& budget) const
@@ -483,7 +492,8 @@ namespace Eugenix::Vulkan
             VkDeviceMemory memory{};
             VkDeviceSize bytes{}, padding{};
             uint32_t type{};
-            uint64_t lastUse{};
+            uint64_t lastUse{}, id{};
+            size_t regions{};
             Heap() = default;
             Heap(const Heap&) = delete;
             Heap& operator=(const Heap&) = delete;
@@ -500,6 +510,7 @@ namespace Eugenix::Vulkan
         std::vector<GraphImageOptimizer::Requirements> _sizes;
 
         // Destroy all images and views before releasing their backing memory.
+        uint64_t _nextHeap{}; // Heap indices can be recycled, including on resize.
         std::vector<std::unique_ptr<Heap>> _heaps;
         // Erasing an idle region must not move any live Texture or AliasState.
         std::list<Slot> _slots;
