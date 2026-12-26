@@ -3,7 +3,7 @@
 #include "GfxBenchmark/CullingGraph.h"
 #include "GfxBenchmark/PyramidGraph.h"
 #include "GfxBenchmark/FrameImageLayouts.h"
-#include "Render/Vulkan/GraphImageHeap.h"
+#include "Render/Vulkan/GraphImageOptimizer.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -450,6 +450,69 @@ int main()
     const auto separated = Layouts::allocate(conflict4, group4);
     CHECK(separated && separated->size() == 2 && separated->back().images.front().slot == 2);
     CHECK(separated->front().images.back().slot == 3);
+
+    // In size order, first-fit merges the two ends of the path 0-2-3-1.
+    // Leaving them separate permits two regions instead of three, even at touching endpoints.
+    using Optimizer = GraphImageOptimizer;
+    auto path = *schedule4;
+    path.lifetimes[0].ranges = {{0, 1}};
+    path.lifetimes[1].ranges = {{5, 6}};
+    path.lifetimes[2].ranges = {{1, 3}};
+    path.lifetimes[3].ranges = {{3, 5}};
+    Optimizer::Requirements weights[4]{};
+    for (size_t i = 0; i < 4; ++i)
+        weights[i].single = weights[i].alias = {{100 - 10 * i, 1, 3}};
+
+    auto greedy = Layouts::allocate(path, group4);
+    CHECK(greedy && greedy->size() == 3);
+    const auto limited = Optimizer::optimize(path, *greedy, weights, true, 1);
+    CHECK(limited && limited->limited && limited->visited == 1 && limited->selected == 250 && greedy->size() == 3);
+    const auto improved = Optimizer::optimize(path, *greedy, weights, true);
+    CHECK(improved && !improved->limited && improved->first == 250 && improved->selected == 190);
+    CHECK(greedy->size() == 2 && greedy->front().images.back().slot == 3 && greedy->back().images.back().slot == 2);
+    CHECK(!Optimizer::optimize(path, *greedy, {}, true));
+
+    // The full-size camera target can borrow the earlier render region only at a fixed scale.
+    group4[0].display = true;
+    auto domains = Layouts::allocate(*schedule4, group4);
+    CHECK(domains && domains->size() == 2);
+    auto optimized = Optimizer::optimize(*schedule4, *domains, weights, false);
+    CHECK(optimized && optimized->selected == 190 && domains->size() == 2);
+    optimized = Optimizer::optimize(*schedule4, *domains, weights, true);
+    CHECK(optimized && optimized->selected == 100 && domains->front().images.size() == 4);
+    group4[0].pinned = true;
+    domains = Layouts::allocate(*schedule4, group4);
+    CHECK(domains && Optimizer::optimize(*schedule4, *domains, weights, true) && domains->size() == 2);
+    group4[0].pinned = false;
+    domains = Layouts::allocate(*schedule4, group4);
+    weights[0].alias.dedicated = true;
+    CHECK(domains && Optimizer::optimize(*schedule4, *domains, weights, true) && domains->size() == 2);
+    weights[0].alias.dedicated = false;
+    weights[0].alias.requirements.memoryTypeBits = 4;
+    CHECK(Optimizer::optimize(*schedule4, *domains, weights, true) && domains->size() == 2);
+    weights[0].alias.requirements = {200, 1, 3};
+    optimized = Optimizer::optimize(*schedule4, *domains, weights, true);
+    CHECK(optimized && optimized->selected == 190 && domains->size() == 2);
+
+    // Per-rank lower bounds combine the largest single image with the second
+    // largest concurrent image. No branch is needed once the plan meets this bound.
+    group4[0].display = false;
+    auto optimal = Layouts::allocate(conflict4, group4);
+    weights[0].alias = weights[0].single;
+    CHECK(optimal);
+    optimized = Optimizer::optimize(conflict4, *optimal, weights, true);
+    CHECK(optimized && optimized->selected == 180 && optimized->visited == 1);
+
+    // Every pair has a common type, but no type is shared by the entire group.
+    group4[0].display = true;
+    domains = Layouts::allocate(*schedule4, group4);
+    weights[0].alias.requirements.memoryTypeBits = 3;
+    weights[1].alias.requirements.memoryTypeBits = 5;
+    weights[2].alias.requirements.memoryTypeBits = 6;
+    weights[3].alias.requirements.memoryTypeBits = 7;
+    CHECK(domains);
+    optimized = Optimizer::optimize(*schedule4, *domains, weights, true);
+    CHECK(optimized && optimized->selected == 180 && domains->size() == 2);
 
     // Place strict alignments first. Only the common device-local memory types survive.
     using Heap = GraphImageHeap;

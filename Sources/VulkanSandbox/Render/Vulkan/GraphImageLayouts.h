@@ -87,6 +87,19 @@ namespace Eugenix::Vulkan
             std::vector<Request> images;
         };
 
+        static bool fits(const Plan& plan, const Allocation& block, const Request& image)
+        {
+            const auto& owner = block.images.front();
+            if (owner.pinned || image.pinned || owner.format != image.format || owner.display != image.display)
+                return false;
+
+            const auto& life = plan.lifetimes[image.slot];
+            return std::ranges::none_of(block.images, [&](const Request& member)
+            {
+                return life.overlaps(plan.lifetimes[member.slot]);
+            });
+        }
+
         static Result<std::vector<Allocation>> allocate(const Plan& plan, std::span<const Request> requests,
                                                         bool multi = true)
         {
@@ -115,15 +128,7 @@ namespace Eugenix::Vulkan
             {
                 const auto match = std::ranges::find_if(blocks, [&](const Allocation& block)
                 {
-                    const auto& owner = block.images.front();
-                    if ((!multi && block.images.size() >= 2) || owner.pinned || image.pinned ||
-                        owner.format != image.format || owner.display != image.display)
-                        return false;
-                    const auto& life = plan.lifetimes[image.slot];
-                    return std::ranges::none_of(block.images, [&](const Request& member)
-                    {
-                        return life.overlaps(plan.lifetimes[member.slot]);
-                    });
+                    return (multi || block.images.size() < 2) && fits(plan, block, image);
                 });
                 if (match == blocks.end())
                     blocks.push_back({{image}});

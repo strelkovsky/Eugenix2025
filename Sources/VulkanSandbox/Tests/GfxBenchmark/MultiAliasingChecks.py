@@ -16,6 +16,7 @@ def compare(exe, root, name, case, expected, *, frame=83, **options):
     folder.mkdir()
     env = settings(root, case, dict(options, dof="tour", motion_blur="cinema"))
     env["EUGENIX_BISTRO_ALIASING"] = "on"
+    env["EUGENIX_BISTRO_IMAGE_STRATEGY"] = "first"  # Stage 37 baseline.
     before, catalog, pairs = measure(exe, env, "packed")
     after, current, groups = measure(exe, env, "auto")
     delta = catalog - current

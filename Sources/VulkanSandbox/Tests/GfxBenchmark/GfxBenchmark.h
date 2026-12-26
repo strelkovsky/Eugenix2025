@@ -902,6 +902,10 @@ namespace Eugenix::Vulkan::Tutorial
             _shareScratch = _planScratch && images != "separate";
             _packScratch = _shareScratch && images != "pairs";
             _multiScratch = _packScratch && images != "packed";
+            const auto strategy = Bistro::environment("EUGENIX_BISTRO_IMAGE_STRATEGY");
+            if (!strategy.empty() && strategy != "auto" && strategy != "first")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_STRATEGY must be auto or first");
+            _optimizeScratch = _multiScratch && strategy != "first";
             const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
             if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
@@ -1728,6 +1732,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchTarget = nullptr;
             _scratchBlocks.clear();
             _scratchUsage = {};
+            _scratchStats = {};
             _scratchResident = 0;
             _targetSets = {};
             _targets = nullptr;
@@ -6955,7 +6960,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_planScratch)
                 return {};
             const size_t pinned = inspectedScratch();
-            if (!recompiled && _scratchTarget == _targets && pinned == _scratchPinned)
+            if (!recompiled && _scratchTarget == _targets && pinned == _scratchPinned && _scratchDRS == _drs.enabled)
                 return {};
 
             using F = FrameGraph;
@@ -6983,6 +6988,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (planCameraScratch())
                 request(F::Scratch, 1, useTSR());
             EX_ASSIGN(_scratchBlocks, GraphImageLayouts::allocate(_layoutPlan, requests, _multiScratch));
+            if (_optimizeScratch)
+                EX_ASSIGN(_scratchStats, _scratchPool.optimizeScratch(_physicalDevice, _device, _deviceMemoryProperties,
+                                                                     imageBarriers, _layoutPlan, _scratchBlocks, !_drs.enabled));
 
             std::array<Texture*, F::ImageCount> slots{};
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
@@ -7001,10 +7009,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _displayScratch = slots[F::Scratch];
             _scratchTarget = _targets;
             _scratchPinned = pinned;
+            _scratchDRS = _drs.enabled;
             _profiler.memory.targets += _scratchUsage.added;
             _scratchResident += _scratchUsage.added;
             const auto& usage = _scratchUsage;
             const auto mode = _multiScratch ? "auto" : _packScratch ? "packed" : _shareScratch ? "pairs" : "separate";
+            if (_optimizeScratch)
+                std::printf("Bistro image optimizer %s | first=%llu selected=%llu visited=%zu limited=%d drs=%d\n",
+                            _scratchStats.strategy, _scratchStats.first, _scratchStats.selected,
+                            _scratchStats.visited, int(_scratchStats.limited), int(_scratchDRS));
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
                         "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
                         mode, usage.images, usage.ranges.size(),
@@ -7039,9 +7052,19 @@ namespace Eugenix::Vulkan::Tutorial
             const bool poolHovered = ImGui::IsItemHovered();
             ImGui::TextDisabled("Aliasing     |   %zu groups   max %zu images   %.2f MiB saved",
                                 usage.groups, usage.largest, Bistro::VideoMemory::mib(usage.saved));
-            if (!poolHovered && !ImGui::IsItemHovered())
+            bool hovered = poolHovered || ImGui::IsItemHovered();
+            if (_optimizeScratch && _scratchStats.visited)
+            {
+                ImGui::TextDisabled("Optimizer    |   %s   %.2f -> %.2f MiB   %zu nodes%s", _scratchStats.strategy,
+                                    Bistro::VideoMemory::mib(_scratchStats.first), Bistro::VideoMemory::mib(_scratchStats.selected),
+                                    _scratchStats.visited, _scratchStats.limited ? " (limit)" : "");
+                hovered |= ImGui::IsItemHovered();
+            }
+            if (!hovered)
                 return;
             ImGui::BeginTooltip();
+            if (_optimizeScratch)
+                ImGui::TextUnformatted("Optimizer compares cold heaps. Image pool includes cached bindings.");
             ImGui::Text("Padding   %llu B", usage.padding);
             ImGui::Text("Cached until resize   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident));
             for (size_t i = 0; i < _scratchBlocks.size(); ++i)
@@ -7565,6 +7588,8 @@ namespace Eugenix::Vulkan::Tutorial
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
         bool _planScratch{}, _shareScratch{}, _packScratch{}, _multiScratch{};
+        bool _optimizeScratch{}, _scratchDRS{};
+        GraphImageOptimizer::Stats _scratchStats{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
         VkDeviceSize _scratchResident{};

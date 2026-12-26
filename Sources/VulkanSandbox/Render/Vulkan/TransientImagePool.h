@@ -3,8 +3,7 @@
 #include <deque>
 #include <span>
 #include <vector>
-#include "GraphImageHeap.h"
-#include "GraphImageLayouts.h"
+#include "GraphImageOptimizer.h"
 #include "RenderGraphCompiler.h"
 #include "Texture.h"
 
@@ -107,6 +106,47 @@ namespace Eugenix::Vulkan
             return usage;
         }
 
+        Result<GraphImageOptimizer::Stats> optimizeScratch(VkPhysicalDevice gpu, VkDevice device,
+            const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
+            const GraphImageLayouts::Plan& plan, GraphImageOptimizer::Blocks& blocks, bool fixedResolution)
+        {
+            std::vector<GraphImageOptimizer::Requirements> sizes(plan.lifetimes.size());
+            for (const auto& block : blocks)
+                for (const auto& image : block.images)
+                {
+                    if (image.slot >= sizes.size())
+                        return fail(ErrorKind::InvalidState, "Missing scratch lifetime");
+                    auto it = std::ranges::find_if(_requirements, [&](const CachedRequirements& entry)
+                    {
+                        return entry.format == image.format && entry.extent.width == image.extent.width &&
+                               entry.extent.height == image.extent.height;
+                    });
+                    if (it != _requirements.end())
+                    {
+                        sizes[image.slot] = it->sizes;
+                        continue;
+                    }
+
+                    // Probe each creation flag once per shape, without allocating device
+                    // memory. Use the same image description and device-local mask as binding.
+                    auto& size = sizes[image.slot];
+                    for (bool alias : {false, true})
+                    {
+                        Slot* probe{};
+                        EX_ASSIGN(probe, prepareSlot(gpu, device, properties, mode, {&image, 1}, alias));
+                        if (probe)
+                        {
+                            (alias ? size.alias : size.single) = probe->region;
+                            _slots.pop_back();
+                        }
+                        else if (!alias)
+                            return fail(ErrorKind::Unsupported, "Unsupported scratch image");
+                    }
+                    _requirements.push_back({image.extent, image.format, size});
+                }
+            return GraphImageOptimizer::optimize(plan, blocks, sizes, fixedResolution);
+        }
+
         // Reuse cached regions first, then pack only newly requested images. An earlier
         // submission can still reference any cached view, so bindings never move.
         Result<Usage> bindScratch(VkPhysicalDevice gpu, VkDevice device,
@@ -123,18 +163,11 @@ namespace Eugenix::Vulkan
             };
             std::vector<Slot*> active(blocks.size()), pending;
             std::vector<GraphImageHeap::Region> regions;
-            std::vector<size_t> order;
-            for (size_t i = 0; i < blocks.size(); ++i)
-            {
-                if (blocks[i].images.empty())
+            for (const auto& block : blocks)
+                if (block.images.empty())
                     return fail(ErrorKind::InvalidState, "Empty scratch region");
-                order.push_back(i);
-            }
-            // Reserve larger groups before letting shorter chains borrow their prefix.
-            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b)
-            {
-                return blocks[a].images.size() > blocks[b].images.size();
-            });
+
+            auto order = GraphImageOptimizer::bindingOrder(blocks);
             for (size_t n = 0; n < order.size(); ++n)
             {
                 const auto index = order[n];
@@ -157,7 +190,7 @@ namespace Eugenix::Vulkan
                 }
                 if (!slot)
                 {
-                    EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, group));
+                    EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, group, group.size() > 1));
                     if (!slot)
                     {
                         if (group.size() == 1)
@@ -244,7 +277,7 @@ namespace Eugenix::Vulkan
         {
             Slot* slot{};
             const GraphImageLayouts::Request pair[]{{0, extent, format}, {1, extent, format}};
-            EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, pair));
+            EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, pair, true));
             if (!slot)
                 return nullptr;
             const auto& req = slot->region.requirements;
@@ -264,14 +297,14 @@ namespace Eugenix::Vulkan
             _independent.clear();
             _slots.clear();
             _heaps.clear();
+            _requirements.clear();
         }
 
       private:
         Result<Slot*> prepareSlot(VkPhysicalDevice gpu, VkDevice device,
                                   const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
-                                  std::span<const GraphImageLayouts::Request> group)
+                                  std::span<const GraphImageLayouts::Request> group, bool sharedRegion)
         {
-            const bool sharedRegion = group.size() > 1;
             if (sharedRegion && mode == BarrierMode::Core)
                 return nullptr;
 
@@ -351,6 +384,14 @@ namespace Eugenix::Vulkan
             Heap& operator=(const Heap&) = delete;
             ~Heap() { freeMemory(device, memory); }
         };
+
+        struct CachedRequirements
+        {
+            VkExtent2D extent;
+            VkFormat format;
+            GraphImageOptimizer::Requirements sizes;
+        };
+        std::vector<CachedRequirements> _requirements;
 
         // Destroy all images and views before releasing their backing memory.
         std::deque<Heap> _heaps;
