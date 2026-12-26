@@ -5,6 +5,7 @@
 #include <optional>
 #include <imgui.h>
 #include "Render/Vulkan/GraphMemoryCapture.h"
+#include "Render/Vulkan/GraphMemoryAttribution.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -76,6 +77,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             savedFiles();
             ImGui::SameLine();
             ImGui::Checkbox("Compare", &_compare);
+            ImGui::SameLine();
+            ImGui::Checkbox("Attribution", &_showOwners);
+            if (_showOwners)
+            {
+                ImGui::SameLine();
+                ImGui::Checkbox("By first pass", &_byPass);
+            }
             if (!_message.empty())
             {
                 ImGui::SameLine();
@@ -83,7 +91,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
 
             if (!_compare)
-                return false;
+            {
+                if (_showOwners)
+                    attribution(nullptr, frame.blocks);
+                return _showOwners;
+            }
             if (!_a)
             {
                 ImGui::TextDisabled("Select a frame and press Set A, or load a saved snapshot as A.");
@@ -106,9 +118,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (ImGui::SmallButton("Save B"))
                 saveButton({run, target});
             ImGui::SameLine();
-            ImGui::TextDisabled(_changes.identities ? "Matched by block ID" : "Different runs: grouped by shape and state");
+            if (_showOwners)
+                ImGui::TextDisabled("Grouped by pool, state and names");
+            else
+                ImGui::TextDisabled(_changes.identities ? "Matched by block ID" : "Different runs: grouped by shape and state");
             summary(_a->frame, target);
-            changes();
+            if (_showOwners)
+                attribution(_left, _right);
+            else
+                changes();
 
             // Apply after rendering so no references to the selected frames dangle.
             if (_follow)
@@ -277,6 +295,120 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             ImGui::EndTable();
         }
 
+        using Attribution = GraphMemoryAttribution;
+
+        static void slices(const char* label, const Attribution::Side& side)
+        {
+            for (const auto& slice : side.slices)
+            {
+                const auto& block = *slice.block;
+                ImGui::Text("%s%c%llu   %llu B", label, block.pool == Pool::Images ? 'I' : 'B', block.id, slice.bytes);
+                if (slice.allocation == SIZE_MAX)
+                    continue;
+                ImGui::SameLine();
+                ImGui::TextDisabled("allocation %zu   [%llu, %llu)", slice.allocation + 1,
+                                    slice.offset, slice.offset + slice.bytes);
+                for (const auto* b : slice.bindings)
+                    ImGui::Text("    %-18s  #%zu %s  ->  #%zu %s", b->name.c_str(), b->first + 1, b->beginPass.c_str(),
+                                b->last + 1, b->endPass.c_str());
+            }
+        }
+
+        void attribution(Attribution::Map before, Attribution::Map after)
+        {
+            const bool compare = bool(before);
+            if (_attribution.left != before || _attribution.right != after || _attribution.byPass != _byPass)
+                _selected = 0;
+            _attribution.update(std::move(before), std::move(after), _byPass);
+            const auto& rows = _attribution.rows;
+            ImGui::SeparatorText("Attribution   /   shared ranges counted once");
+            if (rows.empty())
+            {
+                ImGui::TextDisabled("No resident blocks.");
+                return;
+            }
+
+            const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerV;
+            const float available = ImGui::GetContentRegionAvail().y;
+            if (ImGui::BeginTable("Owners", compare ? 6 : 4, flags, {0, std::max(100.f, available * .55f)}))
+            {
+                ImGui::TableSetupScrollFreeze(0, 1);
+                ImGui::TableSetupColumn("Pool", ImGuiTableColumnFlags_WidthFixed, 52);
+                ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 62);
+                ImGui::TableSetupColumn(_byPass ? "First passes" : "Resources", ImGuiTableColumnFlags_WidthStretch);
+                if (compare)
+                    ImGui::TableSetupColumn("A bytes", ImGuiTableColumnFlags_WidthFixed, 86);
+                ImGui::TableSetupColumn(compare ? "B bytes" : "Bytes", ImGuiTableColumnFlags_WidthFixed, 86);
+                if (compare)
+                    ImGui::TableSetupColumn("Bytes +/-", ImGuiTableColumnFlags_WidthFixed, 86);
+                ImGui::TableHeadersRow();
+                ImGuiListClipper clipper;
+                clipper.Begin(int(rows.size()));
+                while (clipper.Step())
+                    for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+                    {
+                        const auto& row = rows[i];
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(i);
+                        if (ImGui::Selectable(row.key.pool == Pool::Images ? "Images" : "Buffers",
+                                              _selected == size_t(i), ImGuiSelectableFlags_SpanAllColumns))
+                            _selected = size_t(i);
+                        if (!row.key.names.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                        {
+                            ImGui::BeginTooltip();
+                            for (const auto name : row.key.names)
+                                ImGui::TextUnformatted(name.data(), name.data() + name.size());
+                            ImGui::EndTooltip();
+                        }
+                        ImGui::PopID();
+                        ImGui::TableNextColumn();
+                        ImGui::TextUnformatted(Capture::state(row.key.state));
+                        ImGui::TableNextColumn();
+                        if (row.key.names.empty())
+                            ImGui::TextDisabled("%s", row.key.known ? "Padding / unused" : "Unknown (no bindings)");
+                        else
+                        {
+                            const auto& names = row.key.names;
+                            ImGui::TextUnformatted(names.front().data());
+                            for (size_t j = 1; j < names.size(); ++j)
+                            {
+                                ImGui::SameLine(0, 0);
+                                const float reserve = j + 1 == names.size() ? 0.f : ImGui::CalcTextSize(" + 99 more").x;
+                                const float width = ImGui::CalcTextSize(" + ").x + ImGui::CalcTextSize(names[j].data()).x;
+                                if (width + reserve > ImGui::GetContentRegionAvail().x)
+                                {
+                                    ImGui::Text(" + %zu more", names.size() - j);
+                                    break;
+                                }
+                                ImGui::Text(" + %s", names[j].data());
+                            }
+                        }
+                        if (compare)
+                        {
+                            ImGui::TableNextColumn();
+                            ImGui::Text("%llu", row.a.bytes);
+                        }
+                        ImGui::TableNextColumn();
+                        ImGui::Text("%llu", row.b.bytes);
+                        if (compare)
+                        {
+                            ImGui::TableNextColumn();
+                            delta(row.delta());
+                        }
+                    }
+                ImGui::EndTable();
+            }
+            const auto& selected = rows[_selected];
+            ImGui::SeparatorText("Selected ranges   /   last known bindings and pass intervals");
+            if (ImGui::BeginChild("Binding details", {0, std::max(85.f, ImGui::GetContentRegionAvail().y)},
+                                  0, ImGuiWindowFlags_HorizontalScrollbar))
+            {
+                slices("A  ", selected.a);
+                slices(compare ? "B  " : "", selected.b);
+            }
+            ImGui::EndChild();
+        }
+
         static void describeBlock(const Block& block, size_t count, bool identities)
         {
             if (!count)
@@ -334,6 +466,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::shared_ptr<const Capture::History::Map> _left, _right;
         Capture::Comparison _changes;
         std::string _message;
-        bool _compare{}, _follow{};
+        Attribution _attribution;
+        size_t _selected{};
+        bool _compare{}, _follow{}, _showOwners{}, _byPass{};
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

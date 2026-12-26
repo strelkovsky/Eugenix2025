@@ -1,5 +1,6 @@
 """Cross-pool budget accounting for a replay of Meshlets, MDI and ambient occlusion."""
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 
@@ -87,7 +88,7 @@ def verify_captures(folder, snapshots):
     for path, number, mode in zip(captures, (2, 26, 42), ("meshlets", "mdi", "meshlets")):
         lines = path.read_text().splitlines()
         tag, run, frame, width, height, slots = lines[1].split()
-        if (lines[0] != "BistroGraphMemory 1" or tag != "frame" or int(frame) != number or
+        if (lines[0] != "BistroGraphMemory 2" or tag != "frame" or int(frame) != number or
                 (session and session != run) or int(slots) != 2 or not int(width) or not int(height) or
                 lines[2].split()[:3] != ["scene", mode, "deferred"]):
             raise RuntimeError(f"Incorrect capture context: {lines[:3]}")
@@ -96,7 +97,31 @@ def verify_captures(folder, snapshots):
         keys = ("limit", "images", "buffers", "imageActive", "bufferActive", "evicted", "freed")
         if list(map(int, lines[3].split()[1:8])) != [stats[key] for key in keys]:
             raise RuntimeError(f"Captured totals differ from the selected frame: {lines[3]} {stats}")
-        blocks = [line.split() for line in lines[5:]]
+        blocks = []
+        active = set()
+        records = iter(lines[5:])
+        for line in records:
+            block = line.split()
+            blocks.append(block)
+            kind, _, size, state, _, count, owners = block
+            if int(owners) < 1:
+                raise RuntimeError(f"Missing last bindings: {line}")
+            ends = {}
+            for _ in range(int(owners)):
+                tag, allocation, offset, length, first, last, name, begin, end = shlex.split(next(records))
+                if (tag != "binding" or not 0 <= int(allocation) < (1 if kind == "image" else int(count)) or
+                        not 0 <= int(first) <= int(last) or not name or not begin or not end or
+                        int(offset) < 0 or int(length) <= 0):
+                    raise RuntimeError(f"Invalid binding for {line}")
+                ends[allocation] = max(ends.get(allocation, 0), int(offset) + int(length))
+                if state == "active":
+                    active.add((name, begin, end))
+            if sum(ends.values()) > int(size):
+                raise RuntimeError(f"Bindings outside block: {line}")
+        expected = {("DOF packed", "DOF prefilter", "Bokeh"), ("DOF far", "Bokeh", "DOF resolve"),
+                    ("Histogram", "Histogram", "Exposure")}
+        if not expected <= active:
+            raise RuntimeError(f"Missing compiled lifetimes: {expected - active}")
         if int(lines[4].split()[1]) != len(blocks) or len({tuple(row[:2]) for row in blocks}) != len(blocks):
             raise RuntimeError(f"Incorrect block count or repeated ID in {path}")
         for kind in ("image", "buffer"):

@@ -225,6 +225,20 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
         }
 
+        static void blockTooltip(const Block& block)
+        {
+            ImGui::BeginTooltip();
+            ImGui::Text("%c%llu   %s   %llu bytes", prefix(block), block.id, status(block.state), block.bytes);
+            if (block.owners)
+            {
+                ImGui::SeparatorText("Last bindings   /   overlapping ranges share memory");
+                for (const auto& b : *block.owners)
+                    ImGui::Text("%-18s  [%llu, %llu)   #%zu %s -> #%zu %s", b.name.c_str(), b.offset,
+                                b.offset + b.bytes, b.first + 1, b.beginPass.c_str(), b.last + 1, b.endPass.c_str());
+            }
+            ImGui::EndTooltip();
+        }
+
         static void blockMap(const Frame& frame)
         {
             const auto start = ImGui::GetCursorScreenPos();
@@ -254,7 +268,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 if (hover)
                 {
                     draw->AddRect({x, start.y}, {end, start.y + 30}, active);
-                    ImGui::SetTooltip("%s   %s   %llu bytes", name, status(block.state), block.bytes);
+                    blockTooltip(block);
                 }
                 x = end;
             }
@@ -275,6 +289,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 const bool heap = block.pool == Pool::Images;
                 ImGui::TableNextColumn();
                 ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color(block)), "%c%llu", prefix(block), block.id);
+                if (ImGui::IsItemHovered())
+                    blockTooltip(block);
                 ImGui::TableNextColumn();
                 ImGui::TextUnformatted(heap ? "Images" : "Buffers");
                 ImGui::TableNextColumn();

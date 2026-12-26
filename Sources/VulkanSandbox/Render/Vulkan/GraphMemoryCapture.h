@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <locale>
 #include <map>
 #include <set>
@@ -90,7 +91,7 @@ namespace Eugenix::Vulkan
             out.imbue(std::locale::classic());
             const auto& c = frame.context;
             const auto& s = frame.stats;
-            out << "BistroGraphMemory 1\n"
+            out << "BistroGraphMemory 2\n"
                 << "frame " << session << ' ' << frame.number << ' ' << c.width << ' ' << c.height << ' ' << c.slots << '\n'
                 << "scene " << c.submission << ' ' << c.shading << ' ' << c.ao << ' ' << c.bloom << ' ' << c.effects << '\n'
                 << "memory " << s.limit << ' ' << s.resident.images << ' ' << s.resident.buffers << ' '
@@ -98,8 +99,17 @@ namespace Eugenix::Vulkan
                 << frame.added << ' ' << frame.evicted << '\n'
                 << "blocks " << frame.blocks->size() << '\n';
             for (const auto& block : *frame.blocks)
+            {
                 out << (block.pool == Pool::Images ? "image" : "buffer") << ' ' << block.id << ' ' << block.bytes
-                    << ' ' << state(block.state) << ' ' << block.slot << ' ' << block.count << '\n';
+                    << ' ' << state(block.state) << ' ' << block.slot << ' ' << block.count << ' ' << (block.owners ? block.owners->size() : 0) << '\n';
+                if (block.owners)
+                    for (const auto& b : *block.owners)
+                        out << "binding " << b.allocation << ' ' << b.offset << ' ' << b.bytes << ' '
+                            << b.first << ' ' << b.last << ' ' << std::quoted(b.name) << ' '
+                            << std::quoted(b.beginPass) << ' ' << std::quoted(b.endPass) << '\n';
+            }
+            if (out.tellp() > maxBytes)
+                out.setstate(std::ios::failbit);
             out.close();
             if (!out)
             {
@@ -115,7 +125,7 @@ namespace Eugenix::Vulkan
             if (!std::filesystem::is_regular_file(path, ec))
                 return fail(ErrorKind::Asset, "Cannot open memory snapshot");
             std::ifstream in(path, std::ios::binary | std::ios::ate);
-            if (!in || in.tellg() <= 0 || in.tellg() > 1024 * 1024)
+            if (!in || in.tellg() <= 0 || in.tellg() > maxBytes)
                 return fail(ErrorKind::Asset, "Missing, empty or oversized memory snapshot");
             in.seekg(0);
             in.imbue(std::locale::classic());
@@ -130,7 +140,8 @@ namespace Eugenix::Vulkan
                 return parsed.ec == std::errc{} && parsed.ptr == end;
             };
             const auto invalid = [] { return fail(ErrorKind::Asset, "Malformed or inconsistent memory snapshot"); };
-            if (!tag("BistroGraphMemory") || !tag("1"))
+            unsigned version{};
+            if (!tag("BistroGraphMemory") || !read(version) || (version != 1 && version != 2))
                 return fail(ErrorKind::Asset, "Unsupported memory capture format");
 
             GraphMemoryCapture capture;
@@ -159,7 +170,23 @@ namespace Eugenix::Vulkan
                 block.state = word == "active" ? State::Active : word == "cached" ? State::Cached : State::Pending;
                 if (!read(block.slot) || !read(block.count))
                     return invalid();
-                map->push_back(block);
+                size_t bindings{};
+                if (version == 2 && (!read(bindings) || bindings > maxBindings))
+                    return invalid();
+                if (bindings)
+                {
+                    auto owners = std::make_shared<History::Bindings>();
+                    for (size_t j = 0; j < bindings; ++j)
+                    {
+                        auto& b = owners->emplace_back();
+                        if (!tag("binding") || !read(b.allocation) || !read(b.offset) || !read(b.bytes) ||
+                            !read(b.first) || !read(b.last) ||
+                            !(in >> std::quoted(b.name) >> std::quoted(b.beginPass) >> std::quoted(b.endPass)))
+                            return invalid();
+                    }
+                    block.owners = std::move(owners);
+                }
+                map->push_back(std::move(block));
             }
             f.blocks = std::move(map);
             if (!(in >> std::ws).eof() || in.bad() || !capture.valid())
@@ -168,7 +195,41 @@ namespace Eugenix::Vulkan
         }
 
       private:
-        static constexpr size_t maxBlocks = 8192;
+        static constexpr size_t maxBlocks = 8192, maxBindings = 128;
+        static constexpr std::streamoff maxBytes = 1024 * 1024;
+
+        static bool validOwners(const Block& block)
+        {
+            if (!block.owners)
+                return true; // Version 1 has no attribution.
+            if (block.owners->empty() || block.owners->size() > maxBindings)
+                return false;
+            const auto label = [](const std::string& value)
+            {
+                return !value.empty() && value.size() <= 96 &&
+                       std::ranges::all_of(value, [](unsigned char ch) { return ch >= 32 && ch < 127; });
+            };
+            // Separate VkDeviceMemory allocations can each start at offset zero.
+            std::map<size_t, VkDeviceSize> ends;
+            for (const auto& b : *block.owners)
+            {
+                if (b.allocation >= (block.pool == Pool::Images ? 1 : block.count) ||
+                    !b.bytes || b.offset > block.bytes || b.bytes > block.bytes - b.offset ||
+                    b.first > b.last || b.last >= UINT32_MAX ||
+                    !label(b.name) || !label(b.beginPass) || !label(b.endPass))
+                    return false;
+                auto& end = ends[b.allocation];
+                end = std::max(end, b.offset + b.bytes);
+            }
+            auto remaining = block.bytes;
+            for (const auto& [allocation, end] : ends)
+            {
+                if (end > remaining)
+                    return false;
+                remaining -= end;
+            }
+            return true;
+        }
 
         bool valid() const
         {
@@ -188,7 +249,8 @@ namespace Eugenix::Vulkan
                 const bool image = block.pool == Pool::Images;
                 const bool used = block.state == State::Active;
                 if ((!image && block.pool != Pool::Buffers) || !block.id || !block.count || !block.bytes ||
-                    block.bytes > INT64_MAX - resident.total() || !ids.emplace(block.pool, block.id).second)
+                    block.bytes > INT64_MAX - resident.total() || !ids.emplace(block.pool, block.id).second ||
+                    !validOwners(block))
                     return false;
                 if (image ? (!block.slot || block.slot == SIZE_MAX) :
                             (block.state == State::Pending || (used ? block.slot >= c.slots : block.slot != SIZE_MAX)))

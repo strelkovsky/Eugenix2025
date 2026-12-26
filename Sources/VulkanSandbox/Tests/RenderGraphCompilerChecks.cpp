@@ -6,6 +6,7 @@
 #include "Render/Vulkan/GraphImageCache.h"
 #include "Render/Vulkan/GraphImageBudget.h"
 #include "Render/Vulkan/GraphMemoryCapture.h"
+#include "Render/Vulkan/GraphMemoryAttribution.h"
 #include <chrono>
 #include <cstdio>
 
@@ -669,9 +670,58 @@ int main()
         Profile::Map second{{Victim::Images, 1, 200, State::Cached, 1, 3},
                             {Victim::Images, 2, 300, State::Active, 2, 1},
                             {Victim::Buffers, 2, 100, State::Active, 0, 1}};
+        const Profile::Bindings views{{0, 0, 120, "DOF far", 0, 4, "Bokeh", "DOF resolve"},
+                                      {0, 40, 100, "Bloom 1", 5, 6, "Downsample", "Upsample"},
+                                      {0, 40, 100, "Bloom 1", 7, 8, "Downsample", "Composite"}};
+        first.front().owners = second.front().owners = std::make_shared<const Profile::Bindings>(views);
         GraphMemoryContext scene{1920, 1080, 2, "mdi", "deferred", "gtao", "lens", 7};
         Capture a{17, {1, {{200, 100}, {200, 100}, 500}, std::make_shared<Profile::Map>(first), 300, 0, scene}};
         Capture b{17, {2, {{500, 100}, {300, 100}, 500, 100, 1}, std::make_shared<Profile::Map>(second), 400, 100, scene}};
+        // The middle 80 bytes have two distinct owners and three lifetimes.
+        // The remaining 60 bytes have no binding. Identical offsets in two
+        // dedicated allocations must never be treated as an alias.
+        GraphMemoryAttribution report;
+        Profile::Map separate{{Victim::Buffers, 2, 100, State::Active, 0, 2}};
+        separate[0].owners = std::make_shared<const Profile::Bindings>(Profile::Bindings{
+            {0, 0, 50, "Commands", 0, 1, "Cull", "Draw"}, {1, 0, 50, "Histogram", 1, 2, "Meter", "Expose"}});
+        report.update(a.frame.blocks, std::make_shared<Profile::Map>(separate));
+        VkDeviceSize totalA{}, totalB{}, shared{}, unused{}, unknown{};
+        for (const auto& row : report.rows)
+        {
+            totalA += row.a.bytes;
+            totalB += row.b.bytes;
+            if (!row.key.known)
+                unknown += row.a.bytes;
+            else if (row.key.names.empty())
+                unused += row.a.bytes;
+            else if (row.key.names.size() > 1)
+            {
+                shared += row.a.bytes;
+                CHECK(row.b.bytes == 0 && row.a.slices.front().bindings.size() == 3);
+            }
+        }
+        CHECK(totalA == 300 && totalB == 100 && shared == 80 && unused == 60 && unknown == 100);
+        report.update(report.left, report.right, true);
+        CHECK(std::ranges::any_of(report.rows, [](const auto& row)
+        {
+            return row.a.bytes == 80 && row.key.names == std::vector<std::string_view>{"Bokeh", "Downsample"};
+        }));
+        Profile profiler;
+        profiler.sample(1, a.frame.stats, [&](auto& blocks) { blocks = first; });
+        profiler.sample(2, b.frame.stats, [&](auto& blocks)
+        {
+            blocks = second;
+            blocks.front().owners.reset();
+        });
+        CHECK(profiler.latest().blocks->front().owners == first.front().owners);
+        auto rebound = second;
+        auto newViews = views;
+        newViews[0].beginPass = "Other pass";
+        rebound[0].owners = std::make_shared<const Profile::Bindings>(newViews);
+        profiler.sample(3, b.frame.stats, [&](auto& blocks) { blocks = rebound; });
+        CHECK(profiler.at(1).blocks != profiler.at(2).blocks && profiler.at(2).added == 0);
+        CHECK(profiler.at(1).blocks->front().owners->front().beginPass == "Bokeh");
+
         CHECK(a.compare(a).rows.empty());
         const auto diff = a.compare(b);
         CHECK(diff.identities && diff.rows.size() == 4 && diff.rows.front().delta() == 300);
@@ -701,7 +751,13 @@ int main()
               *loaded->frame.blocks == second && loaded->frame.added == 400 && loaded->frame.evicted == 100);
         std::ofstream(file, std::ios::app) << "extra";
         CHECK(!Capture::load(file));
-        for (const auto* data : {"BistroGraphMemory 2\n", "BistroGraphMemory 1\nframe 1 1 1 1 1\n",
+        std::ofstream(file) << "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1";
+        const auto legacy = Capture::load(file);
+        CHECK(legacy && !legacy->frame.blocks->front().owners);
+        for (const auto* data : {"BistroGraphMemory 3\n",
+                                 "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 1 binding 0 1 1 0 1 a b c",
+                                 "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 1 binding 0 0 1 1 0 a b c",
+                                 "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 999", "BistroGraphMemory 1\nframe 1 1 1 1 1\n",
                                  "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 9000",
                                  "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 2 active 1 1",
                                  "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 2 0 2 0 0 0 0 0 blocks 2 image 1 1 active 1 1 image 1 1 active 2 1"})

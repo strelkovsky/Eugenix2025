@@ -2,6 +2,7 @@
 
 #include <deque>
 #include <memory>
+#include <string>
 #include <vector>
 #include "GraphMemoryManager.h"
 
@@ -25,6 +26,20 @@ namespace Eugenix::Vulkan
         enum class State { Active, Pending, Cached };
         enum class Action { Allocate, Cache, Reuse, Evict, Reset };
 
+        // A binding covers a byte interval in one allocation during an inclusive
+        // range of compiled passes. One view may have several disjoint lifetimes.
+        struct Binding
+        {
+            size_t allocation{};
+            VkDeviceSize offset{}, bytes{};
+            std::string name;
+            size_t first{}, last{};
+            std::string beginPass, endPass;
+            bool operator==(const Binding&) const = default;
+        };
+        using Bindings = std::vector<Binding>;
+        using Owners = std::shared_ptr<const Bindings>;
+
         struct Block
         {
             Pool pool;
@@ -32,7 +47,14 @@ namespace Eugenix::Vulkan
             VkDeviceSize bytes;
             State state;
             size_t slot, count;
-            bool operator==(const Block&) const = default;
+            Owners owners;
+
+            bool operator==(const Block& other) const
+            {
+                return pool == other.pool && id == other.id && bytes == other.bytes && state == other.state &&
+                       slot == other.slot && count == other.count &&
+                       (owners == other.owners || (owners && other.owners && *owners == *other.owners));
+            }
         };
         using Map = std::vector<Block>;
 
@@ -77,6 +99,13 @@ namespace Eugenix::Vulkan
                 _frames.reserve(capacity);
             _scratch.clear();
             visit(_scratch);
+            // Idle heaps and sets retain their last compiled bindings. Look up by
+            // stable pool ID, never by a recycled heap index or frame slot.
+            if (size())
+                for (auto& block : _scratch)
+                    if (!block.owners)
+                        if (const auto* old = find(*latest().blocks, block))
+                            block.owners = old->owners;
             Frame frame{number, stats};
             frame.context = std::move(context);
             if (!size() || _scratch != *latest().blocks)

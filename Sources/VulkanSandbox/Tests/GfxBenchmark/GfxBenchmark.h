@@ -1778,6 +1778,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchPool.clear();
             _scratchTarget = nullptr;
             _scratchBlocks.clear();
+            _imageOwners.clear();
             _scratchUsage = {};
             _scratchStats = {};
             _scratchResident = 0;
@@ -2323,13 +2324,15 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         const auto state = last == _graphTimeline.issued ? State::Active :
                                            last > _graphTimeline.completed ? State::Pending : State::Cached;
-                        blocks.push_back({Pool::Images, id, bytes, state, heap + 1, regions});
+                        blocks.push_back({Pool::Images, id, bytes, state, heap + 1, regions,
+                                          state == State::Active ? _imageOwners[heap] : nullptr});
                     });
 
                 _commandPools.visitSets([&](uint64_t id, VkDeviceSize bytes, size_t slot, size_t allocations)
                 {
                     const auto state = slot == SIZE_MAX ? State::Cached : State::Active;
-                    blocks.push_back({Pool::Buffers, id, bytes, state, slot, allocations});
+                    blocks.push_back({Pool::Buffers, id, bytes, state, slot, allocations,
+                                      slot < _bufferOwners.size() ? _bufferOwners[slot] : nullptr});
                 });
             }, {_renderExtent.width, _renderExtent.height, frameCount(),
                 Bistro::submissionName(_submission), Bistro::shadingName(_shading),
@@ -4821,6 +4824,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (_compiledBuffers)
             {
                 EX_ASSIGN(_cullingPlan, CullingGraph::compile(key, sizes));
+                if (!_unified)
+                    _bufferOwners.clear();
                 std::printf("Bistro Buffer graph compiled | passes=%zu edges=%zu barriers=%zu\n",
                             _cullingPlan.steps.size(), _cullingPlan.edges, _cullingPlan.bufferBarriers);
             }
@@ -4829,6 +4834,36 @@ namespace Eugenix::Vulkan::Tutorial
             _commandSizes = sizes;
             _cullingKey = key;
             return {};
+        }
+
+        static const char* bufferName(size_t slot)
+        {
+            constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
+                                          "Early counters", "Occluders", "Readback", "Histogram"};
+            static_assert(std::size(names) == FrameGraph::Histogram + 1);
+            return names[slot];
+        }
+
+        GraphMemoryProfiler::Owners describeBuffers(const TransientBufferPool& pool) const
+        {
+            const auto pass = [&](size_t index)
+            {
+                return _unified ? passName(_framePlan.steps[index].pass.op) :
+                                  CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
+            };
+            auto owners = std::make_shared<GraphMemoryProfiler::Bindings>();
+            for (size_t i = 0; i < pool.requests().size(); ++i)
+            {
+                const auto& request = pool.requests()[i];
+                for (const auto& segment : request.segments)
+                {
+                    const auto& range = segment.range;
+                    owners->push_back({pool.allocations() == 1 ? 0 : i, pool.layout().offsets[i] + range.offset,
+                                       range.end(request.bytes) - range.offset, bufferName(request.slot),
+                                       segment.first, segment.last, pass(segment.first), pass(segment.last)});
+                }
+            }
+            return owners;
         }
 
         Result<> bindCommandPool(Bistro::IndirectFrame& slot)
@@ -4849,6 +4884,15 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(change, _commandPools.bind(_frameIndex, _device, _deviceMemoryProperties,
                                                   requests, reuse, _graphTimeline.issued,
                                                   [this](VkDeviceSize bytes) { balanceGraphMemory(bytes); }));
+            // Pass names can change even when the allocator reuses identical byte ranges.
+            if (_bufferOwners.size() != frameCount())
+                _bufferOwners.resize(frameCount());
+            auto& owners = _bufferOwners[_frameIndex];
+            if (requests.empty())
+                owners.reset();
+            else if (!owners || change != Change::Unchanged)
+                owners = describeBuffers(_commandPools[_frameIndex]);
+
             if (change == Change::Unchanged && stats.evictions == evictions)
                 return {};
 
@@ -4908,9 +4952,6 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("Buffer graph   |   Manual");
                 return;
             }
-            constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
-                                          "Early counters", "Occluders", "Readback", "Histogram"};
-            static_assert(std::size(names) == FrameGraph::Histogram + 1);
             if (_poolCommands && _commandPools.bound(_frameIndex))
             {
                 const auto& pool = _commandPools[_frameIndex];
@@ -4926,7 +4967,7 @@ namespace Eugenix::Vulkan::Tutorial
                         for (size_t i = 0; i < pool.requests().size(); ++i)
                         {
                             const auto& request = pool.requests()[i];
-                            ImGui::Text("%-14s [%llu, %llu)", names[request.slot], block.offsets[i],
+                            ImGui::Text("%-14s [%llu, %llu)", bufferName(request.slot), block.offsets[i],
                                         block.offsets[i] + request.bytes);
                         }
                         ImGui::EndTooltip();
@@ -4951,7 +4992,7 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         const auto& range = use.range;
                         const char* mode = use.scope.writes() ? (use.scope.reads() ? "R/W" : "W") : "R";
-                        ImGui::Text("%-14s v%zu  %-3s", names[use.slot], use.version, mode);
+                        ImGui::Text("%-14s v%zu  %-3s", bufferName(use.slot), use.version, mode);
                         ImGui::SameLine();
                         if (range.bytes == VK_WHOLE_SIZE)
                             ImGui::Text("[%llu, end)", range.offset);
@@ -7250,7 +7291,7 @@ namespace Eugenix::Vulkan::Tutorial
             return SIZE_MAX;
         }
 
-        Result<> bindScratchImages(bool recompiled)
+        Result<> bindScratchImages(bool recompiled, const FrameGraph::Key& key)
         {
             if (!_planScratch)
                 return {};
@@ -7291,6 +7332,22 @@ namespace Eugenix::Vulkan::Tutorial
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
                                                                imageBarriers, _scratchBlocks, slots, _packScratch, _reuseScratch,
                                                                _scratchResident > _scratchLimit ? _scratchLimit : UINT64_MAX));
+            if (_optimizeScratch)
+            {
+                _imageOwners.clear();
+                for (size_t i = 0; i < _scratchBlocks.size(); ++i)
+                {
+                    const auto& range = _scratchUsage.ranges[i];
+                    auto& owners = _imageOwners[range.heap];
+                    if (!owners)
+                        owners = std::make_shared<GraphMemoryProfiler::Bindings>();
+                    for (const auto& member : _scratchBlocks[i].images)
+                        for (const auto life : _layoutPlan.lifetimes[member.slot].ranges)
+                            owners->push_back({0, range.offset, slots[member.slot]->bindingBytes(), Images::name(member.slot),
+                                               life.first, life.last, passName(_framePlan.steps[life.first].pass.op, key),
+                                               passName(_framePlan.steps[life.last].pass.op, key)});
+                }
+            }
             _targets->air = slots[F::Air];
             _targets->aoRaw = slots[F::AORaw];
             for (size_t i = 0; i < BloomGraph::levels; ++i)
@@ -7447,7 +7504,7 @@ namespace Eugenix::Vulkan::Tutorial
                 drawSkyBackground(), useAutoExposure(), drawRain(), useMotionVectors(), useTAA(),
                 useDepthOfField(), useMotionBlur(), drawDroplets(), needsSurfaceData(), effects, camera, output, pins};
             if (_frameKey == key)
-                return bindScratchImages(false);
+                return bindScratchImages(false, key);
             EX_ASSIGN(_framePlan, FrameGraph::compile(key, _cullingPlan, _lightingPlan, _bloomPlans[size_t(key.bloom)]));
             if (_autoLayouts)
             {
@@ -7456,8 +7513,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("Bistro image plan | writes=%zu reads=%zu mips=%zu inPlace=%zu\n",
                             _layoutPlan.writes, _layoutPlan.reads, _layoutPlan.mipBarriers, _layoutPlan.inPlace);
             }
-            EX_TRY(bindScratchImages(true));
+            EX_TRY(bindScratchImages(true, key));
             _frameKey = key;
+            _bufferOwners.clear();
             std::printf("Bistro pass culling %s | declared=%zu live=%zu culled=%zu pinned=%d\n",
                         _passCulling ? "on" : "off", _framePlan.steps.size() + _framePlan.culled,
                         _framePlan.steps.size(), _framePlan.culled, int(pins != FrameGraph::Pins{}));
@@ -7521,20 +7579,22 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        const char* passName(FrameGraph::Op op) const
+        const char* passName(FrameGraph::Op op) const { return passName(op, *_frameKey); }
+
+        const char* passName(FrameGraph::Op op, const FrameGraph::Key& key) const
         {
             const auto [stage, index] = op;
             auto* name = FrameGraph::name(stage);
-            if (stage == Stage::Focus && _frameKey->camera.expanded)
+            if (stage == Stage::Focus && key.camera.expanded)
                 name = "DOF resolve";
             if (stage == Stage::GIFilter)
-                name = _frameKey->effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
+                name = key.effects.temporalGI ? "SSGI temporal" : "SSGI spatial";
             if (stage == Stage::Cull)
                 name = CullingGraph::name(_cullingPlan.steps[index].pass.op.action);
             if (stage == Stage::Lighting)
                 name = LightingGraph::name(_lightingPlan.steps[index].pass.op);
             if (stage == Stage::Bloom)
-                name = BloomGraph::name(_bloomPlans[size_t(_frameKey->bloom)].steps[index].pass.op);
+                name = BloomGraph::name(_bloomPlans[size_t(key.bloom)].steps[index].pass.op);
             return name;
         }
 
@@ -7854,6 +7914,8 @@ namespace Eugenix::Vulkan::Tutorial
         TransientBufferCache _commandPools;
         GraphMemoryManager _memoryManager;
         GraphMemoryProfiler _memoryProfile;
+        std::map<size_t, std::shared_ptr<GraphMemoryProfiler::Bindings>> _imageOwners;
+        std::vector<GraphMemoryProfiler::Owners> _bufferOwners;
         Bistro::GraphMemoryPanel _memoryPanel;
         std::optional<GraphMemoryManager::Stats> _lastMemory;
         VkDeviceSize _graphPeak{}, _graphFreed{};
