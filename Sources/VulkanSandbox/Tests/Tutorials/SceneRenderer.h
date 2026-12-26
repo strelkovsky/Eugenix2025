@@ -4,6 +4,11 @@
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Render/RenderQueue.h"
 
+namespace Eugenix::Assets::Gltf
+{
+    struct Scene;
+}
+
 namespace Eugenix::Vulkan::Tutorial
 {
     inline vec4 materialFlags(const SceneMaterial& m)
@@ -23,6 +28,14 @@ namespace Eugenix::Vulkan::Tutorial
     class SceneRenderer
     {
       public:
+        enum class Materials
+        {
+            Bistro,
+            Gltf
+        };
+
+        explicit SceneRenderer(Materials materials = Materials::Bistro) : _materials(materials) {}
+
         enum class Casters
         {
             All,
@@ -62,6 +75,9 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 viewProjection; // Vulkan depth [0, 1].
         };
 
+        Result<> uploadGltf(RasterLesson& app, StaticScene& output, const Assets::Gltf::Scene& source,
+                            const mat4& root = mat4(1));
+
         Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
                         std::vector<SceneMaterial> materials)
         {
@@ -89,6 +105,8 @@ namespace Eugenix::Vulkan::Tutorial
             p.positionStep = vec4(1, 1, 1, -1);
             p.specularAA = 1.f;
 
+            if (_materials == Materials::Gltf)
+                shadow.program.fragment = "BistroGltfShadow.frag";
             app.select(scene.mesh);
             app.begin({}, shadowMap);
             auto casters = drawShadows(app, scene.view(), p, p.lightVP);
@@ -99,7 +117,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             app.bindings = {.cube = shadowMap};
             app.start();
-            surface.program.fragment = "BistroProbe.frag";
+            surface.program.fragment = _materials == Materials::Gltf ? "BistroGltf.frag" : "BistroProbe.frag";
             surface.params = p;
             auto rendered = draw(app, scene.view(), view, shadowMap, stats);
             app.end();
@@ -126,7 +144,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             app.use(surface);
             stats = {};
-            const auto parts = view.byMaterial ? scene.groups : scene.primitives;
+            // Transparent draws need a depth key per instance, even with coarse culling enabled.
+            const auto parts = view.byMaterial && _materials != Materials::Gltf ? scene.groups : scene.primitives;
             auto& queueStats = app._stats.queue;
             _queue.Begin(view.eye, parts.size(), Render::QueueSubmission::Direct,
                          {view.stableVP, Math::Frustum::NearNO, queueStats.frustumCulling, &app._queueDebug});
@@ -136,7 +155,9 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.withFrustumBounds(part, view.sphereFrustum, [&](const auto& bounds)
                 {
                     _queue.SubmitBounded(
-                        {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false},
+                        {.layer = scene.materials[part.material].transparent() ? Render::RenderLayer::Transparent
+                                                                               : Render::RenderLayer::Opaque,
+                         .material = part.material, .mesh = i, .dataIndex = i, .batchable = false},
                         bounds, part.bounds.center);
                 });
             }
@@ -146,7 +167,16 @@ namespace Eugenix::Vulkan::Tutorial
             { return a.material == b.material; };
             for (auto batch : _queue.Sorted(queueStats) | std::views::chunk_by(sameMaterial))
             {
-                EX_TRY(bindMaterial(app, surface, scene.materials[batch.front().material], shadowMap));
+                const auto& material = scene.materials[batch.front().material];
+                if (_materials == Materials::Gltf)
+                {
+                    // RenderQueue orders transparent objects back-to-front after all opaque draws.
+                    surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
+                    surface.program.depthWrite = !material.transparent();
+                    app.bindings.textures[5] = material.occlusion;
+                    app.push(material.factors);
+                }
+                EX_TRY(bindMaterial(app, surface, material, shadowMap));
                 uint32_t first = 0, count = 0;
                 for (const auto& item : batch)
                 {
@@ -193,6 +223,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto planes = Math::Frustum::ExtractPlanes(shadow.params.lightVP, Math::Frustum::NearZO);
             for (const auto& group : scene.groups)
             {
+                if (scene.materials[group.material].transparent())
+                    continue;
                 const bool foliage = scene.materials[group.material].foliage;
                 if (casters != Casters::All && foliage != (casters == Casters::Dynamic))
                     continue;
@@ -209,7 +241,10 @@ namespace Eugenix::Vulkan::Tutorial
                     if (!bound)
                     {
                         shadow.params.material.x = float(foliage);
-                        app.bindings.textures[0] = scene.materials[group.material].albedo;
+                        const auto& material = scene.materials[group.material];
+                        app.bindings.textures[0] = material.albedo;
+                        if (_materials == Materials::Gltf)
+                            app.push(material.factors);
                         EX_TRY(app.bindDraw());
                         bound = true;
                     }
@@ -229,6 +264,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        Materials _materials;
         Render::RenderQueue _queue;
     };
 } // namespace Eugenix::Vulkan::Tutorial

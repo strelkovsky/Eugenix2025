@@ -10,6 +10,7 @@
 #include "DebugDrawApp.h"
 #include "VectorProductApp.h"
 #include "SunCourtApp.h"
+#include "GltfViewerApp.h"
 #include "GfxBenchmark/GfxBenchmark.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
@@ -211,12 +212,14 @@ namespace
         REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark, Tools, Scenes, "Bistro benchmark"),
         REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector", {64, 1}),
         REGISTER_TEST("83", "Scene Renderer - Sun Court", SunCourtApp, Tools, Scenes, "Sun Court"),
+        REGISTER_TEST("84", "Scene Renderer - glTF Viewer", GltfViewerApp, Tools, Scenes, "glTF Viewer"),
     };
 #undef REGISTER_TEST
 
     class TestRunner
     {
       public:
+        inline static std::filesystem::path scenePath;
         inline static Capture::Options capture;
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
@@ -242,7 +245,8 @@ namespace
         static int Run(const TestEntry& test, int frames, int inFlight, bool hideUi)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
-            auto app = test.make(test.title, frames);
+            auto app = scenePath.empty() ? test.make(test.title, frames)
+                                         : std::make_shared<GltfViewerApp>(test.title, frames, scenePath);
             app->configureCapture(capture, test.key, renderDoc);
             app->inspect(resource);
             if (passes)
@@ -463,7 +467,7 @@ int main(int argc, char** argv)
             TestRunner::resource.name = value;
             continue;
         }
-        if (key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
+        if (key == "--scene" || key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
             // Resolve relative paths before switching to the assets directory.
@@ -471,7 +475,16 @@ int main(int argc, char** argv)
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--benchmark-csv")
+            if (key == "--scene")
+            {
+                if (!test || test->key != "84" || !TestRunner::scenePath.empty())
+                {
+                    std::cerr << "Use 84 --scene file.gltf or 84 --scene file.glb.\n";
+                    return 2;
+                }
+                TestRunner::scenePath = path;
+            }
+            else if (key == "--benchmark-csv")
                 benchmark.csv = path;
             else if (key == "--camera-record")
                 camera.record = path;

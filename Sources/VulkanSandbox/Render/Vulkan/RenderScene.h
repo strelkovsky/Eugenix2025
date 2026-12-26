@@ -7,6 +7,16 @@
 
 namespace Eugenix::Vulkan
 {
+    // Mirrors the glTF push constant block used by both the color and shadow passes.
+    struct alignas(16) MaterialFactors
+    {
+        glm::vec4 baseColor{1.f};
+        glm::vec4 emissionCutoff{}; // Linear emissive RGB, alpha cutoff (-1 for opaque).
+        glm::vec4 surface{1.f}; // Roughness, metallic, normal scale, AO strength.
+        glm::uvec4 flags{0u}; // X: double sided, Y: normal map present, Z: alpha blend.
+    };
+    static_assert(sizeof(MaterialFactors) == 64);
+
     struct SceneMaterial
     {
         Texture *albedo{}, *normal{}, *properties{}, *emission{};
@@ -16,6 +26,13 @@ namespace Eugenix::Vulkan
         Texture* depthMap{};
         float reliefMetres{};
         bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
+        Texture* occlusion{};
+        MaterialFactors factors;
+
+        bool transparent() const
+        {
+            return factors.flags.z != 0;
+        }
     };
 
     struct ScenePart

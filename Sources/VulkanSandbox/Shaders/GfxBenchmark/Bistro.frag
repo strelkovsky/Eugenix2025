@@ -3,6 +3,10 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #endif
 #include "Bistro.glsl"
+#ifdef GLTF_MATERIAL
+#include "BistroGltf.glsl"
+layout(binding = 10) uniform sampler2D occlusion;
+#endif
 
 #ifdef BINDLESS
 layout(location = 3) flat in uint materialIndex;
@@ -60,6 +64,9 @@ vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
     vec3 m = texel * 2.0 - 1.0;
     if (bc5)
         m.z = sqrt(max(0.0, 1.0 - dot(m.xy, m.xy)));
+#ifdef GLTF_MATERIAL
+    m.xy *= gltf.surface.z;
+#endif
     return normalize(frame * vec3(m.xy, max(.08, m.z)));
 }
 
@@ -67,6 +74,15 @@ vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
 vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out float variance,
                   out float reliefVisibility)
 {
+#ifdef GLTF_MATERIAL
+    if (gltf.flags.y == 0u)
+    {
+        st = uv;
+        variance = 0.0;
+        reliefVisibility = 1.0;
+        return n;
+    }
+#endif
     vec2 dx = dFdx(uv), dy = dFdy(uv);
     vec3 a = cross(dFdy(world), n);
     float area = dot(dFdx(world), a);
@@ -177,6 +193,10 @@ void main()
         float propertyBias = max(1.0, bias);
         packedRM = textureGrad(properties, st, dxUV * propertyBias, dyUV * propertyBias).gb;
     }
+#ifdef GLTF_MATERIAL
+    base.rgb *= gltf.baseColor.rgb;
+    packedRM *= gltf.surface.xy;
+#endif
     vec2 rm = mix(vec2(.72, 0), packedRM, float(flags.w > 0.0));
     if (usePBR())
     {
@@ -198,6 +218,11 @@ void main()
             rm.x = sqrt(sqrt(min(1.0, alpha * alpha + min(.12, screen + detail))));
         }
     }
+#ifdef GLTF_MATERIAL
+    vec3 emissive = texture(emission, uv, mipBias).rgb * gltf.emissionCutoff.rgb;
+    if (rejectGltfSurface(base.a))
+        discard;
+#else
     vec3 emissive = texture(emission, uv, mipBias).rgb * flags.z;
     if (flags.y > 1.0)
     {
@@ -208,6 +233,7 @@ void main()
 
     if (base.a < .38)
         discard;
+#endif
 
 #ifdef GBUFFER
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
@@ -215,6 +241,11 @@ void main()
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
     radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy);
+#ifdef GLTF_MATERIAL
+    // Keep HDR coverage for compositing the sky in the presentation pass.
+    if (gltf.flags.z != 0u)
+        radiance *= base.a * gltf.baseColor.a;
+#endif
 #endif
 }
 #endif

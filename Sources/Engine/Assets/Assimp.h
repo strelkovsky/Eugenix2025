@@ -56,6 +56,15 @@ namespace Eugenix::Assets
         return scene;
     }
 
+    inline glm::mat4 ToMatrix(const aiMatrix4x4& m)
+    {
+        glm::mat4 result;
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++)
+                result[j][i] = m[i][j];
+        return result;
+    }
+
     struct MeshVertex
     {
         glm::vec3 position, normal;

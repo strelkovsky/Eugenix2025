@@ -198,5 +198,10 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
         reflection = streetRadiance(r, rough);
     }
     vec3 indirect = (1.0 - response) * diffuse * ambient + response * reflection;
+#ifdef GLTF_MATERIAL
+    indirect *= mix(1.0, texture(occlusion, uv).r, gltf.surface.w);
+    return vec4(direct + indirect + emissive, 1.0);
+#else
     return vec4(direct + indirect + 6.0 * emissive, delaySun ? lit : 1.0);
+#endif
 }

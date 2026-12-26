@@ -53,7 +53,8 @@ namespace Eugenix::Vulkan::Tutorial
         Alpha,
         AlphaAdd,
         Add,
-        Weighted
+        Weighted,
+        Premultiplied
     };
     enum class Stencil
     {
@@ -676,7 +677,8 @@ namespace Eugenix::Vulkan::Tutorial
                         (p.blend == Blend::Alpha || p.blend == Blend::AlphaAdd) ? VK_BLEND_FACTOR_SRC_ALPHA
                                                                                 : VK_BLEND_FACTOR_ONE;
                     b.dstColorBlendFactor = b.dstAlphaBlendFactor =
-                        p.blend == Blend::Alpha ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
+                        (p.blend == Blend::Alpha || p.blend == Blend::Premultiplied)
+                            ? VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA : VK_BLEND_FACTOR_ONE;
                     if (p.blend == Blend::Weighted && count == 2)
                     {
                         b.srcColorBlendFactor = VK_BLEND_FACTOR_ZERO;

@@ -95,13 +95,9 @@ namespace Eugenix::Vulkan::Tutorial
                 {{-5.0f, -0.5f, -5.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 2.0f}},
                 {{5.0f, -0.5f, -5.0f}, {0.0f, 1.0f, 0.0f}, {2.0f, 2.0f}}};
     }
-    inline mat4 convert(aiMatrix4x4 m)
+    inline mat4 convert(const aiMatrix4x4& m)
     {
-        mat4 result;
-        for (int i = 0; i < 4; i++)
-            for (int j = 0; j < 4; j++)
-                result[j][i] = m[i][j];
-        return result;
+        return Assets::ToMatrix(m);
     }
 
     struct Model

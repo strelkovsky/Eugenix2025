@@ -250,8 +250,9 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
     return {};
 }
 
-void push(const Push& values)
+template <class T = Push> void push(const T& values)
 {
+    static_assert(sizeof(T) <= sizeof(Push) && sizeof(T) % 4 == 0);
     if (heaps)
         heaps->push(cmd, 0, &values, sizeof(values));
     else

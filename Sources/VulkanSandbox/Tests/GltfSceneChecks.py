@@ -1,0 +1,130 @@
+"""Exercise the real glTF loader, GPU upload and rasterization without third-party test assets."""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+import struct
+import subprocess
+import sys
+import tempfile
+import zlib
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).parent / "Benchmark"))
+from Visual import difference
+
+
+def png_chunk(tag, data):
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
+
+
+def fixture(folder, name, embedded=False, mask=False, blend=False):
+    # A single mesh referenced twice, one mirrored. Bake the equivalent world transforms
+    # directly in the GLB to test both multiplication order and texture source.
+    vertices = struct.pack("<9f", -.5, -.5, 0, .5, -.5, 0, 0, .5, 0)
+    uv = struct.pack("<6f", 0, 0, 1, 0, .5, 1)
+    image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", 2, 1, 8, 6, 0, 0, 0))
+             + png_chunk(b"IDAT", zlib.compress(bytes([0, 220, 40, 35, 255, 40, 90, 200, 255])))
+             + png_chunk(b"IEND", b""))
+    data = vertices + uv
+    nodes = [{"translation": [-1, 0, 0], "mesh": 0},
+             {"translation": [1, 0, 0], "mesh": 0, "scale": [-1, 1, 1]}]
+    if not embedded:
+        nodes[0]["translation"][0] = -.5
+        nodes[1]["translation"][0] = .5
+        nodes.append({"children": [0, 1], "scale": [2, 1, 1]})
+        for child in nodes[:2]:
+            child["scale"] = [child.get("scale", [1])[0] * .5, 1, 1]
+    description = {
+        "asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1] if embedded else [2]}],
+        "nodes": nodes, "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 1},
+                                                  "material": 0}]}],
+        "materials": [{"alphaMode": "BLEND" if blend else "MASK" if mask else "OPAQUE",
+                       "pbrMetallicRoughness": {"baseColorTexture": {"index": 0},
+                                               "baseColorFactor": [1, 1, 1, 0], "metallicFactor": 0}}],
+        "textures": [{"source": 0}], "images": [{"uri": "color%20stripe.png"}],
+        "buffers": [{"uri": "geometry.bin", "byteLength": len(data)}],
+        "bufferViews": [{"buffer": 0, "byteLength": len(vertices)},
+                        {"buffer": 0, "byteOffset": len(vertices), "byteLength": len(uv)}],
+        "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                       "min": [-.5, -.5, 0], "max": [.5, .5, 0]},
+                      {"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC2"}]
+    }
+    path = folder / name
+    if not embedded:
+        (folder / "geometry.bin").write_bytes(data)
+        (folder / "color stripe.png").write_bytes(image)
+        path.write_text(json.dumps(description))
+        return path
+
+    description["bufferViews"].append({"buffer": 0, "byteOffset": len(data), "byteLength": len(image)})
+    description["images"] = [{"bufferView": 2, "mimeType": "image/png"}]
+    data += image
+    description["buffers"] = [{"byteLength": len(data)}]
+    header = json.dumps(description).encode()
+    header += b" " * (-len(header) % 4)
+    data += bytes(-len(data) % 4)
+    chunks = struct.pack("<I4s", len(header), b"JSON") + header + struct.pack("<I4s", len(data), b"BIN\0") + data
+    path.write_bytes(struct.pack("<4sII", b"glTF", 2, len(chunks) + 12) + chunks)
+    return path
+
+
+def layers(folder, reverse):
+    path = fixture(folder, "reversed.gltf" if reverse else "layers.gltf", blend=True)
+    data = json.loads(path.read_text())
+    data["meshes"].append(deepcopy(data["meshes"][0]))
+    data["meshes"][1]["primitives"][0]["material"] = 1
+    data["materials"].append(deepcopy(data["materials"][0]))
+    for material, factor in zip(data["materials"], ([1, .2, .2, .6], [.2, .2, 1, .6])):
+        material["pbrMetallicRoughness"]["baseColorFactor"] = factor
+    data["nodes"] = [{"mesh": 0, "translation": [0, 0, -.2]},
+                     {"mesh": 1, "translation": [0, 0, .2]}]
+    data["scenes"][0]["nodes"] = [1, 0] if reverse else [0, 1]
+    path.write_text(json.dumps(data))
+    return path
+
+
+def render(exe, path, error=None, meshes=1):
+    target = path.with_suffix(".png")
+    process = subprocess.run([exe, "84", "--scene", path.name, "--no-ui", "--visual-test",
+                              "--frames", "6", "--screenshot", target, "--shot-frame", "4"],
+                             cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
+    log = process.stdout.decode(errors="replace")
+    if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
+        raise RuntimeError(log[-3000:])
+    if error:
+        if not process.returncode or error not in log:
+            raise RuntimeError(log[-2000:])
+    elif process.returncode or f"{meshes} meshes | 2 instances | {meshes} materials | 1 images" not in log:
+        raise RuntimeError(log[-2000:])
+    return target
+
+
+if __name__ == "__main__":
+    exe = Path(sys.argv[1]).resolve()
+    with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
+        folder = Path(tmp)
+        os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        external = render(exe, fixture(folder, "nested.gltf"))
+        embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
+        masked = render(exe, fixture(folder, "masked.gltf", mask=True))
+        delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)
+        if delta["changed"]:
+            raise RuntimeError(f"Node transforms or embedded image differ: {delta}")
+        visible = difference(exe, masked, external, folder / "visible.png", 0, 15)
+        if (visible["changed"] < 1000 or not visible["bounds"] or
+                not visible["bounds"][0] < visible["width"] // 2 < visible["bounds"][2]):
+            raise RuntimeError(f"No visible geometry: {visible}")
+        print("glTF and GLB match", visible, flush=True)
+        # Fully transparent BLEND must leave exactly the same background as a rejected mask.
+        blended = render(exe, fixture(folder, "blend.gltf", blend=True))
+        if difference(exe, masked, blended, folder / "alpha.png", 0, 15)["changed"]:
+            raise RuntimeError("BLEND changed the background at zero alpha")
+        front = render(exe, layers(folder, False), meshes=2)
+        back = render(exe, layers(folder, True), meshes=2)
+        if difference(exe, front, back, folder / "order.png", 0, 15)["changed"]:
+            raise RuntimeError("Transparent layers depend on traversal order")
+        if difference(exe, front, masked, folder / "coverage.png", 0, 15)["changed"] < 1000:
+            raise RuntimeError("Transparent layers are invisible")
+        (folder / "color stripe.png").unlink()
+        render(exe, folder / "nested.gltf", "Cannot decode image")
