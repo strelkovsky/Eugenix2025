@@ -340,7 +340,7 @@ namespace Eugenix::Vulkan
             const auto* name = formatName(image.format);
             ImGui::Text("%s   %u x %u   %u mip(s)   %ux   %.2f MiB", name ? name : "Other",
                         image.extent.width, image.extent.height, image.levels, unsigned(image.samples),
-                        image.allocationBytes() / 1048576.);
+                        image.bindingBytes() / 1048576.);
             const int levels = int(image.levels), layers = int(std::max(image.layers, image.slices()));
             if (selected.mip >= levels || selected.layer >= layers)
             {

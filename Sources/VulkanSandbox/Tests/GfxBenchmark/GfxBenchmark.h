@@ -894,11 +894,12 @@ namespace Eugenix::Vulkan::Tutorial
             _aliasing = aliasing != "off";
             _graphAliasing = _aliasing && aliasing != "legacy" && _subresources;
             const auto images = Bistro::environment("EUGENIX_BISTRO_IMAGE_POOL");
-            if (!images.empty() && images != "auto" && images != "fixed" && images != "separate")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_POOL must be auto, fixed or separate");
+            if (!images.empty() && images != "auto" && images != "pairs" && images != "fixed" && images != "separate")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_POOL must be auto, pairs, fixed or separate");
             // Grouped and local recorders can use images which are invisible to the layout plan.
             _planScratch = _autoLayouts && _expanded && _cameraPasses && _graphAliasing && images != "fixed";
             _shareScratch = _planScratch && images != "separate";
+            _packScratch = _shareScratch && images != "pairs";
             const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
             if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
@@ -6972,7 +6973,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             std::array<Texture*, F::ImageCount> slots{};
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
-                                                               imageBarriers, _scratchBlocks, slots));
+                                                               imageBarriers, _scratchBlocks, slots, _packScratch));
             _targets->air = slots[F::Air];
             _targets->aoRaw = slots[F::AORaw];
             for (size_t i = 0; i < BloomGraph::levels; ++i)
@@ -6987,11 +6988,18 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchPinned = pinned;
             _profiler.memory.targets += _scratchUsage.added;
             _scratchResident += _scratchUsage.added;
-            std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d | %ux%u\n",
-                        _shareScratch ? "auto" : "separate", _scratchUsage.images, _scratchUsage.allocations,
-                        _scratchUsage.saved, _scratchResident, int(pinned != SIZE_MAX), _renderExtent.width, _renderExtent.height);
-            for (const auto& block : _scratchBlocks)
+            const auto& usage = _scratchUsage;
+            const auto mode = _packScratch ? "auto" : _shareScratch ? "pairs" : "separate";
+            std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
+                        "heaps=%zu bytes=%llu padding=%llu | %ux%u\n", mode, usage.images, usage.ranges.size(),
+                        usage.saved, _scratchResident, int(pinned != SIZE_MAX), usage.allocations, usage.bytes,
+                        usage.padding, _renderExtent.width, _renderExtent.height);
+            for (size_t i = 0; i < _scratchBlocks.size(); ++i)
             {
+                const auto& block = _scratchBlocks[i];
+                const auto& range = usage.ranges[i];
+                std::printf("Bistro image region | %s | heap=%zu offset=%llu bytes=%llu\n",
+                            Images::name(block.owner.slot), range.heap + 1, range.offset, range.bytes);
                 const auto a = block.owner.slot;
                 const auto b = block.alias.slot;
                 _debug.name(VK_OBJECT_TYPE_IMAGE, slots[a]->handle(), Images::name(a));
@@ -7005,15 +7013,20 @@ namespace Eugenix::Vulkan::Tutorial
 
         void scratchPanel() const
         {
-            ImGui::TextDisabled("Image pool   |   %zu images   %zu blocks   %.2f MiB saved",
-                                _scratchUsage.images, _scratchUsage.allocations, Bistro::VideoMemory::mib(_scratchUsage.saved));
+            const auto& usage = _scratchUsage;
+            ImGui::TextDisabled("Image pool   |   %zu images   %zu regions   %zu allocations   %.2f MiB",
+                                usage.images, usage.ranges.size(), usage.allocations, Bistro::VideoMemory::mib(usage.bytes));
             if (!ImGui::IsItemHovered())
                 return;
             ImGui::BeginTooltip();
+            ImGui::Text("Alias savings   %.2f MiB   /   Padding   %llu B",
+                        Bistro::VideoMemory::mib(usage.saved), usage.padding);
             ImGui::Text("Cached until resize   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident));
             for (size_t i = 0; i < _scratchBlocks.size(); ++i)
             {
                 const auto& block = _scratchBlocks[i];
+                const auto& region = usage.ranges[i];
+                ImGui::Text("Heap %zu   [%llu, %llu)", region.heap + 1, region.offset, region.offset + region.bytes);
                 for (auto id : {block.owner.slot, block.alias.slot})
                 {
                     if (id == SIZE_MAX)
@@ -7529,7 +7542,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
-        bool _planScratch{}, _shareScratch{};
+        bool _planScratch{}, _shareScratch{}, _packScratch{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
         VkDeviceSize _scratchResident{};

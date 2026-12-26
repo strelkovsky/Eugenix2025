@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan
             {
                 if (a.first != b.first)
                     return a.first < b.first;
-                const auto x = f.items.at(a.name).bytes, y = f.items.at(b.name).bytes;
+                const auto x = f.items.at(a.name).liveBytes(), y = f.items.at(b.name).liveBytes();
                 return x != y ? x > y : a.name < b.name;
             });
 
@@ -86,7 +86,14 @@ namespace Eugenix::Vulkan
                 size_t first = none, last{}, count{};
                 uint64_t bytes{};
             };
-            std::map<uint64_t, Allocation> allocations;
+            // A packed heap contributes once to the catalog. For image liveness only
+            // identical offsets represent aliases. Other regions can be live together.
+            const auto region = [](const auto& item)
+            {
+                return std::pair{item.allocation, item.image ? item.bindingOffset : VkDeviceSize{}};
+            };
+            std::map<uint64_t, uint64_t> heaps;
+            std::map<std::pair<uint64_t, uint64_t>, Allocation> allocations;
             for (const auto& span : spans)
             {
                 const auto& item = f.items.at(span.name);
@@ -94,16 +101,19 @@ namespace Eugenix::Vulkan
                     ++untracked;
                 if (!item.allocation)
                     continue;
-                auto& a = allocations[item.allocation];
+                auto& bytes = heaps[item.allocation];
+                bytes = std::max(bytes, item.bytes);
+                auto& a = allocations[region(item)];
                 ++a.count;
-                a.bytes = std::max(a.bytes, item.bytes);
+                a.bytes = std::max(a.bytes, item.liveBytes());
                 a.first = std::min(a.first, span.first);
                 a.last = std::max(a.last, span.last);
             }
+            for (const auto& [id, bytes] : heaps)
+                catalog += bytes;
             std::vector<uint64_t> ending(liveBytes.size());
             for (const auto& [id, a] : allocations)
             {
-                catalog += a.bytes;
                 if (a.first == none)
                     continue;
                 liveBytes[a.first] += a.bytes;
@@ -126,14 +136,14 @@ namespace Eugenix::Vulkan
             {
                 auto& span = spans[i];
                 const auto& item = f.items.at(span.name);
-                span.shared = item.allocation && allocations.at(item.allocation).count > 1;
+                span.shared = item.allocation && allocations.at(region(item)).count > 1;
                 if (f.omitted || !span.used() || span.shared || span.external || span.unknown ||
                     !item.image || !item.transientFormat || !item.allocation || !item.bytes ||
                     !graph.nodes[span.first].writes.contains(span.name))
                     continue;
 
                 // Greedy best fit. Each slot contains an ordered, strictly disjoint chain.
-                eligible += item.bytes;
+                eligible += item.liveBytes();
                 uint64_t best = UINT64_MAX;
                 for (size_t j = 0; j < slots.size(); ++j)
                 {
@@ -143,7 +153,7 @@ namespace Eugenix::Vulkan
                     if (other.last >= span.first || item.memoryType != prior.memoryType ||
                         item.transientFormat != prior.transientFormat)
                         continue;
-                    const auto gap = std::max(slot.bytes, item.bytes) - std::min(slot.bytes, item.bytes);
+                    const auto gap = std::max(slot.bytes, item.liveBytes()) - std::min(slot.bytes, item.liveBytes());
                     if (gap < best)
                     {
                         span.slot = j;
@@ -158,10 +168,10 @@ namespace Eugenix::Vulkan
                 auto& slot = slots[span.slot];
                 groups += slot.members.size() == 1;
                 slot.members.push_back(i);
-                const auto delta = std::min(slot.bytes, item.bytes);
+                const auto delta = std::min(slot.bytes, item.liveBytes());
                 slot.saved += delta;
                 savings += delta;
-                slot.bytes = std::max(slot.bytes, item.bytes);
+                slot.bytes = std::max(slot.bytes, item.liveBytes());
             }
         }
 

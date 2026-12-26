@@ -36,6 +36,9 @@ namespace Eugenix::Vulkan
             std::vector<Link> links;
             size_t reads{}, writes{}, storage{}, barriers{};
 
+            // A packed image has both a backing allocation size and a physical range.
+            uint64_t liveBytes() const { return image && bindingBytes ? bindingBytes : bytes; }
+
             void add(Link link)
             {
                 links.push_back(link);
@@ -138,6 +141,13 @@ namespace Eugenix::Vulkan
                 attach(find(a.resource.image, a.resource.buffer));
                 for (const auto& binding : a.resource.bindings)
                     if (auto* item = find({}, binding.buffer))
+                    {
+                        attach(item);
+                        item->bindingOffset = binding.offset;
+                        item->bindingBytes = binding.bytes;
+                    }
+                for (const auto& binding : a.resource.images)
+                    if (auto* item = find(binding.image, {}))
                     {
                         attach(item);
                         item->bindingOffset = binding.offset;

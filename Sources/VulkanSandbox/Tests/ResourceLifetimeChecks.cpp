@@ -56,6 +56,20 @@ int main()
     CHECK(!model.savings && model.eligible == 230 && model.catalog == 363);
     CHECK(model.liveBytes[2] == 100 && model.spans.front().shared);
 
+    // Same allocation, independent regions. Count the heap once but both live ranges at node 3.
+    a.bytes = f.items["B"].bytes = 192;
+    a.bindingBytes = 100;
+    f.items["B"].bindingOffset = 128;
+    f.items["B"].bindingBytes = 60;
+    model.build(f);
+    CHECK(model.catalog == 455 && model.liveBytes[2] == 160 && !model.spans.front().shared);
+    f.items["B"].bindingOffset = 0;
+    model.build(f);
+    CHECK(model.catalog == 455 && model.liveBytes[2] == 100 && model.spans.front().shared);
+
+    a.bytes = 100;
+    f.items["B"].bytes = 60;
+    a.bindingBytes = f.items["B"].bindingBytes = 0;
     f.items["B"].allocation = 2;
     f.events.push_back({.op = ResourceHistory::Op::CopyRead, .afterPass = 4});
     a.add({Access::Read, 2, 0, 0});

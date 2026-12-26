@@ -330,6 +330,12 @@ namespace Eugenix::Vulkan
                     continue;
 
                 const auto* name = a.resource.image ? lookup(images, a.resource.image) : lookup(buffers, a.resource.buffer);
+                for (const auto& binding : a.resource.images)
+                    if (auto* image = lookup(images, binding.image); image && _filter.PassFilter(image->c_str()))
+                    {
+                        name = image;
+                        break;
+                    }
                 if (!_filter.PassFilter(name ? name->c_str() : names[kind]))
                 {
                     name = nullptr;
@@ -350,13 +356,14 @@ namespace Eugenix::Vulkan
             while (clipper.Step())
             {
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-                    allocationRow(*rows[i].first, rows[i].second, inspector, buffers);
+                    allocationRow(*rows[i].first, rows[i].second, inspector, buffers, images);
             }
             ImGui::EndTable();
         }
 
         void allocationRow(const Memory::Allocation& a, const std::string* name, ResourceInspector& inspector,
-                           const std::unordered_map<VkBuffer, const std::string*>& buffers) const
+                           const std::unordered_map<VkBuffer, const std::string*>& buffers,
+                           const std::unordered_map<VkImage, const std::string*>& images) const
         {
             const auto kind = size_t(a.resource.kind);
             const bool recent = _mark && a.id > _mark->created;
@@ -385,10 +392,18 @@ namespace Eugenix::Vulkan
                     ImGui::Text("%s   [%llu, %llu)", it == buffers.end() ? "Buffer" : it->second->c_str(),
                                 binding.offset, binding.offset + binding.bytes);
                 }
+                for (const auto& binding : a.resource.images)
+                {
+                    const auto it = images.find(binding.image);
+                    ImGui::Text("%s   [%llu, %llu)", it == images.end() ? "Cached image" : it->second->c_str(),
+                                binding.offset, binding.offset + binding.bytes);
+                }
                 if (a.resource.alias)
                     ImGui::TextUnformatted("Transient image pair / shared allocation");
                 const auto size = a.resource.extent;
-                if (a.resource.image)
+                if (!a.resource.images.empty())
+                    ImGui::Text("%zu image bindings", a.resource.images.size());
+                else if (a.resource.image)
                     ImGui::Text("Extent %u x %u x %u", size.width, size.height, size.depth);
                 else
                     ImGui::Text("Buffer usage 0x%08x", a.resource.usage);

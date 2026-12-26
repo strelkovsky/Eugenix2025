@@ -3,6 +3,7 @@
 #include "GfxBenchmark/CullingGraph.h"
 #include "GfxBenchmark/PyramidGraph.h"
 #include "GfxBenchmark/FrameImageLayouts.h"
+#include "Render/Vulkan/GraphImageHeap.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -425,6 +426,26 @@ int main()
     CHECK(!Layouts::allocate(*reuseAir, images));
     images[1].slot = 3;
     CHECK(!Layouts::allocate(*reuseAir, images));
+
+    // Place strict alignments first. Only the common device-local memory types survive.
+    using Heap = GraphImageHeap;
+    Heap::Region regions[]{{{7, 4, 3}}, {{17, 16, 5}}, {{9, 8, 2}}, {{8, 8, 1}, true},
+                           {{8, 8, 1}, false, true}};
+    auto heaps = Heap::pack(regions, true);
+    CHECK(heaps && heaps->size() == 4);
+    const auto& firstHeap = heaps->front();
+    CHECK(firstHeap.requirements.size == 27 && firstHeap.requirements.alignment == 16);
+    CHECK(firstHeap.requirements.memoryTypeBits == 1 && firstHeap.padding == 3);
+    CHECK(firstHeap.placements.size() == 2 && firstHeap.placements[0].region == 1 && firstHeap.placements[0].offset == 0);
+    CHECK(firstHeap.placements[1].region == 0 && firstHeap.placements[1].offset == 20);
+    CHECK(heaps->back().dedicated && heaps->back().placements.size() == 1);
+    CHECK(Heap::pack(regions, false)->size() == 5 && Heap::pack({}, true)->empty());
+    regions[0].requirements.alignment = 3;
+    CHECK(!Heap::pack(regions, true));
+    regions[0].requirements = {UINT64_MAX, 16, 1};
+    CHECK(!Heap::pack(regions, true));
+    regions[0].requirements = {16, 16, 0};
+    CHECK(!Heap::pack(regions, true));
 
     const auto& boundaries = compiledLayouts->steps;
     CHECK(boundaries[0].after.empty() && boundaries[1].before[0].required(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL));

@@ -145,6 +145,8 @@ namespace Eugenix::Vulkan
             return _allocationBytes;
         }
 
+        VkDeviceSize bindingBytes() const { return _bindingBytes ? _bindingBytes : _allocationBytes; }
+
         Texture(const Texture&) = delete;
         Texture& operator=(const Texture&) = delete;
 
@@ -373,7 +375,7 @@ namespace Eugenix::Vulkan
             auto b = rangeBarrier(layout, next, 0, levels, 0, layers);
             if (_alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED)
             {
-                // The images overlap at offset zero, possibly with different extents.
+                // The images share a region, possibly with different extents.
                 // Discard on handoff and invalidate the previous occupant across submits.
                 b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -420,9 +422,9 @@ namespace Eugenix::Vulkan
             return bindImage(memory);
         }
 
-        Result<> bindImage(VkDeviceMemory backing)
+        Result<> bindImage(VkDeviceMemory backing, VkDeviceSize offset = 0)
         {
-            EX_TRY(checkResult(vkBindImageMemory(device, image, backing, 0), "vkBindImageMemory"));
+            EX_TRY(checkResult(vkBindImageMemory(device, image, backing, offset), "vkBindImageMemory"));
             auto viewInfo = viewDescription();
             EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
             return {};
@@ -502,7 +504,7 @@ namespace Eugenix::Vulkan
         VkDevice device{};
         VkImage image{};
         VkDeviceMemory memory{};
-        VkDeviceSize _allocationBytes{};
+        VkDeviceSize _allocationBytes{}, _bindingBytes{};
         VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     };
 } // namespace Eugenix::Vulkan

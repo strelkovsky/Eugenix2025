@@ -71,7 +71,7 @@ namespace Eugenix::Vulkan
                                                  const VkPhysicalDeviceMemoryProperties& properties,
                                                  VkMemoryRequirements requirements,
                                                  VkMemoryPropertyFlags flags, Memory::Resource resource,
-                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedBuffer = false)
+                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedAllocation = false)
     {
         VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
         extra.flags = allocationFlags;
@@ -79,9 +79,10 @@ namespace Eugenix::Vulkan
         if (allocationFlags)
             alloc.pNext = &extra;
         VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-        if (dedicatedBuffer)
+        if (dedicatedAllocation)
         {
             dedicated.buffer = resource.buffer;
+            dedicated.image = resource.image;
             dedicated.pNext = alloc.pNext;
             alloc.pNext = &dedicated;
         }

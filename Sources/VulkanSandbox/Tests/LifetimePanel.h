@@ -100,9 +100,10 @@ namespace Eugenix::Vulkan
             for (const auto& s : _model.spans)
                 if (s.used() && (++logged <= 8 || s.name == _name || f.items.at(s.name).transientFormat ||
                                  f.items.at(s.name).bindingBytes))
-                    std::printf("  Lifetime %s nodes=%zu..%zu slot=%zu external=%d unknown=%d allocation=%llu shared=%d\n", s.name.c_str(),
+                    std::printf("  Lifetime %s nodes=%zu..%zu slot=%zu external=%d unknown=%d allocation=%llu shared=%d offset=%llu binding=%llu\n", s.name.c_str(),
                                 s.first + 1, s.last + 1, _model.candidate(s) ? s.slot + 1 : 0, s.external, s.unknown,
-                                f.items.at(s.name).allocation, s.shared);
+                                f.items.at(s.name).allocation, s.shared, f.items.at(s.name).bindingOffset,
+                                f.items.at(s.name).bindingBytes);
             std::fflush(stdout);
         }
 
@@ -260,7 +261,7 @@ namespace Eugenix::Vulkan
             ImGui::TableHeadersRow();
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
-            ImGui::TextColored(cyan, "Live allocations");
+            ImGui::TextColored(cyan, "Live ranges");
             ImGui::TextDisabled("%zu resources shown", _rows.size());
             ImGui::TableNextColumn();
             ImGui::TextColored(gold, "%.2f MiB", mib(_model.peak));
@@ -286,14 +287,15 @@ namespace Eugenix::Vulkan
                     if (_scroll && _rows[j] == selected)
                         ImGui::SetScrollHereY();
                     ImGui::TableNextColumn();
-                    if (!item.bytes || !item.allocation)
+                    const auto bytes = item.liveBytes();
+                    if (!bytes || !item.allocation)
                         ImGui::TextDisabled("?");
-                    else if (item.bytes < 1024)
-                        ImGui::Text("%llu B", item.bytes);
-                    else if (item.bytes < 1048576)
-                        ImGui::Text("%.1f KiB", double(item.bytes) / 1024.);
+                    else if (bytes < 1024)
+                        ImGui::Text("%llu B", bytes);
+                    else if (bytes < 1048576)
+                        ImGui::Text("%.1f KiB", double(bytes) / 1024.);
                     else
-                        ImGui::Text("%.2f MiB", mib(item.bytes));
+                        ImGui::Text("%.2f MiB", mib(bytes));
                     ImGui::TableNextColumn();
                     if (s.used())
                         ImGui::Text("%zu - %zu", s.first + 1, s.last + 1);
@@ -331,14 +333,16 @@ namespace Eugenix::Vulkan
             if (s.used())
                 ImGui::Text("N%zu  %s    ->    N%zu  %s", s.first + 1, _model.graph.nodes[s.first].name.c_str(),
                             s.last + 1, _model.graph.nodes[s.last].name.c_str());
+            if (item.image && item.bindingBytes)
+                ImGui::TextDisabled("Image binding [%llu, %llu)", item.bindingOffset, item.bindingOffset + item.bindingBytes);
             if (s.shared)
             {
                 std::string names;
                 for (const auto& other : _model.spans)
-                    if (other.shared && f.items.at(other.name).allocation == item.allocation)
+                    if (other.shared && f.items.at(other.name).allocation == item.allocation &&
+                        (!item.image || f.items.at(other.name).bindingOffset == item.bindingOffset))
                         names += (names.empty() ? "" : "  /  ") + other.name;
-                ImGui::TextColored(purple, "Shared allocation #%llu   /   %.2f MiB   /   %s",
-                                   item.allocation, mib(item.bytes), names.c_str());
+                ImGui::TextColored(purple, "Shared allocation #%llu   /   %s", item.allocation, names.c_str());
             }
             else if (_model.candidate(s))
             {

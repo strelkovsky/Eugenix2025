@@ -133,6 +133,12 @@ int main()
     CHECK(shared.at("Owner").allocation == 9 && shared.at("Alias").allocation == 9);
     CHECK(shared.at("Alias").bytes == 2048);
     history.clear();
+    snapshot.allocations[0].resource.alias = {};
+    snapshot.allocations[0].resource.images = {{image, 0, 512}, {alias, 1024, 256}};
+    history.push({102}, {}, pair, snapshot);
+    const auto& region = history.at(0).items.at("Alias");
+    CHECK(region.bytes == 2048 && region.allocation == 9 && region.bindingOffset == 1024 && region.bindingBytes == 256);
+    history.clear();
 
     {
         ResourceEvents::Scope capture(&events, cmd);

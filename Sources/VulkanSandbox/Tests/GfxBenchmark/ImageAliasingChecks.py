@@ -44,7 +44,8 @@ def check(exe, root, name, case, **options):
     auto, pool, pairs = capture(exe, env, "auto")
     if baseline["images"] != pool["images"] or baseline["saved"] or baseline["blocks"] != baseline["images"]:
         raise RuntimeError("Reference must use independent allocations for the same live images")
-    if separate - auto != pool["saved"] or baseline["resident"] - pool["resident"] != pool["saved"]:
+    net = pool["saved"] - pool["padding"]
+    if separate - auto != net or baseline["resident"] - pool["resident"] != net:
         raise RuntimeError(f"Pool accounting disagrees with catalog {separate - auto} vs {pool}")
     if name == "culled":
         if pool["images"] != 2 or auto >= fixed:
