@@ -5,7 +5,7 @@
 #include "GfxBenchmark/FrameImageLayouts.h"
 #include "Render/Vulkan/GraphImageCache.h"
 #include "Render/Vulkan/GraphImageBudget.h"
-#include "Render/Vulkan/GraphMemoryBudget.h"
+#include "Render/Vulkan/GraphMemoryManager.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -576,6 +576,44 @@ int main()
     for (const auto* invalid : {"0", "-1", "1.5", "16MiB", "17592186044416", "unknown"})
         CHECK(!imageBudget(invalid));
 
+    // A single driver reading accounts for both pools exactly once. Automatic
+    // pools can grow beyond their former caps, never beyond the shared total.
+    using Manager = GraphMemoryManager;
+    using Victim = Manager::Pool;
+    constexpr auto mib = GraphMemoryBudget::MiB;
+    Manager memoryManager;
+    memoryManager.sample(0, 0, {});
+    CHECK(memoryManager.limit == 72 * mib);
+    CHECK(!memoryManager.pressure({68 * mib, 4 * mib}));
+    CHECK(!memoryManager.pressure({48 * mib, 24 * mib}));
+    CHECK(memoryManager.pressure({65 * mib, 8 * mib}));
+    memoryManager.sample(1000, 970, {100, 50});
+    CHECK(memoryManager.limit == 80);
+    CHECK(memoryManager.ceilings({60, 10}).images == 70 && memoryManager.ceilings({60, 10}).buffers == 20);
+    CHECK(memoryManager.next({65, 20}, 4, 3) == Victim::Buffers);
+    CHECK(memoryManager.next({65, 20}, 3, 4) == Victim::Images);
+    CHECK(memoryManager.next({65, 20}, UINT64_MAX, 5) == Victim::Buffers);
+    CHECK(memoryManager.next({65, 20}, UINT64_MAX, UINT64_MAX) == Victim::None);
+    CHECK(memoryManager.next({60, 20}, 1, 2) == Victim::None);
+    memoryManager.sample(1000, 990, {50, 20});
+    CHECK(memoryManager.limit == 0 && memoryManager.ceilings({5, 6}).buffers == 0);
+
+    // Independent overrides retain priority even when aggregate pressure changes.
+    memoryManager.graph = {100, false};
+    memoryManager.buffers = {30, false};
+    memoryManager.sample(100, 100, {});
+    CHECK(memoryManager.limit == 100);
+    CHECK(memoryManager.next({60, 40}, 1, 2) == Victim::Buffers);
+    CHECK(memoryManager.next({90, 30}, 4, 1) == Victim::Images);
+    memoryManager.images = {UINT64_MAX, false};
+    memoryManager.sample(0, 0, {});
+    CHECK(memoryManager.next({90, 30}, 4, 1) == Victim::None);
+    memoryManager.graph = {UINT64_MAX, false};
+    memoryManager.images = {64 * mib};
+    memoryManager.sample(0, 0, {});
+    CHECK(memoryManager.next({65 * mib, 0}, 4, UINT64_MAX) == Victim::Images);
+    CHECK(memoryManager.next({64 * mib, 30}, 4, 1) == Victim::None);
+
     // Slot 0 has retired. The second heap is still in flight on slot 1.
     Budget timeline;
     CHECK(timeline.record(0) == 1 && timeline.record(1) == 2);
@@ -594,6 +632,9 @@ int main()
     timeline.complete(0);
     // Even after the last fence, the current plan must survive unchanged.
     CHECK(timeline.completed == 3 && timeline.victims(resident, UINT64_MAX).size() == 2);
+    timeline.drain();
+    timeline.complete(1);
+    CHECK(timeline.completed == 3 && timeline.record(0) == 4);
     timeline = {};
     timeline.complete(1);
     CHECK(!timeline.issued && !timeline.completed);

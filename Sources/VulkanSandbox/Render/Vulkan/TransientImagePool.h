@@ -348,20 +348,20 @@ namespace Eugenix::Vulkan
                 _heaps[range.heap]->lastUse = submission;
         }
 
-        std::vector<GraphImageBudget::Entry> trim(const GraphImageBudget& budget, VkDeviceSize excess)
+        std::vector<GraphImageBudget::Entry> idle(const GraphImageBudget& budget) const
         {
             std::vector<GraphImageBudget::Entry> entries;
             for (size_t i = 0; i < _heaps.size(); ++i)
                 if (const auto& heap = _heaps[i])
                     entries.push_back({i, heap->bytes, heap->lastUse});
-            auto victims = budget.victims(entries, excess);
-            for (const auto& victim : victims)
-            {
-                // All views and alias states must die before their backing memory.
-                _slots.remove_if([&](const Slot& slot) { return slot.heap == victim.heap; });
-                _heaps[victim.heap].reset();
-            }
-            return victims;
+            return budget.victims(entries, UINT64_MAX);
+        }
+
+        void release(const GraphImageBudget::Entry& victim)
+        {
+            // All views and alias states must die before their backing memory.
+            _slots.remove_if([&](const Slot& slot) { return slot.heap == victim.heap; });
+            _heaps[victim.heap].reset();
         }
 
         // A null slot means that the caller should use independent render targets.

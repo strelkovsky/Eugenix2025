@@ -21,6 +21,14 @@ namespace Eugenix::Vulkan
         uint64_t issued{}, completed{};
         std::vector<uint64_t> submissions;
 
+        // Recreating targets drains the queue, but cached buffers may survive.
+        // Preserve the clock so their ages remain comparable to new image heaps.
+        void drain()
+        {
+            completed = issued;
+            submissions.clear();
+        }
+
         uint64_t record(size_t slot)
         {
             if (slot >= submissions.size())

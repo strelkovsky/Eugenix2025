@@ -4,7 +4,7 @@
 #include "FrameImageLayouts.h"
 #include "Render/Vulkan/TransientImagePool.h"
 #include "Render/Vulkan/TransientBufferCache.h"
-#include "Render/Vulkan/GraphMemoryBudget.h"
+#include "Render/Vulkan/GraphMemoryManager.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Viewpoint.h"
@@ -912,13 +912,15 @@ namespace Eugenix::Vulkan::Tutorial
             if (!imageCache.empty() && imageCache != "auto" && imageCache != "prefix")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_CACHE must be auto or prefix");
             _reuseScratch = _optimizeScratch && imageCache != "prefix";
-            EX_ASSIGN(_scratchPolicy, GraphMemoryBudget::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET"),
+            EX_ASSIGN(_memoryManager.graph, GraphMemoryBudget::parse(Bistro::environment("EUGENIX_BISTRO_GRAPH_BUDGET"),
+                                                                     GraphMemoryManager::defaultLimit));
+            EX_ASSIGN(_memoryManager.images, GraphMemoryBudget::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET"),
                                                                GraphMemoryBudget::imageLimit));
             const auto bufferBudget = Bistro::environment("EUGENIX_BISTRO_BUFFER_BUDGET");
             if (bufferBudget == "0")
-                _commandPolicy = {0, false};
+                _memoryManager.buffers = {0, false};
             else
-                EX_ASSIGN(_commandPolicy, GraphMemoryBudget::parse(bufferBudget, GraphMemoryBudget::bufferLimit));
+                EX_ASSIGN(_memoryManager.buffers, GraphMemoryBudget::parse(bufferBudget, GraphMemoryBudget::bufferLimit));
             if (_visualTest)
             {
                 const auto replay = Bistro::environment("EUGENIX_BISTRO_EFFECT_REPLAY");
@@ -1773,7 +1775,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scratchUsage = {};
             _scratchStats = {};
             _scratchResident = 0;
-            _scratchBudget = {};
+            _graphTimeline.drain();
             _scratchEvictions = 0;
             _scratchFreed = 0;
             _targetSets = {};
@@ -2219,50 +2221,141 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        GraphMemoryManager::Stats graphMemoryStats() const
+        {
+            const auto& buffers = _commandPools.stats();
+            return {{_optimizeScratch ? _scratchResident : 0, buffers.resident},
+                    {_optimizeScratch ? _scratchUsage.bytes : 0, buffers.resident - buffers.idle},
+                    _memoryManager.limit, _graphFreed, _graphEvictions};
+        }
+
+        void updateCeilings(GraphMemoryManager::Usage active)
+        {
+            const auto limits = _memoryManager.ceilings(active);
+            if (limits.images < _scratchLimit && _scratchUsage.bytes > limits.images)
+                _scratchTarget = nullptr; // Retry placement if available space shrank.
+            _scratchLimit = limits.images;
+            _commandLimit = limits.buffers;
+        }
+
         void refreshMemory()
         {
             _profiler.memory.local = DeviceLocalMemory::query(_physicalDevice, _deviceMemoryProperties,
                                                               _config.vulkan.memoryBudget);
             const auto& local = _profiler.memory.local;
-            const auto limit = _scratchPolicy.limit(local.budget, local.usage, _scratchResident);
-            if (limit < _scratchLimit && _scratchUsage.bytes > limit)
-                _scratchTarget = nullptr; // Retry placement if driver headroom shrank.
-            _scratchLimit = limit;
-            _commandLimit = _commandPolicy.limit(local.budget, local.usage, _commandPools.stats().resident);
+            const auto stats = graphMemoryStats();
+            _memoryManager.sample(local.budget, local.usage, stats.resident);
+            updateCeilings(stats.active);
             _nextMemoryUpdate = glfwGetTime() + .5;
         }
 
-        void collectScratch()
+        // Called after touching this frame's image bindings and selecting its
+        // buffer set, before allocating any missing command memory.
+        void balanceGraphMemory(VkDeviceSize pending)
         {
-            _scratchBudget.complete(_frameIndex);
-            if (_scratchResident <= _scratchLimit || _scratchResident <= _scratchUsage.bytes)
+            const auto stats = graphMemoryStats();
+            auto resident = stats.resident;
+            auto active = stats.active;
+            resident.buffers += pending;
+            active.buffers += pending;
+            updateCeilings(active);
+            if (!_memoryManager.pressure(resident) || resident == active)
                 return;
 
-            const auto evicted = _scratchPool.trim(_scratchBudget, _scratchResident - _scratchLimit);
-            // Drop host keys before the driver can recycle any view handles.
-            if (!evicted.empty() && heaps)
-                heaps->invalidate();
-            for (const auto& entry : evicted)
+            std::vector<GraphImageBudget::Entry> idle;
+            if (resident.images > active.images)
+                idle = _scratchPool.idle(_graphTimeline);
+            size_t index = 0;
+            using Pool = GraphMemoryManager::Pool;
+            while (_memoryManager.pressure(resident))
             {
-                _profiler.memory.targets -= entry.bytes;
-                _scratchResident -= entry.bytes;
-                _scratchFreed += entry.bytes;
-                ++_scratchEvictions;
-                std::printf("Bistro image eviction | heap=%zu bytes=%llu last=%llu completed=%llu issued=%llu "
-                            "resident=%llu active=%llu limit=%llu\n",
-                            entry.heap + 1, entry.bytes, entry.lastUse, _scratchBudget.completed, _scratchBudget.issued,
-                            _scratchResident, _scratchUsage.bytes, _scratchLimit);
+                const auto image = index < idle.size() ? idle[index].lastUse : UINT64_MAX;
+                const auto buffer = _commandPools.oldest();
+                const auto pool = _memoryManager.next(resident, image, buffer);
+                if (pool == Pool::None)
+                    break;
+                // Drop host keys once before the driver can recycle any handle.
+                if (stats.evictions == _graphEvictions && heaps)
+                    heaps->invalidate();
+
+                if (pool == Pool::Images)
+                {
+                    const auto& entry = idle[index++];
+                    _scratchPool.release(entry);
+                    _profiler.memory.targets -= entry.bytes;
+                    _scratchResident -= entry.bytes;
+                    resident.images = _scratchResident;
+                    _scratchFreed += entry.bytes;
+                    _graphFreed += entry.bytes;
+                    ++_scratchEvictions;
+                    std::printf("Bistro image eviction | heap=%zu bytes=%llu last=%llu completed=%llu issued=%llu "
+                                "resident=%llu active=%llu limit=%llu\n",
+                                entry.heap + 1, entry.bytes, entry.lastUse, _graphTimeline.completed, _graphTimeline.issued,
+                                _scratchResident, active.images, _scratchLimit);
+                }
+                else
+                {
+                    const auto bytes = _commandPools.releaseOldest();
+                    resident.buffers -= bytes;
+                    _graphFreed += bytes;
+                    std::printf("Bistro buffer eviction | bytes=%llu last=%llu resident=%llu active=%llu limit=%llu\n",
+                                bytes, buffer, resident.buffers - pending, active.buffers - pending, _commandLimit);
+                }
+                ++_graphEvictions;
             }
+        }
+
+        void reportGraphMemory()
+        {
+            const auto stats = graphMemoryStats();
+            if (_lastMemory == stats)
+                return;
+            _lastMemory = stats;
+            const auto resident = stats.resident.total();
+            _graphPeak = std::max(_graphPeak, resident);
+            std::printf("Bistro graph memory %s | frame=%llu limit=%llu resident=%llu active=%llu "
+                        "images=%llu buffers=%llu imageActive=%llu bufferActive=%llu peak=%llu "
+                        "over=%llu evicted=%zu freed=%llu\n",
+                        _memoryManager.graph.mode(), _graphTimeline.issued, stats.limit, resident, stats.active.total(),
+                        stats.resident.images, stats.resident.buffers, stats.active.images, stats.active.buffers, _graphPeak,
+                        resident - std::min(resident, stats.limit), stats.evictions, stats.freed);
+        }
+
+        void graphMemoryPanel() const
+        {
+            const auto stats = graphMemoryStats();
+            const auto resident = stats.resident.total();
+            using Bistro::VideoMemory;
+            if (stats.limit == UINT64_MAX)
+                ImGui::TextDisabled("Graph memory |   %.2f MiB   Independent budgets", VideoMemory::mib(resident));
+            else
+                ImGui::TextDisabled("Graph memory |   %.2f / %.2f MiB   %s   %zu evicted",
+                                    VideoMemory::mib(resident), VideoMemory::mib(stats.limit),
+                                    _memoryManager.graph.mode(), stats.evictions);
+            if (!ImGui::IsItemHovered())
+                return;
+            ImGui::BeginTooltip();
+            ImGui::Text("              Active       Resident");
+            ImGui::Text("Images    %8.2f MiB   %8.2f MiB",
+                        VideoMemory::mib(stats.active.images), VideoMemory::mib(stats.resident.images));
+            ImGui::Text("Buffers   %8.2f MiB   %8.2f MiB",
+                        VideoMemory::mib(stats.active.buffers), VideoMemory::mib(stats.resident.buffers));
+            ImGui::Text("Frame peak %.2f MiB   Freed %.2f MiB", VideoMemory::mib(_graphPeak), VideoMemory::mib(stats.freed));
+            if (resident > stats.limit)
+                ImGui::Text("Over by %.2f MiB. Active, in-flight or overridden pools are protected.",
+                            VideoMemory::mib(resident - stats.limit));
+            else if (stats.limit != UINT64_MAX)
+                ImGui::TextUnformatted("Automatic pools can borrow unused space. Their ceilings overlap.");
+            ImGui::EndTooltip();
         }
 
         void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
-            const bool monitor = (_optimizeScratch && _scratchPolicy.automatic) ||
-                                 (_poolCommands && !_indirectFrames.empty() && _commandPolicy.automatic);
+            _graphTimeline.complete(_frameIndex);
+            const bool monitor = _memoryManager.graph.automatic ||
+                                 (_memoryManager.graph.bytes == UINT64_MAX && (_memoryManager.images.automatic || _memoryManager.buffers.automatic));
             if (monitor && _config.vulkan.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
                 refreshMemory();
-            if (_optimizeScratch)
-                collectScratch();
             auto& meter = _exposureSlots[_frameIndex];
             if (meter.pending)
             {
@@ -3146,6 +3239,8 @@ namespace Eugenix::Vulkan::Tutorial
                                         Bistro::submissionName(_submission), Bistro::shadingName(_shading));
                 ImGui::TextDisabled("Barriers   |   %s",
                                     batchBarriers ? "Batched" : imageBarriers == BarrierMode::FragmentCompute ? "Scoped" : "Broad");
+                if (_optimizeScratch || (_poolCommands && !_indirectFrames.empty()))
+                    graphMemoryPanel();
                 if (_targets && _planScratch)
                     scratchPanel();
                 else if (_targets && useGTAO())
@@ -4688,25 +4783,17 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& stats = _commandPools.stats();
             const auto before = stats.resident;
             const auto evictions = stats.evictions;
-            // Command sets are retired only on reacquiring their own fenced slot.
-            // Invalidate host descriptor keys before any handle can be recycled.
-            const auto beforeFree = [&](VkDeviceSize bytes, uint64_t last)
-            {
-                if (heaps && evictions == stats.evictions)
-                    heaps->invalidate();
-                std::printf("Bistro buffer eviction | bytes=%llu last=%llu resident=%llu active=%llu limit=%llu\n",
-                            bytes, last, stats.resident - bytes, stats.resident - stats.idle, _commandLimit);
-            };
             Change change{};
             EX_ASSIGN(change, _commandPools.bind(_frameIndex, _device, _deviceMemoryProperties,
-                                                  requests, reuse, _commandLimit, beforeFree));
+                                                  requests, reuse, _graphTimeline.issued,
+                                                  [this](VkDeviceSize bytes) { balanceGraphMemory(bytes); }));
             if (change == Change::Unchanged && stats.evictions == evictions)
                 return {};
 
             _profiler.memory.geometry = _profiler.memory.geometry - before + stats.resident;
             std::printf("Bistro buffer budget %s | frameSlot=%u limit=%llu active=%llu resident=%llu idle=%llu "
                         "hits=%zu evicted=%zu freed=%llu created=%d reused=%d released=%d\n",
-                        _commandPolicy.mode(), unsigned(_frameIndex), _commandLimit, stats.resident - stats.idle,
+                        _memoryManager.buffers.mode(), unsigned(_frameIndex), _commandLimit, stats.resident - stats.idle,
                         stats.resident, stats.idle, stats.hits, stats.evictions, stats.freed,
                         int(change == Change::Created), int(change == Change::Reused), int(change == Change::Released));
             if (change == Change::Unchanged)
@@ -4742,7 +4829,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::IsItemHovered())
                 {
                     ImGui::BeginTooltip();
-                    ImGui::Text("Budget   %s", _commandPolicy.mode());
+                    ImGui::Text("Budget   %s", _memoryManager.buffers.mode());
                     if (_commandLimit != UINT64_MAX)
                         ImGui::Text("Limit   %.2f MiB", Bistro::VideoMemory::mib(_commandLimit));
                     ImGui::Text("Active slots   %llu B   Idle   %llu B", stats.resident - stats.idle, stats.idle);
@@ -7170,7 +7257,7 @@ namespace Eugenix::Vulkan::Tutorial
                             usage.added, _scratchResident);
             if (_optimizeScratch)
                 std::printf("Bistro image budget %s | limit=%llu active=%llu resident=%llu evicted=%zu freed=%llu\n",
-                            _scratchPolicy.mode(), _scratchLimit, usage.bytes, _scratchResident, _scratchEvictions, _scratchFreed);
+                            _memoryManager.images.mode(), _scratchLimit, usage.bytes, _scratchResident, _scratchEvictions, _scratchFreed);
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
                         "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
                         mode, usage.images, usage.ranges.size(),
@@ -7223,7 +7310,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_optimizeScratch && _scratchLimit != UINT64_MAX)
             {
                 ImGui::TextDisabled("Cache budget |   %s %.2f MiB   %zu evicted   %.2f MiB freed",
-                                    _scratchPolicy.mode(), Bistro::VideoMemory::mib(_scratchLimit), _scratchEvictions,
+                                    _memoryManager.images.mode(), Bistro::VideoMemory::mib(_scratchLimit), _scratchEvictions,
                                     Bistro::VideoMemory::mib(_scratchFreed));
                 hovered |= ImGui::IsItemHovered();
             }
@@ -7473,13 +7560,15 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_TRY(prepareFrameGraph());
             if (_optimizeScratch)
-                _scratchPool.touch(_scratchUsage, _scratchBudget.record(_frameIndex));
+                _scratchPool.touch(_scratchUsage, _graphTimeline.issued);
             const bool indirect = _frameKey->culling.has_value();
             Bistro::IndirectFrame empty{};
             auto& slot = indirect ? _indirectFrames[_frameIndex] : empty;
             const bool pooled = indirect && _poolCommands;
-            if (pooled)
-                EX_TRY(bindCommandPool(slot));
+            if (_poolCommands && !_indirectFrames.empty())
+                EX_TRY(bindCommandPool(_indirectFrames[_frameIndex]));
+            else if (_optimizeScratch)
+                balanceGraphMemory(0);
             EX_TRY(bindHistogram(pooled));
             const auto slots = frameBuffers(slot);
             if (!slot.temporal && !slot.hiz)
@@ -7636,9 +7725,10 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(prepareCity(p));
             const float focalPixels = .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov));
             _histogram = nullptr;
+            _graphTimeline.record(_frameIndex);
             if (_submission != Submission::Direct)
                 EX_TRY(prepareIndirectFrame(p, focalPixels));
-            else if (_poolCommands && !_indirectFrames.empty())
+            else if (!_unified && _poolCommands && !_indirectFrames.empty())
                 EX_TRY(bindCommandPool(_indirectFrames[_frameIndex]));
             if (!useSSGI())
                 _giFrame = 0;
@@ -7653,6 +7743,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(recordFrameGraph(p, focalPixels, phase, visibility));
             else
                 EX_TRY(recordSplitFrame(p, focalPixels, phase, visibility));
+            if (_optimizeScratch || (_poolCommands && !_indirectFrames.empty()))
+                reportGraphMemory();
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
             if (useGrading() && _grade.dirty)
                 EX_TRY(bakeGrading());
@@ -7694,7 +7786,10 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;
         TransientBufferCache _commandPools;
-        GraphMemoryBudget _commandPolicy{GraphMemoryBudget::bufferLimit};
+        GraphMemoryManager _memoryManager;
+        std::optional<GraphMemoryManager::Stats> _lastMemory;
+        VkDeviceSize _graphPeak{}, _graphFreed{};
+        size_t _graphEvictions{};
         VkDeviceSize _commandLimit = GraphMemoryBudget::bufferLimit;
         CullingGraph::Sizes _commandSizes{};
         bool _poolCommands{}, _reuseCommands{};
@@ -7774,8 +7869,7 @@ namespace Eugenix::Vulkan::Tutorial
         GraphImageOptimizer::Stats _scratchStats{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
-        GraphMemoryBudget _scratchPolicy{GraphMemoryBudget::imageLimit};
-        GraphImageBudget _scratchBudget;
+        GraphImageBudget _graphTimeline;
         size_t _scratchEvictions{};
         VkDeviceSize _scratchLimit = GraphMemoryBudget::imageLimit;
         VkDeviceSize _scratchResident{}, _scratchFreed{};

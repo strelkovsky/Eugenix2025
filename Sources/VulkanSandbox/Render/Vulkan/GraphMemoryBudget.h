@@ -33,8 +33,7 @@ namespace Eugenix::Vulkan
 
         const char* mode() const { return automatic ? "auto" : bytes == UINT64_MAX ? "off" : "fixed"; }
 
-        // Exclude only the calling pool. The other pool and persistent resources
-        // are already part of the driver estimate.
+        // Exclude the resident allocations covered by this budget exactly once.
         VkDeviceSize limit(VkDeviceSize budget, VkDeviceSize usage, VkDeviceSize resident) const
         {
             if (!automatic || !budget)
