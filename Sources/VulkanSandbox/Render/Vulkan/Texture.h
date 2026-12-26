@@ -185,7 +185,7 @@ namespace Eugenix::Vulkan
                 layout = next;
                 return;
             }
-            const bool handoff = _alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED;
+            const bool handoff = changesOwner();
             const auto b = imageBarrier(next);
             submit(cmd, &b, 1, origin, !device, handoff);
             layout = next;
@@ -241,7 +241,7 @@ namespace Eugenix::Vulkan
 
             void add(Texture* texture, VkImageLayout next)
             {
-                if (texture->_alias)
+                if (texture->_region)
                 {
                     flush();
                     texture->transition(_cmd, next, _origin);
@@ -355,7 +355,17 @@ namespace Eugenix::Vulkan
 
       private:
         friend class TransientImagePool;
-        Texture* _alias{};
+        // Shared by all images of one stable pool region, including across submissions.
+        struct AliasState
+        {
+            Texture* current{};
+        };
+        AliasState* _region{};
+
+        bool changesOwner() const
+        {
+            return _region && _region->current && _region->current != this;
+        }
 
         VkImageMemoryBarrier2 rangeBarrier(VkImageLayout previous, VkImageLayout next, uint32_t mip,
                                            uint32_t count, uint32_t layer, uint32_t layerCount) const
@@ -373,15 +383,17 @@ namespace Eugenix::Vulkan
         VkImageMemoryBarrier2 imageBarrier(VkImageLayout next)
         {
             auto b = rangeBarrier(layout, next, 0, levels, 0, layers);
-            if (_alias && _alias->layout != VK_IMAGE_LAYOUT_UNDEFINED)
+            if (changesOwner())
             {
                 // The images share a region, possibly with different extents.
                 // Discard on handoff and invalidate the previous occupant across submits.
                 b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 b.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
                 b.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-                _alias->layout = VK_IMAGE_LAYOUT_UNDEFINED;
+                _region->current->layout = VK_IMAGE_LAYOUT_UNDEFINED;
             }
+            if (_region)
+                _region->current = this;
             return b;
         }
 

@@ -8,7 +8,7 @@
 
 namespace Eugenix::Vulkan
 {
-    // One region is either a single optimal-tiled image or an existing alias pair.
+    // One region is either a group of optimal-tiled images at the same offset.
     // Different regions may be used simultaneously and never overlap.
     struct GraphImageHeap
     {

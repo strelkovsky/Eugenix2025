@@ -84,11 +84,11 @@ namespace Eugenix::Vulkan
 
         struct Allocation
         {
-            Request owner;
-            Request alias{SIZE_MAX};
+            std::vector<Request> images;
         };
 
-        static Result<std::vector<Allocation>> allocate(const Plan& plan, std::span<const Request> requests)
+        static Result<std::vector<Allocation>> allocate(const Plan& plan, std::span<const Request> requests,
+                                                        bool multi = true)
         {
             std::vector<Request> live;
             for (const auto& image : requests)
@@ -104,7 +104,8 @@ namespace Eugenix::Vulkan
                 live.push_back(image);
             }
 
-            // Match larger images first. The Vulkan pool checks actual memory requirements.
+            // Match larger images first. A new member must fit around every other
+            // member, including all of their disjoint overwrite intervals.
             std::stable_sort(live.begin(), live.end(), [](const Request& a, const Request& b)
             {
                 return uint64_t(a.extent.width) * a.extent.height > uint64_t(b.extent.width) * b.extent.height;
@@ -114,15 +115,20 @@ namespace Eugenix::Vulkan
             {
                 const auto match = std::ranges::find_if(blocks, [&](const Allocation& block)
                 {
-                    const auto& owner = block.owner;
-                    return block.alias.slot == SIZE_MAX && !owner.pinned && !image.pinned &&
-                           owner.format == image.format && owner.display == image.display &&
-                           !plan.lifetimes[owner.slot].overlaps(plan.lifetimes[image.slot]);
+                    const auto& owner = block.images.front();
+                    if ((!multi && block.images.size() >= 2) || owner.pinned || image.pinned ||
+                        owner.format != image.format || owner.display != image.display)
+                        return false;
+                    const auto& life = plan.lifetimes[image.slot];
+                    return std::ranges::none_of(block.images, [&](const Request& member)
+                    {
+                        return life.overlaps(plan.lifetimes[member.slot]);
+                    });
                 });
                 if (match == blocks.end())
-                    blocks.push_back({image});
+                    blocks.push_back({{image}});
                 else
-                    match->alias = image;
+                    match->images.push_back(image);
             }
             return blocks;
         }

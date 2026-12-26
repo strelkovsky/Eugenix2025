@@ -894,12 +894,14 @@ namespace Eugenix::Vulkan::Tutorial
             _aliasing = aliasing != "off";
             _graphAliasing = _aliasing && aliasing != "legacy" && _subresources;
             const auto images = Bistro::environment("EUGENIX_BISTRO_IMAGE_POOL");
-            if (!images.empty() && images != "auto" && images != "pairs" && images != "fixed" && images != "separate")
-                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_POOL must be auto, pairs, fixed or separate");
+            if (!images.empty() && images != "auto" && images != "packed" && images != "pairs" &&
+                images != "fixed" && images != "separate")
+                return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_POOL must be auto, packed, pairs, fixed or separate");
             // Grouped and local recorders can use images which are invisible to the layout plan.
             _planScratch = _autoLayouts && _expanded && _cameraPasses && _graphAliasing && images != "fixed";
             _shareScratch = _planScratch && images != "separate";
             _packScratch = _shareScratch && images != "pairs";
+            _multiScratch = _packScratch && images != "packed";
             const auto pool = Bistro::environment("EUGENIX_BISTRO_BUFFER_POOL");
             if (!pool.empty() && pool != "on" && pool != "packed" && pool != "off")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_BUFFER_POOL must be on, packed or off");
@@ -1571,7 +1573,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             bool sharedAO() const
             {
-                return atmosphereSlot && aoRaw == &atmosphereSlot->alias;
+                return atmosphereSlot && aoRaw == &atmosphereSlot->image(1);
             }
 
             std::array<Texture*, 6> surfaceInputs(Texture* extra) const
@@ -1790,9 +1792,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (auto* slot = _targets->atmosphereSlot)
             {
                 _targets->air = &slot->owner;
-                _targets->aoRaw = &slot->alias;
+                _targets->aoRaw = &slot->image(1);
                 _debug.name(VK_OBJECT_TYPE_IMAGE, slot->owner.handle(), "Bistro atmosphere");
-                _debug.name(VK_OBJECT_TYPE_IMAGE, slot->alias.handle(), "Bistro GTAO raw (alias)");
+                _debug.name(VK_OBJECT_TYPE_IMAGE, slot->image(1).handle(), "Bistro GTAO raw (alias)");
             }
             else
                 EX_ASSIGN(_targets->air, texture(half));
@@ -2036,7 +2038,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             // Like the optional Hi-Z targets, these live until the next resize.
             const bool blurScratch = !useTSR() && useMotionBlur() && (!useTAA() || useDepthOfField());
-            if ((useSSR() || blurScratch) && !_targets->ssrColor)
+            if ((useSSR() || (blurScratch && !planCameraScratch())) && !_targets->ssrColor)
             {
                 EX_ASSIGN(_targets->ssrColor, texture(_renderExtent));
                 _debug.name(VK_OBJECT_TYPE_IMAGE, _targets->ssrColor->handle(), "Bistro SSR / blur scratch");
@@ -5968,6 +5970,15 @@ namespace Eugenix::Vulkan::Tutorial
             return useTSR() && (useDepthOfField() || useMotionBlur() || _motionView);
         }
 
+        // Keep the stage 36 reference path. Separate mode uses the same candidates
+        // as the multi-image plan, each with a private allocation.
+        bool planCameraScratch() const { return _multiScratch || (_planScratch && !_shareScratch); }
+
+        Texture* cameraScratch() const
+        {
+            return useTSR() || (planCameraScratch() && !useSSR()) ? _displayScratch : _targets->ssrColor;
+        }
+
         // Bind all camera attachments before the graph emits its first transition.
         Result<> prepareCameraImages()
         {
@@ -5976,7 +5987,7 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(displayTarget(target));
             if (exportDisplayMotion())
                 EX_TRY(displayTarget(_displayMotion));
-            if (useTSR() && useMotionBlur() && useDepthOfField())
+            if (!planCameraScratch() && useTSR() && useMotionBlur() && useDepthOfField())
                 EX_TRY(displayTarget(_displayScratch));
             if (_planScratch)
                 return {};
@@ -6569,7 +6580,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             markPass(cmd, "Motion blur");
             // SSR has separate history. Its resolved color is dead after HDR composition.
-            auto* target = result != color ? color : useTSR() ? _displayScratch : _targets->ssrColor;
+            auto* target = result != color ? color : cameraScratch();
             EX_TRY(cameraPass(_motionBlur, shutterFrame(), target, {result, displayMotion(), motionNeighbors()},
                               _exposureSlots[_frameIndex].buffer));
             result = target;
@@ -6619,7 +6630,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             markPass(cmd, "DOF resolve");
             // Motion.z covers the test sphere too. Preserve velocity and linear HDR for motion blur.
-            auto* target = useTAA() ? color : useMotionBlur() ? _targets->ssrColor : _targets->hdr;
+            auto* target = useTAA() ? color : useMotionBlur() ? cameraScratch() : _targets->hdr;
             EX_TRY(cameraPass(_dofResolve, focusFrame(), target, {result, focusDepth(), farField(), _nearField},
                               _exposureSlots[_frameIndex].buffer));
             result = target;
@@ -6930,7 +6941,7 @@ namespace Eugenix::Vulkan::Tutorial
         size_t inspectedScratch() const
         {
             using F = FrameGraph;
-            for (auto id : {F::Air, F::AORaw, F::Packed, F::FarField, F::NearField, F::Tiles, F::Neighbors})
+            for (auto id : {F::Air, F::AORaw, F::Packed, F::FarField, F::NearField, F::Tiles, F::Neighbors, F::Scratch})
                 if (inspectingImage(Bistro::FrameImageLayouts::name(id)))
                     return id;
             for (size_t i = 0; i < BloomGraph::imageCount; ++i)
@@ -6957,8 +6968,8 @@ namespace Eugenix::Vulkan::Tutorial
                 requests.push_back({slot, dims, hdr, !_shareScratch || pinned == slot, display});
             };
 
-            // Declare sizes, never pair names. History, exported color and rotating SSR
-            // bindings cannot be discarded at the start of every frame.
+            // History and rotating SSR bindings cannot be discarded at frame start.
+            // Camera scratch is either consumed by a later effect or written last.
             request(F::Air, 2);
             request(F::AORaw, 2);
             for (size_t i = 0; i < BloomGraph::levels; ++i)
@@ -6969,7 +6980,9 @@ namespace Eugenix::Vulkan::Tutorial
             request(F::FarField, 2, true);
             request(F::Tiles, 8, true);
             request(F::Neighbors, 4, true);
-            EX_ASSIGN(_scratchBlocks, GraphImageLayouts::allocate(_layoutPlan, requests));
+            if (planCameraScratch())
+                request(F::Scratch, 1, useTSR());
+            EX_ASSIGN(_scratchBlocks, GraphImageLayouts::allocate(_layoutPlan, requests, _multiScratch));
 
             std::array<Texture*, F::ImageCount> slots{};
             EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
@@ -6984,29 +6997,36 @@ namespace Eugenix::Vulkan::Tutorial
             _displayFar = slots[F::FarField];
             _displayTiles = slots[F::Tiles];
             _displayNeighbors = slots[F::Neighbors];
+            if (planCameraScratch())
+                _displayScratch = slots[F::Scratch];
             _scratchTarget = _targets;
             _scratchPinned = pinned;
             _profiler.memory.targets += _scratchUsage.added;
             _scratchResident += _scratchUsage.added;
             const auto& usage = _scratchUsage;
-            const auto mode = _packScratch ? "auto" : _shareScratch ? "pairs" : "separate";
+            const auto mode = _multiScratch ? "auto" : _packScratch ? "packed" : _shareScratch ? "pairs" : "separate";
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
-                        "heaps=%zu bytes=%llu padding=%llu | %ux%u\n", mode, usage.images, usage.ranges.size(),
+                        "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
+                        mode, usage.images, usage.ranges.size(),
                         usage.saved, _scratchResident, int(pinned != SIZE_MAX), usage.allocations, usage.bytes,
-                        usage.padding, _renderExtent.width, _renderExtent.height);
+                        usage.padding, usage.groups, usage.largest, _renderExtent.width, _renderExtent.height);
             for (size_t i = 0; i < _scratchBlocks.size(); ++i)
             {
                 const auto& block = _scratchBlocks[i];
                 const auto& range = usage.ranges[i];
-                std::printf("Bistro image region | %s | heap=%zu offset=%llu bytes=%llu\n",
-                            Images::name(block.owner.slot), range.heap + 1, range.offset, range.bytes);
-                const auto a = block.owner.slot;
-                const auto b = block.alias.slot;
-                _debug.name(VK_OBJECT_TYPE_IMAGE, slots[a]->handle(), Images::name(a));
-                if (b == SIZE_MAX)
-                    continue;
-                _debug.name(VK_OBJECT_TYPE_IMAGE, slots[b]->handle(), Images::name(b));
-                std::printf("Bistro image alias | %s + %s\n", Images::name(a), Images::name(b));
+                std::printf("Bistro image region | %s | heap=%zu offset=%llu bytes=%llu members=%zu\n",
+                            Images::name(block.images.front().slot), range.heap + 1, range.offset, range.bytes, block.images.size());
+                std::string names;
+                for (const auto& member : block.images)
+                {
+                    const auto name = Images::name(member.slot);
+                    _debug.name(VK_OBJECT_TYPE_IMAGE, slots[member.slot]->handle(), name);
+                    if (!names.empty())
+                        names += " + ";
+                    names += name;
+                }
+                if (block.images.size() > 1)
+                    std::printf("Bistro image alias | %s\n", names.c_str());
             }
             return {};
         }
@@ -7016,21 +7036,23 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& usage = _scratchUsage;
             ImGui::TextDisabled("Image pool   |   %zu images   %zu regions   %zu allocations   %.2f MiB",
                                 usage.images, usage.ranges.size(), usage.allocations, Bistro::VideoMemory::mib(usage.bytes));
-            if (!ImGui::IsItemHovered())
+            const bool poolHovered = ImGui::IsItemHovered();
+            ImGui::TextDisabled("Aliasing     |   %zu groups   max %zu images   %.2f MiB saved",
+                                usage.groups, usage.largest, Bistro::VideoMemory::mib(usage.saved));
+            if (!poolHovered && !ImGui::IsItemHovered())
                 return;
             ImGui::BeginTooltip();
-            ImGui::Text("Alias savings   %.2f MiB   /   Padding   %llu B",
-                        Bistro::VideoMemory::mib(usage.saved), usage.padding);
+            ImGui::Text("Padding   %llu B", usage.padding);
             ImGui::Text("Cached until resize   %.2f MiB", Bistro::VideoMemory::mib(_scratchResident));
             for (size_t i = 0; i < _scratchBlocks.size(); ++i)
             {
                 const auto& block = _scratchBlocks[i];
                 const auto& region = usage.ranges[i];
-                ImGui::Text("Heap %zu   [%llu, %llu)", region.heap + 1, region.offset, region.offset + region.bytes);
-                for (auto id : {block.owner.slot, block.alias.slot})
+                ImGui::Text("Heap %zu   [%llu, %llu)   %zu images", region.heap + 1,
+                            region.offset, region.offset + region.bytes, block.images.size());
+                for (const auto& member : block.images)
                 {
-                    if (id == SIZE_MAX)
-                        continue;
+                    const auto id = member.slot;
                     ImGui::Text("%zu   %-18s%s", i + 1, Bistro::FrameImageLayouts::name(id),
                                 id == _scratchPinned ? " pinned" : "");
                     for (auto range : _layoutPlan.lifetimes[id].ranges)
@@ -7138,7 +7160,7 @@ namespace Eugenix::Vulkan::Tutorial
                 case F::NearField: return _nearField;
                 case F::Tiles: return _displayTiles;
                 case F::Neighbors: return _displayNeighbors;
-                case F::Scratch: return _displayScratch;
+                case F::Scratch: return cameraScratch();
                 default: return nullptr;
             }
         }
@@ -7542,7 +7564,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<SceneTargets, Resolution::scales.size()> _targetSets{};
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
-        bool _planScratch{}, _shareScratch{}, _packScratch{};
+        bool _planScratch{}, _shareScratch{}, _packScratch{}, _multiScratch{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
         VkDeviceSize _scratchResident{};

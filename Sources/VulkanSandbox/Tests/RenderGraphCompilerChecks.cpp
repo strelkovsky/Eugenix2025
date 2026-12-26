@@ -406,7 +406,7 @@ int main()
     const auto reuseAir = scratchPlan(A::Color);
     CHECK(reuseAir);
     auto blocks = Layouts::allocate(*reuseAir, images);
-    CHECK(blocks && blocks->size() == 1 && blocks->front().alias.slot == 1);
+    CHECK(blocks && blocks->size() == 1 && blocks->front().images.size() == 2 && blocks->front().images[1].slot == 1);
     const auto retainedAir = scratchPlan(A::LoadColor);
     CHECK(retainedAir && Layouts::allocate(*retainedAir, images)->size() == 2);
     images[1].pinned = true;
@@ -426,6 +426,30 @@ int main()
     CHECK(!Layouts::allocate(*reuseAir, images));
     images[1].slot = 3;
     CHECK(!Layouts::allocate(*reuseAir, images));
+
+    // A -> B -> C -> D -> A. The first image has a gap, then becomes live again.
+    const Layouts::Uses sequence4[]{{{0, A::Color}}, {{0, A::Sample}}, {{1, A::Color}},
+                                    {{1, A::Sample}}, {{2, A::Store}}, {{2, A::Sample}},
+                                    {{3, A::Color}}, {{3, A::Sample}}, {{0, A::Color}}};
+    const auto schedule4 = Layouts::compile(4, sequence4);
+    CHECK(schedule4);
+    Layouts::Request group4[]{{0, {128, 128}, format}, {1, {64, 64}, format},
+                              {2, {32, 32}, format}, {3, {16, 16}, format}};
+    const auto four = Layouts::allocate(*schedule4, group4);
+    CHECK(four && four->size() == 1 && four->front().images.size() == 4);
+    const auto twoPairs = Layouts::allocate(*schedule4, group4, false);
+    CHECK(twoPairs && twoPairs->size() == 2 && twoPairs->back().images.size() == 2);
+    group4[1].pinned = true;
+    const auto three = Layouts::allocate(*schedule4, group4);
+    CHECK(three && three->size() == 2 && three->front().images.size() == 3);
+    CHECK(three->back().images.size() == 1 && three->back().images.front().slot == 1);
+    // C overlaps B but not the owner A. Testing only the first member would corrupt B.
+    group4[1].pinned = false;
+    auto conflict4 = *schedule4;
+    conflict4.lifetimes[1].ranges.front().last = 4;
+    const auto separated = Layouts::allocate(conflict4, group4);
+    CHECK(separated && separated->size() == 2 && separated->back().images.front().slot == 2);
+    CHECK(separated->front().images.back().slot == 3);
 
     // Place strict alignments first. Only the common device-local memory types survive.
     using Heap = GraphImageHeap;

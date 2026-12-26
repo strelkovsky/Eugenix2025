@@ -10,17 +10,21 @@
 
 namespace Eugenix::Vulkan
 {
-    // One graphics queue. Each slot is reused across frames and belongs to a single
-    // resolution. Its two logical images must start with a full overwrite on every switch.
+    // One graphics queue. Every logical image starts with a full overwrite on a switch.
+    // The slot and its occupant pointer remain stable across frames and plan changes.
     class TransientImagePool
     {
       public:
         struct Slot
         {
-            // Destruction order matters: release the borrowed image before its backing store.
+            // Destroy borrowed views before the owner releases the backing store.
+            Texture::AliasState state;
             Texture owner;
-            Texture alias;
-            VkDeviceSize saved{}, ownerBytes{}, aliasBytes{};
+            std::deque<Texture> aliases;
+
+            size_t size() const { return 1 + aliases.size(); }
+            Texture& image(size_t i) { return i ? aliases[i - 1] : owner; }
+
             GraphImageHeap::Region region{};
             size_t heap = SIZE_MAX;
             VkDeviceSize offset{};
@@ -34,7 +38,7 @@ namespace Eugenix::Vulkan
 
         struct Usage
         {
-            size_t images{}, allocations{};
+            size_t images{}, allocations{}, groups{}, largest{};
             VkDeviceSize added{}, saved{};
             VkDeviceSize bytes{}, padding{};
             std::vector<Range> ranges;
@@ -62,7 +66,7 @@ namespace Eugenix::Vulkan
                     if (shared)
                     {
                         owner = &shared->owner;
-                        bindings[slot.alias] = &shared->alias;
+                        bindings[slot.alias] = &shared->image(1);
                         usage.added += owner->allocationBytes();
                     }
                 }
@@ -91,7 +95,7 @@ namespace Eugenix::Vulkan
                 if (pair)
                 {
                     auto& alias = bindings[slot.alias];
-                    if (reuse && alias && owner->_alias == alias)
+                    if (reuse && alias && owner->_region && owner->_region == alias->_region)
                     {
                         ++usage.images;
                         usage.saved += owner->allocationBytes();
@@ -112,59 +116,79 @@ namespace Eugenix::Vulkan
         {
             Usage usage;
             std::ranges::fill(bindings, nullptr);
-            const auto matches = [&](const Texture& image, const GraphImageLayouts::Request& request)
+            const auto matches = [](const Texture& image, const GraphImageLayouts::Request& request)
             {
                 return image.format == request.format && image.extent.width == request.extent.width &&
-                       image.extent.height == request.extent.height && std::ranges::find(bindings, &image) == bindings.end();
+                       image.extent.height == request.extent.height;
             };
             std::vector<Slot*> active(blocks.size()), pending;
             std::vector<GraphImageHeap::Region> regions;
-            // Pairs have priority over single images which can borrow an unused owner.
-            for (bool pair : {true, false})
-                for (size_t i = 0; i < blocks.size(); ++i)
-                {
-                    auto& [a, b] = blocks[i];
-                    if (pair != (b.slot != SIZE_MAX))
-                        continue;
-                    if (a.slot >= bindings.size() || (pair && b.slot >= bindings.size()))
-                        return fail(ErrorKind::InvalidState, "Missing scratch image binding");
+            std::vector<size_t> order;
+            for (size_t i = 0; i < blocks.size(); ++i)
+            {
+                if (blocks[i].images.empty())
+                    return fail(ErrorKind::InvalidState, "Empty scratch region");
+                order.push_back(i);
+            }
+            // Reserve larger groups before letting shorter chains borrow their prefix.
+            std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b)
+            {
+                return blocks[a].images.size() > blocks[b].images.size();
+            });
+            for (size_t n = 0; n < order.size(); ++n)
+            {
+                const auto index = order[n];
+                const auto& group = blocks[index].images;
+                for (const auto& image : group)
+                    if (image.slot >= bindings.size() || bindings[image.slot])
+                        return fail(ErrorKind::InvalidState, "Missing or duplicate scratch image binding");
 
-                    auto& slot = active[i];
-                    for (auto& cached : _slots)
-                        if (cached.heap != SIZE_MAX && cached.region.display == a.display && matches(cached.owner, a) &&
-                            (!pair || (cached.alias.image && matches(cached.alias, b))))
-                        {
-                            slot = &cached;
-                            break;
-                        }
+                Slot* slot{};
+                for (auto& cached : _slots)
+                {
+                    if (cached.heap == SIZE_MAX || cached.region.display != group.front().display ||
+                        cached.size() < group.size() || std::ranges::find(active, &cached) != active.end())
+                        continue;
+                    size_t j = 0;
+                    while (j < group.size() && matches(cached.image(j), group[j]))
+                        ++j;
+                    if (j == group.size() && (!slot || cached.size() < slot->size()))
+                        slot = &cached;
+                }
+                if (!slot)
+                {
+                    EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, group));
                     if (!slot)
                     {
-                        EX_ASSIGN(slot, prepareSlot(gpu, device, properties, a.extent, mode, a.format,
-                                                    pair ? b.extent : VkExtent2D{}));
-                        if (!slot)
-                        {
-                            if (!pair)
-                                return fail(ErrorKind::Unsupported, "Unsupported scratch image");
-                            // Revisit both as single images if the driver forbids aliasing.
-                            const auto independent = b;
-                            b = {SIZE_MAX};
-                            blocks.push_back({independent});
-                            active.push_back(nullptr);
-                            continue;
-                        }
-                        slot->region.display = a.display;
-                        pending.push_back(slot);
-                        regions.push_back(slot->region);
+                        if (group.size() == 1)
+                            return fail(ErrorKind::Unsupported, "Unsupported scratch image");
+                        // Retry a shorter prefix and keep the rejected view independent.
+                        const auto last = group.back();
+                        blocks[index].images.pop_back();
+                        order.push_back(blocks.size());
+                        blocks.push_back({{last}});
+                        active.push_back(nullptr);
+                        order.push_back(index);
+                        continue;
                     }
-                    bindings[a.slot] = &slot->owner;
-                    ++usage.images;
-                    if (pair)
-                    {
-                        bindings[b.slot] = &slot->alias;
-                        ++usage.images;
-                        usage.saved += slot->saved;
-                    }
+                    pending.push_back(slot);
+                    regions.push_back(slot->region);
                 }
+
+                active[index] = slot;
+                VkDeviceSize total = 0, largest = 0;
+                for (size_t j = 0; j < group.size(); ++j)
+                {
+                    auto& image = slot->image(j);
+                    bindings[group[j].slot] = &image;
+                    total += image.bindingBytes();
+                    largest = std::max(largest, image.bindingBytes());
+                }
+                usage.images += group.size();
+                usage.groups += group.size() > 1;
+                usage.largest = std::max(usage.largest, group.size());
+                usage.saved += total - largest;
+            }
 
             auto plan = GraphImageHeap::pack(regions, pack);
             if (!plan)
@@ -175,9 +199,8 @@ namespace Eugenix::Vulkan
                 for (auto [index, offset] : block.placements)
                 {
                     auto& slot = *pending[index];
-                    resource.images.push_back({slot.owner.image, offset, slot.ownerBytes});
-                    if (slot.alias.image)
-                        resource.images.push_back({slot.alias.image, offset, slot.aliasBytes});
+                    for (size_t j = 0; j < slot.size(); ++j)
+                        resource.images.push_back({slot.image(j).image, offset, slot.image(j).bindingBytes()});
                 }
                 resource.image = resource.images.front().image;
                 auto& heap = _heaps.emplace_back();
@@ -193,11 +216,8 @@ namespace Eugenix::Vulkan
                     auto& slot = *pending[index];
                     slot.heap = _heaps.size() - 1;
                     slot.offset = offset;
-                    slot.owner._bindingBytes = slot.ownerBytes;
-                    slot.alias._bindingBytes = slot.aliasBytes;
-                    EX_TRY(slot.owner.bindImage(heap.memory, offset));
-                    if (slot.alias.image)
-                        EX_TRY(slot.alias.bindImage(heap.memory, offset));
+                    for (size_t j = 0; j < slot.size(); ++j)
+                        EX_TRY(slot.image(j).bindImage(heap.memory, offset));
                 }
             }
 
@@ -223,18 +243,18 @@ namespace Eugenix::Vulkan
                                  std::source_location origin = std::source_location::current())
         {
             Slot* slot{};
-            EX_ASSIGN(slot, prepareSlot(gpu, device, properties, extent, mode, format, extent));
+            const GraphImageLayouts::Request pair[]{{0, extent, format}, {1, extent, format}};
+            EX_ASSIGN(slot, prepareSlot(gpu, device, properties, mode, pair));
             if (!slot)
                 return nullptr;
             const auto& req = slot->region.requirements;
             const Memory::Resource resource{.kind = Memory::Kind::Image, .image = slot->owner.image,
                                             .extent = {extent.width, extent.height, 1}, .origin = origin,
-                                            .alias = slot->alias.image};
+                                            .alias = slot->image(1).image};
             EX_ASSIGN(slot->owner.memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
             slot->owner._allocationBytes = req.size;
-            slot->alias._bindingBytes = slot->aliasBytes;
             EX_TRY(slot->owner.bindImage(slot->owner.memory));
-            EX_TRY(slot->alias.bindImage(slot->owner.memory));
+            EX_TRY(slot->image(1).bindImage(slot->owner.memory));
             return slot;
         }
 
@@ -248,18 +268,17 @@ namespace Eugenix::Vulkan
 
       private:
         Result<Slot*> prepareSlot(VkPhysicalDevice gpu, VkDevice device,
-                                  const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D extent,
-                                  BarrierMode mode, VkFormat format, VkExtent2D aliasExtent)
+                                  const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
+                                  std::span<const GraphImageLayouts::Request> group)
         {
-            const bool pair = aliasExtent.width != 0;
-            if (pair && mode == BarrierMode::Core)
+            const bool sharedRegion = group.size() > 1;
+            if (sharedRegion && mode == BarrierMode::Core)
                 return nullptr;
 
             VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-            ci.flags = pair ? VK_IMAGE_CREATE_ALIAS_BIT : 0;
+            ci.flags = sharedRegion ? VK_IMAGE_CREATE_ALIAS_BIT : 0;
             ci.imageType = VK_IMAGE_TYPE_2D;
-            ci.format = format;
-            ci.extent = {extent.width, extent.height, 1};
+            ci.format = group.front().format;
             ci.mipLevels = ci.arrayLayers = 1;
             ci.samples = VK_SAMPLE_COUNT_1_BIT;
             ci.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -272,20 +291,22 @@ namespace Eugenix::Vulkan
             if (status == VK_ERROR_FORMAT_NOT_SUPPORTED)
                 return nullptr;
             EX_TRY(checkResult(status, "vkGetPhysicalDeviceImageFormatProperties"));
-            if (extent.width > limits.maxExtent.width || extent.height > limits.maxExtent.height ||
-                aliasExtent.width > limits.maxExtent.width || aliasExtent.height > limits.maxExtent.height ||
-                !(limits.sampleCounts & ci.samples))
-                return nullptr;
+            for (const auto& request : group)
+                if (request.format != ci.format || request.extent.width > limits.maxExtent.width ||
+                    request.extent.height > limits.maxExtent.height || !(limits.sampleCounts & ci.samples))
+                    return nullptr;
 
             auto& slot = _slots.emplace_back();
+            slot.region.display = group.front().display;
+            slot.aliases.resize(group.size() - 1);
             auto& shared = slot.region.requirements;
             shared.memoryTypeBits = UINT32_MAX;
-            for (auto* target : {&slot.owner, &slot.alias})
+            for (size_t i = 0; i < group.size(); ++i)
             {
-                if (target == &slot.alias && !pair)
-                    break;
+                auto* target = &slot.image(i);
+                target->_region = sharedRegion ? &slot.state : nullptr;
                 target->device = device;
-                target->extent = target == &slot.owner ? extent : aliasExtent;
+                target->extent = group[i].extent;
                 ci.extent = {target->extent.width, target->extent.height, 1};
                 target->format = ci.format;
                 target->mode = mode;
@@ -296,17 +317,16 @@ namespace Eugenix::Vulkan
                 VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
                 VkMemoryRequirements2 req{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dedicated};
                 vkGetImageMemoryRequirements2(device, &info, &req);
-                if (pair && dedicated.requiresDedicatedAllocation)
+                if (sharedRegion && dedicated.requiresDedicatedAllocation)
                 {
                     _slots.pop_back();
                     return nullptr;
                 }
                 slot.region.dedicated = dedicated.requiresDedicatedAllocation != 0;
-                (target == &slot.owner ? slot.ownerBytes : slot.aliasBytes) = req.memoryRequirements.size;
+                target->_bindingBytes = req.memoryRequirements.size;
                 shared.alignment = std::max(shared.alignment, req.memoryRequirements.alignment);
                 shared.memoryTypeBits &= req.memoryRequirements.memoryTypeBits;
                 shared.size = std::max(shared.size, req.memoryRequirements.size);
-                slot.saved += req.memoryRequirements.size;
             }
             // Intersect local types before packing so a common host-only type cannot
             // accidentally make two otherwise incompatible regions look compatible.
@@ -317,12 +337,6 @@ namespace Eugenix::Vulkan
             {
                 _slots.pop_back();
                 return nullptr;
-            }
-            slot.saved -= shared.size;
-            if (pair)
-            {
-                slot.owner._alias = &slot.alias;
-                slot.alias._alias = &slot.owner;
             }
             return &slot;
         }

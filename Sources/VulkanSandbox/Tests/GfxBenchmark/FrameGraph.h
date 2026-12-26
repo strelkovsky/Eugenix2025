@@ -460,6 +460,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     inputs.push_back(depth);
                 return inputs;
             };
+            // Native blur can reuse the SSR output only if that pass exists.
+            // Otherwise name the camera scratch explicitly, just as in TSR.
+            const auto scratch = [&] { return camera.tsr || !key.ssr ? Version{Scratch} : next(reflected); };
             if (key.focus)
             {
                 const Version packed = camera.tsr ? Version{Packed} : next(glow[0]);
@@ -468,7 +471,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 write(Stage::Bokeh, bokeh, {packed}, false);
                 auto inputs = withDepth(result);
                 inputs.push_back(bokeh);
-                result = key.resolve ? next(display) : key.blur ? next(reflected) : next(hdr);
+                result = key.resolve ? next(display) : key.blur ? scratch() : next(hdr);
                 write(Stage::Focus, result, std::move(inputs), true);
             }
             if (key.blur)
@@ -479,7 +482,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 write(Stage::MotionNeighbors, neighbors, {tiles}, false);
                 auto inputs = withDepth(result);
                 inputs.push_back(neighbors);
-                result = result != display ? next(display) : camera.tsr ? Version{Scratch} : next(reflected);
+                result = result != display ? next(display) : scratch();
                 write(Stage::Blur, result, std::move(inputs), true);
             }
             if (key.drops)
