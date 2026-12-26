@@ -3,7 +3,8 @@
 #include "GeometryCache.h"
 #include "FrameImageLayouts.h"
 #include "Render/Vulkan/TransientImagePool.h"
-#include "Render/Vulkan/TransientBufferPool.h"
+#include "Render/Vulkan/TransientBufferCache.h"
+#include "Render/Vulkan/GraphMemoryBudget.h"
 #include "RayScene.h"
 #include "GpuProfiler.h"
 #include "Viewpoint.h"
@@ -911,7 +912,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (!imageCache.empty() && imageCache != "auto" && imageCache != "prefix")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_IMAGE_CACHE must be auto or prefix");
             _reuseScratch = _optimizeScratch && imageCache != "prefix";
-            EX_ASSIGN(_scratchPolicy, GraphImageBudget::Policy::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET")));
+            EX_ASSIGN(_scratchPolicy, GraphMemoryBudget::parse(Bistro::environment("EUGENIX_BISTRO_IMAGE_BUDGET"),
+                                                               GraphMemoryBudget::imageLimit));
+            const auto bufferBudget = Bistro::environment("EUGENIX_BISTRO_BUFFER_BUDGET");
+            if (bufferBudget == "0")
+                _commandPolicy = {0, false};
+            else
+                EX_ASSIGN(_commandPolicy, GraphMemoryBudget::parse(bufferBudget, GraphMemoryBudget::bufferLimit));
             if (_visualTest)
             {
                 const auto replay = Bistro::environment("EUGENIX_BISTRO_EFFECT_REPLAY");
@@ -925,8 +932,14 @@ namespace Eugenix::Vulkan::Tutorial
                         _effectReplay.push_back(Effect::Bloom);
                     else if (action == "blur")
                         _effectReplay.push_back(Effect::Blur);
+                    else if (action == "direct")
+                        _effectReplay.push_back(Effect::Direct);
+                    else if (action == "mdi")
+                        _effectReplay.push_back(Effect::Mdi);
+                    else if (action == "restore")
+                        _effectReplay.push_back(Effect::Restore);
                     else
-                        return fail(ErrorKind::Initialization, "Expected ao, bloom or blur in EUGENIX_BISTRO_EFFECT_REPLAY");
+                        return fail(ErrorKind::Initialization, "Expected ao, bloom, blur, direct, mdi or restore in EUGENIX_BISTRO_EFFECT_REPLAY");
                     if (end == std::string_view::npos)
                         break;
                     remaining.remove_prefix(end + 1);
@@ -2215,14 +2228,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (limit < _scratchLimit && _scratchUsage.bytes > limit)
                 _scratchTarget = nullptr; // Retry placement if driver headroom shrank.
             _scratchLimit = limit;
+            _commandLimit = _commandPolicy.limit(local.budget, local.usage, _commandPools.stats().resident);
             _nextMemoryUpdate = glfwGetTime() + .5;
         }
 
         void collectScratch()
         {
             _scratchBudget.complete(_frameIndex);
-            if (_scratchPolicy.automatic && _config.vulkan.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
-                refreshMemory();
             if (_scratchResident <= _scratchLimit || _scratchResident <= _scratchUsage.bytes)
                 return;
 
@@ -2245,6 +2257,10 @@ namespace Eugenix::Vulkan::Tutorial
 
         void onFrameComplete(RenderStats& frame, std::span<const double> intervals) override
         {
+            const bool monitor = (_optimizeScratch && _scratchPolicy.automatic) ||
+                                 (_poolCommands && !_indirectFrames.empty() && _commandPolicy.automatic);
+            if (monitor && _config.vulkan.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
+                refreshMemory();
             if (_optimizeScratch)
                 collectScratch();
             auto& meter = _exposureSlots[_frameIndex];
@@ -2689,6 +2705,13 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 effect = _effectReplay.front();
                 _effectReplay.pop_front();
+                if (!_indirectFrames.empty() && (effect == Effect::Direct || effect == Effect::Mdi || effect == Effect::Restore))
+                {
+                    if (!_replaySubmission)
+                        _replaySubmission = _submission;
+                    selectSubmission(effect == Effect::Direct ? Submission::Direct :
+                                     effect == Effect::Mdi ? Submission::Mdi : *_replaySubmission);
+                }
             }
             if (shortcuts && ImGui::IsKeyPressed(ImGuiKey_B, false))
             {
@@ -3009,15 +3032,18 @@ namespace Eugenix::Vulkan::Tutorial
             std::fflush(stdout);
         }
 
+        void selectSubmission(Submission mode)
+        {
+            _submission = mode;
+            if (!usesMeshShader())
+                _meshletView = 0;
+            restart();
+        }
+
         void benchmarkButton(Submission mode, const char* label)
         {
             if (_submission != mode && ImGui::Button(label))
-            {
-                _submission = mode;
-                if (!usesMeshShader())
-                    _meshletView = 0;
-                restart();
-            }
+                selectSubmission(mode);
         }
 
         void discardRayScene()
@@ -4651,23 +4677,48 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> bindCommandPool(Bistro::IndirectFrame& slot)
         {
             using G = CullingGraph;
-            auto& pool = _commandPools[_frameIndex];
-            const bool pinned = (slot.hiz && (inspectingImage("Occluder commands") || inspectingBuffers())) ||
+            using Change = TransientBufferCache::Change;
+            const bool direct = _submission == Submission::Direct;
+            const bool pinned = !direct && ((slot.hiz && (inspectingImage("Occluder commands") || inspectingBuffers())) ||
                                 (_unified && useAutoExposure() && (inspectingBuffers() ||
-                                 inspectingImage("Indirect commands") || inspectingImage("Gathered commands")));
+                                 inspectingImage("Indirect commands") || inspectingImage("Gathered commands"))));
             const bool reuse = _reuseCommands && !pinned;
-            const auto& requests = _unified ? _framePlan.transientBuffers : _cullingPlan.transientBuffers;
-            if (pool.matches(requests, reuse))
+            static const std::vector<GraphTransientBuffer> empty;
+            const auto& requests = direct ? empty : _unified ? _framePlan.transientBuffers : _cullingPlan.transientBuffers;
+            const auto& stats = _commandPools.stats();
+            const auto before = stats.resident;
+            const auto evictions = stats.evictions;
+            // Command sets are retired only on reacquiring their own fenced slot.
+            // Invalidate host descriptor keys before any handle can be recycled.
+            const auto beforeFree = [&](VkDeviceSize bytes, uint64_t last)
+            {
+                if (heaps && evictions == stats.evictions)
+                    heaps->invalidate();
+                std::printf("Bistro buffer eviction | bytes=%llu last=%llu resident=%llu active=%llu limit=%llu\n",
+                            bytes, last, stats.resident - bytes, stats.resident - stats.idle, _commandLimit);
+            };
+            Change change{};
+            EX_ASSIGN(change, _commandPools.bind(_frameIndex, _device, _deviceMemoryProperties,
+                                                  requests, reuse, _commandLimit, beforeFree));
+            if (change == Change::Unchanged && stats.evictions == evictions)
                 return {};
 
-            // Only the acquired frame slot is idle. Drop cached descriptor keys
-            // before the driver can recycle its old buffer handles.
+            _profiler.memory.geometry = _profiler.memory.geometry - before + stats.resident;
+            std::printf("Bistro buffer budget %s | frameSlot=%u limit=%llu active=%llu resident=%llu idle=%llu "
+                        "hits=%zu evicted=%zu freed=%llu created=%d reused=%d released=%d\n",
+                        _commandPolicy.mode(), unsigned(_frameIndex), _commandLimit, stats.resident - stats.idle,
+                        stats.resident, stats.idle, stats.hits, stats.evictions, stats.freed,
+                        int(change == Change::Created), int(change == Change::Reused), int(change == Change::Released));
+            if (change == Change::Unchanged)
+                return {};
+            if (change == Change::Released)
+            {
+                slot.commands = slot.gathered = slot.occluders = nullptr;
+                return {};
+            }
+
+            auto& pool = _commandPools[_frameIndex];
             const auto& layout = pool.layout();
-            if (layout.bytes && heaps)
-                heaps->invalidate();
-            _profiler.memory.geometry -= layout.bytes;
-            EX_TRY(pool.rebuild(_device, _deviceMemoryProperties, requests, reuse));
-            _profiler.memory.geometry += layout.bytes;
             slot.commands = pool.find(G::Commands);
             slot.occluders = pool.find(G::Occluders);
             slot.gathered = pool.find(G::Gathered);
@@ -4683,6 +4734,24 @@ namespace Eugenix::Vulkan::Tutorial
 
         void cullingGraphPanel() const
         {
+            if (_poolCommands && !_indirectFrames.empty())
+            {
+                const auto& stats = _commandPools.stats();
+                ImGui::TextDisabled("Buffer cache |   %.2f MiB resident   %zu hits   %zu evicted",
+                                    Bistro::VideoMemory::mib(stats.resident), stats.hits, stats.evictions);
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::BeginTooltip();
+                    ImGui::Text("Budget   %s", _commandPolicy.mode());
+                    if (_commandLimit != UINT64_MAX)
+                        ImGui::Text("Limit   %.2f MiB", Bistro::VideoMemory::mib(_commandLimit));
+                    ImGui::Text("Active slots   %llu B   Idle   %llu B", stats.resident - stats.idle, stats.idle);
+                    ImGui::Text("Freed   %llu B", stats.freed);
+                    if (stats.resident > _commandLimit)
+                        ImGui::TextUnformatted("Over budget. Active frame slots stay resident.");
+                    ImGui::EndTooltip();
+                }
+            }
             if (_submission == Submission::Direct)
                 return;
             if (!_compiledBuffers)
@@ -4693,7 +4762,7 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr const char* names[]{"Groups", "Primitives", "Commands", "Gathered", "Counters",
                                           "Early counters", "Occluders", "Readback", "Histogram"};
             static_assert(std::size(names) == FrameGraph::Histogram + 1);
-            if (_poolCommands)
+            if (_poolCommands && _commandPools.bound(_frameIndex))
             {
                 const auto& pool = _commandPools[_frameIndex];
                 const auto& block = pool.layout();
@@ -7101,7 +7170,7 @@ namespace Eugenix::Vulkan::Tutorial
                             usage.added, _scratchResident);
             if (_optimizeScratch)
                 std::printf("Bistro image budget %s | limit=%llu active=%llu resident=%llu evicted=%zu freed=%llu\n",
-                            scratchBudgetMode(), _scratchLimit, usage.bytes, _scratchResident, _scratchEvictions, _scratchFreed);
+                            _scratchPolicy.mode(), _scratchLimit, usage.bytes, _scratchResident, _scratchEvictions, _scratchFreed);
             std::printf("Bistro image pool %s | images=%zu blocks=%zu saved=%llu resident=%llu pinned=%d "
                         "heaps=%zu bytes=%llu padding=%llu groups=%zu largest=%zu | %ux%u\n",
                         mode, usage.images, usage.ranges.size(),
@@ -7126,11 +7195,6 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("Bistro image alias | %s\n", names.c_str());
             }
             return {};
-        }
-
-        const char* scratchBudgetMode() const
-        {
-            return _scratchPolicy.automatic ? "auto" : _scratchLimit == UINT64_MAX ? "off" : "fixed";
         }
 
         void scratchPanel() const
@@ -7159,7 +7223,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_optimizeScratch && _scratchLimit != UINT64_MAX)
             {
                 ImGui::TextDisabled("Cache budget |   %s %.2f MiB   %zu evicted   %.2f MiB freed",
-                                    scratchBudgetMode(), Bistro::VideoMemory::mib(_scratchLimit), _scratchEvictions,
+                                    _scratchPolicy.mode(), Bistro::VideoMemory::mib(_scratchLimit), _scratchEvictions,
                                     Bistro::VideoMemory::mib(_scratchFreed));
                 hovered |= ImGui::IsItemHovered();
             }
@@ -7571,8 +7635,11 @@ namespace Eugenix::Vulkan::Tutorial
             markPass(cmd, "City geometry and raster shadows");
             EX_TRY(prepareCity(p));
             const float focalPixels = .5f * float(_renderExtent.height) / std::tan(.5f * radians(verticalFov));
+            _histogram = nullptr;
             if (_submission != Submission::Direct)
                 EX_TRY(prepareIndirectFrame(p, focalPixels));
+            else if (_poolCommands && !_indirectFrames.empty())
+                EX_TRY(bindCommandPool(_indirectFrames[_frameIndex]));
             if (!useSSGI())
                 _giFrame = 0;
             if (!useAutoExposure())
@@ -7626,7 +7693,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<uint32_t> _batchMaterials;
         Buffer *_gpuGroups{}, *_gpuPrimitives{}, *_gpuMaterials{};
         std::vector<Bistro::IndirectFrame> _indirectFrames;
-        std::deque<TransientBufferPool> _commandPools;
+        TransientBufferCache _commandPools;
+        GraphMemoryBudget _commandPolicy{GraphMemoryBudget::bufferLimit};
+        VkDeviceSize _commandLimit = GraphMemoryBudget::bufferLimit;
         CullingGraph::Sizes _commandSizes{};
         bool _poolCommands{}, _reuseCommands{};
         Kernel<Bistro::CullCamera> _cull{"BistroCull.comp"};
@@ -7698,16 +7767,17 @@ namespace Eugenix::Vulkan::Tutorial
         SceneTargets* _targets{};
         TransientImagePool _transients, _scratchPool;
         bool _planScratch{}, _shareScratch{}, _packScratch{}, _multiScratch{};
-        enum class Effect { None, AO, Bloom, Blur };
+        enum class Effect { None, AO, Bloom, Blur, Direct, Mdi, Restore };
+        std::optional<Submission> _replaySubmission;
         std::deque<Effect> _effectReplay;
         bool _optimizeScratch{}, _reuseScratch{}, _scratchDRS{};
         GraphImageOptimizer::Stats _scratchStats{};
         const SceneTargets* _scratchTarget{};
         size_t _scratchPinned = SIZE_MAX;
-        GraphImageBudget::Policy _scratchPolicy;
+        GraphMemoryBudget _scratchPolicy{GraphMemoryBudget::imageLimit};
         GraphImageBudget _scratchBudget;
         size_t _scratchEvictions{};
-        VkDeviceSize _scratchLimit = GraphImageBudget::defaultLimit;
+        VkDeviceSize _scratchLimit = GraphMemoryBudget::imageLimit;
         VkDeviceSize _scratchResident{}, _scratchFreed{};
         std::vector<GraphImageLayouts::Allocation> _scratchBlocks;
         TransientImagePool::Usage _scratchUsage{};

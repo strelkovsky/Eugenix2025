@@ -44,7 +44,7 @@ namespace Eugenix::Vulkan
 
         // Rebuild only after this slot's fence, never while a recorded draw uses its buffers.
         Result<> rebuild(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
-                         const std::vector<GraphTransientBuffer>& requests, bool reuse,
+                         const std::vector<GraphTransientBuffer>& requests, bool reuse, auto&& beforeAllocate,
                          std::source_location origin = std::source_location::current())
         {
             clear();
@@ -88,6 +88,7 @@ namespace Eugenix::Vulkan
             };
             const bool shared = !std::ranges::contains(dedicated, VK_TRUE) && _layout.bytes <= _layout.separate &&
                                 findMemoryType(properties, block.memoryTypeBits, local);
+            beforeAllocate(shared ? _layout.bytes : _layout.separate);
             if (shared)
             {
                 block.size = _layout.bytes;

@@ -5,6 +5,7 @@
 #include "GfxBenchmark/FrameImageLayouts.h"
 #include "Render/Vulkan/GraphImageCache.h"
 #include "Render/Vulkan/GraphImageBudget.h"
+#include "Render/Vulkan/GraphMemoryBudget.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan;
@@ -558,15 +559,22 @@ int main()
 
     // The automatic cap reserves driver headroom, without subtracting resident heaps twice.
     using Budget = GraphImageBudget;
-    const auto automatic = Budget::Policy::parse("auto");
-    CHECK(automatic && automatic->automatic && automatic->limit(0, 0, 0) == 64 * Budget::MiB);
+    const auto imageBudget = [](std::string_view value)
+    {
+        return GraphMemoryBudget::parse(value, GraphMemoryBudget::imageLimit);
+    };
+    const auto buffersBudget = GraphMemoryBudget::parse("", GraphMemoryBudget::bufferLimit);
+    CHECK(buffersBudget && buffersBudget->automatic && buffersBudget->limit(0, 0, 0) == 8 * GraphMemoryBudget::MiB);
+    CHECK(buffersBudget->limit(1000, 950, 100) == 50 && buffersBudget->limit(1000, 950, 20) == 0);
+    const auto automatic = imageBudget("auto");
+    CHECK(automatic && automatic->automatic && automatic->limit(0, 0, 0) == 64 * GraphMemoryBudget::MiB);
     CHECK(automatic->limit(1000, 980, 100) == 20 && automatic->limit(1000, 950, 30) == 0);
     CHECK(automatic->limit(1000, 10, 200) == 900);
-    CHECK(Budget::Policy::parse("") && Budget::Policy::parse("off")->limit(1000, 999, 0) == UINT64_MAX);
-    const auto fixedBudget = Budget::Policy::parse("16");
-    CHECK(fixedBudget && fixedBudget->limit(1000, 980, 100) == 16 * Budget::MiB);
+    CHECK(imageBudget("") && imageBudget("off")->limit(1000, 999, 0) == UINT64_MAX);
+    const auto fixedBudget = imageBudget("16");
+    CHECK(fixedBudget && fixedBudget->limit(1000, 980, 100) == 16 * GraphMemoryBudget::MiB);
     for (const auto* invalid : {"0", "-1", "1.5", "16MiB", "17592186044416", "unknown"})
-        CHECK(!Budget::Policy::parse(invalid));
+        CHECK(!imageBudget(invalid));
 
     // Slot 0 has retired. The second heap is still in flight on slot 1.
     Budget timeline;
