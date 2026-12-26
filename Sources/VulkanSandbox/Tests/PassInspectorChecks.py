@@ -96,4 +96,10 @@ if __name__ == "__main__":
                                   ("Graphics", "DeferredShading_displayProgram.frag", 1, 5), *tail])
         capture(exe, root, "76", [("Compute", "ComputeImage_compute.comp", 0, 1),
                                   ("Graphics", "ComputeImage_screen.frag", 1, 2), *tail])
+        # Forward scene with no benchmark assets, using the same shadow and PBR stages as Bistro.
+        os.environ["EUGENIX_BISTRO"] = str(root / "absent")
+        capture(exe, root, "83", [("Graphics", "BistroShadow.frag", 7, 7),
+                                  ("Graphics", "BistroProbe.frag", 32, 7),
+                                  ("Graphics", "BistroScenePresent.frag", 1, 1), tail[-1]],
+                "--frames-in-flight", "2")
         follow_output(exe, root)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Tutorials/SceneRenderer.h"
 #include "GeometryCache.h"
 #include "FrameImageLayouts.h"
 #include "Render/Vulkan/TransientImagePool.h"
@@ -102,10 +103,9 @@ namespace Eugenix::Vulkan::Tutorial
         using LocalShadows = Bistro::LocalShadows;
         static constexpr uint32_t localFaces = LocalShadows::rows * LocalShadows::columns;
 
-        struct alignas(16) ReflectionProbe
-        {
-            vec4 center, lower, upper;
-        };
+        using ReflectionProbe = SceneRenderer::ReflectionProbe;
+        using Params = SceneRenderer::Params;
+        using Casters = SceneRenderer::Casters;
 
         // Street-space X and Z follow the two facades. Center W controls the horizontal fade.
         static constexpr uint32_t localProbeCount = 2;
@@ -117,22 +117,6 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr const char* aoModes[] = {"ssao", "gtao", "temporal"};
         static constexpr const char* probeModes[] = {"global", "local", "corrected"};
 
-        struct alignas(16) Params
-        {
-            mat4 vp, inverseVP, lightVP;
-            vec3 eye;
-            float specularAA;
-            vec4 sun, settings, material, positionStep;
-            vec4 probeFrame;
-            std::array<ReflectionProbe, localProbeCount> probes;
-            vec4 shadowFilter;
-            Bistro::CascadedShadows::Tiles cascades;
-            std::array<vec4, LocalShadows::rows> lamps;
-            vec4 localShadow;
-            mat4 rainVP;
-            vec4 weather, clouds, wind, shafts;
-        };
-        static_assert(offsetof(Params, specularAA) == 204 && sizeof(Params) == 768);
         static constexpr uint32_t shadowSize = Bistro::CascadedShadows::size;
         static constexpr float shadowWidth = Bistro::CascadedShadows::width, shadowNear = .1f, shadowFar = 230.f;
         static constexpr float maxPenumbra = 16.f; // Texels, inside the shadow map's edge fade.
@@ -145,17 +129,6 @@ namespace Eugenix::Vulkan::Tutorial
         float cameraPixelBudget() const
         {
             return _autoLod ? _lodPixels : 0.f;
-        }
-
-        float lodDistance(const Bistro::Part& part, vec3 eye) const
-        {
-            if (_sphereLod)
-            {
-                const auto& sphere = part.sphere;
-                return std::max(glm::length(eye - sphere.center) - sphere.radius, 0.f);
-            }
-            const auto& box = part.bounds;
-            return glm::length(glm::max(glm::abs(eye - box.center) - box.extents, vec3(0)));
         }
 
         const char* lodBoundsName() const
@@ -188,26 +161,9 @@ namespace Eugenix::Vulkan::Tutorial
             return useWind() ? .13f * _weather.amplitude() : 0.f;
         }
 
-        Math::BoundingBox sweptBox(const Bistro::Part& part) const
+        RenderScene sceneData() const
         {
-            auto box = part.bounds;
-            if (_materials[part.material].foliage)
-                box.extents += vec3(windMargin());
-            return box;
-        }
-
-        // Preserve the queue sort origin when only the visibility test changes.
-        void withFrustumBounds(const Bistro::Part& part, const auto& visit) const
-        {
-            if (_frustumBounds != 0)
-            {
-                auto sphere = part.sphere;
-                if (_materials[part.material].foliage)
-                    sphere.radius += windMargin();
-                visit(sphere);
-            }
-            else
-                visit(sweptBox(part));
+            return {_primitives, _groups, _materials, windMargin()};
         }
 
         struct Shot
@@ -272,7 +228,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const uint32_t normal = append(m.normal);
                 const uint32_t properties = m.properties ? append(m.properties) : normal;
                 const uint32_t detail = m.depthMap ? append(m.depthMap) : m.emission ? append(m.emission) : albedo;
-                materials.push_back({{albedo, normal, properties, detail}, Bistro::materialFlags(m)});
+                materials.push_back({{albedo, normal, properties, detail}, materialFlags(m)});
             }
             if (textures.size() > capacity)
                 return {};
@@ -756,8 +712,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(vb, geometryBuffer(cooked.packed, usage));
                 EX_TRY(_city.vertices(0, vb, sizeof(glm::uvec4)));
                 _city.attribute(0, VK_FORMAT_R32G32B32A32_UINT, 0);
-                _sunPass.program.vertex = "BistroShadow_vertices.vert";
-                _capture.program.vertex = _surface.program.vertex = "Bistro_vertices.vert";
+                _renderer.shadow.program.vertex = "BistroShadow_vertices.vert";
+                _capture.program.vertex = _renderer.surface.program.vertex = "Bistro_vertices.vert";
                 _depthOnly.program.vertex = _bindless.program.vertex = "BistroBindless_vertices.vert";
             }
             else
@@ -2194,7 +2150,7 @@ namespace Eugenix::Vulkan::Tutorial
         void restart()
         {
             _post.program.fragment = useGTAO() ? "BistroPostGTAO.frag" : "BistroPost.frag";
-            _surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" :
+            _renderer.surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" :
                                         needsSurfaceData() ? "BistroForwardSSR.frag" : "Bistro.frag";
             _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" :
                                          needsSurfaceData() ? "BistroBindlessForwardSSR.frag" : "BistroBindless.frag";
@@ -2320,19 +2276,19 @@ namespace Eugenix::Vulkan::Tutorial
             _memoryProfile.sample(_graphTimeline.issued, stats, [&](auto& blocks)
             {
                 if (_optimizeScratch)
-                    _scratchPool.visitHeaps([&](uint64_t id, VkDeviceSize bytes, uint64_t last, size_t heap, size_t regions)
+                    _scratchPool.visitHeaps([&](uint64_t id, VkDeviceSize bytes, uint64_t last, size_t heap, const GraphHeapSnapshot& layout)
                     {
                         const auto state = last == _graphTimeline.issued ? State::Active :
                                            last > _graphTimeline.completed ? State::Pending : State::Cached;
-                        blocks.push_back({Pool::Images, id, bytes, state, heap + 1, regions,
-                                          state == State::Active ? _imageOwners[heap] : nullptr});
+                        blocks.push_back({Pool::Images, id, bytes, state, heap + 1, layout->size(),
+                                          state == State::Active ? _imageOwners[heap] : nullptr, layout});
                     });
 
-                _commandPools.visitSets([&](uint64_t id, VkDeviceSize bytes, size_t slot, size_t allocations)
+                _commandPools.visitSets([&](uint64_t id, VkDeviceSize bytes, size_t slot, const GraphHeapSnapshot& layout)
                 {
                     const auto state = slot == SIZE_MAX ? State::Cached : State::Active;
-                    blocks.push_back({Pool::Buffers, id, bytes, state, slot, allocations,
-                                      slot < _bufferOwners.size() ? _bufferOwners[slot] : nullptr});
+                    blocks.push_back({Pool::Buffers, id, bytes, state, slot, layout->size(),
+                                      slot < _bufferOwners.size() ? _bufferOwners[slot] : nullptr, layout});
                 });
             }, {_renderExtent.width, _renderExtent.height, frameCount(),
                 Bistro::submissionName(_submission), Bistro::shadingName(_shading),
@@ -2347,6 +2303,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return;
             const auto& totals = _memoryProfile.totals();
             const auto& last = _memoryProfile.latest();
+            Bistro::GraphHeapPanel::print(last);
             VkDeviceSize resident{}, active{};
             for (const auto& block : *last.blocks)
             {
@@ -3238,10 +3195,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _noiseReady = _lightingReady = false;
             if (affected(_skyBake.program, changed))
                 _skySunY.reset();
-            if (affected(_sunPass.program, changed))
+            if (affected(_renderer.shadow.program, changed))
                 _local.ready = false;
             if (affected(_skyBake.program, changed) || affected(_sky.program, changed) || affected(_capture.program, changed) ||
-                affected(_sunPass.program, changed) || changed.contains("BistroIBL.comp") ||
+                affected(_renderer.shadow.program, changed) || changed.contains("BistroIBL.comp") ||
                 changed.contains("BistroBRDF.comp"))
                 _lightingReady = false;
             for (const auto& name : changed)
@@ -4229,20 +4186,6 @@ namespace Eugenix::Vulkan::Tutorial
             return p;
         }
 
-        Result<> bindMaterial(Pass<Params>& pass, uint32_t material)
-        {
-            const auto& m = _materials[material];
-            pass.params.material = Bistro::materialFlags(m);
-            // Binding 10 belongs to the lighting pass and survives material switches.
-            bindings.materialMask = 0xf; // Only the four material maps, never depth or lighting LUTs.
-            bindings.textures[0] = m.albedo;
-            bindings.textures[1] = m.normal;
-            bindings.textures[2] = m.properties ? m.properties : m.normal;
-            bindings.textures[3] = m.depthMap ? m.depthMap : m.emission ? m.emission : m.albedo;
-            bindings.textures[4] = _shadow;
-            return bindDraw();
-        }
-
         struct alignas(16) Bake
         {
             float roughness;
@@ -4365,7 +4308,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _capture.params = p;
                 for (const auto& part : _groups)
                 {
-                    EX_TRY(bindMaterial(_capture, part.material));
+                    EX_TRY(SceneRenderer::bindMaterial(*this, _capture, _materials[part.material], _shadow));
                     drawIndexedBound(part.count, 1, part.first, 0);
                 }
                 if (usePhysicalSky())
@@ -4470,7 +4413,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& surface = _submission == Submission::TaskShader   ? _taskSurface
                             : _submission == Submission::MeshShader ? _meshSurface
                             : usesBindless()                      ? _bindless
-                                                                  : _surface;
+                                                                  : _renderer.surface;
             use(surface);
             surface.params = p;
             cameraFiltering(surface.params);
@@ -4490,60 +4433,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
-            const auto& parts = cameraParts();
-            _queue.Begin(vec3(p.eye), parts.size(), Render::QueueSubmission::Direct,
-                         {_stableVP, Math::Frustum::NearNO, _stats.queue.frustumCulling, &_queueDebug});
-            for (uint32_t i = 0; i < parts.size(); ++i)
-            {
-                const auto& part = parts[i];
-                withFrustumBounds(part, [&](const auto& bounds)
-                {
-                    _queue.SubmitBounded(
-                        {.material = part.material, .mesh = i, .dataIndex = i, .batchable = false},
-                        bounds, part.bounds.center);
-                });
-            }
-
             beginCity(p);
-            // Each primitive is tested independently. Only merge consecutive visible indices.
-            const auto sameMaterial = [](const Render::RenderItem& a, const Render::RenderItem& b)
-            { return a.material == b.material; };
-            for (auto batch : _queue.Sorted(_stats.queue) | std::views::chunk_by(sameMaterial))
-            {
-                EX_TRY(bindMaterial(_surface, batch.front().material));
-                uint32_t first = 0, count = 0;
-                for (const auto& item : batch)
-                {
-                    const auto& part = parts[item.dataIndex];
-                    visibility.visibleTriangles += part.count / 3;
-                    // In material mode a single coarse visibility test can cover many primitives.
-                    for (const auto& primitive :
-                         std::span(_primitives).subspan(part.primitiveStart, part.primitiveCount))
-                    {
-                        unsigned level = 0;
-                        if (_autoLod && primitive.lods.front().count)
-                        {
-                            level = Geometry::SelectLod(primitive.lods, lodDistance(primitive, vec3(p.eye)),
-                                                        focalPixels, cameraPixelBudget());
-                        }
-                        ++visibility.levels[level];
-                        const auto range = level ? primitive.lods[level - 1]
-                                                 : Geometry::LodRange{primitive.first, primitive.count};
-                        if (count && first + count != range.first)
-                        {
-                            drawIndexedBound(count, 1, first, 0);
-                            ++visibility.draws;
-                            count = 0;
-                        }
-                        if (!count)
-                            first = range.first;
-                        count += range.count;
-                        visibility.triangles += range.count / 3;
-                    }
-                }
-                drawIndexedBound(count, 1, first, 0);
-                ++visibility.draws;
-            }
+            const SceneView view{_stableVP, p.eye, focalPixels, cameraPixelBudget(),
+                                 _sphereLod, _frustumBounds != 0, _byMaterial};
+            SceneDrawStats stats;
+            EX_TRY(_renderer.draw(*this, sceneData(), view, _shadow, stats));
+            visibility.visibleTriangles = stats.visibleTriangles;
+            visibility.triangles = stats.triangles;
+            visibility.draws = stats.draws;
+            visibility.levels = stats.levels;
             return {};
         }
 
@@ -4705,7 +4603,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 // Only the optional CPU inspector needs a copy of the visibility test.
                 for (const auto& part : cameraParts())
-                    withFrustumBounds(part, [&](const auto& bounds)
+                    sceneData().withFrustumBounds(part, _frustumBounds != 0, [&](const auto& bounds)
                     {
                         const bool visible = Math::Frustum::Visible(*frustum.planes, mat4(1), bounds);
                         frustum.debug->Record(mat4(1), bounds, visible);
@@ -5244,7 +5142,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t i = 0; i < _groups.size(); ++i)
             {
                 const auto& group = _groups[i];
-                EX_TRY(bindMaterial(_surface, group.material));
+                EX_TRY(SceneRenderer::bindMaterial(*this, _renderer.surface, _materials[group.material], _shadow));
                 if (slot.compact)
                 {
                     const VkDeviceSize countOffset = (_primitives.size() + i) * stride;
@@ -5281,13 +5179,6 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdSetScissor(cmd, 0, 1, &rect);
         }
 
-        enum class Casters
-        {
-            All,
-            Static,
-            Dynamic
-        };
-
         Result<Texture*> shadowAtlas(uint32_t width)
         {
             if (width == shadowSize)
@@ -5315,57 +5206,14 @@ namespace Eugenix::Vulkan::Tutorial
             }
             shadowViewport(rect);
             const auto projection = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
-            return drawShadowCasters(p, projection, casters);
-        }
-
-        Result<> drawShadowCasters(const Params& p, const mat4& projection, Casters casters = Casters::All)
-        {
-            _sunPass.params = p;
-            _sunPass.params.lightVP = projection;
-            // Keep off-camera occluders. Only reject bounds outside the light frustum.
-            const auto planes = Math::Frustum::ExtractPlanes(_sunPass.params.lightVP, Math::Frustum::NearZO);
-            for (const auto& group : _groups)
-            {
-                const bool foliage = _materials[group.material].foliage;
-                if (casters != Casters::All && foliage != (casters == Casters::Dynamic))
-                    continue;
-                if (!Math::Frustum::Visible(planes, mat4(1), sweptBox(group)))
-                    continue;
-
-                bool bound = false;
-                uint32_t first = 0, count = 0;
-                for (const auto& part : std::span(_primitives).subspan(group.primitiveStart, group.primitiveCount))
-                {
-                    if (!Math::Frustum::Visible(planes, mat4(1), sweptBox(part)))
-                        continue;
-                    // A material can span the whole street without any visible primitive in this tile.
-                    if (!bound)
-                    {
-                        _sunPass.params.material.x = float(foliage);
-                        bindings.textures[0] = _materials[group.material].albedo;
-                        EX_TRY(bindDraw());
-                        bound = true;
-                    }
-                    if (count && first + count != part.first)
-                    {
-                        drawIndexedBound(count, 1, first, 0);
-                        count = 0;
-                    }
-                    if (!count)
-                        first = part.first;
-                    count += part.count;
-                }
-                if (count)
-                    drawIndexedBound(count, 1, first, 0);
-            }
-            return {};
+            return _renderer.drawShadows(*this, sceneData(), p, projection, casters);
         }
 
         Result<> bakeLocalShadows(const Params& p)
         {
             bindings = {};
             begin({}, _lampAtlas);
-            use(_sunPass);
+
             constexpr auto size = LocalShadows::tileSize;
             const auto lampHeight = _lampAtlas->extent.height - (_hasShelter ? Bistro::Weather::tile : 0);
             const auto rows = lampHeight / size;
@@ -5375,14 +5223,14 @@ namespace Eugenix::Vulkan::Tutorial
                 for (size_t face = 0; face < faces.size(); ++face)
                 {
                     shadowViewport({{int(face * size), int(i * size)}, {size, size}});
-                    EX_TRY(drawShadowCasters(p, faces[face]));
+                    EX_TRY(_renderer.drawShadows(*this, sceneData(), p, faces[face]));
                 }
             }
             if (_hasShelter)
             {
                 constexpr auto side = Bistro::Weather::tile;
                 shadowViewport({{0, int(lampHeight)}, {side, side}});
-                EX_TRY(drawShadowCasters(p, p.rainVP));
+                EX_TRY(_renderer.drawShadows(*this, sceneData(), p, p.rainVP));
             }
             end();
             sample(_lampAtlas);
@@ -5407,7 +5255,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_csm.staticTiles != p.cascades)
             {
                 begin({}, _shadow, true);
-                use(_sunPass);
+
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
                     if (_csm.staticTiles[i] == p.cascades[i])
@@ -5458,7 +5306,7 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(restoreStaticCascades(p, measuring));
 
                 begin({}, _shadow, true);
-                use(_sunPass);
+
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
                     if (!useWind() && _csm.cached[i] == p.cascades[i])
@@ -5488,8 +5336,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _csm.invalidate();
                 begin({}, _shadow);
                 shadowViewport({{0, 0}, {shadowSize, shadowSize}});
-                use(_sunPass);
-                _sunPass.params = rest;
+                use(_renderer.shadow);
+                _renderer.shadow.params = rest;
                 for (const auto& part : _groups)
                 {
                     bindings.textures[0] = _materials[part.material].albedo;
@@ -8097,7 +7945,7 @@ namespace Eugenix::Vulkan::Tutorial
         int _frustumBounds{};
         bool _profileCulling = true;
         bool _profileShadows = true;
-        Render::RenderQueue _queue;
+        SceneRenderer _renderer;
         Texture *_skyView{}, *_probe{}, *_probeDepth{}, *_shadow{};
         static constexpr size_t classicLevels = BloomGraph::classicLevels;
         std::optional<FrameGraph::Key> _frameKey;
@@ -8128,9 +7976,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::unique_ptr<Bistro::RayScene> _rays;
         uint32_t _maxLightGroup{};
         int _inspect{};
-        Pass<Params> _sunPass{{"BistroShadow.vert", "BistroShadow.frag"}};
         Pass<Params> _capture{{"Bistro.vert", "BistroProbe.frag"}};
-        Pass<Params> _surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> _taskSurface{{"BistroTask.mesh", "BistroTask.frag"}};
         Pass<Params> _meshSurface{{"Bistro.mesh", "BistroBindless.frag"}};
         Pass<Params> _bindless{{"BistroBindless.vert", "BistroBindless.frag"}};

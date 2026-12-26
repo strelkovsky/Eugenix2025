@@ -4,6 +4,7 @@
 #include <list>
 #include <memory>
 #include "GraphImageBudget.h"
+#include "GraphHeapLayout.h"
 #include <span>
 #include <vector>
 #include "GraphImageCache.h"
@@ -227,7 +228,19 @@ namespace Eugenix::Vulkan
                         EX_ASSIGN(actual, prepareImage(gpu, device, mode, group[j], &slot->state, image));
                         if (!cache[match->region].accepts(actual))
                             return fail(ErrorKind::InvalidState, "Cached image requirements changed");
-                        const auto memory = _heaps[slot->heap]->memory;
+                        auto& heap = *_heaps[slot->heap];
+                        // A new cached view can require stricter alignment at this
+                        // already compatible offset. Preserve older frame layouts.
+                        if (actual.requirements.alignment > slot->region.requirements.alignment)
+                        {
+                            auto layout = std::make_shared<GraphHeapLayout>(*heap.layout);
+                            for (auto& region : *layout)
+                                if (region.offset == slot->offset)
+                                    region.alignment = actual.requirements.alignment;
+                            heap.layout = std::move(layout);
+                            slot->region.requirements.alignment = actual.requirements.alignment;
+                        }
+                        const auto memory = heap.memory;
                         EX_TRY(image.bindImage(memory, slot->offset));
                         Memory::Tracker::imageBound(device, memory, {image.image, slot->offset, image.bindingBytes()});
                         ++usage.extended;
@@ -312,7 +325,14 @@ namespace Eugenix::Vulkan
                 heap.device = device;
                 heap.bytes = block.requirements.size;
                 heap.id = ++_nextHeap;
-                heap.regions = block.placements.size();
+                auto layout = std::make_shared<GraphHeapLayout>();
+                layout->reserve(block.placements.size());
+                for (auto [index, offset] : block.placements)
+                {
+                    const auto& req = regions[index].requirements;
+                    layout->push_back({offset, req.size, req.alignment});
+                }
+                heap.layout = std::move(layout);
                 heap.padding = block.padding;
                 EX_ASSIGN(heap.memory, allocateMemory(device, properties, block.requirements,
                                                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, std::move(resource),
@@ -354,7 +374,7 @@ namespace Eugenix::Vulkan
         {
             for (size_t i = 0; i < _heaps.size(); ++i)
                 if (const auto& heap = _heaps[i])
-                    visit(heap->id, heap->bytes, heap->lastUse, i, heap->regions);
+                    visit(heap->id, heap->bytes, heap->lastUse, i, heap->layout);
         }
 
         std::vector<GraphImageBudget::Entry> idle(const GraphImageBudget& budget) const
@@ -493,7 +513,7 @@ namespace Eugenix::Vulkan
             VkDeviceSize bytes{}, padding{};
             uint32_t type{};
             uint64_t lastUse{}, id{};
-            size_t regions{};
+            GraphHeapSnapshot layout;
             Heap() = default;
             Heap(const Heap&) = delete;
             Heap& operator=(const Heap&) = delete;

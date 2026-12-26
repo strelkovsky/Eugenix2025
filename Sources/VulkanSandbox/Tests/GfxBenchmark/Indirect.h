@@ -50,18 +50,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     };
     static_assert(sizeof(GpuMaterial) == 32 && offsetof(GpuMaterial, flags) == 16);
 
-    inline vec4 materialFlags(const Material& m)
-    {
-        // flags.x bit 0 is foliage, bit 1 selects normal Z reconstruction per material.
-        const bool bc5 = m.normal && m.normal->format == VK_FORMAT_BC5_UNORM_BLOCK;
-        // The fragment shader resolves pavement (-1) and windows (2) before packing glass into one bit.
-        const float surface = m.pavement ? -1.f : m.window ? 2.f : float(m.glass);
-        // The fourth slot is shared exclusively by emission (+1) or depth (-metres).
-        const float detail = m.depthMap ? -m.reliefMetres : float(m.emission != nullptr);
-        return vec4(float(m.foliage) + (bc5 ? 2.f : 0.f), surface, detail,
-                    m.properties ? m.roughnessScale : 0.f);
-    }
-
     // Match the std140 camera and std430 storage buffers in BistroCull.comp.
     struct alignas(16) CullCamera
     {

@@ -80,7 +80,17 @@ def verify_profile(log, final, frames):
     print("profile", profile, flush=True)
 
 
-def verify_captures(folder, snapshots):
+def heap_reports(log):
+    reports = [fields(line) for line in log.splitlines() if line.startswith("Bistro graph heaps |")]
+    for h in reports:
+        if (h["active"] != h["covered"] + h["unused"] or h["unknown"] or
+                h["repack"] > h["idleRegions"] + h["slack"] + h["padding"] or
+                h["idleRegions"] + h["slack"] + h["padding"] > h["unused"]):
+            raise RuntimeError(f"Inconsistent heap accounting: {h}")
+    return reports
+
+
+def verify_captures(folder, snapshots, reports):
     captures = sorted(folder.glob("*.rgmem"))
     if len(captures) != 3:
         raise RuntimeError(f"Expected three memory captures, got {captures}")
@@ -88,7 +98,7 @@ def verify_captures(folder, snapshots):
     for path, number, mode in zip(captures, (2, 26, 42), ("meshlets", "mdi", "meshlets")):
         lines = path.read_text().splitlines()
         tag, run, frame, width, height, slots = lines[1].split()
-        if (lines[0] != "BistroGraphMemory 2" or tag != "frame" or int(frame) != number or
+        if (lines[0] != "BistroGraphMemory 3" or tag != "frame" or int(frame) != number or
                 (session and session != run) or int(slots) != 2 or not int(width) or not int(height) or
                 lines[2].split()[:3] != ["scene", mode, "deferred"]):
             raise RuntimeError(f"Incorrect capture context: {lines[:3]}")
@@ -99,25 +109,64 @@ def verify_captures(folder, snapshots):
             raise RuntimeError(f"Captured totals differ from the selected frame: {lines[3]} {stats}")
         blocks = []
         active = set()
+        covered = idle = slack = padding = repack = 0
         records = iter(lines[5:])
         for line in records:
             block = line.split()
             blocks.append(block)
-            kind, _, size, state, _, count, owners = block
+            kind, _, size, state, _, count, owners, regions = block
+            if count != regions or int(regions) == 0:
+                raise RuntimeError(f"Incomplete physical layout: {line}")
+            layout = []
+            cursor = 0
+            for _ in range(int(regions)):
+                tag, start, capacity, alignment = next(records).split()
+                start, capacity, alignment = int(start), int(capacity), int(alignment)
+                if (tag != "region" or capacity <= 0 or alignment <= 0 or start % alignment or
+                        (start < cursor if kind == "image" else start != 0)):
+                    raise RuntimeError(f"Incorrect physical layout: {line}")
+                layout.append((start, capacity, alignment))
+                cursor = (start if kind == "image" else cursor) + capacity
+            if cursor != int(size):
+                raise RuntimeError(f"Unexpected allocation size: {line}")
             if int(owners) < 1:
                 raise RuntimeError(f"Missing last bindings: {line}")
-            ends = {}
+            intervals = [[] for _ in layout]
             for _ in range(int(owners)):
                 tag, allocation, offset, length, first, last, name, begin, end = shlex.split(next(records))
                 if (tag != "binding" or not 0 <= int(allocation) < (1 if kind == "image" else int(count)) or
                         not 0 <= int(first) <= int(last) or not name or not begin or not end or
                         int(offset) < 0 or int(length) <= 0):
                     raise RuntimeError(f"Invalid binding for {line}")
-                ends[allocation] = max(ends.get(allocation, 0), int(offset) + int(length))
+                index = int(allocation) if kind == "buffer" else next(i for i, r in enumerate(layout) if r[0] == int(offset))
+                lo = int(offset) - layout[index][0]
+                hi = lo + int(length)
+                if hi > layout[index][1]:
+                    raise RuntimeError(f"Binding outside region: {line}")
+                intervals[index].append((lo, hi))
                 if state == "active":
                     active.add((name, begin, end))
-            if sum(ends.values()) > int(size):
-                raise RuntimeError(f"Bindings outside block: {line}")
+            if state == "active":
+                packed = 0
+                for (_, capacity, alignment), uses in zip(layout, intervals):
+                    cuts = sorted({point for pair in uses for point in pair})
+                    used = sum(y - x for x, y in zip(cuts, cuts[1:]) if any(a <= x < b for a, b in uses))
+                    covered += used
+                    if kind == "image":
+                        if used:
+                            slack += capacity - used
+                            packed = ((packed + alignment - 1) // alignment) * alignment + used
+                        else:
+                            idle += capacity
+                if kind == "image":
+                    padding += int(size) - sum(r[1] for r in layout)
+                    repack += int(size) - packed
+        report = next(h for h in reports if h["frame"] == number)
+        measured = dict(active=stats["active"], covered=covered, idleRegions=idle, slack=slack,
+                        padding=padding, repack=repack, projected=stats["imageActive"])
+        if any(report[k] != value for k, value in measured.items()):
+            raise RuntimeError(f"Heap metrics differ from snapshot: {report} vs {measured}")
+        print("heaps", report, flush=True)
         expected = {("DOF packed", "DOF prefilter", "Bokeh"), ("DOF far", "Bokeh", "DOF resolve"),
                     ("Histogram", "Histogram", "Exposure")}
         if not expected <= active:
@@ -153,8 +202,12 @@ def check(exe, root):
             sys.exit(77)
         rows = verify(log, policy)
         verify_profile(log, rows[-1], frame + 3)
+        reports = heap_reports(log)
+        if (not reports or reports[-1]["active"] != rows[-1]["active"] or
+                reports[-1]["cached"] + reports[-1]["pending"] != rows[-1]["resident"] - rows[-1]["active"]):
+            raise RuntimeError(f"Invalid final heap report: {reports}")
         if policy == "52":
-            verify_captures(folder, rows)
+            verify_captures(folder, rows, reports)
         if policy == "off":
             reference = rows[-1]
             continue

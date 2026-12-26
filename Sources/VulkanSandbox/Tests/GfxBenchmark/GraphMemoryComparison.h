@@ -6,6 +6,7 @@
 #include <imgui.h>
 #include "Render/Vulkan/GraphMemoryCapture.h"
 #include "Render/Vulkan/GraphMemoryAttribution.h"
+#include "GraphHeapPanel.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -78,7 +79,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             ImGui::SameLine();
             ImGui::Checkbox("Compare", &_compare);
             ImGui::SameLine();
-            ImGui::Checkbox("Attribution", &_showOwners);
+            if (ImGui::Checkbox("Attribution", &_showOwners) && _showOwners)
+                _showHeaps = false;
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Heaps", &_showHeaps) && _showHeaps)
+                _showOwners = false;
             if (_showOwners)
             {
                 ImGui::SameLine();
@@ -94,7 +99,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 if (_showOwners)
                     attribution(nullptr, frame.blocks);
-                return _showOwners;
+                if (_showHeaps)
+                    _heaps.draw(nullptr, frame);
+                return _showOwners || _showHeaps;
             }
             if (!_a)
             {
@@ -118,15 +125,22 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (ImGui::SmallButton("Save B"))
                 saveButton({run, target});
             ImGui::SameLine();
-            if (_showOwners)
+            if (_showHeaps)
+                ImGui::TextDisabled("Estimates only   /   no resources moved");
+            else if (_showOwners)
                 ImGui::TextDisabled("Grouped by pool, state and names");
             else
                 ImGui::TextDisabled(_changes.identities ? "Matched by block ID" : "Different runs: grouped by shape and state");
-            summary(_a->frame, target);
-            if (_showOwners)
-                attribution(_left, _right);
+            if (_showHeaps)
+                _heaps.draw(&_a->frame, target, _a->session == run);
             else
-                changes();
+            {
+                summary(_a->frame, target);
+                if (_showOwners)
+                    attribution(_left, _right);
+                else
+                    changes();
+            }
 
             // Apply after rendering so no references to the selected frames dangle.
             if (_follow)
@@ -141,6 +155,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             const auto name = std::format("bistro-{}-{:08}.rgmem", capture.session, capture.frame.number);
             const auto path = _directory / name;
             EX_TRY(capture.save(path));
+            GraphHeapPanel::print(capture.frame);
             std::printf("Bistro graph capture | frame=%llu session=%llu blocks=%zu | %ls\n",
                         capture.frame.number, capture.session, capture.frame.blocks->size(), path.c_str());
             return {};
@@ -466,6 +481,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::shared_ptr<const Capture::History::Map> _left, _right;
         Capture::Comparison _changes;
         std::string _message;
+        GraphHeapPanel _heaps;
+        bool _showHeaps{};
         Attribution _attribution;
         size_t _selected{};
         bool _compare{}, _follow{}, _showOwners{}, _byPass{};

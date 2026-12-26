@@ -9,6 +9,7 @@
 #include "Original/TicTacToe.h"
 #include "DebugDrawApp.h"
 #include "VectorProductApp.h"
+#include "SunCourtApp.h"
 #include "GfxBenchmark/GfxBenchmark.h"
 #include "1-ClearArea.h"
 #include "2.0-Triangle.h"
@@ -209,6 +210,7 @@ namespace
         REGISTER_TEST("80", "DebugDraw", DebugDrawApp, Tools, Diagnostics, "Debug draw"),
         REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark, Tools, Scenes, "Bistro benchmark"),
         REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector", {64, 1}),
+        REGISTER_TEST("83", "Scene Renderer - Sun Court", SunCourtApp, Tools, Scenes, "Sun Court"),
     };
 #undef REGISTER_TEST
 

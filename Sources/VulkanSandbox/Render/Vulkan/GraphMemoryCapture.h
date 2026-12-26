@@ -91,7 +91,7 @@ namespace Eugenix::Vulkan
             out.imbue(std::locale::classic());
             const auto& c = frame.context;
             const auto& s = frame.stats;
-            out << "BistroGraphMemory 2\n"
+            out << "BistroGraphMemory 3\n"
                 << "frame " << session << ' ' << frame.number << ' ' << c.width << ' ' << c.height << ' ' << c.slots << '\n'
                 << "scene " << c.submission << ' ' << c.shading << ' ' << c.ao << ' ' << c.bloom << ' ' << c.effects << '\n'
                 << "memory " << s.limit << ' ' << s.resident.images << ' ' << s.resident.buffers << ' '
@@ -101,7 +101,11 @@ namespace Eugenix::Vulkan
             for (const auto& block : *frame.blocks)
             {
                 out << (block.pool == Pool::Images ? "image" : "buffer") << ' ' << block.id << ' ' << block.bytes
-                    << ' ' << state(block.state) << ' ' << block.slot << ' ' << block.count << ' ' << (block.owners ? block.owners->size() : 0) << '\n';
+                    << ' ' << state(block.state) << ' ' << block.slot << ' ' << block.count << ' '
+                    << (block.owners ? block.owners->size() : 0) << ' ' << (block.layout ? block.layout->size() : 0) << '\n';
+                if (block.layout)
+                    for (const auto& region : *block.layout)
+                        out << "region " << region.offset << ' ' << region.bytes << ' ' << region.alignment << '\n';
                 if (block.owners)
                     for (const auto& b : *block.owners)
                         out << "binding " << b.allocation << ' ' << b.offset << ' ' << b.bytes << ' '
@@ -141,7 +145,7 @@ namespace Eugenix::Vulkan
             };
             const auto invalid = [] { return fail(ErrorKind::Asset, "Malformed or inconsistent memory snapshot"); };
             unsigned version{};
-            if (!tag("BistroGraphMemory") || !read(version) || (version != 1 && version != 2))
+            if (!tag("BistroGraphMemory") || !read(version) || (version < 1 || version > 3))
                 return fail(ErrorKind::Asset, "Unsupported memory capture format");
 
             GraphMemoryCapture capture;
@@ -170,9 +174,22 @@ namespace Eugenix::Vulkan
                 block.state = word == "active" ? State::Active : word == "cached" ? State::Cached : State::Pending;
                 if (!read(block.slot) || !read(block.count))
                     return invalid();
-                size_t bindings{};
-                if (version == 2 && (!read(bindings) || bindings > maxBindings))
+                size_t bindings{}, regions{};
+                if (version >= 2 && (!read(bindings) || bindings > maxBindings))
                     return invalid();
+                if (version >= 3 && (!read(regions) || regions > maxRegions))
+                    return invalid();
+                if (regions)
+                {
+                    auto layout = std::make_shared<GraphHeapLayout>();
+                    for (size_t j = 0; j < regions; ++j)
+                    {
+                        auto& region = layout->emplace_back();
+                        if (!tag("region") || !read(region.offset) || !read(region.bytes) || !read(region.alignment))
+                            return invalid();
+                    }
+                    block.layout = std::move(layout);
+                }
                 if (bindings)
                 {
                     auto owners = std::make_shared<History::Bindings>();
@@ -195,8 +212,30 @@ namespace Eugenix::Vulkan
         }
 
       private:
-        static constexpr size_t maxBlocks = 8192, maxBindings = 128;
+        static constexpr size_t maxBlocks = 8192, maxBindings = 128, maxRegions = 1024;
         static constexpr std::streamoff maxBytes = 1024 * 1024;
+
+        static bool validLayout(const Block& block)
+        {
+            if (!block.layout)
+                return true; // Older captures do not contain physical placement information.
+            if (block.layout->size() != block.count || block.count > maxRegions)
+                return false;
+            const bool image = block.pool == Pool::Images;
+            VkDeviceSize cursor{};
+            for (const auto& region : *block.layout)
+            {
+                if (!region.bytes || !region.alignment || (region.alignment & (region.alignment - 1)) ||
+                    region.offset % region.alignment || (image ? region.offset < cursor : region.offset != 0))
+                    return false;
+                if (image)
+                    cursor = region.offset;
+                if (cursor > block.bytes || region.bytes > block.bytes - cursor)
+                    return false;
+                cursor += region.bytes;
+            }
+            return image || cursor == block.bytes;
+        }
 
         static bool validOwners(const Block& block)
         {
@@ -218,6 +257,17 @@ namespace Eugenix::Vulkan
                     b.first > b.last || b.last >= UINT32_MAX ||
                     !label(b.name) || !label(b.beginPass) || !label(b.endPass))
                     return false;
+                if (block.layout)
+                {
+                    if (block.pool == Pool::Images)
+                    {
+                        const auto it = std::ranges::lower_bound(*block.layout, b.offset, {}, &GraphHeapRegion::offset);
+                        if (it == block.layout->end() || it->offset != b.offset || b.bytes > it->bytes)
+                            return false;
+                    }
+                    else if (b.offset + b.bytes > (*block.layout)[b.allocation].bytes)
+                        return false;
+                }
                 auto& end = ends[b.allocation];
                 end = std::max(end, b.offset + b.bytes);
             }
@@ -250,7 +300,7 @@ namespace Eugenix::Vulkan
                 const bool used = block.state == State::Active;
                 if ((!image && block.pool != Pool::Buffers) || !block.id || !block.count || !block.bytes ||
                     block.bytes > INT64_MAX - resident.total() || !ids.emplace(block.pool, block.id).second ||
-                    !validOwners(block))
+                    !validLayout(block) || !validOwners(block))
                     return false;
                 if (image ? (!block.slot || block.slot == SIZE_MAX) :
                             (block.state == State::Pending || (used ? block.slot >= c.slots : block.slot != SIZE_MAX)))

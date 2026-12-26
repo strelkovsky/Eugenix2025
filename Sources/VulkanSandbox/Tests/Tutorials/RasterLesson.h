@@ -56,6 +56,8 @@ namespace Eugenix::Vulkan::Tutorial
 
     class RasterLesson : public SampleApp
     {
+        friend class SceneRenderer;
+
       protected:
         RasterLesson(const char* title, int frames) : SampleApp(title, 0, frames)
         {

@@ -3,6 +3,7 @@
 #include <deque>
 #include "Buffer.h"
 #include "GraphBufferAllocation.h"
+#include "GraphHeapLayout.h"
 
 namespace Eugenix::Vulkan
 {
@@ -23,6 +24,7 @@ namespace Eugenix::Vulkan
             _block = VK_NULL_HANDLE;
             _requests.clear();
             _layout = {};
+            _allocations.reset();
         }
 
         bool matches(const std::vector<GraphTransientBuffer>& requests, bool reuse) const
@@ -32,6 +34,7 @@ namespace Eugenix::Vulkan
 
         const std::vector<GraphTransientBuffer>& requests() const { return _requests; }
         const GraphBufferAllocation& layout() const { return _layout; }
+        const GraphHeapSnapshot& allocationLayout() const { return _allocations; }
         size_t allocations() const { return _block ? 1 : _buffers.size(); }
 
         Buffer* find(size_t slot)
@@ -118,6 +121,16 @@ namespace Eugenix::Vulkan
                 EX_TRY(checkResult(vkBindBufferMemory(device, buffer.handle(), shared ? _block : buffer.memory,
                                                       _layout.offsets[i]), "vkBindBufferMemory (transient)"));
             }
+            auto allocations = std::make_shared<GraphHeapLayout>();
+            if (shared)
+            {
+                const auto maxAlign = std::ranges::max_element(requirements, {}, &VkMemoryRequirements::alignment);
+                allocations->push_back({0, _layout.bytes, maxAlign->alignment});
+            }
+            else
+                for (const auto& req : requirements)
+                    allocations->push_back({0, req.size, req.alignment});
+            _allocations = std::move(allocations);
             _requests = requests;
             return {};
         }
@@ -129,5 +142,6 @@ namespace Eugenix::Vulkan
         std::deque<Buffer> _buffers;
         std::vector<GraphTransientBuffer> _requests;
         GraphBufferAllocation _layout;
+        GraphHeapSnapshot _allocations;
     };
 } // namespace Eugenix::Vulkan

@@ -7,6 +7,7 @@
 #include "Render/Vulkan/GraphImageBudget.h"
 #include "Render/Vulkan/GraphMemoryCapture.h"
 #include "Render/Vulkan/GraphMemoryAttribution.h"
+#include "Render/Vulkan/GraphHeapAnalysis.h"
 #include <chrono>
 #include <cstdio>
 
@@ -674,6 +675,9 @@ int main()
                                       {0, 40, 100, "Bloom 1", 5, 6, "Downsample", "Upsample"},
                                       {0, 40, 100, "Bloom 1", 7, 8, "Downsample", "Composite"}};
         first.front().owners = second.front().owners = std::make_shared<const Profile::Bindings>(views);
+        second[1].layout = std::make_shared<const GraphHeapLayout>(GraphHeapLayout{{0, 300, 32}});
+        second[1].owners = std::make_shared<const Profile::Bindings>(Profile::Bindings{
+            {0, 0, 220, "Shared", 1, 2, "Write", "Read"}});
         GraphMemoryContext scene{1920, 1080, 2, "mdi", "deferred", "gtao", "lens", 7};
         Capture a{17, {1, {{200, 100}, {200, 100}, 500}, std::make_shared<Profile::Map>(first), 300, 0, scene}};
         Capture b{17, {2, {{500, 100}, {300, 100}, 500, 100, 1}, std::make_shared<Profile::Map>(second), 400, 100, scene}};
@@ -706,6 +710,40 @@ int main()
         {
             return row.a.bytes == 80 && row.key.names == std::vector<std::string_view>{"Bokeh", "Downsample"};
         }));
+        GraphHeapAnalysis analysis;
+        analysis.update(report.right); // v2 dedicated buffers have no individual allocation sizes.
+        CHECK(analysis.rows.size() == 1 && analysis.rows.front().spans.empty() && analysis.totals.covered == 100);
+        separate.front().layout = std::make_shared<const GraphHeapLayout>(GraphHeapLayout{{0, 52, 4}, {0, 48, 4}});
+        separate.front().owners = std::make_shared<const Profile::Bindings>(Profile::Bindings{
+            {0, 0, 30, "Commands", 0, 1, "Cull", "Draw"}, {0, 20, 20, "Histogram", 3, 4, "Meter", "Expose"},
+            {1, 8, 40, "Other", 0, 1, "Cull", "Draw"}});
+        analysis.update(std::make_shared<Profile::Map>(separate));
+        CHECK(analysis.rows.size() == 2 && analysis.rows.front().largest == 12 && analysis.rows.back().largest == 8);
+        CHECK(analysis.totals.active == 100 && analysis.totals.covered == 80 && analysis.totals.unused == 20);
+        CHECK(!analysis.totals.repack && analysis.rows.front().fragmentation() == 0);
+
+        // [0,32) is idle. Two views share [32,56), followed by slack,
+        // alignment padding and [80,96). Rebuilding still needs 8 B of alignment.
+        Profile::Map heaps{{Victim::Images, 1, 96, State::Active, 1, 3}};
+        heaps[0].layout = std::make_shared<const GraphHeapLayout>(GraphHeapLayout{
+            {0, 32, 16}, {32, 40, 16}, {80, 16, 16}});
+        heaps[0].owners = std::make_shared<const Profile::Bindings>(Profile::Bindings{
+            {0, 32, 24, "Big", 0, 1, "Write", "Read"}, {0, 32, 8, "Small", 2, 3, "Write", "Read"},
+            {0, 80, 16, "Last", 0, 3, "First", "Last"}});
+        analysis.update(std::make_shared<Profile::Map>(heaps));
+        const auto& heap = analysis.rows.front();
+        CHECK(heap.covered == 40 && heap.unused() == 56 && heap.gaps == 2 && heap.largest == 32);
+        CHECK(heap.fragmentation() > 42 && heap.fragmentation() < 43 && heap.repack == 48);
+        CHECK(analysis.totals.idleRegions == 32 && analysis.totals.slack == 16 && analysis.totals.padding == 8);
+        heaps[0].state = State::Pending;
+        heaps.push_back(second.front());
+        heaps.push_back(first.back());
+        analysis.update(std::make_shared<Profile::Map>(heaps));
+        CHECK(analysis.totals.pending == 96 && analysis.totals.cached == 200 && analysis.totals.unknown == 100);
+        CHECK(!analysis.totals.unused && !analysis.totals.repack);
+        analysis.update(nullptr);
+        CHECK(analysis.rows.empty() && !analysis.totals.active);
+
         Profile profiler;
         profiler.sample(1, a.frame.stats, [&](auto& blocks) { blocks = first; });
         profiler.sample(2, b.frame.stats, [&](auto& blocks)
@@ -754,7 +792,16 @@ int main()
         std::ofstream(file) << "BistroGraphMemory 1 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1";
         const auto legacy = Capture::load(file);
         CHECK(legacy && !legacy->frame.blocks->front().owners);
-        for (const auto* data : {"BistroGraphMemory 3\n",
+        std::ofstream(file) << "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 3 0 3 0 0 0 0 0 blocks 1 image 1 3 active 1 1 1 binding 0 1 1 0 1 a b c";
+        const auto v2 = Capture::load(file);
+        CHECK(v2 && !v2->frame.blocks->front().layout);
+        analysis.update(v2->frame.blocks);
+        CHECK(analysis.totals.covered == 1 && analysis.rows.front().gaps == 2 && !analysis.totals.projected);
+        for (const auto* data : {"BistroGraphMemory 4\n",
+                                 "BistroGraphMemory 3 frame 1 1 1 1 1 scene a b c d 0 memory 5 4 0 4 0 0 0 0 0 blocks 1 image 1 4 active 1 2 0 2 region 0 3 1 region 2 2 1",
+                                 "BistroGraphMemory 3 frame 1 1 1 1 1 scene a b c d 0 memory 5 4 0 4 0 0 0 0 0 blocks 1 image 1 4 active 1 1 0 1 region 1 3 2",
+                                 "BistroGraphMemory 3 frame 1 1 1 1 1 scene a b c d 0 memory 5 4 0 4 0 0 0 0 0 blocks 1 image 1 4 active 1 1 1 1 region 0 2 1 binding 0 0 3 0 0 a b c",
+                                 "BistroGraphMemory 3 frame 1 1 1 1 1 scene a b c d 0 memory 5 0 4 0 4 0 0 0 0 blocks 1 buffer 1 4 active 0 2 1 2 region 0 1 1 region 0 3 1 binding 0 0 2 0 1 a b c",
                                  "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 1 binding 0 1 1 0 1 a b c",
                                  "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 1 binding 0 0 1 1 0 a b c",
                                  "BistroGraphMemory 2 frame 1 1 1 1 1 scene a b c d 0 memory 5 1 0 1 0 0 0 0 0 blocks 1 image 1 1 active 1 1 999", "BistroGraphMemory 1\nframe 1 1 1 1 1\n",

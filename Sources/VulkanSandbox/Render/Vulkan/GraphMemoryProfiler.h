@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 #include "GraphMemoryManager.h"
+#include "GraphHeapLayout.h"
 
 namespace Eugenix::Vulkan
 {
@@ -48,11 +49,13 @@ namespace Eugenix::Vulkan
             State state;
             size_t slot, count;
             Owners owners;
+            GraphHeapSnapshot layout;
 
             bool operator==(const Block& other) const
             {
                 return pool == other.pool && id == other.id && bytes == other.bytes && state == other.state &&
                        slot == other.slot && count == other.count &&
+                       (layout == other.layout || (layout && other.layout && *layout == *other.layout)) &&
                        (owners == other.owners || (owners && other.owners && *owners == *other.owners));
             }
         };

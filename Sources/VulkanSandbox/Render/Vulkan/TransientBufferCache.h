@@ -86,9 +86,9 @@ namespace Eugenix::Vulkan
         {
             for (size_t i = 0; i < _active.size(); ++i)
                 if (const auto& entry = _active[i]; entry.pool)
-                    visit(entry.id, entry.pool->layout().bytes, i, entry.pool->allocations());
+                    visit(entry.id, entry.pool->layout().bytes, i, entry.pool->allocationLayout());
             for (const auto& entry : _idle)
-                visit(entry.id, entry.pool->layout().bytes, SIZE_MAX, entry.pool->allocations());
+                visit(entry.id, entry.pool->layout().bytes, SIZE_MAX, entry.pool->allocationLayout());
         }
 
         uint64_t oldest() const

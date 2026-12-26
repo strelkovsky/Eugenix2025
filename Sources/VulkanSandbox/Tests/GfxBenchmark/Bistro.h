@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Tutorials/RasterLesson.h"
+#include "Render/Vulkan/RenderScene.h"
 #include "Dds.h"
 #include "ShadowAlpha.h"
 #include "IndexFilter.h"
@@ -71,25 +72,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return (assets / "../../../Repo/Bin/x64/Niagara/Bistro").lexically_normal();
     }
 
-    struct Material
-    {
-        Texture *albedo{}, *normal{}, *properties{}, *emission{};
-        bool foliage{}, glass{}, doubleSided{};
-        float roughnessScale = 1.f;
-        bool window{}, pavement{};
-        Texture* depthMap{};
-        float reliefMetres{};
-        bool opaqueAlbedo{}; // Derived from the uploaded texture, never cached with geometry.
-    };
-
-    struct Part
-    {
-        uint32_t material, first, count;
-        Math::BoundingBox bounds;
-        uint32_t primitiveStart{}, primitiveCount{1};
-        Geometry::MeshLods lods{};
-        Math::BoundingSphere sphere{};
-    };
+    using Material = SceneMaterial;
+    using Part = ScenePart;
 
     // Relative asset names only. Texture handles and upload destinations are resolved at runtime.
     struct MaterialMaps
