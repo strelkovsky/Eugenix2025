@@ -516,7 +516,8 @@ namespace Eugenix::Vulkan
 
 				// Optional features negotiated on one adapter must not affect the next candidate.
 				auto config = _config.vulkan;
-				if (config.optionalMultiDrawIndirect || config.optionalTextureCompressionBC || config.optionalSamplerAnisotropy)
+				if (config.optionalMultiDrawIndirect || config.optionalIndirectFirstInstance ||
+					config.optionalTextureCompressionBC || config.optionalSamplerAnisotropy)
 				{
 					VkPhysicalDeviceFeatures supported{};
 					if (config.optionalMultiDrawIndirect && config.apiVersion >= VK_API_VERSION_1_2)
@@ -535,11 +536,9 @@ namespace Eugenix::Vulkan
 					if (config.optionalTextureCompressionBC)
 						config.features.textureCompressionBC = supported.textureCompressionBC;
 					if (config.optionalMultiDrawIndirect)
-					{
 						config.features.multiDrawIndirect = supported.multiDrawIndirect;
-						if (config.descriptorIndexing)
-							config.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
-					}
+					if (config.optionalIndirectFirstInstance || (config.optionalMultiDrawIndirect && config.descriptorIndexing))
+						config.features.drawIndirectFirstInstance = supported.drawIndirectFirstInstance;
 				}
 				config.meshShader = config.meshShader && config.apiVersion >= VK_API_VERSION_1_2 &&
 					extensionSupported2(extensions, VK_EXT_MESH_SHADER_EXTENSION_NAME);

@@ -1,0 +1,85 @@
+#version 460
+
+// One workgroup per (material, mesh, view). Stable compaction preserves coincident surfaces.
+layout(local_size_x = 64) in;
+
+struct Batch
+{
+    vec4 center, extents;
+    uvec4 range; // first candidate, candidate count, first index, index count
+};
+
+struct Command
+{
+    uint indexCount, instanceCount, firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+#include "BistroGltfTransform.glsl"
+
+layout(std140, binding = 0) uniform Cull
+{
+    vec4 planes[12]; // shadow (ZO), camera (NO)
+    uvec4 config;    // candidates per view, batches per view
+};
+layout(std430, binding = 1) readonly buffer Source { Transform candidates[]; };
+layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
+layout(std430, binding = 3) writeonly buffer OutputStream { Transform visible[]; };
+layout(std430, binding = 4) writeonly buffer Indirect { Command commands[]; };
+
+bool intersects(Batch batch, Transform t, uint view)
+{
+    if (t.normalY.w != 0.0) // hidden by the scene graph
+        return false;
+
+    vec4 center = t.world * batch.center;
+    mat3 toLocal = transpose(mat3(t.world));
+    for (uint i = 0; i < 6; ++i)
+    {
+        vec4 plane = planes[view * 6 + i];
+        float radius = dot(abs(toLocal * plane.xyz), batch.extents.xyz);
+        if (dot(plane, center) < -radius)
+            return false;
+    }
+    return true;
+}
+
+shared uint masks[2];
+
+void main()
+{
+    uint group = gl_WorkGroupID.x;
+    uint view = gl_WorkGroupID.y;
+    uint lane = gl_LocalInvocationID.x;
+    Batch batch = batches[group];
+    uint first = view * config.x + batch.range.x;
+    uint count = 0;
+    for (uint base = 0; base < batch.range.y; base += 64)
+    {
+        if (lane < 2)
+            masks[lane] = 0;
+        barrier();
+
+        uint index = batch.range.x + base + lane;
+        bool keep = base + lane < batch.range.y && intersects(batch, candidates[index], view);
+        uint bit = 1u << (lane & 31u);
+        if (keep)
+            atomicOr(masks[lane >> 5], bit);
+        barrier();
+
+        uint lo = masks[0], hi = masks[1];
+        if (keep)
+        {
+            uint rank = lane < 32 ? bitCount(lo & (bit - 1u))
+                                  : bitCount(lo) + bitCount(hi & (bit - 1u));
+            visible[first + count + rank] = candidates[index];
+        }
+        count += bitCount(lo) + bitCount(hi);
+        barrier();
+    }
+
+    // Always replace the whole command, including an empty batch after a camera cut.
+    if (lane == 0)
+        commands[view * config.y + group] = Command(batch.range.w, count, batch.range.z, 0, first);
+}

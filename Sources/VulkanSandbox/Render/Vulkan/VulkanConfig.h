@@ -16,6 +16,7 @@ namespace Eugenix::Vulkan
 		bool drawParameters{};
 		bool demoteToHelper{};
 		bool optionalMultiDrawIndirect{};
+		bool optionalIndirectFirstInstance{};
 		bool optionalTextureCompressionBC{};
 		bool optionalSamplerAnisotropy{};
 		bool drawIndirectCount{};

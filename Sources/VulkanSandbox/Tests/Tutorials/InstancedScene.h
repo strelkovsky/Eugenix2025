@@ -3,6 +3,7 @@
 #include "RasterLesson.h"
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Scene/SceneGraph.h"
+#include "Engine/Render/RenderQueueStats.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -39,10 +40,45 @@ namespace Eugenix::Vulkan::Tutorial
         {
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
+            uint32_t commands{}, triangles{};
+            bool indirect{}, feedback{};
         } stats;
+
+        bool gpuCulling{};
+        bool supportsGpuCulling() const { return gpu.maxGroups != 0; }
+
+        // Appending objects is detected automatically. Invalidate after editing mesh/material links in place.
+        void invalidateBatches() { gpu.objectCount = 0; }
 
       private:
         friend class SceneRenderer;
+
+        struct alignas(16) Batch
+        {
+            vec4 center, extents;
+            glm::uvec4 range;
+        };
+        static_assert(sizeof(Batch) == 48 && sizeof(VkDrawIndexedIndirectCommand) == 20);
+
+        struct Indirect
+        {
+            struct Slot
+            {
+                bool ready{}, culling{};
+                uint32_t active{};
+            };
+
+            size_t objectCount{};
+            Render::RenderQueueRuns submitted, ordered;
+            uint32_t maxGroups{}, maxDraws{};
+            Buffer* groups{};
+            Buffer* input{};
+            Buffer* commands{};
+            std::vector<uint32_t> nodes, materials;
+            std::vector<Batch> batches;
+            std::vector<Object> transparent;
+            std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
+        } gpu;
 
         // Separate slices in the current frame buffer for the two different visibility lists.
         Buffer* stream{};

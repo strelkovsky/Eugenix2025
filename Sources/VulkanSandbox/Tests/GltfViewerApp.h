@@ -7,13 +7,16 @@ namespace Eugenix::Vulkan::Tutorial
     class GltfViewerApp final : public RasterLesson
     {
       public:
-        GltfViewerApp(const char* title, int frames, fs::path file = {}, bool grid = false, bool spin = false)
-            : RasterLesson(title, frames), _grid(grid), _spin(spin),
+        GltfViewerApp(const char* title, int frames, fs::path file = {}, bool grid = false,
+                      bool spin = false, bool cpuCulling = false)
+            : RasterLesson(title, frames), _grid(grid), _spin(spin), _cpuCulling(cpuCulling),
               _file(file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                  : std::move(file))
         {
             _config.window = {title, 1440, 900};
             _config.vulkan.demoteToHelper = true;
+            _config.vulkan.optionalMultiDrawIndirect = true;
+            _config.vulkan.optionalIndirectFirstInstance = true;
             _reload.bistro = true;
             maxDraws = 4096;
             uniformBytesPerDraw = sizeof(SceneRenderer::Params);
@@ -48,6 +51,9 @@ namespace Eugenix::Vulkan::Tutorial
             _camera = initialCamera();
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root));
+            _renderer.configureIndirect(*this, _scene);
+            if (_cpuCulling)
+                _scene.gpuCulling = false;
             EX_ASSIGN(_shadow, texture({2048, 2048}, VK_FORMAT_D32_SFLOAT));
 
             _treeSize = _scene.graph.size();
@@ -84,9 +90,12 @@ namespace Eugenix::Vulkan::Tutorial
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
             EX_TRY(_renderer.forward(*this, _scene, view, {sun, light}, _shadow, _draws));
-            if (!_reported)
+            const auto& stats = _scene.stats;
+            if (!_reported && (!stats.indirect || stats.feedback))
             {
-                const auto& stats = _scene.stats;
+                std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
+                            stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
+                            int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -239,6 +248,17 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("%zu materials  /  %zu images  /  %u vertices", _scene.materials.size(),
                             _images, _scene.vertexCount);
                 const auto& stats = _scene.stats;
+                ImGui::BeginDisabled(!_scene.supportsGpuCulling());
+                ImGui::Checkbox("GPU culling", &_scene.gpuCulling);
+                ImGui::EndDisabled();
+                ImGui::SameLine();
+                if (stats.indirect)
+                    ImGui::Text("Indirect x%u", stats.commands);
+                else
+                    ImGui::TextDisabled("CPU direct");
+                if (stats.indirect)
+                    ImGui::TextDisabled(stats.feedback ? "GPU visibility delayed by %u frame(s)" : "Waiting for GPU counters",
+                                        frameCount());
                 ImGui::Text("Camera   draws %u   visible %u", _draws.draws, stats.visible);
                 ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
                 ImGui::TextDisabled("%u triangles  /  %zu nodes updated", _draws.triangles, stats.changedNodes);
@@ -270,7 +290,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {{0, 0, std::max(4.65f, distance)}, {0, 1, 0}, -90.f, 0.f, 2.f, .12f};
         }
 
-        bool _grid{}, _spin{}, _reported{};
+        bool _grid{}, _spin{}, _cpuCulling{}, _reported{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

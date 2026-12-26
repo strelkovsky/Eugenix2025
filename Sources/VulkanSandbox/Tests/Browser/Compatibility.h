@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Browser
             result.check("BC texture compression", gpu.core.textureCompressionBC, false);
         if (f.multiDrawIndirect || vk.optionalMultiDrawIndirect)
             result.check("Multi-draw indirect", gpu.core.multiDrawIndirect, f.multiDrawIndirect);
-        if (vk.optionalMultiDrawIndirect && vk.descriptorIndexing)
+        if (vk.optionalIndirectFirstInstance || (vk.optionalMultiDrawIndirect && vk.descriptorIndexing))
             result.check("Indirect first instance", gpu.core.drawIndirectFirstInstance, false);
         if (vk.memoryBudget)
             result.check("Memory budget", gpu.has(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME), false);

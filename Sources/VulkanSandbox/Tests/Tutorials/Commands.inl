@@ -331,7 +331,17 @@ Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& val
     issueDispatch(cmd, x, y, z);
     ++_stats.dispatches;
     _passes.end(cmd, _stats.drawCalls);
-    if (imageBarriers != BarrierMode::FragmentCompute || inputs.sync == ComputeSync::Global ||
+    if (inputs.sync == ComputeSync::IndirectInstances)
+    {
+        // Vertex fetches and indirect reads consume different outputs of the culling dispatch.
+        // Statistics read the coherent command buffer only after this frame's fence signals.
+        barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT |
+                    VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                    VK_ACCESS_2_HOST_READ_BIT);
+    }
+    else if (imageBarriers != BarrierMode::FragmentCompute || inputs.sync == ComputeSync::Global ||
         (!inputs.output && inputs.sync != ComputeSync::BufferGraph))
     {
         barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT, allStages,

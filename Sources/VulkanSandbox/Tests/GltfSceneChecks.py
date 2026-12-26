@@ -84,9 +84,11 @@ def layers(folder, reverse):
     return path
 
 
-def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=()):
+def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
+           instances=2, materials=None, commands=0, multi_draw=None):
     target = path.with_name(path.stem + variant + ".png")
-    instances = 18 if "--grid" in options else 2
+    if "--grid" in options:
+        instances *= 9
     process = subprocess.run([exe, "84", "--scene", path.name, "--no-ui", "--visual-test",
                               "--frames", "10", "--screenshot", target, "--shot-frame", "8", *options],
                              cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
@@ -97,7 +99,15 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         if not process.returncode or error not in log:
             raise RuntimeError(log[-2000:])
     else:
-        scene = f"{meshes} meshes | {instances} instances | {meshes} materials | 1 images"
+        scene = f"{meshes} meshes | {instances} instances | {materials or meshes} materials | 1 images"
+        if commands:
+            if "GPU supported 1" in log:
+                expected += (f"glTF culling | GPU indirect | commands per view {commands} |",)
+                if multi_draw and "multi-draw 1" in log:
+                    expected += (multi_draw,)
+                    print(f"Multi-draw and transparent tail match ({multi_draw})", flush=True)
+            else:
+                expected += ("glTF culling | CPU direct | commands per view 0 | GPU supported 0",)
         if process.returncode or any(item not in log for item in (scene, *expected)):
             raise RuntimeError(log[-3000:])
     return target
@@ -109,7 +119,7 @@ def check_instancing(exe, path):
     batched = (geometry, "glTF draws | camera 1/18 | shadow 1/18")
     direct = (geometry, "glTF draws | camera 18/18 | shadow 18/18")
     grid = render(exe, path, variant="-grid", options=("--grid",), expected=batched)
-    animated = render(exe, path, variant="-animated", expected=batched,
+    animated = render(exe, path, variant="-animated", expected=batched, commands=1,
                       options=("--grid", "--spin", "--frames-in-flight", "2"))
     separate = render(exe, path, variant="-direct", expected=direct,
                       options=("--grid", "--spin", "--no-instancing", "--frames-in-flight", "1"))
@@ -121,6 +131,63 @@ def check_instancing(exe, path):
     print("18 instances, 1 draw per pass, animated frames match", flush=True)
 
 
+def check_culling(exe, folder):
+    # A single batch spans both 32-bit masks and a second 64-lane block.
+    path = fixture(folder, "field.gltf")
+    data = json.loads(path.read_text())
+    data["nodes"] = [{"mesh": 0, "translation": [x, y, 0],
+                      "scale": [-.78 if x % 2 else .78, .78, 1]}
+                     for y in range(-4, 5) for x in range(-5, 6)]
+    data["scenes"][0]["nodes"] = list(range(99))
+    path.write_text(json.dumps(data))
+    camera = folder / "field.cam"
+    args = ("--camera-play", camera, "--fps", "60")
+    for x, visible in [(3, 45), (9, 0)]:
+        pose = f"{x} 0 4.65 -90 0 0"
+        camera.write_text(f"EugenixCamera 1 84 2\n0 {pose} 1\n1 {pose} 0\n")
+        cpu = render(exe, path, variant=f"-cpu{x}", instances=99,
+                     options=(*args, "--cpu-culling", "--frames-in-flight", "1"),
+                     expected=("glTF culling | CPU direct",
+                               f"camera {int(visible > 0)}/{visible} | shadow 1/99"))
+        gpu = render(exe, path, variant=f"-gpu{x}", instances=99,
+                     options=(*args, "--frames-in-flight", "2"), commands=1,
+                     expected=(f"/{visible} | shadow 1/99",))
+        delta = difference(exe, cpu, gpu, folder / f"field-diff{x}.png", 0, 15)
+        if delta["changed"]:
+            raise RuntimeError(f"GPU culling at x={x} differs from CPU: {delta}")
+        print(f"Camera {visible}/99, shadow 99/99, images match", flush=True)
+
+    # Reuse a slot that contained visible draws before the cut. Empty commands must replace them.
+    camera.write_text("EugenixCamera 1 84 3\n0 3 0 4.65 -90 0 0 1\n"
+                      "0.06 9 0 4.65 -90 0 0 1\n1 9 0 4.65 -90 0 0 0\n")
+    cut = render(exe, path, variant="-cut", instances=99, commands=1,
+                 options=(*args, "--frames-in-flight", "2"))
+    if difference(exe, cpu, cut, folder / "cut.png", 0, 15)["changed"]:
+        raise RuntimeError("Stale indirect command after a camera cut")
+
+
+def check_mixed(exe, folder):
+    path = fixture(folder, "mixed.gltf")
+    data = json.loads(path.read_text())
+    data["meshes"].extend([deepcopy(data["meshes"][0]) for _ in range(2)])
+    data["meshes"][2]["primitives"][0]["material"] = 1
+    glass = deepcopy(data["materials"][0])
+    glass["alphaMode"] = "BLEND"
+    glass["pbrMetallicRoughness"]["baseColorFactor"] = [1, 1, 1, .6]
+    data["materials"].append(glass)
+    data["nodes"] = [{"mesh": 0, "translation": [-.55, 0, 0]},
+                     {"mesh": 1, "translation": [.55, 0, 0], "scale": [-1, 1, 1]},
+                     {"mesh": 2, "translation": [0, 0, .1]}]
+    data["scenes"][0]["nodes"] = [0, 1, 2]
+    path.write_text(json.dumps(data))
+    cpu = render(exe, path, variant="-cpu", meshes=3, materials=2, instances=3,
+                 options=("--cpu-culling",), expected=("camera 3/3 | shadow 2/2",))
+    gpu = render(exe, path, variant="-gpu", meshes=3, materials=2, instances=3, commands=2,
+                 multi_draw="camera 2/3 | shadow 1/2")
+    if difference(exe, cpu, gpu, folder / "mixed-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("Transparent tail or multi-draw differs from CPU")
+
+
 if __name__ == "__main__":
     exe = Path(sys.argv[1]).resolve()
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
@@ -128,6 +195,8 @@ if __name__ == "__main__":
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         external = render(exe, fixture(folder, "nested.gltf"))
         check_instancing(exe, folder / "nested.gltf")
+        check_culling(exe, folder)
+        check_mixed(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

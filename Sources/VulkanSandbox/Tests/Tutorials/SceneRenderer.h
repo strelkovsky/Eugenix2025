@@ -100,6 +100,26 @@ namespace Eugenix::Vulkan::Tutorial
             });
         }
 
+        void configureIndirect(RasterLesson& app, InstancedScene& scene)
+        {
+            const auto& features = app._config.vulkan.features;
+            if (!features.drawIndirectFirstInstance)
+                return;
+
+            uint32_t count{};
+            vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, families.data());
+            if (!(families[*app._queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT))
+                return;
+
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
+            scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
+            scene.gpuCulling = true;
+        }
+
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats)
         {
@@ -118,6 +138,8 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.ordered.reserve(2 * scene.objects.size());
             }
 
+            EX_TRY(cullInstances(app, scene, view, sun));
+            stats.triangles = stats.visibleTriangles = scene.stats.triangles;
             shadow.program.vertex = "BistroGltfShadow.vert";
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
@@ -129,9 +151,13 @@ namespace Eugenix::Vulkan::Tutorial
                 return drawInstances(app, scene, view, shadowMap, stats, depthOnly);
             }));
 
-            // Commands are recorded but not yet submitted. Upload both visibility lists once.
+            // GPU writes the first two slices. CPU-sorted transparent objects occupy the disjoint tail.
             if (!scene.ordered.empty())
-                EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * sizeof(InstancedScene::Transform)));
+            {
+                const auto offset = scene.stats.indirect ? 2 * scene.gpu.nodes.size() : 0;
+                const auto stride = sizeof(InstancedScene::Transform);
+                EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * stride, offset * stride));
+            }
             return {};
         }
 
@@ -295,6 +321,27 @@ namespace Eugenix::Vulkan::Tutorial
             return rendered;
         }
 
+#include "SceneIndirect.inl"
+
+        Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
+                                      bool depthOnly)
+        {
+            app.push(material.factors);
+            if (depthOnly)
+            {
+                app.bindings.textures[0] = material.albedo;
+                EX_TRY(app.bindDraw());
+            }
+            else
+            {
+                surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
+                surface.program.depthWrite = !material.transparent();
+                app.bindings.textures[5] = material.occlusion;
+                EX_TRY(bindMaterial(app, surface, material, shadowMap));
+            }
+            return {};
+        }
+
         // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
         Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                                Texture* shadowMap, SceneDrawStats& stats, bool depthOnly)
@@ -304,11 +351,21 @@ namespace Eugenix::Vulkan::Tutorial
             app.bindings.instances = scene.stream;
             auto& queueStats = app._stats.queue;
             queueStats.supportsInstancing = true;
+            const bool indirect = scene.stats.indirect;
+            if (indirect)
+            {
+                EX_TRY(drawIndirect(app, scene, shadowMap, stats, depthOnly));
+                if (depthOnly || scene.gpu.transparent.empty())
+                    return {};
+            }
+
+            const auto& objects = indirect ? scene.gpu.transparent : scene.objects;
+            const auto offset = indirect ? uint32_t(2 * scene.gpu.nodes.size()) : 0u;
             const auto frustum = depthOnly ? Render::QueueFrustum(pass.params.lightVP, Math::Frustum::NearZO, true)
                                            : Render::QueueFrustum(view.stableVP, Math::Frustum::NearNO,
                                                                   queueStats.frustumCulling, &app._queueDebug);
-            _queue.Begin(view.eye, scene.objects.size(), Render::QueueSubmission::Direct, frustum);
-            for (const auto& object : scene.objects)
+            _queue.Begin(view.eye, objects.size(), Render::QueueSubmission::Direct, frustum);
+            for (const auto& object : objects)
             {
                 const auto& node = scene.graph[object.node];
                 const bool transparent = scene.materials[object.material].transparent();
@@ -335,23 +392,11 @@ namespace Eugenix::Vulkan::Tutorial
                     scene.ordered.push_back(scene.transforms[item.dataIndex]);
                 const auto count = uint32_t(scene.ordered.size()) - start;
 
-                app.push(material.factors);
-                if (depthOnly)
-                {
-                    app.bindings.textures[0] = material.albedo;
-                    EX_TRY(app.bindDraw());
-                }
-                else
-                {
-                    surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
-                    surface.program.depthWrite = !material.transparent();
-                    app.bindings.textures[5] = material.occlusion;
-                    EX_TRY(bindMaterial(app, surface, material, shadowMap));
-                }
+                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));
 
                 const auto step = queueStats.autoInstance ? count : 1u;
                 for (uint32_t i = 0; i < count; i += step)
-                    app.drawIndexedBound(range.count, step, range.first, 0, start + i);
+                    app.drawIndexedBound(range.count, step, range.first, 0, offset + start + i);
 
                 if (depthOnly)
                 {

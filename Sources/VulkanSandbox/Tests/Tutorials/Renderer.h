@@ -111,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
     };
 
     // The caller publishes all writes via image transitions or the compiled buffer plan.
-    enum class ComputeSync { Global, ImageTransition, SampleNextMip, BufferGraph };
+    enum class ComputeSync { Global, ImageTransition, SampleNextMip, BufferGraph, IndirectInstances };
 
     struct StorageRange
     {

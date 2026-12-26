@@ -220,7 +220,7 @@ namespace
     {
       public:
         inline static std::filesystem::path scenePath;
-        inline static bool grid{}, spin{}, noInstancing{};
+        inline static bool grid{}, spin{}, noInstancing{}, cpuCulling{};
         inline static Capture::Options capture;
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
@@ -246,9 +246,9 @@ namespace
         static int Run(const TestEntry& test, int frames, int inFlight, bool hideUi)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
-            auto app = scenePath.empty() && !grid && !spin
+            auto app = scenePath.empty() && !grid && !spin && !cpuCulling
                      ? test.make(test.title, frames)
-                     : std::make_shared<GltfViewerApp>(test.title, frames, scenePath, grid, spin);
+                     : std::make_shared<GltfViewerApp>(test.title, frames, scenePath, grid, spin, cpuCulling);
             if (noInstancing)
                 app->disableInstancing();
             app->configureCapture(capture, test.key, renderDoc);
@@ -402,16 +402,17 @@ int main(int argc, char** argv)
             renderDoc.open |= key == "--renderdoc-open";
             continue;
         }
-        if (key == "--grid" || key == "--spin" || key == "--no-instancing")
+        if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling")
         {
             if (!test || test->key != "84")
             {
-                std::cerr << "Use --grid, --spin and --no-instancing with sample 84.\n";
+                std::cerr << "Use --grid, --spin, --no-instancing and --cpu-culling with sample 84.\n";
                 return 2;
             }
             TestRunner::grid |= key == "--grid";
             TestRunner::spin |= key == "--spin";
             TestRunner::noInstancing |= key == "--no-instancing";
+            TestRunner::cpuCulling |= key == "--cpu-culling";
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")

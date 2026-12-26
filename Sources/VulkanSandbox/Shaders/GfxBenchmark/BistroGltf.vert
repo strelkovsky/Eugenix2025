@@ -1,11 +1,7 @@
 #version 460
 #include "Bistro.glsl"
 
-struct Transform
-{
-    mat4 world;
-    vec4 normalX, normalY, normalZ;
-};
+#include "BistroGltfTransform.glsl"
 
 layout(std430, binding = 2) readonly buffer TransformStream
 {

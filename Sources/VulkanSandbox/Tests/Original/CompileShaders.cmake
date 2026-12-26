@@ -147,6 +147,7 @@ endif()
 # Shared by the Visual Studio and CMake builds and the optional reload worker.
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
 file(READ "${bistro}/BistroGltf.glsl" gltfHeader)
+file(READ "${bistro}/BistroGltfTransform.glsl" gltfTransform)
 file(READ "${bistro}/BistroWind.glsl" windHeader)
 file(READ "${bistro}/BistroMaterials.glsl" materialsHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
@@ -186,7 +187,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp
+                      BistroCull.comp BistroGather.comp BistroGltfCull.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -194,6 +195,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"BistroWind.glsl\"" "${windHeader}" source "${source}")
     string(REPLACE "#include \"BistroMaterials.glsl\"" "${materialsHeader}" source "${source}")
+    string(REPLACE "#include \"BistroGltfTransform.glsl\"" "${gltfTransform}" source "${source}")
     string(REPLACE "#include \"BistroGltf.glsl\"" "${gltfHeader}" source "${source}")
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
