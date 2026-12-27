@@ -113,6 +113,20 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
+        if "--shadow-cache" in options:
+            expected += ("glTF shadow cache | render | hits 0 | builds 1 |",)
+            if "--spin" in options:
+                expected += ("glTF shadow cache | render | hits 0 | builds 2 |",)
+                if "glTF shadow cache | reuse" in log:
+                    raise RuntimeError(f"Stale shadow map during rotation ({variant})")
+            else:
+                expected += ("glTF shadow cache | reuse | hits 1 | builds 1 | shadow draws 0",)
+                if "glTF culling | GPU indirect" in log:
+                    draws = next(line for line in log.splitlines() if "glTF draws |" in line)
+                    if "| shadow 0/0" not in draws:
+                        raise RuntimeError(f"Stale shadow commands in frame slot ({variant}): {draws}")
+                if "builds 2 |" in log:
+                    raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if lod and "GPU supported 1" in log:
             status = next(line for line in log.splitlines() if "glTF LOD |" in line)
             print(status, flush=True)
@@ -464,6 +478,27 @@ def check_shadow_lod(exe, folder):
                     "--fps", "60"))
 
 
+def check_shadow_cache(exe, folder):
+    path = folder / "lod.gltf"
+    camera = folder / "shadow-cache.cam"
+    camera.write_text("EugenixCamera 1 84 4\n0 0 0 4.65 -90 0 0 1\n.06 0 0 4.65 -90 0 0 0\n"
+                      ".10 0 0 6.25 -90 0 0 0\n1 0 0 6.25 -90 0 0 0\n")
+    common = ("--shadow-lod-texels", "2", "--lod-smooth", "--lod-pixels", "1.5",
+              "--camera-play", camera, "--fps", "60")
+
+    # Reuse across frame slots and camera LOD transitions. A moving caster must redraw each frame.
+    for name, mode, slots in (("temporal", "--temporal-hiz", "2"), ("prepass", "--hiz", "1"),
+                              ("fixed", "--no-bindless", "2"), ("cpu", "--cpu-culling", "1"),
+                              ("moving", "--spin", "2")):
+        options = (*common, mode, "--frames-in-flight", slots)
+        reference = render(exe, path, variant=f"-redraw-{name}", instances=72, options=options)
+        cached = render(exe, path, variant=f"-cache-{name}", instances=72,
+                        options=(*options, "--shadow-cache"))
+        if difference(exe, reference, cached, folder / f"cache-{name}-diff.png", 0, 15)["changed"]:
+            raise RuntimeError(f"Cached shadow map differs from redraw ({name})")
+    print("Shadow reuse matches redraw during playback, camera LOD transitions and rotation", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -504,6 +539,7 @@ if __name__ == "__main__":
         check_lod(exe, folder)
         check_lod_transitions(exe, folder)
         check_shadow_lod(exe, folder)
+        check_shadow_cache(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

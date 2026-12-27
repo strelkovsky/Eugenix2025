@@ -35,7 +35,7 @@ uint sourceOffset() { return (shadowSlices() + 2 * cameraSlices()) * config.x; }
 
 layout(push_constant) uniform CullPass
 {
-    layout(offset = 96) ivec4 mode; // Push::mode, x: 0 regular, 1 early, 2 late
+    layout(offset = 96) ivec4 mode; // x: 0 regular, 1 early, 2 late. z: first view (1 skips cached sun).
 };
 #define resetHistory (mode.y != 0)
 

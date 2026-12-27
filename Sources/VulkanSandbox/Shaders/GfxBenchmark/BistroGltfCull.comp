@@ -49,7 +49,7 @@ void main()
     const uint view = 2;
     uint frustumCount = 0;
 #else
-    uint view = gl_WorkGroupID.y;
+    uint view = uint(mode.z) + gl_WorkGroupID.y;
 #endif
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];

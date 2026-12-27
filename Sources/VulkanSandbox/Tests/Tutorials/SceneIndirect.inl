@@ -314,6 +314,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                            slot.shadowSlices == scene.stats.shadowSlices() &&
                            slot.fadeBase == fadeBase;
     scene.stats.seeded = scene.stats.feedback && slot.seeded;
+    scene.stats.shadowFeedback = scene.stats.feedback && slot.shadowReused == scene.stats.shadowReused;
     if (!slot.ready)
         EX_TRY(gpu.groups->write(gpu.batches.data(), groups * sizeof(Batch)));
 
@@ -367,7 +368,9 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
-    const Push pass{.mode = {int(temporal), !gpu.historyValid, 0, 0}};
+    // Dispatch only the camera row on a cache hit. Keep all stream offsets stable.
+    const uint32_t viewsToCull = scene.stats.shadowReused ? 1u : 2u;
+    const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.stats.shadowReused), 0}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
     if (scene.stats.smoothLod)
     {
@@ -386,7 +389,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                           .storageAccess = {temporal ? Access::ReadWrite : Access::Input, Access::Input,
                                             temporal ? Access::Input : Access::Target, Access::Target},
                           .sync = ComputeSync::IndirectInstances};
-    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp", bindings, pass, groups, 2));
+    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp", bindings, pass, groups, viewsToCull));
 
     if (scene.stats.bindless)
     {
@@ -400,7 +403,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         if (!gpu.counts || gpu.counts->size() < views * sizeof(uint32_t))
             EX_ASSIGN(gpu.counts, app.frameStorage(views * sizeof(uint32_t)));
 
-        EX_TRY(compactCommands(app, scene, pass, 2));
+        EX_TRY(compactCommands(app, scene, pass, viewsToCull));
     }
 
     // Queue runs describe the cached submission plan, including commands with zero instances.
@@ -412,12 +415,16 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     if (scene.stats.feedback)
     {
         auto& stats = scene.stats;
-        stats.cameraCommands = stats.shadowCommands = count;
+        // A hit leaves the slot's old sun commands and counter untouched. Read only the
+        // views actually submitted when this frame slot was last used.
+        stats.cameraCommands = count;
+        stats.shadowCommands = slot.shadowReused ? 0u : count;
         if (stats.bindless)
         {
             std::span<uint32_t> counters;
             EX_ASSIGN(counters, gpu.counts->mapped<uint32_t>());
-            stats.shadowCommands = counters[0];
+            if (!slot.shadowReused)
+                stats.shadowCommands = counters[0];
             stats.cameraCommands = counters[1];
             if (temporal)
                 stats.lateCommands = counters[2];
@@ -461,7 +468,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         std::span<VkDrawIndexedIndirectCommand> source;
         if (stats.lodStride() > 1)
             EX_ASSIGN(source, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
-        if (stats.shadowLimit > 0)
+        if (!slot.shadowReused && stats.shadowLimit > 0)
         {
             for (uint32_t i = 0; i < count; ++i)
                 stats.shadowLevels[i % stats.lodStride()] += source[i].instanceCount;
@@ -537,9 +544,9 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         }
     }
     else if (!scene.stats.bindless)
-        app._stats.draws += 2 * count;
+        app._stats.draws += viewsToCull * count;
     slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ,
-            temporal, temporal && !gpu.historyValid, active, scene.stats.cameraSlices(),
+            temporal, temporal && !gpu.historyValid, scene.stats.shadowReused, active, scene.stats.cameraSlices(),
             scene.stats.shadowSlices(), fadeBase};
     return {};
 }

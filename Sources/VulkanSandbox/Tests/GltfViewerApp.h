@@ -11,7 +11,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file;
             std::optional<float> lodPixels, shadowTexels;
-            bool smoothLod{};
+            bool smoothLod{}, shadowCache{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
@@ -22,7 +22,7 @@ namespace Eugenix::Vulkan::Tutorial
               _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
               _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
               _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
-              _shadowLod(options.shadowTexels.value_or(0.f) > 0),
+              _shadowLod(options.shadowTexels.value_or(0.f) > 0), _requestCache(options.shadowCache),
               _lodPixels(_lod ? *options.lodPixels : 1.f), _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
@@ -72,6 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_noBindless)
                 _scene.bindless = false;
             _scene.transitions.enabled = _requestSmooth;
+            _scene.cacheShadows = _requestCache;
             _scene.temporalHiZ = _requestTemporal;
             _scene.hiZ = _requestHiZ && _scene.supportsHiZ();
             if (_cpuCulling)
@@ -97,8 +98,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        void shadersReloaded(const std::set<std::string>&, const PipelineStats&) override
+        {
+            _scene.invalidateShadowMap();
+        }
+
         void sampleResources(ResourceCatalog& list) override
         {
+            list.add("glTF sun shadow", _shadow);
             if (_scene.occlusion.pyramid)
             {
                 list.add(_scene.stats.temporal ? "glTF camera depth" : "glTF depth prepass", _scene.occlusion.depth);
@@ -132,6 +139,19 @@ namespace Eugenix::Vulkan::Tutorial
             const SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _shadow, _draws));
             const auto& stats = _scene.stats;
+            if (_scene.cacheShadows)
+            {
+                if (stats.shadowReused)
+                    ++_cacheHits;
+                else
+                    ++_cacheBuilds;
+                if (_cacheHits + _cacheBuilds <= 2 || stats.shadowReused != _lastHit)
+                    std::printf("glTF shadow cache | %s | hits %zu | builds %zu | shadow draws %u\n",
+                                stats.shadowReused ? "reuse" : "render", _cacheHits, _cacheBuilds, stats.shadowDraws);
+                _lastHit = stats.shadowReused;
+            }
+            else
+                _cacheHits = _cacheBuilds = 0;
             if (stats.temporal && stats.feedback && stats.late && !_reportedLate)
             {
                 std::printf("glTF disocclusion | early %u | late %u | commands %u\n",
@@ -145,7 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
                             _draws.triangles);
                 _reportedFade = true;
             }
-            if (!_reported && (!stats.indirect || (stats.feedback && !stats.seeded)))
+            if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
@@ -389,6 +409,13 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                ImGui::Checkbox("Shadow cache", &_scene.cacheShadows);
+                if (_scene.cacheShadows)
+                {
+                    ImGui::SameLine();
+                    ImGui::Text("%s  hits %zu  builds %zu", stats.shadowReused ? "Reuse" : "Render",
+                                _cacheHits, _cacheBuilds);
+                }
                 ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.lodIndexCount);
                 ImGui::Checkbox("Shadow LOD", &_shadowLod);
                 ImGui::SameLine();
@@ -400,12 +427,17 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (_shadowLod && stats.shadowLimit == 0)
                     ImGui::TextDisabled("Shadow LOD0 fallback");
-                else if (_shadowLod && stats.feedback)
+                else if (_shadowLod && stats.shadowFeedback && !stats.shadowReused)
                     ImGui::Text("Sun   LOD0 %u   LOD1 %u   LOD2 %u", stats.shadowLevels[0],
                                 stats.shadowLevels[1], stats.shadowLevels[2]);
                 ImGui::Text("Camera   draws %u   visible %u", _draws.draws, stats.visible);
-                ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
-                ImGui::TextDisabled("Triangles   camera %u   shadow %u", _draws.triangles, stats.shadowTriangles);
+                if (stats.indirect && !stats.shadowFeedback)
+                    ImGui::TextDisabled("Shadow   draws %u   waiting for counters", stats.shadowDraws);
+                else
+                {
+                    ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
+                    ImGui::TextDisabled("Triangles   camera %u   shadow %u", _draws.triangles, stats.shadowTriangles);
+                }
                 ImGui::TextDisabled("%zu nodes updated", stats.changedNodes);
                 changed = ImGui::Checkbox("3 x 3 grid", &_grid);
                 ImGui::SameLine();
@@ -440,6 +472,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
         bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
+        bool _requestCache{}, _lastHit{};
+        size_t _cacheHits{}, _cacheBuilds{};
         float _lodPixels{}, _shadowTexels{};
         fs::path _file;
         SceneRenderer _renderer;

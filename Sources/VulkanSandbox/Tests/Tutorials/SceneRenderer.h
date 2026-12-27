@@ -136,6 +136,16 @@ namespace Eugenix::Vulkan::Tutorial
             stats = {};
             EX_TRY(scene.update());
             prepareCulling(app, scene, view, sun, shadowMap->extent);
+
+            // The orthographic sun is independent of camera cuts, Hi-Z history and camera LOD.
+            // Compare the effective LOD limit so device-capacity fallbacks invalidate the map too.
+            const InstancedScene::ShadowKey key{shadowMap->handle(), sun.viewProjection, scene.objects.size(),
+                                                scene.stats.shadowLimit, scene.stats.indirect, scene.stats.bindless};
+            scene.stats.shadowReused = scene.cacheShadows && scene.cachedShadow == key &&
+                                       shadowMap->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            if (!scene.stats.shadowReused)
+                scene.invalidateShadowMap();
+
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
                                                        : 2 * scene.objects.size();
             const auto bytes = capacity * sizeof(InstancedScene::Transform);
@@ -164,7 +174,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (pass == ScenePass::Shadow)
                     shadow.params = p;
                 return drawInstances(app, scene, view, shadowMap, stats, pass);
-            }, scene.stats.temporal ? &scene : nullptr));
+            }, &scene));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -173,6 +183,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto stride = sizeof(InstancedScene::Transform);
                 EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * stride, offset * stride));
             }
+            if (scene.cacheShadows && !scene.stats.shadowReused)
+                scene.cachedShadow = key;
             return {};
         }
 
@@ -308,7 +320,7 @@ namespace Eugenix::Vulkan::Tutorial
         enum class ScenePass { Shadow, Early, Camera };
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
-                               const Sun& sun, Texture* shadowMap, auto record, InstancedScene* temporal = nullptr)
+                               const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr)
         {
             Params p{};
             p.vp = view.stableVP;
@@ -320,28 +332,33 @@ namespace Eugenix::Vulkan::Tutorial
             p.specularAA = 1.f;
 
             app.select(mesh);
-            app.bindings = {};
-            app.begin({}, shadowMap);
-            auto casters = record(p, ScenePass::Shadow);
-            app.end();
-            if (!casters)
-                return casters;
-            app.sample(shadowMap);
+            // The previous submission on this graphics queue already published the depth writes.
+            // Leave a hit in shader-read layout, without a clear, attachment transition or draw.
+            if (!instances || !instances->stats.shadowReused)
+            {
+                app.bindings = {};
+                app.begin({}, shadowMap);
+                auto casters = record(p, ScenePass::Shadow);
+                app.end();
+                if (!casters)
+                    return casters;
+                app.sample(shadowMap);
+            }
 
             app.bindings = {.cube = shadowMap};
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
-            if (temporal)
+            if (instances && instances->stats.temporal)
             {
-                auto* depth = temporal->occlusion.depth;
+                auto* depth = instances->occlusion.depth;
                 app.begin({app.color}, depth);
                 auto early = record(p, ScenePass::Early);
                 app.end();
                 if (!early)
                     return early;
 
-                EX_TRY(cullLate(app, *temporal));
+                EX_TRY(cullLate(app, *instances));
                 app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);

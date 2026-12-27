@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RasterLesson.h"
+#include <optional>
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Scene/SceneGraph.h"
 #include "Engine/Render/RenderQueueStats.h"
@@ -46,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t commands{}, triangles{};
             uint32_t shadowTriangles{}, fading{};
             float cameraTolerance{}, shadowLimit{};
-            bool smoothLod{};
+            bool smoothLod{}, shadowReused{}, shadowFeedback{};
             std::array<uint32_t, 3> levels{}, shadowLevels{};
 
             uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
@@ -96,10 +97,31 @@ namespace Eugenix::Vulkan::Tutorial
         bool supportsGpuCulling() const { return gpu.maxGroups != 0; }
 
         // Appending objects is detected automatically. Invalidate after editing mesh/material links in place.
-        void invalidateBatches() { gpu.objectCount = 0; }
+        void invalidateBatches()
+        {
+            gpu.objectCount = 0;
+            invalidateShadowMap();
+        }
+
+        // The scene owns the contents of its shadow target. Invalidate after external writes
+        // or in-place edits to geometry, alpha textures or material factors.
+        bool cacheShadows{};
+        void invalidateShadowMap() { cachedShadow.reset(); }
 
       private:
         friend class SceneRenderer;
+
+        struct ShadowKey
+        {
+            VkImage image;
+            mat4 lightVP;
+            size_t objects;
+            float lodLimit;
+            bool indirect, bindless;
+
+            bool operator==(const ShadowKey&) const = default;
+        };
+        std::optional<ShadowKey> cachedShadow;
 
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
@@ -123,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             struct Slot
             {
-                bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
+                bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{}, shadowReused{};
                 uint32_t active{}, cameraSlices{}, shadowSlices{}, fadeBase{};
             };
 
@@ -167,8 +189,16 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t i = 0; i < graph.size(); ++i)
             {
                 const auto& node = graph[i];
-                if (revisions[i] == node.revision || !node.worldVisible)
+                if (revisions[i] == node.revision)
                     continue;
+
+                // Hiding a subtree removes its old silhouette even though no transform is uploaded.
+                invalidateShadowMap();
+                if (!node.worldVisible)
+                {
+                    revisions[i] = node.revision;
+                    continue;
+                }
 
                 const auto linear = mat3(node.world);
                 const auto det = determinant(linear);

@@ -400,7 +400,7 @@ int main(int argc, char** argv)
         }
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
-            key == "--lod-smooth" || key == "--shadow-lod")
+            key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache")
         {
             if (!test || test->key != "84")
             {
@@ -409,6 +409,7 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
+            TestRunner::viewer.shadowCache |= key == "--shadow-cache";
             TestRunner::viewer.noInstancing |= key == "--no-instancing";
             TestRunner::viewer.cpuCulling |= key == "--cpu-culling";
             TestRunner::viewer.noBindless |= key == "--no-bindless";
