@@ -137,14 +137,8 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(scene.update());
             prepareCulling(app, scene, view, sun, shadowMap->extent);
 
-            // The orthographic sun is independent of camera cuts, Hi-Z history and camera LOD.
-            // Compare the effective LOD limit so device-capacity fallbacks invalidate the map too.
-            const InstancedScene::ShadowKey key{shadowMap->handle(), sun.viewProjection, scene.objects.size(),
-                                                scene.stats.shadowLimit, scene.stats.indirect, scene.stats.bindless};
-            scene.stats.shadowReused = scene.cacheShadows && scene.cachedShadow == key &&
-                                       shadowMap->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            if (!scene.stats.shadowReused)
-                scene.invalidateShadowMap();
+            EX_TRY(prepareShadows(app, scene, sun, shadowMap));
+            auto* lightingMap = scene.stats.split ? scene.compositeShadow : shadowMap;
 
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
                                                        : 2 * scene.objects.size();
@@ -171,9 +165,9 @@ namespace Eugenix::Vulkan::Tutorial
             surface.program.fragment = "BistroGltf.frag";
             EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass)
             {
-                if (pass == ScenePass::Shadow)
+                if (isShadow(pass))
                     shadow.params = p;
-                return drawInstances(app, scene, view, shadowMap, stats, pass);
+                return drawInstances(app, scene, view, lightingMap, stats, pass);
             }, &scene));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
@@ -183,8 +177,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto stride = sizeof(InstancedScene::Transform);
                 EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * stride, offset * stride));
             }
-            if (scene.cacheShadows && !scene.stats.shadowReused)
-                scene.cachedShadow = key;
+            if (scene.cacheShadows)
+                scene.cachedShadow = shadowKey(scene, sun, shadowMap);
+            scene.dynamicDirty = false;
             return {};
         }
 
@@ -317,7 +312,67 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        enum class ScenePass { Shadow, Early, Camera };
+        enum class ScenePass { Shadow, StaticShadow, Early, Camera };
+
+        static bool isShadow(ScenePass pass)
+        {
+            return pass == ScenePass::Shadow || pass == ScenePass::StaticShadow;
+        }
+
+        static InstancedScene::ShadowKey shadowKey(const InstancedScene& scene, const Sun& sun, Texture* map)
+        {
+            const auto& stats = scene.stats;
+            return {map->handle(), sun.viewProjection, scene.objects.size(), stats.shadowLimit,
+                    stats.indirect, stats.bindless, stats.split};
+        }
+
+        static Result<> prepareShadows(RasterLesson& app, InstancedScene& scene, const Sun& sun, Texture* map)
+        {
+            auto& stats = scene.stats;
+            if (stats.split && (map->format != VK_FORMAT_D32_SFLOAT || map->samples != VK_SAMPLE_COUNT_1_BIT ||
+                                map->layers != 1 || map->levels != 1))
+            {
+                stats.split = false;
+                if (scene.dynamicDirty)
+                    scene.invalidateShadowMap();
+            }
+
+            // In split mode the original map contains only static depth. Never copy last frame's
+            // combined depth back into it, even when a moving object stops or becomes invisible.
+            const auto layout = stats.split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
+                                            : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            const bool hit = scene.cacheShadows && scene.cachedShadow == shadowKey(scene, sun, map) &&
+                             map->layout == layout;
+            if (!hit)
+                scene.invalidateShadowMap();
+            stats.shadowReused = hit;
+            if (!stats.split)
+                return {};
+
+            auto*& combined = scene.compositeShadow;
+            if (!combined || combined->extent.width != map->extent.width || combined->extent.height != map->extent.height)
+            {
+                combined = &app.images.emplace_back();
+                EX_TRY(combined->init(app._device, app._deviceMemoryProperties, map->extent, map->format, 1,
+                                      VK_SAMPLE_COUNT_1_BIT, 1, app.imageBarriers, VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+            }
+            stats.staticReused = hit;
+            stats.shadowReused = hit && !scene.dynamicDirty && combined->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            return {};
+        }
+
+        static void restoreStaticDepth(RasterLesson& app, Texture* source, Texture* target)
+        {
+            if (source->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+                source->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            target->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy copy{};
+            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+            copy.extent = {source->extent.width, source->extent.height, 1};
+            ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyRead, .image = source->handle()});
+            ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyWrite, .image = target->handle()});
+            vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, 1, &copy);
+        }
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr)
@@ -332,20 +387,29 @@ namespace Eugenix::Vulkan::Tutorial
             p.specularAA = 1.f;
 
             app.select(mesh);
-            // The previous submission on this graphics queue already published the depth writes.
-            // Leave a hit in shader-read layout, without a clear, attachment transition or draw.
+            const bool split = instances && instances->stats.split;
+            auto* lightingMap = split ? instances->compositeShadow : shadowMap;
             if (!instances || !instances->stats.shadowReused)
             {
-                app.bindings = {};
-                app.begin({}, shadowMap);
-                auto casters = record(p, ScenePass::Shadow);
-                app.end();
-                if (!casters)
-                    return casters;
-                app.sample(shadowMap);
+                const auto depthPass = [&](Texture* target, ScenePass pass, bool load)
+                {
+                    app.bindings = {};
+                    app.begin({}, target, load);
+                    auto result = record(p, pass);
+                    app.end();
+                    return result;
+                };
+                if (split)
+                {
+                    if (instances->stats.buildStatic())
+                        EX_TRY(depthPass(shadowMap, ScenePass::StaticShadow, false));
+                    restoreStaticDepth(app, shadowMap, lightingMap);
+                }
+                EX_TRY(depthPass(lightingMap, ScenePass::Shadow, split));
+                app.sample(lightingMap);
             }
 
-            app.bindings = {.cube = shadowMap};
+            app.bindings = {.cube = lightingMap};
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
@@ -398,7 +462,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                                Texture* shadowMap, SceneDrawStats& stats, ScenePass stage)
         {
-            const bool depthOnly = stage == ScenePass::Shadow;
+            const bool depthOnly = isShadow(stage);
             auto& pass = depthOnly ? shadow : surface;
             app.use(pass);
             app.bindings.instances = scene.stream;
@@ -422,6 +486,9 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& node = scene.graph[object.node];
                 const bool transparent = scene.materials[object.material].transparent();
+                if (depthOnly && scene.stats.split &&
+                    bool(scene.dynamicNodes[object.node]) != (stage == ScenePass::Shadow))
+                    continue;
                 if (!node.worldVisible || (depthOnly && transparent))
                     continue;
 

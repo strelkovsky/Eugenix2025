@@ -296,7 +296,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         EX_ASSIGN(gpu.groups, app.frameStorage(groups * sizeof(Batch)));
 
     // Temporal rendering keeps separate shadow, early and late lists plus a frustum count per batch.
-    const auto slices = temporal ? 4u : scene.stats.hiZ ? 3u : 2u;
+    const auto staticView = scene.stats.staticView();
+    const auto slices = scene.stats.viewCount() + uint32_t(scene.stats.split);
     // Append one outgoing count per LOD command for each camera pass. These slots are never drawn.
     const auto fadeBase = scene.stats.smoothLod ? slices * count : 0u;
     const auto extras = scene.stats.smoothLod ? (scene.stats.hiZ ? 2u : 1u) : 0u;
@@ -312,9 +313,10 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless && slot.hiZ == scene.stats.hiZ &&
                            slot.temporal == temporal && slot.cameraSlices == scene.stats.cameraSlices() &&
                            slot.shadowSlices == scene.stats.shadowSlices() &&
-                           slot.fadeBase == fadeBase;
+                           slot.fadeBase == fadeBase && slot.staticView == staticView;
     scene.stats.seeded = scene.stats.feedback && slot.seeded;
-    scene.stats.shadowFeedback = scene.stats.feedback && slot.shadowReused == scene.stats.shadowReused;
+    scene.stats.shadowFeedback = scene.stats.feedback && slot.shadowReused == scene.stats.shadowReused &&
+                                 slot.builtStatic == scene.stats.buildStatic();
     if (!slot.ready)
         EX_TRY(gpu.groups->write(gpu.batches.data(), groups * sizeof(Batch)));
 
@@ -329,6 +331,9 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         if (scene.graph[node].worldVisible)
         {
             input[i] = scene.transforms[node];
+            // Material is assigned by the batch after culling. Preserve bit 31 across camera LOD selection.
+            if (staticView && scene.dynamicNodes[node])
+                input[i].materialIndex = 0x80000000u;
             ++active;
         }
         else
@@ -368,9 +373,10 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
-    // Dispatch only the camera row on a cache hit. Keep all stream offsets stable.
-    const uint32_t viewsToCull = scene.stats.shadowReused ? 1u : 2u;
-    const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.stats.shadowReused), 0}};
+    // Camera only on a full hit, add dynamic casters on restore and static casters on rebuild.
+    // Keep the transform offsets stable across all three cases.
+    const uint32_t viewsToCull = scene.stats.shadowReused ? 1u : scene.stats.buildStatic() ? 3u : 2u;
+    const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.stats.shadowReused), int(staticView)}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
     if (scene.stats.smoothLod)
     {
@@ -389,14 +395,15 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                           .storageAccess = {temporal ? Access::ReadWrite : Access::Input, Access::Input,
                                             temporal ? Access::Input : Access::Target, Access::Target},
                           .sync = ComputeSync::IndirectInstances};
-    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp", bindings, pass, groups, viewsToCull));
+    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp",
+                        bindings, pass, groups, viewsToCull));
 
     if (scene.stats.bindless)
     {
         if (scene.stats.hiZ && !temporal)
             EX_TRY(filterOccluded(app, scene, view, gpu.constants));
 
-        const auto views = temporal ? 3u : 2u;
+        const auto views = staticView ? staticView + 1 : temporal ? 3u : 2u;
         const auto bytes = views * count * sizeof(VkDrawIndexedIndirectCommand);
         if (!gpu.compacted || gpu.compacted->size() < bytes)
             EX_ASSIGN(gpu.compacted, app.frameStorage(bytes));
@@ -419,28 +426,40 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         // views actually submitted when this frame slot was last used.
         stats.cameraCommands = count;
         stats.shadowCommands = slot.shadowReused ? 0u : count;
+        uint32_t staticCommands = slot.builtStatic ? count : 0u;
         if (stats.bindless)
         {
             std::span<uint32_t> counters;
             EX_ASSIGN(counters, gpu.counts->mapped<uint32_t>());
             if (!slot.shadowReused)
                 stats.shadowCommands = counters[0];
+            if (slot.builtStatic)
+                staticCommands = counters[staticView];
             stats.cameraCommands = counters[1];
             if (temporal)
                 stats.lateCommands = counters[2];
-            if (stats.shadowCommands > count || stats.cameraCommands > count || stats.lateCommands > count)
+            if (stats.shadowCommands > count || staticCommands > count ||
+                stats.cameraCommands > count || stats.lateCommands > count)
                 return fail(ErrorKind::InvalidState, "glTF indirect count exceeds batch capacity");
         }
 
         auto* commands = stats.bindless ? gpu.compacted : gpu.commands;
         std::span<VkDrawIndexedIndirectCommand> previous;
         EX_ASSIGN(previous, commands->mapped<VkDrawIndexedIndirectCommand>());
-        for (const auto& draw : previous.first(stats.shadowCommands))
+        const auto shadowDraws = [&](uint32_t viewIndex, uint32_t commands)
         {
-            stats.shadowCasters += draw.instanceCount;
-            stats.shadowTriangles += draw.instanceCount * (draw.indexCount / 3);
-            app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
-        }
+            for (const auto& draw : previous.subspan(viewIndex * count, commands))
+            {
+                stats.shadowCasters += draw.instanceCount;
+                stats.shadowTriangles += draw.instanceCount * (draw.indexCount / 3);
+                app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+            }
+        };
+        shadowDraws(0, stats.shadowCommands);
+        if (slot.builtStatic)
+            shadowDraws(staticView, staticCommands);
+        stats.shadowCommands += staticCommands;
+
         const auto cameraDraw = [&](const VkDrawIndexedIndirectCommand& draw)
         {
             stats.visible += draw.instanceCount;
@@ -471,7 +490,12 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         if (!slot.shadowReused && stats.shadowLimit > 0)
         {
             for (uint32_t i = 0; i < count; ++i)
-                stats.shadowLevels[i % stats.lodStride()] += source[i].instanceCount;
+            {
+                auto& level = stats.shadowLevels[i % stats.lodStride()];
+                level += source[i].instanceCount;
+                if (slot.builtStatic)
+                    level += source[staticView * count + i].instanceCount;
+            }
             if (stats.shadowLevels[0] + stats.shadowLevels[1] + stats.shadowLevels[2] != stats.shadowCasters)
                 return fail(ErrorKind::InvalidState, "glTF shadow LOD and caster counts differ");
         }
@@ -547,14 +571,17 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         app._stats.draws += viewsToCull * count;
     slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ,
             temporal, temporal && !gpu.historyValid, scene.stats.shadowReused, active, scene.stats.cameraSlices(),
-            scene.stats.shadowSlices(), fadeBase};
+            scene.stats.shadowSlices(), fadeBase, staticView, scene.stats.buildStatic()};
     return {};
 }
 
 Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap,
                       SceneDrawStats& stats, ScenePass stage)
 {
-    const bool depthOnly = stage == ScenePass::Shadow;
+    const bool depthOnly = isShadow(stage);
+    const bool late = scene.stats.temporal && stage == ScenePass::Camera;
+    const VkDeviceSize view = stage == ScenePass::StaticShadow ? scene.stats.staticView() :
+                              depthOnly ? 0 : late ? 2 : 1;
     auto& gpu = scene.gpu;
     const auto count = scene.stats.commands;
     const auto stride = sizeof(VkDrawIndexedIndirectCommand);
@@ -573,8 +600,6 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
             inputs.textures[4] = shadowMap;
         EX_TRY(app.bindDraw(program, inputs));
 
-        const bool late = scene.stats.temporal && stage == ScenePass::Camera;
-        const VkDeviceSize view = depthOnly ? 0 : late ? 2 : 1;
         app.issueIndirectCount(app.cmd, gpu.compacted->handle(), view * count * stride,
                                gpu.counts->handle(), view * sizeof(uint32_t), count, uint32_t(stride));
         ++app._stats.drawCalls;
@@ -595,7 +620,7 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
             ++end;
 
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));
-        const auto offset = (depthOnly ? first : count + first) * stride;
+        const auto offset = (view * count + first) * stride;
         app.issueIndirect(app.cmd, gpu.commands->handle(), offset, end - first, uint32_t(stride));
         ++app._stats.drawCalls;
         if (depthOnly)

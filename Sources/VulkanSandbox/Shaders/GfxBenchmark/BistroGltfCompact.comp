@@ -9,7 +9,7 @@ layout(std430, binding = 3) writeonly buffer Counts { uint counts[]; };
 
 void main()
 {
-    uint view = mode.x == 2 ? 2 : uint(mode.z) + gl_WorkGroupID.y;
+    uint view = commandView();
     uint lane = gl_LocalInvocationID.x;
     uint first = view * config.y;
     // Only the full prepass redirects the camera. Temporal passes keep separate early and late lists.

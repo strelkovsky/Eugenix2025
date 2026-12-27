@@ -45,11 +45,11 @@ shared uint outgoing[3];
 void main()
 {
     uint group = gl_WorkGroupID.x;
+    uint list = commandView();
+    bool staticPass = mode.w != 0 && list == uint(mode.w);
+    uint view = staticPass ? 0u : list;
 #ifdef LATE
-    const uint view = 2;
     uint frustumCount = 0;
-#else
-    uint view = uint(mode.z) + gl_WorkGroupID.y;
 #endif
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];
@@ -77,7 +77,10 @@ void main()
 #else
             t = candidates[index];
 #endif
-        bool keep = valid && intersects(batch, t, min(view, 1u));
+        bool selected = valid;
+        if (valid && view == 0 && mode.w != 0)
+            selected = ((t.materialIndex & dynamicCaster) == 0) == staticPass;
+        bool keep = selected && intersects(batch, t, min(view, 1u));
 #ifdef LATE
         compactIndex(keep, frustumCount);
         if (valid)
@@ -102,7 +105,7 @@ void main()
             {
                 level = t.materialIndex & 3u;
                 old = (t.materialIndex >> 2) & 3u;
-                threshold = t.materialIndex >> 4;
+                threshold = (t.materialIndex & ~dynamicCaster) >> 4;
                 if (old != level)
                     atomicAdd(outgoing[old], 1u);
             }
@@ -116,7 +119,10 @@ void main()
             uint rank = compactIndex(emitLevel, counts[i]);
             if (emitLevel)
             {
-                uint target = first + i * config.x + rank;
+                // Each caster belongs to exactly one pass. Pack the two sets from opposite
+                // ends of the same batch slice without duplicating the transform buffer.
+                uint offset = staticPass ? batch.range.y - 1u - rank : rank;
+                uint target = first + i * config.x + offset;
                 t.materialIndex = batch.materialIndex;
                 // Sign fixes which side of the mask a level owns, even when the fade reverses.
                 // Bit 6 marks the outgoing copy for the optional Hi-Z statistics pass.
@@ -142,7 +148,9 @@ void main()
         {
             uvec2 range = i == 0 ? batch.range.zw : i == 1 ? batch.lodIndices.xy : batch.lodIndices.zw;
             uint start = first + (i < slices ? i * config.x : 0u);
-            uint slot = view * config.y + group * stride + i;
+            if (staticPass && counts[i] != 0)
+                start += batch.range.y - counts[i];
+            uint slot = list * config.y + group * stride + i;
             commands[slot] = Command(range.y, counts[i], range.x, 0, start);
             if (track)
                 commands[fadeBase + slot - config.y].instanceCount = outgoing[i];

@@ -11,7 +11,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file;
             std::optional<float> lodPixels, shadowTexels;
-            bool smoothLod{}, shadowCache{};
+            bool smoothLod{}, shadowCache{}, shadowSplit{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
@@ -23,7 +23,8 @@ namespace Eugenix::Vulkan::Tutorial
               _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
               _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
               _shadowLod(options.shadowTexels.value_or(0.f) > 0), _requestCache(options.shadowCache),
-              _lodPixels(_lod ? *options.lodPixels : 1.f), _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
+              _requestSplit(options.shadowSplit), _lodPixels(_lod ? *options.lodPixels : 1.f),
+              _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -73,6 +74,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _scene.bindless = false;
             _scene.transitions.enabled = _requestSmooth;
             _scene.cacheShadows = _requestCache;
+            _scene.splitShadows = _requestSplit;
             _scene.temporalHiZ = _requestTemporal;
             _scene.hiZ = _requestHiZ && _scene.supportsHiZ();
             if (_cpuCulling)
@@ -105,7 +107,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         void sampleResources(ResourceCatalog& list) override
         {
-            list.add("glTF sun shadow", _shadow);
+            list.add(_scene.stats.split ? "glTF static shadow" : "glTF sun shadow", _shadow);
+            if (_scene.combinedShadow())
+                list.add("glTF combined shadow", _scene.combinedShadow());
             if (_scene.occlusion.pyramid)
             {
                 list.add(_scene.stats.temporal ? "glTF camera depth" : "glTF depth prepass", _scene.occlusion.depth);
@@ -126,6 +130,18 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            // Spin marks its subtree temporarily. Preserve explicit mobility on stop or selection change.
+            if (_spinning && (!_spin || *_spinning != _selected))
+            {
+                _scene.setDynamicCaster(*_spinning, _edits[*_spinning].dynamicCaster);
+                _spinning.reset();
+            }
+            if (_spin && !_spinning)
+            {
+                _scene.setDynamicCaster(_selected, true);
+                _spinning = _selected;
+            }
+
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), .02f, 100.f);
             const SceneView view{.stableVP = projection * _camera.CalculateViewMatrix(),
                                  .eye = _camera.getCameraPosition(),
@@ -141,14 +157,21 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& stats = _scene.stats;
             if (_scene.cacheShadows)
             {
-                if (stats.shadowReused)
+                const bool hit = stats.shadowReused || stats.staticReused;
+                if (hit)
                     ++_cacheHits;
                 else
                     ++_cacheBuilds;
-                if (_cacheHits + _cacheBuilds <= 2 || stats.shadowReused != _lastHit)
+                if (_cacheHits + _cacheBuilds <= 2 || hit != _lastHit)
+                {
+                    const char* mode = stats.shadowReused ? "reuse" : stats.staticReused ? "restore" : "render";
                     std::printf("glTF shadow cache | %s | hits %zu | builds %zu | shadow draws %u\n",
-                                stats.shadowReused ? "reuse" : "render", _cacheHits, _cacheBuilds, stats.shadowDraws);
-                _lastHit = stats.shadowReused;
+                                mode, _cacheHits, _cacheBuilds, stats.shadowDraws);
+                    if (stats.split)
+                        std::printf("glTF shadow split | static %u | dynamic %u | restored %d\n",
+                                    stats.staticCasters, stats.dynamicCasters, int(stats.staticReused));
+                }
+                _lastHit = hit;
             }
             else
                 _cacheHits = _cacheBuilds = 0;
@@ -172,7 +195,7 @@ namespace Eugenix::Vulkan::Tutorial
                             int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
                 std::printf("glTF bindless | supported %d | enabled %d | maps %u | camera %u/%u | shadow %u/%u\n",
                             int(_scene.supportsBindless()), int(stats.bindless), textureTable.size,
-                            stats.cameraCommands, stats.commands, stats.shadowCommands, stats.commands);
+                            stats.cameraCommands, stats.commands, stats.shadowCommands, stats.shadowCapacity());
                 std::printf("glTF Hi-Z | supported %d | enabled %d | occluded %u/%u | levels %u\n",
                             int(_scene.supportsHiZ()), int(stats.hiZ), stats.occluded, stats.depthInstances,
                             stats.hiZ ? _scene.occlusion.pyramid->levels : 0u);
@@ -207,6 +230,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 rest;
             vec3 translation{0}, rotation{0}, scaling{1};
             bool visible = true;
+            bool dynamicCaster{};
         };
 
         // Preserve the imported matrix (including shear) and apply editable local deltas.
@@ -313,6 +337,14 @@ namespace Eugenix::Vulkan::Tutorial
             bool changed = ImGui::Checkbox("Visible", &edit.visible);
             ImGui::SameLine();
             ImGui::Checkbox("Spin Y", &_spin);
+            if (_scene.cacheShadows && _scene.splitShadows)
+            {
+                ImGui::SameLine();
+                if (ImGui::Checkbox("Dynamic caster", &edit.dynamicCaster))
+                    _scene.setDynamicCaster(_selected, _spin || edit.dynamicCaster);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Include descendants. Spin Y marks this subtree automatically while active.");
+            }
             changed |= ImGui::DragFloat3("Offset", value_ptr(edit.translation), .01f);
             changed |= ImGui::DragFloat3("Rotation", value_ptr(edit.rotation), .5f);
             changed |= ImGui::DragFloat3("Scale", value_ptr(edit.scaling), .01f, .01f, 20.f, "%.2f",
@@ -321,6 +353,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _spin = false;
                 edit = Edit{edit.rest};
+                _scene.setDynamicCaster(_selected, false);
                 changed = true;
             }
             if (changed)
@@ -367,12 +400,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (stats.bindless)
                 {
                     ImGui::Text("Indirect Count   %u maps", textureTable.size);
-                    if (stats.temporal && stats.feedback)
+                    if (stats.temporal && stats.shadowFeedback)
                         ImGui::Text("Commands   early %u   late %u   shadow %u", stats.cameraCommands,
                                     stats.lateCommands, stats.shadowCommands);
-                    else if (stats.feedback)
+                    else if (stats.shadowFeedback)
                         ImGui::Text("Commands   camera %u/%u   shadow %u/%u", stats.cameraCommands, stats.commands,
-                                    stats.shadowCommands, stats.commands);
+                                    stats.shadowCommands, stats.shadowCapacity());
                 }
                 else if (stats.indirect)
                     ImGui::Text("Fixed indirect   %u commands per view", stats.commands);
@@ -413,8 +446,16 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_scene.cacheShadows)
                 {
                     ImGui::SameLine();
-                    ImGui::Text("%s  hits %zu  builds %zu", stats.shadowReused ? "Reuse" : "Render",
-                                _cacheHits, _cacheBuilds);
+                    const char* mode = stats.shadowReused ? "Reuse" : stats.staticReused ? "Restore" : "Render";
+                    ImGui::Text("%s  hits %zu  builds %zu", mode, _cacheHits, _cacheBuilds);
+                    ImGui::Checkbox("Split casters", &_scene.splitShadows);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Cache static depth. Try 3 x 3 grid with Spin Y, or mark a dynamic node.");
+                    if (_scene.splitShadows)
+                    {
+                        ImGui::SameLine();
+                        ImGui::Text("Static %u   dynamic %u", stats.staticCasters, stats.dynamicCasters);
+                    }
                 }
                 ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.lodIndexCount);
                 ImGui::Checkbox("Shadow LOD", &_shadowLod);
@@ -472,7 +513,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
         bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
-        bool _requestCache{}, _lastHit{};
+        bool _requestCache{}, _requestSplit{}, _lastHit{};
+        std::optional<size_t> _spinning;
         size_t _cacheHits{}, _cacheBuilds{};
         float _lodPixels{}, _shadowTexels{};
         fs::path _file;

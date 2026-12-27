@@ -46,6 +46,14 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
             uint32_t shadowTriangles{}, fading{};
+            uint32_t staticCasters{}, dynamicCasters{};
+            bool split{}, staticReused{};
+
+            // Place static shadow commands after all camera lists (including frustum counts).
+            uint32_t viewCount() const { return temporal ? 4u : hiZ ? 3u : 2u; }
+            uint32_t staticView() const { return split ? viewCount() : 0u; }
+            bool buildStatic() const { return split && !staticReused; }
+            uint32_t shadowCapacity() const { return buildStatic() ? 2 * commands : commands; }
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
             std::array<uint32_t, 3> levels{}, shadowLevels{};
@@ -88,6 +96,8 @@ namespace Eugenix::Vulkan::Tutorial
         void resetOcclusionTargets()
         {
             occlusion = {};
+            // The combined map shares the resize pool, but the original static map survives.
+            compositeShadow = nullptr;
             resetHistory();
         }
 
@@ -105,8 +115,19 @@ namespace Eugenix::Vulkan::Tutorial
 
         // The scene owns the contents of its shadow target. Invalidate after external writes
         // or in-place edits to geometry, alpha textures or material factors.
-        bool cacheShadows{};
+        bool cacheShadows{}, splitShadows{};
         void invalidateShadowMap() { cachedShadow.reset(); }
+
+        // A dynamic root includes its descendants. The imported graph remains renderer-independent.
+        void setDynamicCaster(size_t node, bool enabled)
+        {
+            if (node >= graph.size())
+                return;
+            dynamicRoots.resize(graph.size());
+            dynamicRoots[node] = enabled;
+        }
+
+        Texture* combinedShadow() const { return compositeShadow; }
 
       private:
         friend class SceneRenderer;
@@ -117,11 +138,14 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 lightVP;
             size_t objects;
             float lodLimit;
-            bool indirect, bindless;
+            bool indirect, bindless, split;
 
             bool operator==(const ShadowKey&) const = default;
         };
         std::optional<ShadowKey> cachedShadow;
+        Texture* compositeShadow{}; // Resize-dependent pool, allocated only for mixed scenes.
+        std::vector<uint8_t> dynamicRoots, dynamicNodes;
+        bool dynamicDirty{};
 
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
@@ -146,7 +170,8 @@ namespace Eugenix::Vulkan::Tutorial
             struct Slot
             {
                 bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{}, shadowReused{};
-                uint32_t active{}, cameraSlices{}, shadowSlices{}, fadeBase{};
+                uint32_t active{}, cameraSlices{}, shadowSlices{}, fadeBase{}, staticView{};
+                bool builtStatic{};
             };
 
             size_t objectCount{};
@@ -186,14 +211,32 @@ namespace Eugenix::Vulkan::Tutorial
             transforms.resize(graph.size());
             revisions.resize(graph.size());
             ordered.clear();
+            const bool partition = cacheShadows && splitShadows;
+            if (partition)
+            {
+                dynamicRoots.resize(graph.size());
+                dynamicNodes.resize(graph.size());
+            }
             for (size_t i = 0; i < graph.size(); ++i)
             {
                 const auto& node = graph[i];
+                bool moving = false;
+                if (partition)
+                {
+                    moving = dynamicRoots[i] || (node.parent && dynamicNodes[*node.parent]);
+                    // A change in membership must remove the old silhouette from the static map.
+                    if (bool(dynamicNodes[i]) != moving)
+                        invalidateShadowMap();
+                    dynamicNodes[i] = moving;
+                }
                 if (revisions[i] == node.revision)
                     continue;
 
                 // Hiding a subtree removes its old silhouette even though no transform is uploaded.
-                invalidateShadowMap();
+                if (moving)
+                    dynamicDirty = true;
+                else
+                    invalidateShadowMap();
                 if (!node.worldVisible)
                 {
                     revisions[i] = node.revision;
@@ -213,6 +256,22 @@ namespace Eugenix::Vulkan::Tutorial
                 revisions[i] = node.revision;
                 transforms[i] = {node.world, vec4(normals[0], det < 0.f ? -1.f : 1.f),
                                  vec4(normals[1], 0), normals[2]};
+            }
+
+            if (partition)
+            {
+                for (const auto& object : objects)
+                {
+                    if (materials[object.material].transparent())
+                        continue;
+                    if (dynamicNodes[object.node])
+                        ++stats.dynamicCasters;
+                    else
+                        ++stats.staticCasters;
+                }
+                stats.split = stats.staticCasters && stats.dynamicCasters;
+                if (!stats.split && dynamicDirty)
+                    invalidateShadowMap();
             }
             return {};
         }

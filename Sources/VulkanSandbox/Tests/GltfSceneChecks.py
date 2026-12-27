@@ -499,6 +499,28 @@ def check_shadow_cache(exe, folder):
     print("Shadow reuse matches redraw during playback, camera LOD transitions and rotation", flush=True)
 
 
+def check_split_shadows(exe, folder):
+    path = folder / "lod.gltf"
+    # Every copy shares a single mesh/material batch. Only the centre subtree rotates.
+    for name, mode, slots in (("temporal", "--temporal-hiz", "2"), ("prepass", "--hiz", "1"),
+                              ("fixed", "--no-bindless", "2"), ("cpu", "--cpu-culling", "1")):
+        options = ("--grid", "--spin", "--shadow-lod", "--lod-smooth", mode, "--frames-in-flight", slots)
+        reference = render(exe, path, variant=f"-all-{name}", instances=72, options=options)
+        split = render(exe, path, variant=f"-split-{name}", instances=72, options=(*options, "--shadow-split"),
+                       expected=("glTF shadow cache | render | hits 0 | builds 1 |",
+                                 "glTF shadow cache | restore | hits 1 | builds 1 |",
+                                 "glTF shadow split | static 576 | dynamic 72 | restored 1"))
+        if difference(exe, reference, split, folder / f"split-{name}-diff.png", 0, 15)["changed"]:
+            raise RuntimeError(f"Static and dynamic shadows differ from redraw ({name})")
+
+    # A single subtree should keep the one-map path, with and without motion.
+    render(exe, path, variant="-only-dynamic", instances=72, options=("--shadow-split", "--spin"),
+           expected=("glTF shadow cache | render | hits 0 | builds 2 |",))
+    render(exe, path, variant="-only-static", instances=72, options=("--shadow-split",),
+           expected=("glTF shadow cache | reuse | hits 1 | builds 1 | shadow draws 0",))
+    print("Split shadow depth matches full redraw for 576 static and 72 rotating instances", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -524,6 +546,14 @@ def check_mixed(exe, folder):
     if difference(exe, cpu, temporal, folder / "mixed-temporal-diff.png", 0, 15)["changed"]:
         raise RuntimeError("Transparent tail after late rendering differs from CPU")
 
+    options = ("--grid", "--spin", "--temporal-hiz")
+    redraw = render(exe, path, variant="-redraw", meshes=3, materials=2, instances=3, options=options)
+    split = render(exe, path, variant="-split", meshes=3, materials=2, instances=3,
+                   options=(*options, "--shadow-split"),
+                   expected=("glTF shadow split | static 16 | dynamic 2 | restored 1",))
+    if difference(exe, redraw, split, folder / "mixed-split-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("Transparent tail differs with split shadow casters")
+
 
 if __name__ == "__main__":
     exe = Path(sys.argv[1]).resolve()
@@ -540,6 +570,7 @@ if __name__ == "__main__":
         check_lod_transitions(exe, folder)
         check_shadow_lod(exe, folder)
         check_shadow_cache(exe, folder)
+        check_split_shadows(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

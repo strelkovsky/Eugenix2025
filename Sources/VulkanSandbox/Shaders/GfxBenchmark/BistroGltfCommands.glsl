@@ -35,9 +35,19 @@ uint sourceOffset() { return (shadowSlices() + 2 * cameraSlices()) * config.x; }
 
 layout(push_constant) uniform CullPass
 {
-    layout(offset = 96) ivec4 mode; // x: 0 regular, 1 early, 2 late. z: first view (1 skips cached sun).
+    // x: regular / early / late, z: first view (1 skips cached sun), w: optional static command list.
+    layout(offset = 96) ivec4 mode;
 };
 #define resetHistory (mode.y != 0)
+const uint dynamicCaster = 0x80000000u;
+
+uint commandView()
+{
+    if (mode.x == 2)
+        return 2u;
+    uint row = uint(mode.z) + gl_WorkGroupID.y;
+    return row == 2 ? uint(mode.w) : row;
+}
 
 // Both passes compact blocks of 64 lanes in source order without subgroup size assumptions.
 shared uint masks[2];
