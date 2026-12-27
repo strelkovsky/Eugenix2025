@@ -134,7 +134,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             stats = {};
             EX_TRY(scene.update());
-            prepareCulling(app, scene);
+            prepareCulling(app, scene, view);
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
                                                        : 2 * scene.objects.size();
             const auto bytes = capacity * sizeof(InstancedScene::Transform);
@@ -153,6 +153,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (scene.stats.indirect)
                 EX_TRY(cullInstances(app, scene, view, sun));
             stats.triangles = stats.visibleTriangles = scene.stats.triangles;
+            stats.levels = scene.stats.levels;
             shadow.program.vertex = "BistroGltfShadow.vert";
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
@@ -440,6 +441,7 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                 {
                     scene.stats.visible += count;
+                    stats.levels[0] += count;
                     stats.draws += count / step;
                     stats.triangles += count * (range.count / 3);
                     stats.visibleTriangles = stats.triangles;

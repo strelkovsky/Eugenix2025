@@ -399,7 +399,7 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
-            key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz")
+            key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod")
         {
             if (!test || test->key != "84")
             {
@@ -413,6 +413,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.noBindless |= key == "--no-bindless";
             TestRunner::viewer.hiZ |= key == "--hiz";
             TestRunner::viewer.temporalHiZ |= key == "--temporal-hiz";
+            if (key == "--lod")
+                TestRunner::viewer.lodPixels = 1.f;
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")
@@ -479,6 +481,19 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--lod-pixels")
+        {
+            float pixels{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), pixels);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(pixels == 0.f || (pixels >= .01f && pixels <= 64.f)))
+            {
+                std::cerr << "Use 84 --lod-pixels 0 (off) or 0.01..64.\n";
+                return 2;
+            }
+            TestRunner::viewer.lodPixels = pixels;
+            continue;
+        }
         if (key == "--inspect" && !value.empty())
         {
             TestRunner::resource.name = value;

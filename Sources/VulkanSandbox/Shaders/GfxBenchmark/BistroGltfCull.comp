@@ -10,7 +10,7 @@ layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
 layout(std430, binding = 4) writeonly buffer Indirect { Command commands[]; };
 
 #ifdef TEMPORAL
-// Four disjoint slices: shadow, early, late, CPU input. History is indexed before compaction.
+// Shadow, early and late LOD lists, then CPU input. History is indexed before compaction.
 layout(std430, binding = 1) buffer Stream { Transform instances[]; };
 layout(std430, binding = 3) buffer Visibility { uint history[]; };
 #ifdef LATE
@@ -38,6 +38,28 @@ bool intersects(Batch batch, Transform t, uint view)
     return true;
 }
 
+uint selectLod(Batch batch, Transform t)
+{
+    if (batch.lodIndices.y == 0)
+        return 0;
+
+    // World AABB distance and an upper bound on the largest singular value of the
+    // transform. The Gram matrix also handles mirrored, non-uniform and sheared parents.
+    mat3 m = mat3(t.world);
+    vec3 extents = mat3(abs(m[0]), abs(m[1]), abs(m[2])) * batch.extents;
+    vec3 delta = abs(eyeLod.xyz - (t.world * batch.center).xyz) - extents;
+    float limit = length(max(delta, vec3(0))) * eyeLod.w;
+    if (limit <= 0.0)
+        return 0;
+
+    mat3 gram = transpose(m) * m;
+    vec3 sums = abs(gram[0]) + abs(gram[1]) + abs(gram[2]);
+    float scale = sqrt(max(max(sums.x, sums.y), sums.z));
+    if (batch.lodIndices.w != 0 && batch.lodErrors.y * scale <= limit)
+        return 2;
+    return batch.lodErrors.x * scale <= limit ? 1 : 0;
+}
+
 void main()
 {
     uint group = gl_WorkGroupID.x;
@@ -49,8 +71,10 @@ void main()
 #endif
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];
-    uint first = view * config.x + batch.range.x;
-    uint count = 0;
+    uint stride = lodStride();
+    // Shadow uses one transform slice. Early and late each own one slice per LOD.
+    uint first = (view == 0 ? 0u : 1u + (view - 1u) * stride) * config.x + batch.range.x;
+    uint counts[3] = uint[3](0, 0, 0);
     for (uint base = 0; base < batch.range.y; base += 64)
     {
         uint index = batch.range.x + base + lane;
@@ -58,7 +82,7 @@ void main()
         Transform t;
         if (valid)
 #ifdef TEMPORAL
-            t = instances[3 * config.x + index];
+            t = instances[(1 + 2 * stride) * config.x + index];
 #else
             t = candidates[index];
 #endif
@@ -77,7 +101,16 @@ void main()
         if (view == 1 && keep && !resetHistory)
             keep = history[index] != 0;
 #endif
-        uint target = first + compactIndex(keep, count);
+        // Each candidate updates temporal history once, before partitioning the draw list.
+        uint level = keep && view != 0 && stride > 1 ? selectLod(batch, t) : 0;
+        uint target = 0;
+        uint levels = view == 0 || batch.lodIndices.y == 0 ? 1u : stride;
+        for (uint i = 0; i < levels; ++i)
+        {
+            uint rank = compactIndex(keep && level == i, counts[i]);
+            if (level == i)
+                target = first + i * config.x + rank;
+        }
         if (keep)
         {
             t.materialIndex = batch.materialIndex;
@@ -89,12 +122,18 @@ void main()
         }
     }
 
-#ifdef LATE
-    // The last slice records the pre-occlusion population for delayed CPU statistics only.
     if (lane == 0)
+    {
+#ifdef LATE
+        // Frustum statistics are per source batch, independent of the selected level.
         commands[3 * config.y + group] = Command(0, frustumCount, 0, 0, 0);
 #endif
-    // Always replace the whole command, including an empty batch after a camera cut.
-    if (lane == 0)
-        commands[view * config.y + group] = Command(batch.range.w, count, batch.range.z, 0, first);
+        // Always clear unused slots too, including after camera cuts and LOD changes.
+        for (uint i = 0; i < stride; ++i)
+        {
+            uvec2 range = i == 0 ? batch.range.zw : i == 1 ? batch.lodIndices.xy : batch.lodIndices.zw;
+            uint start = first + (view == 0 ? 0 : i * config.x);
+            commands[view * config.y + group * stride + i] = Command(range.y, counts[i], range.x, 0, start);
+        }
+    }
 }

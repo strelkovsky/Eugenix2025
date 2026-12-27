@@ -54,6 +54,7 @@ void buildBatches(InstancedScene& scene)
     auto& gpu = scene.gpu;
     gpu.nodes.clear();
     gpu.batches.clear();
+    gpu.hasLods = false;
     gpu.transparent.clear();
     gpu.completed = {};
     gpu.historyValid = false;
@@ -76,8 +77,11 @@ void buildBatches(InstancedScene& scene)
             gpu.nodes.push_back(item.dataIndex);
 
         const auto& range = scene.ranges[batch.front().mesh];
+        const auto& [one, two] = range.lods;
+        gpu.hasLods |= one.count != 0;
         gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, batch.front().material,
-                               {first, uint32_t(gpu.nodes.size()) - first, range.first, range.count}});
+                               {first, uint32_t(gpu.nodes.size()) - first, range.first, range.count},
+                               {one.first, one.count, two.first, two.count}, {one.error, two.error, 0, 0}});
     }
     gpu.submitted = plan.submitted;
     gpu.ordered = plan.ordered;
@@ -126,7 +130,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneVie
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
-    const auto bytes = gpu.nodes.size() * sizeof(InstancedScene::Transform);
+    const auto bytes = scene.stats.lodStride * gpu.nodes.size() * sizeof(InstancedScene::Transform);
     if (!gpu.filtered || gpu.filtered->size() < bytes)
         EX_ASSIGN(gpu.filtered, app.frameStorage(bytes));
 
@@ -141,7 +145,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneVie
     auto bound = app.bindDraw(cameraDepth.program, inputs);
     if (bound)
     {
-        // The middle slice contains the current frustum survivors, including empty batches.
+        // The middle slice contains the current frustum survivors, including empty LOD slots.
         app.issueIndirect(app.cmd, gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
         ++app._stats.drawCalls;
     }
@@ -194,13 +198,13 @@ Result<> cullLate(RasterLesson& app, InstancedScene& scene)
                       .auxiliary = gpu.commands, .textures = {scene.occlusion.pyramid}, .constants = gpu.constants,
                       .storageAccess = {Access::ReadWrite, Access::Input, Access::ReadWrite, Access::Target},
                       .sync = ComputeSync::IndirectInstances};
-    EX_TRY(app.dispatch("BistroGltfLate.comp", late, pass, scene.stats.commands));
+    EX_TRY(app.dispatch("BistroGltfLate.comp", late, pass, uint32_t(gpu.batches.size())));
     EX_TRY(compactCommands(app, scene, pass, 1));
     gpu.historyValid = true;
     return {};
 }
 
-void prepareCulling(RasterLesson& app, InstancedScene& scene)
+void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& view)
 {
     auto& gpu = scene.gpu;
     const auto& queue = app._stats.queue;
@@ -217,13 +221,22 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene)
         return;
     }
 
-    scene.stats.commands = uint32_t(gpu.batches.size());
-    scene.stats.bindless = scene.bindless && scene.supportsBindless() && scene.stats.commands <= gpu.maxDraws;
-    scene.stats.hiZ = scene.stats.bindless && scene.hiZ && scene.supportsHiZ() && queue.frustumCulling;
-    // Keep the full prepass available when a single binding cannot fit all four slices.
+    auto& stats = scene.stats;
     const auto capacity = gpu.maxStorageRange / sizeof(InstancedScene::Transform);
-    scene.stats.temporal = scene.stats.hiZ && scene.temporalHiZ &&
-                           4 * gpu.nodes.size() + gpu.transparent.size() <= capacity;
+    const auto groups = uint32_t(gpu.batches.size());
+    stats.bindless = scene.bindless && scene.supportsBindless() && groups <= gpu.maxDraws;
+    stats.hiZ = stats.bindless && scene.hiZ && scene.supportsHiZ() && queue.frustumCulling;
+    stats.temporal = stats.hiZ && scene.temporalHiZ &&
+                     4 * gpu.nodes.size() + gpu.transparent.size() <= capacity;
+
+    // Retain the requested visibility path if the device cannot fit three commands per batch.
+    const auto transforms = (stats.temporal ? 8 : 4) * gpu.nodes.size() + gpu.transparent.size();
+    const float tolerance = view.focalPixels > 0 ? view.pixelBudget / view.focalPixels : 0.f;
+    if (gpu.hasLods && tolerance > 0 && std::isfinite(tolerance) && transforms <= capacity &&
+        (!stats.bindless || groups <= gpu.maxDraws / 3) &&
+        (!stats.hiZ || stats.temporal || groups <= gpu.maxGroups / 3))
+        stats.lodStride = 3;
+    stats.commands = groups * stats.lodStride;
 }
 
 Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const Sun& sun)
@@ -233,6 +246,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     auto& gpu = scene.gpu;
     auto& queue = app._stats.queue;
     const auto count = scene.stats.commands;
+    const auto groups = uint32_t(gpu.batches.size());
     const auto candidates = uint32_t(gpu.nodes.size());
     const bool temporal = scene.stats.temporal;
     if (!temporal || app._cameraCut)
@@ -246,8 +260,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     }
     if (!temporal && (!gpu.input || gpu.input->size() < candidates * sizeof(Transform)))
         EX_ASSIGN(gpu.input, app.frameStorage(candidates * sizeof(Transform)));
-    if (!gpu.groups || gpu.groups->size() < count * sizeof(Batch))
-        EX_ASSIGN(gpu.groups, app.frameStorage(count * sizeof(Batch)));
+    if (!gpu.groups || gpu.groups->size() < groups * sizeof(Batch))
+        EX_ASSIGN(gpu.groups, app.frameStorage(groups * sizeof(Batch)));
 
     // Temporal rendering keeps separate shadow, early and late lists plus a frustum count per batch.
     const auto slices = temporal ? 4u : scene.stats.hiZ ? 3u : 2u;
@@ -261,15 +275,15 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     // Frame storage rotates after submission. This slot's fence has signalled before render().
     auto& slot = gpu.completed[app._frameIndex];
     scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless && slot.hiZ == scene.stats.hiZ &&
-                           slot.temporal == temporal;
+                           slot.temporal == temporal && slot.lodStride == scene.stats.lodStride;
     scene.stats.seeded = scene.stats.feedback && slot.seeded;
     if (!slot.ready)
-        EX_TRY(gpu.groups->write(gpu.batches.data(), count * sizeof(Batch)));
+        EX_TRY(gpu.groups->write(gpu.batches.data(), groups * sizeof(Batch)));
 
     std::span<Transform> input;
     EX_ASSIGN(input, (temporal ? scene.stream : gpu.input)->mapped<Transform>());
     if (temporal)
-        input = input.subspan(3 * candidates, candidates);
+        input = input.subspan(scene.streamTail() - candidates, candidates);
     uint32_t active = 0;
     for (uint32_t i = 0; i < candidates; ++i)
     {
@@ -288,13 +302,15 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         Math::Frustum::Planes shadow, camera;
         glm::uvec4 config;
         mat4 cameraVP;
+        vec4 eyeLod;
     };
-    static_assert(sizeof(Cull) == 272);
+    static_assert(sizeof(Cull) == 288);
     const Cull params{Math::Frustum::ExtractPlanes(sun.viewProjection, Math::Frustum::NearZO),
                       queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                            : Math::Frustum::Planes{},
                       {candidates, count, scene.stats.hiZ ? app.extent.width : 0u,
-                       scene.stats.hiZ ? app.extent.height : 0u}, view.stableVP};
+                       scene.stats.hiZ ? app.extent.height : 0u}, view.stableVP,
+                      {view.eye, scene.stats.lodStride > 1 ? view.pixelBudget / view.focalPixels : 0.f}};
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
@@ -305,7 +321,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                           .storageAccess = {temporal ? Access::ReadWrite : Access::Input, Access::Input,
                                             temporal ? Access::Input : Access::Target, Access::Target},
                           .sync = ComputeSync::IndirectInstances};
-    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp", bindings, pass, count, 2));
+    EX_TRY(app.dispatch(temporal ? "BistroGltfEarly.comp" : "BistroGltfCull.comp", bindings, pass, groups, 2));
 
     if (scene.stats.bindless)
     {
@@ -375,11 +391,25 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                 cameraDraw(draw);
             stats.late = stats.visible - stats.early;
         }
+        // Compaction removes the level slot. Inspect uncompressed camera commands after the fence.
+        if (stats.lodStride > 1)
+        {
+            std::span<VkDrawIndexedIndirectCommand> source;
+            EX_ASSIGN(source, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
+            const auto first = slot.hiZ && !temporal ? 2 * count : count;
+            const auto camera = source.subspan(first, temporal ? 2 * count : count);
+            for (size_t i = 0; i < camera.size(); ++i)
+                stats.levels[i % stats.lodStride] += camera[i].instanceCount;
+            if (stats.levels[0] + stats.levels[1] + stats.levels[2] != stats.visible)
+                return fail(ErrorKind::InvalidState, "glTF LOD and draw counts differ");
+        }
+        else
+            stats.levels[0] = stats.visible;
         if (slot.hiZ)
         {
             std::span<VkDrawIndexedIndirectCommand> frustum;
             EX_ASSIGN(frustum, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
-            for (const auto& draw : frustum.subspan(temporal ? 3 * count : count, count))
+            for (const auto& draw : frustum.subspan(temporal ? 3 * count : count, temporal ? groups : count))
             {
                 stats.depthInstances += draw.instanceCount;
                 if (!temporal)
@@ -398,7 +428,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     else if (!scene.stats.bindless)
         app._stats.draws += 2 * count;
     slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ,
-            temporal, temporal && !gpu.historyValid, active};
+            temporal, temporal && !gpu.historyValid, active, scene.stats.lodStride};
     return {};
 }
 
@@ -439,9 +469,10 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
     // Material descriptors and push constants are shared by all commands in a run.
     for (uint32_t first = 0; first < count;)
     {
-        const auto material = gpu.batches[first].materialIndex;
+        const auto material = gpu.batches[first / scene.stats.lodStride].materialIndex;
         uint32_t end = first + 1;
-        while (end < count && gpu.batches[end].materialIndex == material && end - first < gpu.maxDraws)
+        while (end < count && end - first < gpu.maxDraws &&
+               gpu.batches[end / scene.stats.lodStride].materialIndex == material)
             ++end;
 
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));

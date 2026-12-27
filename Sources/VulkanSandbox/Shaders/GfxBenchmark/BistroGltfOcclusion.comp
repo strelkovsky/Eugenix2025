@@ -14,18 +14,20 @@ void main()
 {
     uint group = gl_WorkGroupID.x;
     uint lane = gl_LocalInvocationID.x;
-    Batch batch = batches[group];
+    Batch batch = batches[group / lodStride()];
     Command draw = commands[config.y + group];
+    // Remove the shadow slice but retain the LOD slice used by the depth prepass.
+    uint first = draw.firstInstance - config.x;
     uint count = 0;
     for (uint base = 0; base < draw.instanceCount; base += 64)
     {
         uint index = draw.firstInstance + base + lane;
         bool keep = base + lane < draw.instanceCount && !occluded(batch, candidates[index]);
-        uint target = batch.range.x + compactIndex(keep, count);
+        uint target = first + compactIndex(keep, count);
         if (keep)
             visible[target] = candidates[index];
     }
     // Preserve the frustum list for statistics and the independent sun list for shadow rendering.
     if (lane == 0)
-        commands[2 * config.y + group] = Command(draw.indexCount, count, draw.firstIndex, 0, batch.range.x);
+        commands[2 * config.y + group] = Command(draw.indexCount, count, draw.firstIndex, 0, first);
 }

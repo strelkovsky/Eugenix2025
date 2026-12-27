@@ -91,6 +91,29 @@ namespace Eugenix::Vulkan::Tutorial
                     return fail(ErrorKind::Asset, "Invalid glTF index");
                 data.indices.push_back(base + index);
             }
+
+            // All levels share the original vertices. Preserve LOD0 for shadows, transparency and CPU draws.
+            auto& lods = scene.ranges.back().lods;
+            bool overflow = false;
+            const auto generated = Geometry::GenerateLods(
+                std::span(mesh.vertices), mesh.indices, true,
+                [&](size_t i, std::span<const uint32_t> indices, float error)
+                {
+                    if (indices.size() > UINT32_MAX - data.indices.size())
+                    {
+                        overflow = true;
+                        return;
+                    }
+                    lods[i] = {uint32_t(data.indices.size()), uint32_t(indices.size()), error};
+                    scene.lodIndexCount += uint32_t(indices.size());
+                    for (auto index : indices)
+                        data.indices.push_back(base + index);
+                },
+                Geometry::LodErrorMode::Clamped, Geometry::LodGeneration::Progressive);
+            if (!generated)
+                return fail(ErrorKind::Asset, generated.error());
+            if (overflow)
+                return fail(ErrorKind::Asset, "glTF LOD index buffer exceeds 32-bit addressing");
         }
         for (const auto& instance : source.instances)
         {

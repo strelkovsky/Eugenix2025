@@ -10,6 +10,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
+            float lodPixels{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
@@ -17,8 +18,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         GltfViewerApp(const char* title, int frames, const Options& options)
             : RasterLesson(title, frames), _grid(options.grid), _spin(options.spin),
-              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless), _requestHiZ(options.hiZ || options.temporalHiZ),
-              _requestTemporal(options.temporalHiZ),
+              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
+              _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
+              _lod(options.lodPixels > 0), _lodPixels(_lod ? options.lodPixels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -80,7 +82,8 @@ namespace Eugenix::Vulkan::Tutorial
             _images = scene->images.size();
             std::printf("glTF scene | %zu nodes | %zu meshes | %zu instances | %zu materials | %zu images\n",
                         scene->nodes.size(), _scene.ranges.size(), _scene.objects.size(), _scene.materials.size(), _images);
-            std::printf("glTF geometry | %u vertices | %u indices\n", _scene.vertexCount, _scene.indexCount);
+            std::printf("glTF geometry | %u vertices | %u indices | %u extra LOD indices\n",
+                        _scene.vertexCount, _scene.indexCount - _scene.lodIndexCount, _scene.lodIndexCount);
             return {};
         }
 
@@ -114,7 +117,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), .02f, 100.f);
             const SceneView view{.stableVP = projection * _camera.CalculateViewMatrix(),
-                                 .eye = _camera.getCameraPosition()};
+                                 .eye = _camera.getCameraPosition(),
+                                 .focalPixels = .5f * height() * std::abs(projection[1][1]),
+                                 .pixelBudget = _lod ? _lodPixels : 0.f};
             const auto angle = radians(_azimuth);
             const auto sun = normalize(vec3(cos(angle), _elevation, sin(angle)));
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
@@ -142,6 +147,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (stats.temporal)
                     std::printf("glTF temporal | early %u | late %u | late commands %u\n",
                                 stats.early, stats.late, stats.lateCommands);
+                std::printf("glTF LOD | enabled %d | budget %.3f px | levels %u/%u/%u | triangles %u\n",
+                            int(stats.lodStride > 1), view.pixelBudget, _draws.levels[0], _draws.levels[1],
+                            _draws.levels[2], _draws.triangles);
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -335,6 +343,19 @@ namespace Eugenix::Vulkan::Tutorial
                 if (stats.indirect)
                     ImGui::TextDisabled(stats.feedback ? "GPU visibility delayed by %u frame(s)" : "Waiting for GPU counters",
                                         frameCount());
+                ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.lodIndexCount);
+                ImGui::Checkbox("GPU LOD", &_lod);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(145);
+                ImGui::SliderFloat("Error (px)", &_lodPixels, .01f, 64.f, "%.2f",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Higher pixel budgets allow coarser meshes. Shadows and transparency use LOD0.");
+                ImGui::EndDisabled();
+                if (_lod && stats.lodStride == 1)
+                    ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
+                else if (_lod && stats.feedback)
+                    ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
                 ImGui::Text("Camera   draws %u   visible %u", _draws.draws, stats.visible);
                 ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
                 ImGui::TextDisabled("%u triangles  /  %zu nodes updated", _draws.triangles, stats.changedNodes);
@@ -367,6 +388,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
+        bool _lod{};
+        float _lodPixels{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

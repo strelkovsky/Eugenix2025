@@ -4,6 +4,8 @@ struct Batch
     vec3 extents;
     uint materialIndex;
     uvec4 range; // first candidate, candidate count, first index, index count
+    uvec4 lodIndices; // (first, count) for each simplified level
+    vec4 lodErrors;  // xy: local-space errors
 };
 
 struct Command
@@ -16,9 +18,15 @@ struct Command
 layout(std140, binding = 0) uniform Cull
 {
     vec4 planes[12]; // shadow (ZO), camera (NO)
-    uvec4 config;    // candidates, batches, Hi-Z viewport width and height (zero when disabled)
+    uvec4 config;    // candidates, command capacity per view, Hi-Z viewport width and height (zero when disabled)
     mat4 cameraVP;
+    vec4 eyeLod;     // world-space eye, pixel budget / focal length in pixels
 };
+
+uint lodStride()
+{
+    return eyeLod.w > 0.0 ? 3u : 1u;
+}
 
 layout(push_constant) uniform CullPass
 {

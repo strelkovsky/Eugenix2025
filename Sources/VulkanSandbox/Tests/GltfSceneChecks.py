@@ -85,7 +85,7 @@ def layers(folder, reverse):
 
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
-           instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=()):
+           instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -112,6 +112,11 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
+        if lod and "GPU supported 1" in log:
+            status = next(line for line in log.splitlines() if "glTF LOD |" in line)
+            print(status, flush=True)
+            shadow_draws = 1 if "multi-draw 1" in log else 3
+            expected += ("glTF LOD | enabled 1", f"levels {lod} |", f"| shadow {shadow_draws}/{instances}")
         if hiz:
             status = next(line for line in log.splitlines() if "glTF Hi-Z |" in line)
             print(status, flush=True)
@@ -297,6 +302,70 @@ def check_occlusion(exe, folder):
             raise RuntimeError(f"Expected visible change after {mode}")
 
 
+def lod_fixture(folder):
+    # One curved patch, shared by a large instance, a mirrored one and a row of smaller copies.
+    path = fixture(folder, "lod.gltf")
+    data = json.loads(path.read_text())
+    n = 16
+    uv = [(x / n, y / n) for y in range(n + 1) for x in range(n + 1)]
+    vertices = b"".join(struct.pack("<3f", x - .5, y - .5, (x - .5)**2 + (y - .5)**2) for x, y in uv)
+    coords = b"".join(struct.pack("<2f", *p) for p in uv)
+    indices = bytearray()
+    for y in range(n):
+        for x in range(n):
+            i = y * (n + 1) + x
+            indices.extend(struct.pack("<6H", i, i + 1, i + n + 2, i, i + n + 2, i + n + 1))
+    blob = vertices + coords + indices
+    (folder / "lod.bin").write_bytes(blob)
+    data["buffers"] = [{"uri": "lod.bin", "byteLength": len(blob)}]
+    data["bufferViews"] = [{"buffer": 0, "byteOffset": start, "byteLength": len(part)}
+                           for start, part in [(0, vertices), (len(vertices), coords),
+                                               (len(vertices) + len(coords), indices)]]
+    data["accessors"][0].update(count=len(uv), max=[.5, .5, .5])
+    data["accessors"][1]["count"] = len(uv)
+    data["accessors"].append({"bufferView": 2, "componentType": 5123, "count": n * n * 6, "type": "SCALAR"})
+    data["meshes"][0]["primitives"][0]["indices"] = 2
+    data["nodes"] = [{"mesh": 0, "translation": [-.55, 0, 0]},
+                     {"mesh": 0, "translation": [.35, 0, 0], "scale": [-.5, .4, .5]}]
+    data["nodes"].extend({"mesh": 0, "translation": [.8 + .04 * x, .04 * (y - 4), 0],
+                          "scale": [.034, .034, .034]} for x in range(7) for y in range(10))
+    data["scenes"][0]["nodes"] = list(range(len(data["nodes"])))
+    path.write_text(json.dumps(data))
+    return path
+
+
+def check_lod(exe, folder):
+    path = lod_fixture(folder)
+
+    def shot(name, *options, levels=None, cpu=False):
+        return render(exe, path, variant=f"-{name}", instances=72, commands=0 if cpu else 3,
+                      options=options, lod=levels)
+
+    reference = shot("cpu", "--cpu-culling", "--lod", cpu=True)
+    full = shot("full", "--lod-pixels", ".01", levels="72/0/0")
+    if difference(exe, reference, full, folder / "lod-full-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("LOD0 differs from CPU geometry")
+
+    # The same batch spans two workgroup iterations and all three LODs.
+    mixed = shot("mixed", "--lod-pixels", "1.5", levels="1/1/70")
+    for mode in ("--no-bindless", "--hiz", "--temporal-hiz"):
+        result = shot(mode[2:], "--lod-pixels", "1.5", mode, "--frames-in-flight", "2", levels="1/1/70")
+        if difference(exe, mixed, result, folder / f"lod{mode}.png", 0, 15)["changed"]:
+            raise RuntimeError(f"GPU LOD partition differs with {mode}")
+
+    # Reuse the same slots while the camera retreats. Both high-detail commands must become empty.
+    camera = folder / "lod.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 0 18 -90 0 0 1\n1 0 0 18 -90 0 0 0\n")
+    playback = ("--camera-play", camera, "--fps", "60")
+    far = shot("far", "--lod-pixels", "1.5", *playback, levels="0/0/72")
+    camera.write_text("EugenixCamera 1 84 4\n0 0 0 4.65 -90 0 0 1\n.06 0 0 4.65 -90 0 0 0\n"
+                      ".10 0 0 18 -90 0 0 0\n1 0 0 18 -90 0 0 0\n")
+    moved = shot("moved", "--temporal-hiz", "--lod-pixels", "1.5", *playback, "--frames-in-flight", "2",
+                 levels="1/1/70")
+    if difference(exe, far, moved, folder / "lod-motion.png", 0, 15)["changed"]:
+        raise RuntimeError("Stale draw or incorrect LOD after camera movement")
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -334,6 +403,7 @@ if __name__ == "__main__":
         check_mixed(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
+        check_lod(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

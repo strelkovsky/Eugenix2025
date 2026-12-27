@@ -13,6 +13,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             uint32_t first, count;
             Math::BoundingBox bounds;
+            Geometry::MeshLods lods{};
         };
 
         struct Object
@@ -36,13 +37,15 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<SceneMaterial> materials;
         std::vector<Range> ranges;
         Mesh mesh;
-        uint32_t vertexCount{}, indexCount{};
+        uint32_t vertexCount{}, indexCount{}, lodIndexCount{};
 
         struct Stats
         {
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
+            uint32_t lodStride{1};
+            std::array<uint32_t, 3> levels{};
             uint32_t cameraCommands{}, shadowCommands{};
             uint32_t depthInstances{}, occluded{};
             uint32_t early{}, late{}, lateCommands{};
@@ -75,16 +78,22 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         friend class SceneRenderer;
 
-        uint32_t streamTail() const { return (stats.temporal ? 4u : 2u) * uint32_t(gpu.nodes.size()); }
+        // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
+        uint32_t streamTail() const
+        {
+            return (1 + stats.lodStride) * (stats.temporal ? 2 : 1) * uint32_t(gpu.nodes.size());
+        }
 
         struct alignas(16) Batch
         {
             vec4 center;
             vec3 extents;
             uint32_t materialIndex;
-            glm::uvec4 range;
+            glm::uvec4 range, lodIndices;
+            vec4 lodErrors;
         };
-        static_assert(offsetof(Batch, materialIndex) == 28 && sizeof(Batch) == 48);
+        static_assert(offsetof(Batch, materialIndex) == 28 && offsetof(Batch, lodIndices) == 48 &&
+                      offsetof(Batch, lodErrors) == 64 && sizeof(Batch) == 80);
         static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
         struct Indirect
@@ -92,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Slot
             {
                 bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
-                uint32_t active{};
+                uint32_t active{}, lodStride{};
             };
 
             size_t objectCount{};
@@ -106,7 +115,7 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* input{};
             Buffer* commands{};
             Buffer* materialTable{};
-            bool depthPyramid{};
+            bool depthPyramid{}, hasLods{};
             Buffer* filtered{};
             Buffer* compacted{};
             Buffer* counts{};
@@ -116,7 +125,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
         } gpu;
 
-        // Shadow and camera lists, plus late list and original candidates in temporal mode.
+        // Shadow and camera lists, plus late lists and original candidates in temporal mode.
         // CPU-sorted transparent instances always follow the GPU slices.
         Buffer* stream{};
         std::vector<Transform> transforms;
