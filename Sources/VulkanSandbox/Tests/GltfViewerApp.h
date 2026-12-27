@@ -242,6 +242,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _environment.clouds.noiseReady = false;
             if (changed.contains("BistroBRDF.comp"))
                 _environment.brdfReady = false;
+            if (changed.contains("BistroCloudShadow.frag"))
+                _environment.clouds.cachedShadow.reset();
             _environment.invalidateProbes();
             _reflections.resetHistory();
             _antialiasing.resetHistory();
@@ -264,6 +266,8 @@ namespace Eugenix::Vulkan::Tutorial
                     list.add("glTF sky view LUT", _environment.skyView);
                 if (_environment.clouds.noiseReady)
                     list.add("glTF cloud noise", _environment.clouds.noise);
+                if (_environment.clouds.cachedShadow)
+                    list.add("glTF cloud shadow transmission", _environment.clouds.shadow);
                 if (_environment.clouds.layer)
                     list.add("glTF cloud scattering and transmission", _environment.clouds.layer);
                 list.add("glTF environment", _environment.source);
@@ -368,6 +372,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        vec3 sunDirection() const
+        {
+            const auto angle = radians(_azimuth);
+            return normalize(vec3(cos(angle), _elevation, sin(angle)));
+        }
+
         Result<> drawSample() override
         {
             // Spin marks its subtree temporarily. Preserve explicit mobility on stop or selection change.
@@ -388,8 +398,7 @@ namespace Eugenix::Vulkan::Tutorial
                                  .eye = _camera.getCameraPosition(),
                                  .focalPixels = .5f * height() * std::abs(projection[1][1]),
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
-            const auto angle = radians(_azimuth);
-            const auto sun = normalize(vec3(cos(angle), _elevation, sin(angle)));
+            const auto sun = sunDirection();
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
@@ -416,6 +425,7 @@ namespace Eugenix::Vulkan::Tutorial
             _environment.yaw = radians(_yaw);
             _environment.clouds.visible = _showSky && !maskView() && !(_taa && _taaWeights);
             const auto noiseBuilds = _environment.clouds.builds;
+            const auto shadowBuilds = _environment.clouds.shadowBuilds;
             if (!_ibl || !_ssr || bake)
                 _reflections.resetHistory();
             if (!_gtao || bake)
@@ -432,7 +442,15 @@ namespace Eugenix::Vulkan::Tutorial
             if (clouds.builds != noiseBuilds)
                 std::printf("glTF clouds | cover %.3f | density %.4f | wind %.2f | shadows %d | noise builds %u | layer %ux%u\n",
                             clouds.coverage, clouds.density, _cloudSpeed, int(clouds.shadows), clouds.builds,
-                            clouds.layer->extent.width, clouds.layer->extent.height);
+                            clouds.visible ? clouds.layer->extent.width : 0u,
+                            clouds.visible ? clouds.layer->extent.height : 0u);
+            if (clouds.shadowBuilds != shadowBuilds)
+                std::printf("glTF cloud shadow | builds %u | map %ux%u | center %.0f %.0f\n", clouds.shadowBuilds,
+                            clouds.shadow->extent.width, clouds.shadow->extent.height,
+                            clouds.cachedShadow->center.x, clouds.cachedShadow->center.y);
+            if (!_reported && _volumetrics && _volume.shafts() > 0.f)
+                std::printf("glTF god rays | strength %.2f | cloud map %d\n", _volume.shafts(),
+                            int(clouds.shadowBuilds != shadowBuilds));
             if (_ao.targets.frames == 1)
                 std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
             if (_ao.targets.frames == 2)
@@ -946,6 +964,15 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Height falloff", &_volume.falloff, 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Anisotropy", &_volume.anisotropy, -.8f, .85f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::Checkbox("Volume shadows", &_volume.shadows);
+                    ImGui::Checkbox("God rays", &_volume.godRays);
+                    if (_volume.godRays)
+                    {
+                        ImGui::SliderFloat("Shaft strength", &_volume.shaftStrength, 0.f, 2.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        if (_ibl && _environment.cloudy() && _environment.clouds.shadows &&
+                            _volume.projectClouds(sunDirection()))
+                            ImGui::TextDisabled("Cloud shadow map   512 x 512   builds %u", _environment.clouds.shadowBuilds);
+                    }
                     int view = int(_volume.view);
                     if (ImGui::Combo("Volume view", &view, "Scene\0In-scattering\0Transmittance\0Sun visibility\0"))
                     {

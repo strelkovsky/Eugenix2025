@@ -32,6 +32,19 @@ struct CloudLayer
     bool noiseReady{};
     uint32_t builds{};
 
+    // A tile moves with the wind. Its contents depend only on this snapped
+    // light-space centre and on the shape and lighting of the cloud deck.
+    struct ShadowKey
+    {
+        vec2 center;
+        vec3 sun;
+        float coverage, density;
+        bool operator==(const ShadowKey&) const = default;
+    };
+    std::optional<ShadowKey> cachedShadow;
+    Texture* shadow{};
+    uint32_t shadowBuilds{};
+
     vec4 parameters() const { return {coverage, offset, density}; }
 };
 
@@ -141,7 +154,8 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
     return {};
 }
 
-static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun)
+static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun,
+                             bool projectShadows)
 {
     auto& c = env.clouds;
     if (!env.physicalSky || !c.enabled)
@@ -149,7 +163,7 @@ static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneVie
     if (!(c.coverage >= 0.f && c.coverage <= 1.f && c.density > 0.f && c.density <= .08f &&
           std::isfinite(c.offset.x) && std::isfinite(c.offset.y)))
         return fail(ErrorKind::InvalidState, "Invalid physical sky cloud parameters");
-    if (!c.visible || c.coverage == 0.f)
+    if ((!c.visible && !projectShadows) || c.coverage == 0.f)
         return {};
 
     if (!c.noiseReady)
@@ -166,9 +180,12 @@ static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneVie
             return generated;
         app.sample(c.noise);
         c.noiseReady = true;
+        c.cachedShadow.reset();
         ++c.builds;
     }
 
+    if (!c.visible)
+        return {};
     if (!c.layer)
     {
         const VkExtent2D half{(app.extent.width + 1) / 2, (app.extent.height + 1) / 2};

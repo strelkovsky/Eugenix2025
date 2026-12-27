@@ -406,7 +406,7 @@ int main(int argc, char** argv)
             key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
-            key == "--volumetrics" || key == "--volume-no-shadows" ||
+            key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -432,7 +432,8 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
-            TestRunner::viewer.volumetrics |= key == "--volumetrics" || key == "--volume-no-shadows";
+            TestRunner::viewer.volume.godRays |= key == "--god-rays";
+            TestRunner::viewer.volumetrics |= key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays";
             if (key == "--volume-no-shadows")
                 TestRunner::viewer.volume.shadows = false;
             TestRunner::viewer.contacts |= key == "--contact-shadows" || key == "--contact-view";
@@ -588,6 +589,21 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--shaft-strength")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(strength >= 0.f && strength <= 2.f))
+            {
+                std::cerr << "Use 84 --shaft-strength 0..2.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.volumetrics = viewer.volume.godRays = true;
+            viewer.volume.shaftStrength = strength;
             continue;
         }
         if (key == "--volume-view")

@@ -4,7 +4,8 @@ static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, boo
 {
     if (!(volume.density >= 0.f && volume.density <= 1.f && volume.range > 0.f && volume.range <= 40.f &&
           volume.falloff >= 0.f && volume.falloff <= 4.f &&
-          volume.anisotropy >= -.8f && volume.anisotropy <= .85f))
+          volume.anisotropy >= -.8f && volume.anisotropy <= .85f &&
+          volume.shafts() >= 0.f && volume.shafts() <= 2.f))
         return fail(ErrorKind::InvalidState, "Invalid volumetric lighting parameters");
 
     auto& t = volume.targets;
@@ -18,16 +19,56 @@ static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, boo
     return {};
 }
 
+static Result<> prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& p)
+{
+    const auto sun = vec3(p.sun);
+    const auto right = normalize(cross(vec3(0, 1, 0), sun));
+    const auto up = cross(sun, right);
+    constexpr float scale = 64.f; // gltfCloudScale in BistroClouds.glsl
+    const auto origin = p.eye * scale - vec3(clouds.offset.x, 0.f, clouds.offset.y);
+    // The full ray travels up to 1150 m. Snap by 128 texels so a recenter
+    // leaves all overlapping samples on the same lattice.
+    constexpr float span = 4096.f, step = span / 4.f;
+    const auto center = round(vec2(dot(origin, right), dot(origin, up)) / step) * step;
+    p.shafts = vec4(p.shafts.x, center, span);
+    const CloudLayer::ShadowKey key{center, sun, clouds.coverage, clouds.density};
+    if (clouds.cachedShadow == key)
+        return {};
+
+    if (!clouds.shadow)
+        EX_ASSIGN(clouds.shadow, app.persistentTexture({512, 512}, VK_FORMAT_R16_SFLOAT));
+
+    Inputs inputs{.textures = {nullptr, clouds.noise}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    app.begin({clouds.shadow});
+    auto projected = app.fullscreen("BistroCloudShadow.frag", inputs);
+    app.end();
+    if (!projected)
+        return projected;
+    app.sample(clouds.shadow);
+    clouds.cachedShadow = key;
+    ++clouds.shadowBuilds;
+    return {};
+}
+
 static Result<> resolveVolume(RasterLesson& app, const VolumetricLighting& volume, Texture* depth,
-                              Texture* shadowMap, const TemporalAA* taa, Params p)
+                              Texture* shadowMap, const TemporalAA* taa, Environment* env, Params p)
 {
     const float phase = taa ? float(taa->targets.frames % 8) * .125f : 0.f;
     p.settings = {volume.range, phase, volume.density / .012f, float(volume.view)};
-    p.material = {float(volume.shadows), 0.f, volume.falloff, volume.anisotropy};
+    p.material = {float(volume.shadows), float(env && env->cloudy()), volume.falloff, volume.anisotropy};
 
     app.sampleTogether({depth, shadowMap});
     auto* visibility = volume.targets.visibility;
-    Inputs inputs{.textures = {depth, shadowMap}};
+    p.shafts = vec4(volume.shafts(), 0, 0, 0);
+    // Both volume shaders statically use binding 9. It is not sampled when span is zero.
+    auto* cloudMap = shadowMap;
+    if (env && p.clouds.x > 0.f && volume.projectClouds(vec3(p.sun)))
+    {
+        EX_TRY(prepareCloudShadow(app, env->clouds, p));
+        cloudMap = env->clouds.shadow;
+    }
+    Inputs inputs{.textures = {depth, shadowMap, nullptr, nullptr, cloudMap}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
     app.begin({visibility});
     auto traced = app.fullscreen("BistroGltfVolume.frag", inputs);

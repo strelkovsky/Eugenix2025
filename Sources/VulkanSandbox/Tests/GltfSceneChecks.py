@@ -127,6 +127,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                   for arg in options)
         if ibl and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
+        if "--god-rays" in options or "--shaft-strength" in options:
+            mapped = "glTF cloud shadow | builds 1 | map 512x512" in expected
+            if log.count("glTF cloud shadow |") != int(mapped):
+                raise RuntimeError(f"Unexpected cloud shadow rebuild ({variant}): {log[-1500:]}")
         temporal = any(arg in options for arg in ("--ssr-temporal", "--ssr-camera-only", "--motion-view"))
         if temporal or any(arg in options for arg in ("--ssr", "--ssr-view", "--ssr-spatial")):
             mode = "temporal" if temporal else "spatial" if "--ssr-spatial" in options else "off"
@@ -1075,6 +1079,52 @@ def check_clouds(exe, folder):
     print("Cloud coverage, motion, surface and volume shadows passed", flush=True)
 
 
+def check_god_rays(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = Path(__file__).parent / "Benchmark" / "GltfClouds.cam"
+
+    def capture(tag, *args, mapped=False, room=False):
+        options = ("--fps", "60", "--camera-play", camera, "--spin", *args)
+        if room:
+            options += ("--probe-room",)
+        expected = ("glTF cloud shadow | builds 1 | map 512x512",) if mapped else ()
+        return render(exe, path, variant="-shafts-" + tag, options=options, frame=19, expected=expected,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"shafts-{name}-diff.png", 0, 15)["changed"]
+
+    sky = ("--clouds", "--sun-azimuth", "-96", "--sun-elevation", "20", "--volume-density", ".009")
+    base = capture("base", *sky)
+    if changed(base, capture("zero", *sky, "--shaft-strength", "0"), "disabled"):
+        raise RuntimeError("Zero shaft strength changed stage 26")
+    combined = (*sky, "--god-rays", "--taa", "--csm", "--shadow-split")
+    full = capture("full", *combined, "--frames-in-flight", "2", mapped=True)
+    early = capture("early", *combined, "--temporal-hiz", "--frames-in-flight", "1", mapped=True)
+    if changed(full, early, "combined"):
+        raise RuntimeError("God rays depend on frame slot or temporal Hi-Z")
+
+    # Isolate the moving deck from geometry and extinction.
+    view = (*sky, "--god-rays", "--volume-no-shadows", "--volume-view")
+    mask = capture("mask", *view, "visibility", mapped=True)
+    open_sky = capture("open", *view, "visibility", "--cloud-no-shadows")
+    if changed(mask, open_sky, "shadows") < 1000:
+        raise RuntimeError("Cloud map did not occlude the light")
+    if changed(mask, capture("wind", *view, "visibility", "--cloud-speed", "115", mapped=True), "wind") < 1000:
+        raise RuntimeError("Cached cloud map ignored wind")
+    depth = capture("depth", *view, "transmittance", mapped=True)
+    if changed(depth, capture("unlit", *view, "transmittance", "--cloud-no-shadows"), "extinction"):
+        raise RuntimeError("Cloud occlusion changed extinction")
+    # The low sun must not divide by zero in the cloud projection.
+    capture("horizon", "--clouds", "--sun-elevation", "0", "--god-rays")
+
+    local = ("--god-rays", "--volume-view", "scatter", "--csm")
+    lit = capture("local", *local, room=True)
+    if changed(lit, capture("clear", *local, "--volume-no-shadows", room=True), "casters") < 100:
+        raise RuntimeError("God rays ignored geometry")
+    print("Light shafts, moving cloud map, geometry and frame-slot equivalence passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1174,6 +1224,7 @@ if __name__ == "__main__":
         check_volume(exe, folder)
         check_physical_sky(exe, folder)
         check_clouds(exe, folder)
+        check_god_rays(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

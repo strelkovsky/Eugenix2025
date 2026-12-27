@@ -151,7 +151,16 @@ namespace Eugenix::Vulkan::Tutorial
             enum class View { Scene, Scatter, Transmittance, Visibility };
             View view = View::Scene;
             float density = .085f, range = 6.f, falloff = .65f, anisotropy = .4f;
-            bool shadows = true;
+            bool shadows = true, godRays{};
+            float shaftStrength = 1.f;
+
+            float shafts() const { return godRays ? shaftStrength : 0.f; }
+
+            bool projectClouds(const vec3& sun) const
+            {
+                // A horizontal ray cannot intersect the cloud base from below.
+                return shafts() > 0.f && density > 0.f && sun.y >= .04f;
+            }
 
             struct Targets
             {
@@ -263,6 +272,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ScreenReflections::Filter filter;
                 vec4 ao, contacts, volume;
                 bool volumeShadows;
+                float shafts;
                 vec2 cloudLighting;
                 bool operator==(const Key&) const = default;
             };
@@ -385,7 +395,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (environment)
             {
                 EX_TRY(bakeEnvironment(app, *environment, sun));
-                EX_TRY(renderClouds(app, *environment, view, sun));
+                const bool project = volume && volume->projectClouds(sun.direction) && environment->clouds.shadows;
+                EX_TRY(renderClouds(app, *environment, view, sun, project));
             }
             EX_TRY(scene.update());
             auto& state = scene.stats;
@@ -677,7 +688,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
-                               const Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
+                               Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
                                TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
                                AmbientOcclusion* ao = nullptr, ContactShadows* contacts = nullptr,
                                VolumetricLighting* volume = nullptr)
@@ -939,7 +950,7 @@ namespace Eugenix::Vulkan::Tutorial
                     return transparent;
             }
             if (volume)
-                EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, p));
+                EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, environment, p));
             if (taa)
                 EX_TRY(resolveTAA(app, *taa, motion, p.vp));
             return {};
