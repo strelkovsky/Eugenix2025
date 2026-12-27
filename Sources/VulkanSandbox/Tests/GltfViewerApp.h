@@ -18,7 +18,9 @@ namespace Eugenix::Vulkan::Tutorial
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
-            bool cameraOnly{}, motionView{}, taa{};
+            bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
+            float taaSharpness = .65f;
+            std::optional<float> taaAntiGhosting, taaHistory;
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
@@ -43,6 +45,12 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _room = options.probeRoom;
             _taa = options.taa;
+            _taaWeights = options.taaWeights;
+            _taaSharpness = options.taaSharpness;
+            if (options.taaAntiGhosting)
+                _antialiasing.antiGhosting = *options.taaAntiGhosting;
+            if (options.taaHistory)
+                _antialiasing.historyWeight = *options.taaHistory;
             _ssr = options.ssr || options.ssrView || options.ssrFilter != SSRFilter::None;
             _reflections.filter = options.ssrFilter;
             _reflections.showConfidence = options.ssrView;
@@ -244,7 +252,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto index = (taa.frames - 1) & 1;
                 list.add("glTF TAA history", taa.color[index]);
-                list.add("glTF TAA depth", taa.depth[index]);
+                list.add("glTF TAA depth", taa.depth[index]); // G contains the history weight.
                 if (!_ibl || !_ssr)
                 {
                     list.add("glTF motion vectors", taa.motion);
@@ -329,7 +337,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (_antialiasing.targets.frames == 1)
                 std::printf("glTF TAA | history reset | camera cut %d\n", int(_cameraCut));
             if (_antialiasing.targets.frames == 2)
+            {
                 std::printf("glTF TAA | accumulating | Halton 8 | shared SSR velocity %d\n", int(_ibl && _ssr));
+                std::printf("glTF TAA settings | sharpness %.3f | anti-ghost %.3f | history %.3f | weights %d\n",
+                            _taaSharpness, _antialiasing.antiGhosting, _antialiasing.historyWeight, int(_taaWeights));
+            }
             if (_reflections.targets.frames == 1)
                 std::printf("glTF temporal SSR | history reset | camera cut %d\n", int(_cameraCut));
             if (_reflections.targets.frames == 2)
@@ -447,16 +459,24 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Push push;
             push.params.x = _exposure;
+            Inputs inputs{.textures = {result}};
+            const auto& taa = _antialiasing.targets;
+            if (taa.frames)
+            {
+                inputs.textures[1] = taa.depth[(taa.frames - 1) & 1];
+                push.params.w = _taaSharpness;
+                push.mode.x = int(_taaWeights);
+            }
             if (_ibl && _showSky)
             {
                 push.model = _skyRay;
                 push.params.y = _environment.intensity;
                 // Reuse the GGX convolution for a soft background without blurring the material reflections.
                 push.params.z = _skyBlur * float(_environment.specular->levels - 1);
-                auto* sky = _skyBlur > 0.f ? _environment.specular : _environment.source;
-                return fullscreen("BistroSceneIBL.frag", {.textures = {result}, .cube = sky}, push);
+                inputs.cube = _skyBlur > 0.f ? _environment.specular : _environment.source;
+                return fullscreen(taa.frames ? "BistroSceneIBLTAA.frag" : "BistroSceneIBL.frag", inputs, push);
             }
-            return fullscreen("BistroScenePresent.frag", {.textures = {result}}, push);
+            return fullscreen(taa.frames ? "BistroScenePresentTAA.frag" : "BistroScenePresent.frag", inputs, push);
         }
 
         struct Edit
@@ -772,8 +792,14 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (_taa)
                 {
-                    ImGui::SliderFloat("TAA history weight", &_antialiasing.historyWeight, .1f, .98f, "%.2f",
+                    ImGui::SliderFloat("TAA history weight", &_antialiasing.historyWeight, 0.f, .98f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("TAA anti-ghosting", &_antialiasing.antiGhosting, 0.f, 1.f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("TAA sharpening", &_taaSharpness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Checkbox("Show TAA weights", &_taaWeights);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Black: current frame only. Brighter: more history.");
                     if (ImGui::Button("Reset TAA history"))
                         _antialiasing.resetHistory();
                     ImGui::SameLine();
@@ -882,7 +908,8 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::Environment _environment;
         SceneRenderer::ScreenReflections _reflections;
         SceneRenderer::TemporalAA _antialiasing;
-        bool _ssr{}, _canSSR{}, _canMotion{}, _taa{};
+        bool _ssr{}, _canSSR{}, _canMotion{}, _taa{}, _taaWeights{};
+        float _taaSharpness{};
         bool _ibl{}, _showSky{}, _canIBL{}, _room{};
         int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;

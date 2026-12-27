@@ -132,11 +132,13 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                              f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
-        if "--taa" in options and "--motion-view" not in options and "--ssr-view" not in options:
+        taa = any(arg in options for arg in ("--taa", "--taa-sharpness", "--taa-anti-ghost",
+                                              "--taa-history", "--taa-weights"))
+        if taa and "--motion-view" not in options and "--ssr-view" not in options:
             resets = log.count("glTF TAA | history reset")
             if resets != ssr_cuts:
                 raise RuntimeError(f"TAA resets {resets}/{ssr_cuts} ({variant}, exit {process.returncode}): {log[-1600:]}")
-            expected += ("glTF TAA | accumulating | Halton 8",)
+            expected += ("glTF TAA | accumulating | Halton 8", f"| weights {int('--taa-weights' in options)}")
         if "--probes" in options:
             mode = options[options.index("--probes") + 1]
             if log.count("glTF probes |") != int(mode != "global"):
@@ -830,9 +832,28 @@ def check_taa(exe, folder):
         if diff["changed"]:
             raise RuntimeError(f"TAA changed with {option}: {diff}")
 
+    # Sharpening is presentation-only. Even a maximum setting must leave
+    # every history contribution unchanged across the entire animation.
+    smooth = capture("smooth", "--taa-sharpness", "0", "--spin")
+    if compare(reference, smooth, "sharpening")["changed"] < 100:
+        raise RuntimeError("Missing display sharpening")
+    view = ("--taa-weights", "--spin")
+    weights = capture("weights", *view, "--taa-sharpness", "0")
+    sharp = capture("weights-sharp", *view, "--taa-sharpness", "1")
+    if compare(weights, sharp, "feedback")["changed"]:
+        raise RuntimeError("Sharpening changed the temporal history")
+    basic = capture("weights-basic", *view, "--taa-anti-ghost", "0")
+    if compare(weights, basic, "rejection")["changed"] < 100:
+        raise RuntimeError("Anti-ghosting did not affect history weights")
+    zero = capture("weights-zero", *view, "--taa-history", "0")
+    if compare(weights, zero, "weights")["changed"] < 100:
+        raise RuntimeError("Missing TAA weight visualization")
+
     # The first sample after a cut must have zero jitter and no inherited coverage.
     camera.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
                       ".31 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    if compare(zero, capture("weights-cut", *view, cuts=2), "weights-cut")["changed"]:
+        raise RuntimeError("TAA reused history on a camera cut")
     cut = capture("cut", "--taa", "--ibl", cuts=2)
     camera.write_text("EugenixCamera 1 84 2\n0 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
     fresh = render(exe, path, meshes=3, materials=2, instances=3, variant="-taa-fresh",
@@ -847,7 +868,7 @@ def check_taa(exe, folder):
 
     if compare(phase(1), phase(9), "accumulation")["changed"] < 100:
         raise RuntimeError("TAA did not accumulate subpixel samples")
-    print("Standalone TAA, transparency, camera cut and CPU/GPU equivalence passed", flush=True)
+    print("TAA, display sharpening, anti-ghosting, transparency, camera cut and CPU/GPU equivalence passed", flush=True)
 
 
 def check_mixed(exe, folder):

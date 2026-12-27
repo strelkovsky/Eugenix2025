@@ -404,7 +404,7 @@ int main(int argc, char** argv)
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
-            key == "--motion-view" || key == "--taa")
+            key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
             if (!test || test->key != "84")
             {
@@ -423,7 +423,8 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
-            TestRunner::viewer.taa |= key == "--taa";
+            TestRunner::viewer.taa |= key == "--taa" || key == "--taa-weights";
+            TestRunner::viewer.taaWeights |= key == "--taa-weights";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";
@@ -533,6 +534,27 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--taa-sharpness" || key == "--taa-anti-ghost" || key == "--taa-history")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            const float maximum = key == "--taa-history" ? .98f : 1.f;
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= 0.f && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " 0.." << maximum << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.taa = true;
+            if (key == "--taa-sharpness")
+                viewer.taaSharpness = number;
+            else if (key == "--taa-anti-ghost")
+                viewer.taaAntiGhosting = number;
+            else
+                viewer.taaHistory = number;
             continue;
         }
         if (key == "--pcss-radius")
@@ -657,6 +679,11 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.taaWeights && (TestRunner::viewer.motionView || TestRunner::viewer.ssrView))
+    {
+        std::cerr << "Use --taa-weights without --motion-view or --ssr-view.\n";
+        return 2;
+    }
     if (TestRunner::viewer.motionView && (TestRunner::viewer.cameraOnly || TestRunner::viewer.ssrView ||
         TestRunner::viewer.ssrFilter != decltype(TestRunner::viewer.ssrFilter)::Temporal))
     {

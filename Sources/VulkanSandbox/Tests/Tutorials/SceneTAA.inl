@@ -65,15 +65,17 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
     if (!t.color[write])
     {
         EX_ASSIGN(t.color[write], app.texture(app.extent));
-        EX_ASSIGN(t.depth[write], app.texture(app.extent, VK_FORMAT_R16_SFLOAT));
+        // R is signed receiver depth, G is the actual history contribution.
+        EX_ASSIGN(t.depth[write], app.texture(app.extent, VK_FORMAT_R16G16_SFLOAT));
     }
 
     // Always bind readable images on a cut. The shader ignores these placeholders.
     app.sampleTogether({app.result, motion});
     auto* previous = t.frames ? t.color[read] : app.result;
     auto* previousDepth = t.frames ? t.depth[read] : motion;
-    const std::array<vec4, 2> frame{vec4(t.jitter, app.extent.width, app.extent.height),
-                                    vec4(float(t.frames), taa.historyWeight, t.previousJitter)};
+    const std::array<vec4, 3> frame{vec4(t.jitter, app.extent.width, app.extent.height),
+                                    vec4(float(t.frames), taa.historyWeight, t.previousJitter),
+                                    vec4(taa.antiGhosting, 0, 0, 0)};
     Inputs inputs{.textures = {app.result, motion, previous, previousDepth}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(frame.data(), sizeof(frame)));
     app.begin({t.color[write], t.depth[write]});

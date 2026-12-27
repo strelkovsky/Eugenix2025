@@ -179,6 +179,7 @@ namespace Eugenix::Vulkan::Tutorial
             // filters consume the same velocity attachment and node stream.
             MotionStream transforms;
             float historyWeight = .95f;
+            float antiGhosting = .85f;
             struct Key
             {
                 const InstancedScene* scene;

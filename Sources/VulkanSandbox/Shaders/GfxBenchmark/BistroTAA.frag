@@ -3,7 +3,10 @@
 layout(std140, binding = 0) uniform TemporalFrame
 {
     vec4 jitter; // XY projection shift in render UV, ZW display size in pixels.
-    vec4 temporal; // Valid frame count, stability enabled, reserved.
+    vec4 temporal; // glTF: valid frame count, history cap, previous jitter in UV.
+#ifdef GLTF_TAA
+    vec4 rejection; // X: extra anti-ghosting strength.
+#endif
 };
 layout(binding = 5) uniform sampler2D scene;
 layout(binding = 6) uniform sampler2D velocity;
@@ -14,8 +17,9 @@ layout(location = 0) out vec4 resolved;
 // glTF presentation composites the sky after TAA. Preserve premultiplied
 // coverage in the HDR target and store signed history depth separately.
 layout(binding = 8) uniform sampler2D previousDepth;
-layout(location = 1) out float depthOut;
+layout(location = 1) out vec2 depthAndTrust;
 float coverage;
+float historyTrust = 0.0; // Every early return discards history.
 #endif
 
 #ifdef OUTPUT_MOTION
@@ -153,6 +157,7 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
 #ifdef GLTF_TAA
     coverage = alphaSum / kernel;
     float historyAlpha = 0.0;
+    float matched = 0.0, previousTrust = 0.0;
 #endif
 #ifdef TSR
     value = clipHistory(value, lo, hi);
@@ -184,7 +189,8 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         vec4 old = texelFetch(previous, at, 0);
 #ifdef GLTF_TAA
         float oldAlpha = old.a;
-        old.a = texelFetch(previousDepth, at, 0).r;
+        vec2 metadata = texelFetch(previousDepth, at, 0).rg;
+        old.a = metadata.x;
 #endif
         // Never apply the stationary jitter exception to a newly uncovered
         // background pixel. Its velocity can be zero while the occluder moves.
@@ -205,6 +211,11 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
             w *= .6 * stationary * (1.0 - edge);
         }
 #ifdef GLTF_TAA
+        // Partial silhouette coverage is useful for AA, but is weaker
+        // evidence than a sample that actually passed the depth test.
+        if (match)
+            matched += w;
+        previousTrust += w * metadata.y;
         historyAlpha += w * oldAlpha;
 #endif
         history += w * encodeColor(old.rgb);
@@ -271,6 +282,30 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     float oldCoverage = clamp(historyAlpha / weight, alphaLo, alphaHi);
     // Drop stale transparent layers. BLEND has no independent velocity.
     trust *= 1.0 - smoothstep(.1, .6, abs(coverage - oldCoverage)) * speed;
+    if (rejection.x > 0.0)
+    {
+        // A newly exposed background may have zero velocity. Use the velocities
+        // around it too, without penalising a stationary jittered silhouette.
+        float motionRisk = max(edge, smoothstep(.3, 3.0, speedPx));
+        float uncovered = (1.0 - smoothstep(.12, .85, matched)) * motionRisk;
+        float alphaChange = smoothstep(.03, .32, abs(coverage - historyAlpha / weight));
+
+        // Compare against the unbounded sample: clipping can hide a stale
+        // highlight. Normalise by local contrast so fine texture survives.
+        vec3 error = abs(history - value) / (.025 + sigma);
+        float disagreement = smoothstep(.65, 1.65, max(error.x, max(error.y, error.z)));
+        float clipping = smoothstep(.012, .10, length(history - bounded));
+        float reactive = max(uncovered, alphaChange * mix(.4, 1.0, motionRisk));
+        reactive = max(reactive, max(disagreement, clipping) * mix(.15, 1.0, motionRisk));
+
+        // Recover gradually after a rejection instead of immediately assigning
+        // a full history weight to a single sample at a moving edge.
+        float confidence = previousTrust / weight;
+        float limit = mix(.55 + .45 * confidence, 1.0, 1.0 - motionRisk);
+        float safe = min(trust, limit) * (1.0 - reactive);
+        trust = mix(trust, safe, rejection.x);
+    }
+    historyTrust = trust;
     coverage = mix(coverage, oldCoverage, trust);
 #endif
     return decodeColor(mix(value, bounded, trust));
@@ -298,7 +333,7 @@ void main()
     vec3 rgb = accumulate(pixel, shift, current, motion, depth);
 #ifdef GLTF_TAA
     resolved = vec4(rgb, coverage);
-    depthOut = depth;
+    depthAndTrust = vec2(depth, historyTrust);
 #else
     resolved = vec4(rgb, depth);
 #endif
