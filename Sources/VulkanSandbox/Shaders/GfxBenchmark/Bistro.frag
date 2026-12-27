@@ -57,7 +57,9 @@ layout(location = 0) out vec4 radiance;
 layout(binding = 11) uniform sampler2D lampAtlas;
 #endif
 #include "BistroRain.glsl"
+#ifndef GLTF_IBL
 #include "BistroWet.glsl"
+#endif
 #include "BistroParallax.glsl"
 #include "BistroWindows.glsl"
 
@@ -208,8 +210,10 @@ void main()
             rm.x *= flags.w;
 
         float amplitude = 1.0;
+#ifndef GLTF_IBL
         if (weather.x > 0.0 && flags.x == 0.0 && flags.y == 0.0 && flags.z == 0.0)
             amplitude = wetSurface(world, g, pavement, base.rgb, n, rm.x);
+#endif
 
         if (specularAA > .5)
         {

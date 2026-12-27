@@ -401,13 +401,16 @@ int main(int argc, char** argv)
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
-            key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss")
+            key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
+            key == "--ibl" || key == "--ibl-no-sky")
         {
             if (!test || test->key != "84")
             {
                 std::cerr << "Use " << key << " with sample 84.\n";
                 return 2;
             }
+            TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
+            TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";
@@ -492,6 +495,21 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--ibl-intensity" || key == "--ibl-yaw")
+        {
+            const bool yaw = key == "--ibl-yaw";
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(yaw ? number >= -180.f && number <= 180.f : number >= .01f && number <= 4.f))
+            {
+                std::cerr << "Use 84 --ibl-intensity 0.01..4 or --ibl-yaw -180..180 (degrees).\n";
+                return 2;
+            }
+            TestRunner::viewer.ibl = true;
+            (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
         if (key == "--pcss-radius")
         {
             float degrees{};
@@ -526,7 +544,7 @@ int main(int argc, char** argv)
             TestRunner::resource.name = value;
             continue;
         }
-        if (key == "--scene" || key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
+        if (key == "--scene" || key == "--ibl-hdr" || key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
             // Resolve relative paths before switching to the assets directory.
@@ -534,7 +552,17 @@ int main(int argc, char** argv)
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--scene")
+            if (key == "--ibl-hdr")
+            {
+                if (!test || test->key != "84" || !TestRunner::viewer.panorama.empty())
+                {
+                    std::cerr << "Use 84 --ibl-hdr panorama.hdr.\n";
+                    return 2;
+                }
+                TestRunner::viewer.ibl = true;
+                TestRunner::viewer.panorama = path;
+            }
+            else if (key == "--scene")
             {
                 if (!test || test->key != "84" || !TestRunner::viewer.file.empty())
                 {

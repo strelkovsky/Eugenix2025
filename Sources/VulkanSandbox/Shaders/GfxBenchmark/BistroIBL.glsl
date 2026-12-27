@@ -38,3 +38,14 @@ vec3 sampleGGX(vec2 xi, float alpha2)
     float nh = sqrt((1.0 - xi.y) / (1.0 - xi.y + alpha2 * xi.y));
     return hemisphereDirection(xi.x, nh);
 }
+
+// Same layer order and increasing T as Math::Cubemap::FaceDirection.
+vec3 texelDirection(ivec3 pixel, int size)
+{
+    vec2 st = (vec2(pixel.xy) + .5) * (2.0 / float(size)) - 1.0;
+    vec3 faces[] = vec3[](
+        vec3(1, -st.y, -st.x), vec3(-1, -st.y, st.x),
+        vec3(st.x, 1, st.y), vec3(st.x, -1, -st.y),
+        vec3(st.x, -st.y, 1), vec3(-st.x, -st.y, -1));
+    return normalize(faces[pixel.z]);
+}

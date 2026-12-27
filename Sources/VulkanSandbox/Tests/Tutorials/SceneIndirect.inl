@@ -600,7 +600,8 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         // Keep the ordinary pipeline and bindings intact for CPU-sorted transparent objects.
         auto program = depthOnly ? shadow.program : surface.program;
         program.vertex = depthOnly ? "BistroGltfBindlessShadow.vert" : "BistroGltfBindless.vert";
-        program.fragment = depthOnly ? "BistroGltfBindlessShadow.frag" : "BistroGltfBindless.frag";
+        program.fragment = depthOnly ? "BistroGltfBindlessShadow.frag" :
+                           surface.params.positionStep.w > 0.f ? "BistroGltfBindlessIBL.frag" : "BistroGltfBindless.frag";
         program.usesTextureTable = true;
         auto inputs = app.bindings;
         inputs.vertices = gpu.materialTable;

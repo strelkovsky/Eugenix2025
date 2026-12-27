@@ -105,6 +105,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
         };
 
+#include "SceneIBL.inl"
+
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1));
 
@@ -140,14 +142,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> configureIndirect(RasterLesson& app, InstancedScene& scene)
         {
             const auto& features = app._config.vulkan.features;
-            if (!features.drawIndirectFirstInstance)
-                return {};
-
-            uint32_t count{};
-            vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, nullptr);
-            std::vector<VkQueueFamilyProperties> families(count);
-            vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, families.data());
-            if (!(families[*app._queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT))
+            if (!features.drawIndirectFirstInstance || !graphicsCompute(app))
                 return {};
 
             VkPhysicalDeviceProperties props{};
@@ -166,9 +161,11 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
-                         const Sun& sun, Texture* shadowMap, SceneDrawStats& stats)
+                         const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr)
         {
             stats = {};
+            if (environment)
+                EX_TRY(bakeEnvironment(app, *environment));
             EX_TRY(scene.update());
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
@@ -212,13 +209,13 @@ namespace Eugenix::Vulkan::Tutorial
             shadow.program.vertex = "BistroGltfShadow.vert";
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
-            surface.program.fragment = "BistroGltf.frag";
+            surface.program.fragment = environment ? "BistroGltfIBL.frag" : "BistroGltf.frag";
             EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t tile)
             {
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene));
+            }, &scene, environment));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -447,7 +444,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
-                               const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr)
+                               const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
+                               const Environment* environment = nullptr)
         {
             Params p{};
             p.vp = view.stableVP;
@@ -474,7 +472,9 @@ namespace Eugenix::Vulkan::Tutorial
                 p.shadowFilter.z = halfWidth * texel / depthRange;
                 p.settings.x = 1.5f * texel; // glTF receiver offset along the normal.
             }
-            p.positionStep = vec4(1, 1, 1, -1);
+            p.positionStep = vec4(1, 1, 1, environment ? environment->intensity : -1.f);
+            if (environment)
+                p.probeFrame = vec4(std::cos(environment->yaw), std::sin(environment->yaw), 0, 0);
             p.specularAA = 1.f;
 
             app.select(mesh);
@@ -532,6 +532,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             app.bindings = {.cube = lightingMap};
+            if (environment)
+            {
+                app.bindings.cube = environment->brdf;
+                app.bindings.table = {environment->diffuse, environment->specular, environment->source, environment->source};
+            }
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;

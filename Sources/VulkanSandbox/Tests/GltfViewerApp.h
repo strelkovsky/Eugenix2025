@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tutorials/GltfScene.h"
+#include <glm/gtc/packing.hpp>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -9,7 +10,9 @@ namespace Eugenix::Vulkan::Tutorial
       public:
         struct Options
         {
-            fs::path file;
+            fs::path file, panorama;
+            bool ibl{}, hideSky{};
+            float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
             bool smoothLod{}, shadowCache{}, shadowSplit{}, csm{}, csmView{};
@@ -31,6 +34,11 @@ namespace Eugenix::Vulkan::Tutorial
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
+            _ibl = options.ibl;
+            _showSky = !options.hideSky;
+            _panorama = options.panorama;
+            _environment.intensity = options.intensity;
+            _yaw = options.yaw;
             if (options.noInstancing)
                 disableInstancing();
             _config.window = {title, 1440, 900};
@@ -44,8 +52,40 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        Result<Texture*> loadPanorama(const fs::path& file)
+        {
+            const auto name = file.string();
+            int w{}, h{}, channels{};
+            if (!stbi_is_hdr(name.c_str()) || !stbi_info(name.c_str(), &w, &h, &channels) ||
+                h <= 0 || h > 4096 || w != 2 * h)
+                return fail(ErrorKind::Asset, "Expected a 2:1 Radiance HDR panorama up to 8192x4096: " + name);
+
+            std::unique_ptr<float[], decltype(&stbi_image_free)> rgb(
+                stbi_loadf(name.c_str(), &w, &h, &channels, STBI_rgb), stbi_image_free);
+            if (!rgb)
+                return fail(ErrorKind::Asset, "Cannot decode HDR panorama: " + name);
+
+            // Preserve linear radiance above one. Alpha is coverage in the shared probe filter.
+            std::vector<uvec2> texels(size_t(w) * h);
+            for (size_t i = 0; i < texels.size(); ++i)
+            {
+                const vec3 c = min(make_vec3(rgb.get() + 3 * i), vec3(65504.f));
+                texels[i] = {packHalf2x16(vec2(c)), packHalf2x16(vec2(c.z, 1.f))};
+            }
+            return pixels(w, h, hdr, texels.data(), texels.size() * sizeof(uvec2), true);
+        }
+
         Result<> prepareSample() override
         {
+            _canIBL = SceneRenderer::supportsIBL(*this);
+            if (_ibl && !_canIBL)
+                return fail(ErrorKind::Unsupported, "IBL requires graphics queue compute and filterable RGBA16F storage");
+            if (!_panorama.empty())
+            {
+                EX_ASSIGN(_environment.panorama, loadPanorama(_panorama));
+                _environment.panorama->panorama = true;
+            }
+
             auto scene = Assets::Gltf::Load(_file);
             if (!scene)
                 return fail(ErrorKind::Asset, _file.string() + ": " + scene.error());
@@ -104,8 +144,11 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        void shadersReloaded(const std::set<std::string>&, const PipelineStats&) override
+        void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
+            if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
+                changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
+                _environment.ready = false;
             _scene.invalidateShadowMap();
         }
 
@@ -116,6 +159,15 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF cascaded shadow atlas", _atlas);
             if (_scene.combinedShadow())
                 list.add("glTF combined shadow", _scene.combinedShadow());
+            if (_environment.panorama)
+                list.add("glTF HDR panorama", _environment.panorama);
+            if (_environment.ready)
+            {
+                list.add("glTF environment", _environment.source);
+                list.add("glTF irradiance", _environment.diffuse);
+                list.add("glTF GGX prefilter", _environment.specular);
+                list.add("glTF BRDF lookup", _environment.brdf);
+            }
             if (_scene.occlusion.pyramid)
             {
                 list.add(_scene.stats.temporal ? "glTF camera depth" : "glTF depth prepass", _scene.occlusion.depth);
@@ -178,7 +230,18 @@ namespace Eugenix::Vulkan::Tutorial
                                      float(width()) / height(), 4.4f, _atlas->extent.height, cascadeEnds);
                 lighting.showCascades = _csmView;
             }
-            EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws));
+            const bool bake = _ibl && !_environment.ready;
+            if (_ibl)
+            {
+                _environment.yaw = radians(_yaw);
+                _skyRay = rotate(mat4(1), _environment.yaw, vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
+            }
+            EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
+                                     _ibl ? &_environment : nullptr));
+            if (bake)
+                std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
+                            _environment.panorama ? "HDR" : "studio", ++_bakes, _environment.intensity,
+                            _yaw, _environment.specular->levels);
             const auto& stats = _scene.stats;
             if (_csm)
             {
@@ -273,6 +336,15 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Push push;
             push.params.x = _exposure;
+            if (_ibl && _showSky)
+            {
+                push.model = _skyRay;
+                push.params.y = _environment.intensity;
+                // Reuse the GGX convolution for a soft background without blurring the material reflections.
+                push.params.z = _skyBlur * float(_environment.specular->levels - 1);
+                auto* sky = _skyBlur > 0.f ? _environment.specular : _environment.source;
+                return fullscreen("BistroSceneIBL.frag", {.textures = {result}, .cube = sky}, push);
+            }
             return fullscreen("BistroScenePresent.frag", {.textures = {result}}, push);
         }
 
@@ -555,6 +627,19 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!changed && ImGui::CollapsingHeader("Scene graph", ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
+                ImGui::BeginDisabled(!_canIBL);
+                ImGui::Checkbox("Image-based lighting", &_ibl);
+                if (_ibl)
+                {
+                    ImGui::TextDisabled("%s   bakes %u", _environment.panorama ? "Radiance HDR" : "Studio", _bakes);
+                    ImGui::SliderFloat("IBL intensity", &_environment.intensity, .01f, 4.f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Checkbox("Environment sky", &_showSky);
+                    if (_showSky)
+                        ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                }
+                ImGui::EndDisabled();
                 ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f);
                 ImGui::SliderFloat("Sun height", &_elevation, .1f, 2.f);
                 ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
@@ -591,7 +676,12 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<size_t> _spinning;
         size_t _cacheHits{}, _cacheBuilds{};
         float _lodPixels{}, _shadowTexels{};
-        fs::path _file;
+        fs::path _file, _panorama;
+        SceneRenderer::Environment _environment;
+        bool _ibl{}, _showSky{}, _canIBL{};
+        float _yaw{}, _skyBlur = .22f;
+        uint32_t _bakes{};
+        mat4 _skyRay{1};
         SceneRenderer _renderer;
         InstancedScene _scene;
         std::vector<Edit> _edits;

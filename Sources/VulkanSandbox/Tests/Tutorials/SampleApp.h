@@ -72,6 +72,18 @@ namespace Eugenix::Vulkan::Tutorial
             return uint32_t(v->size() / sizeof(Vertex));
         }
 
+        // A lazy, window-independent texture belongs before the resize targets. Prepending
+        // to the deque preserves all pointers handed out during prepareSample() and resize().
+        Result<Texture*> persistentTexture(VkExtent2D size, VkFormat format, uint32_t layers = 1,
+                                           uint32_t levels = 1, std::source_location origin = std::source_location::current())
+        {
+            auto& item = images.emplace_front();
+            EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, VK_SAMPLE_COUNT_1_BIT,
+                             levels, imageBarriers, 0, origin));
+            ++permanentImages;
+            return &item;
+        }
+
         Result<Texture*> pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
                                 bool mipmaps = false, uint32_t layers = 1)
         {

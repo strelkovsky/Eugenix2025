@@ -71,7 +71,19 @@ float visibility(vec3 world, vec3 n)
 #include "BistroReflections.glsl"
 #include "BistroLocalShadows.glsl"
 
+#ifdef GLTF_IBL
+// glTF reserves binding 10 for material AO. Its forward pass has no local shadow atlas.
+layout(binding = 11) uniform sampler2D brdfLut;
+layout(binding = 13) uniform samplerCube iblMaps[4];
+
+vec3 environmentDirection(vec3 d)
+{
+    float c = probeFrame.x, s = probeFrame.y;
+    return vec3(c * d.x + s * d.z, d.y, c * d.z - s * d.x);
+}
+#else
 layout(binding = 11) uniform sampler2D lampAtlas;
+#endif
 
 vec3 lanterns(vec3 world, vec3 n)
 {
@@ -183,8 +195,10 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
             continue;
         vec3 l = delta * inversesqrt(max(d2, 1e-6));
         vec3 light = lampColor * lampAttenuation(i, d2);
+#ifndef GLTF_IBL
         if (localShadow.x > 0.0)
             light *= lampVisibility(lampAtlas, i, -delta, max(0.0, dot(g, l)), true);
+#endif
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
 
@@ -193,14 +207,19 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
 
     vec3 r = reflect(-v, n);
     vec3 ambient, reflection, response;
-#ifndef CAPTURE_STREET
+#if !defined(CAPTURE_STREET) || defined(GLTF_IBL)
     if (positionStep.w > 0.0)
     {
         response = specularResponse(brdfLut, f0, nv, rough);
         float intensity = positionStep.w;
-        ambient = intensity * textureLod(iblMaps[0], n, 0.0).rgb;
         float lod = rough * float(textureQueryLevels(iblMaps[1]) - 1);
+#ifdef GLTF_IBL
+        ambient = intensity * textureLod(iblMaps[0], environmentDirection(n), 0.0).rgb;
+        reflection = intensity * textureLod(iblMaps[1], environmentDirection(r), lod).rgb;
+#else
+        ambient = intensity * textureLod(iblMaps[0], n, 0.0).rgb;
         reflection = intensity * streetReflection(world, r, lod);
+#endif
     }
     else
 #endif

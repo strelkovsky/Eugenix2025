@@ -191,7 +191,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
                       BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
-                      BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
+                      BistroIBL.comp BistroBRDF.comp BistroEnvironment.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
                       BistroOpacityTiles.comp BistroOpacityBake.comp)
@@ -255,6 +255,13 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
             string(REPLACE "#version 460" "#version 460\n#define SSR_CAPTURE" capture "${variant}")
             compile_stage("BistroSSR_${mode}_capture.frag" "${capture}")
         endforeach()
+    endif()
+    if(name STREQUAL "BistroEnvironment.comp")
+        string(REPLACE "#version 460" "#version 460\n#define HDR_PANORAMA" panorama "${source}")
+        compile_stage("BistroPanorama.comp" "${panorama}")
+    elseif(name STREQUAL "BistroScenePresent.frag")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_IBL" sky "${source}")
+        compile_stage("BistroSceneIBL.frag" "${sky}")
     endif()
     if(name STREQUAL "BistroTAA.frag")
         string(REPLACE "#version 460" "#version 460\n#define TSR" upscale "${source}")
@@ -369,6 +376,10 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltf.frag" "${gltf}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${gltf}")
         compile_stage("BistroGltfBindless.frag" "${gltfIndexed}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_IBL" environment "${gltf}")
+        compile_stage("BistroGltfIBL.frag" "${environment}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" environmentIndexed "${environment}")
+        compile_stage("BistroGltfBindlessIBL.frag" "${environmentIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS\n#define DEPTH_ONLY" depth "${source}")
         compile_stage("BistroDepth.frag" "${depth}")
     elseif(name STREQUAL "BistroRay.comp" OR name STREQUAL "BistroOpacityBake.comp")

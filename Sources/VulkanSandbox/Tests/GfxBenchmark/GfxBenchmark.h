@@ -4186,52 +4186,20 @@ namespace Eugenix::Vulkan::Tutorial
             return p;
         }
 
-        struct alignas(16) Bake
-        {
-            float roughness;
-            uint32_t samples;
-        };
-
         Result<> bakeIBL()
         {
             // The BRDF integral depends only on the shader, not on the captured environment.
             if (!_lutReady)
             {
-                _brdfLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-                const auto size = _brdfLut->extent.width;
-                EX_TRY(dispatch("BistroBRDF.comp", {.output = _brdfLut, .sync = ComputeSync::ImageTransition},
-                                {}, size / 8, size / 8));
-                sample(_brdfLut);
+                EX_TRY(SceneRenderer::integrateBRDF(*this, _brdfLut));
                 _lutReady = true;
                 ++_lutBuilds;
             }
 
-            _irradiance->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.cube = _probe, .output = _irradiance, .sync = ComputeSync::ImageTransition};
-            const auto groups = _irradiance->extent.width / 8;
-            EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {-1.f, 1024}}, groups, groups, 6));
-            sample(_irradiance);
-
-            EX_TRY(filterSpecular(_prefilter));
+            EX_TRY(SceneRenderer::filterEnvironment(*this, _probe, _irradiance));
+            EX_TRY(SceneRenderer::filterEnvironment(*this, _probe, _prefilter));
             _iblReady = true;
             ++_iblBuilds;
-            return {};
-        }
-
-        Result<> filterSpecular(Texture* target)
-        {
-            target->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.cube = _probe, .output = target, .sync = ComputeSync::ImageTransition};
-            for (uint32_t mip = 0; mip < target->levels; ++mip)
-            {
-                bindings.outputLevel = mip;
-                const auto count = ((target->extent.width >> mip) + 7) / 8;
-                const float roughness = float(mip) / float(target->levels - 1);
-                const uint32_t samples = mip <= 2 ? 128u : 512u;
-                EX_TRY(run(Kernel<Bake>{"BistroIBL.comp", {roughness, samples}}, count, count, 6));
-            }
-            sample(target);
-            bindings = {};
             return {};
         }
 
@@ -4332,7 +4300,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     const auto& a = localProbes[i].center;
                     EX_TRY(captureProbe(p, {c * a.x - s * a.z, a.y, s * a.x + c * a.z}));
-                    EX_TRY(filterSpecular(_localMaps[i]));
+                    EX_TRY(SceneRenderer::filterEnvironment(*this, _probe, _localMaps[i]));
                     ++_localCaptures;
                 }
                 _localReady = true;

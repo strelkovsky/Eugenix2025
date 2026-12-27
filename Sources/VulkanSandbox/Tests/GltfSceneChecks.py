@@ -113,6 +113,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
+        if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
+            raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
         if "--csm" in options and "--shadow-cache" in options:
             expected += ("| rebuild mask 7 | updates near/mid/far 1/1/1", "| rebuild mask 0 |")
             updates = [line for line in log.splitlines() if "glTF CSM |" in line]
@@ -602,6 +604,39 @@ def check_pcss(exe, folder):
         raise RuntimeError("Cached CPU cascades differ from PCSS redraw")
 
 
+def check_ibl(exe, folder):
+    # Compare model pixels independently of sky compositing. One glTF mesh is
+    # opaque and one is mirrored, plus the CPU-sorted transparent tail.
+    path = folder / "mixed.gltf"
+    panorama = folder / "test.hdr"
+    row = bytes([220, 32, 8, 131, 160, 100, 8, 128, 16, 70, 180, 129, 8, 32, 210, 130])
+    panorama.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n" + row * 2)
+
+    def capture(tag, *args, source="studio"):
+        return render(exe, path, variant="-ibl-" + tag, meshes=3, materials=2, instances=3, options=args,
+                      expected=(f"glTF IBL | {source} | bake 1", "GGX levels 7") if source else ())
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"ibl-{name}-diff.png", 0, 15)["changed"]
+
+    base = capture("analytic", source=None)
+    studio = capture("studio", "--ibl-no-sky")
+    if delta(base, studio, "model") < 100:
+        raise RuntimeError("IBL did not affect the model")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        if delta(studio, capture(option, "--ibl-no-sky", option), option):
+            raise RuntimeError(f"IBL differs with {option}")
+    if delta(studio, capture("background", "--ibl"), "sky") < 1000:
+        raise RuntimeError("IBL sky is missing")
+    hdr = ("--ibl-hdr", panorama, "--ibl-no-sky")
+    reference = capture("panorama", *hdr, source="HDR")
+    for tag, args in (("yaw", ("--ibl-yaw", "150")), ("dim", ("--ibl-intensity", ".1"))):
+        if delta(reference, capture(tag, *hdr, *args, source="HDR"), tag) < 100:
+            raise RuntimeError(f"HDR lighting ignored {tag}")
+    render(exe, path, "Expected a 2:1 Radiance HDR", options=("--ibl-hdr", path))
+    print("Studio and HDR lighting, rotation, intensity, sky and transparent tail passed", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -645,6 +680,7 @@ if __name__ == "__main__":
         check_instancing(exe, folder / "nested.gltf")
         check_culling(exe, folder)
         check_mixed(exe, folder)
+        check_ibl(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

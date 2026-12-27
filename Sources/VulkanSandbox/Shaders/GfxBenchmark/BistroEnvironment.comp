@@ -1,0 +1,44 @@
+#version 460
+#include "BistroIBL.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 12, rgba16f) uniform writeonly imageCube environment;
+
+#ifdef HDR_PANORAMA
+layout(binding = 5) uniform sampler2D panorama;
+
+vec3 radiance(vec3 d)
+{
+    // Radiance files are top-down. Wrap longitude and clamp latitude at the poles.
+    vec2 uv = vec2(atan(d.z, d.x) / (2.0 * pi), -asin(clamp(d.y, -1.0, 1.0)) / pi) + .5;
+    float ratio = float(textureSize(panorama, 0).x) / (4.0 * imageSize(environment).x);
+    return textureLod(panorama, uv, max(log2(ratio), 0.0)).rgb;
+}
+#else
+// A neutral floor and three area lights. No solar disk: direct sun is shaded separately.
+float panel(vec3 d, vec3 axis, vec2 extent)
+{
+    axis = normalize(axis);
+    vec3 right = normalize(cross(vec3(0, 1, 0), axis));
+    vec2 p = abs(vec2(dot(d, right), dot(d, cross(axis, right))));
+    vec2 edge = p - extent * dot(d, axis);
+    return 1.0 - smoothstep(-.008, .008, max(edge.x, edge.y));
+}
+
+vec3 radiance(vec3 d)
+{
+    vec3 room = mix(vec3(.12, .105, .09), vec3(.035, .055, .09), smoothstep(-.28, .04, d.y));
+    room += vec3(.14, .18, .24) * max(d.y, 0.0);
+    room += vec3(5.4, 4.7, 3.8) * panel(d, vec3(-.85, .7, .65), vec2(.45, .32));
+    room += vec3(2.2, 3.5, 6.5) * panel(d, vec3(1, .32, .15), vec2(.13, .52));
+    room += vec3(3.2, 3.3, 3.6) * panel(d, vec3(.15, .95, -.28), vec2(.68, .14));
+    return room;
+}
+#endif
+
+void main()
+{
+    ivec3 pixel = ivec3(gl_GlobalInvocationID);
+    vec3 d = texelDirection(pixel, imageSize(environment).x);
+    imageStore(environment, pixel, vec4(radiance(d), 1.0));
+}
