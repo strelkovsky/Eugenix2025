@@ -10,7 +10,8 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
-            float lodPixels{};
+            std::optional<float> lodPixels;
+            bool smoothLod{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
@@ -20,7 +21,8 @@ namespace Eugenix::Vulkan::Tutorial
             : RasterLesson(title, frames), _grid(options.grid), _spin(options.spin),
               _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
               _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
-              _lod(options.lodPixels > 0), _lodPixels(_lod ? options.lodPixels : 1.f),
+              _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
+              _lodPixels(_lod ? *options.lodPixels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -68,6 +70,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
+            _scene.transitions.enabled = _requestSmooth;
             _scene.temporalHiZ = _requestTemporal;
             _scene.hiZ = _requestHiZ && _scene.supportsHiZ();
             if (_cpuCulling)
@@ -133,6 +136,13 @@ namespace Eugenix::Vulkan::Tutorial
                             stats.early, stats.late, stats.lateCommands);
                 _reportedLate = true;
             }
+            if (stats.feedback && stats.fading && !_reportedFade)
+            {
+                std::printf("glTF fade | pairs %u | visible %u | targets %u/%u/%u | triangles %u\n",
+                            stats.fading, stats.visible, _draws.levels[0], _draws.levels[1], _draws.levels[2],
+                            _draws.triangles);
+                _reportedFade = true;
+            }
             if (!_reported && (!stats.indirect || (stats.feedback && !stats.seeded)))
             {
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
@@ -150,6 +160,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF LOD | enabled %d | budget %.3f px | levels %u/%u/%u | triangles %u\n",
                             int(stats.lodStride > 1), view.pixelBudget, _draws.levels[0], _draws.levels[1],
                             _draws.levels[2], _draws.triangles);
+                if (stats.smoothLod)
+                    std::printf("glTF smooth LOD | hysteresis %.0f%% | duration %.0f ms\n",
+                                100.f * _scene.transitions.hysteresis, _scene.transitions.durationMs);
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -351,6 +364,21 @@ namespace Eugenix::Vulkan::Tutorial
                                    ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
                 if (ImGui::IsItemHovered())
                     ImGui::SetTooltip("Higher pixel budgets allow coarser meshes. Shadows and transparency use LOD0.");
+                if (_lod)
+                {
+                    auto& transitions = _scene.transitions;
+                    ImGui::Checkbox("Smooth LOD", &transitions.enabled);
+                    if (transitions.enabled)
+                    {
+                        ImGui::SameLine();
+                        ImGui::Text("Fading %u", stats.fading);
+                        float percent = transitions.hysteresis * 100.f;
+                        if (ImGui::SliderFloat("Hysteresis", &percent, 0.f, 50.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
+                            transitions.hysteresis = percent * .01f;
+                        ImGui::SliderFloat("Fade", &transitions.durationMs, 0.f, 500.f, "%.0f ms",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                    }
+                }
                 ImGui::EndDisabled();
                 if (_lod && stats.lodStride == 1)
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
@@ -369,7 +397,10 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::SliderFloat("Sun height", &_elevation, .1f, 2.f);
                 ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
                 if (ImGui::Button("Reset camera"))
+                {
                     _camera = initialCamera();
+                    _scene.resetHistory();
+                }
                 ImGui::TextDisabled("WASD + right mouse button");
             }
             ImGui::End();
@@ -388,7 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
-        bool _lod{};
+        bool _lod{}, _requestSmooth{}, _reportedFade{};
         float _lodPixels{};
         fs::path _file;
         SceneRenderer _renderer;

@@ -399,7 +399,8 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
-            key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod")
+            key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
+            key == "--lod-smooth")
         {
             if (!test || test->key != "84")
             {
@@ -413,7 +414,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.noBindless |= key == "--no-bindless";
             TestRunner::viewer.hiZ |= key == "--hiz";
             TestRunner::viewer.temporalHiZ |= key == "--temporal-hiz";
-            if (key == "--lod")
+            TestRunner::viewer.smoothLod |= key == "--lod-smooth";
+            if ((key == "--lod" || key == "--lod-smooth") && !TestRunner::viewer.lodPixels)
                 TestRunner::viewer.lodPixels = 1.f;
             continue;
         }

@@ -85,12 +85,13 @@ def layers(folder, reverse):
 
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
-           instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None):
+           instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
+           frame=8, fade=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
     process = subprocess.run([exe, "84", "--scene", path.name, "--no-ui", "--visual-test",
-                              "--frames", "10", "--screenshot", target, "--shot-frame", "8", *options],
+                              "--frames", str(frame + 2), "--screenshot", target, "--shot-frame", str(frame), *options],
                              cwd=path.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
@@ -117,6 +118,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             print(status, flush=True)
             shadow_draws = 1 if "multi-draw 1" in log else 3
             expected += ("glTF LOD | enabled 1", f"levels {lod} |", f"| shadow {shadow_draws}/{instances}")
+            if fade is not None:
+                expected += ("glTF smooth LOD |",)
+                if fade:
+                    expected += ("glTF fade | pairs 2 | visible 72 | targets 0/1/71",)
+                elif "glTF fade |" in log:
+                    raise RuntimeError(f"Unexpected LOD transition ({variant}): {log[-1400:]}")
         if hiz:
             status = next(line for line in log.splitlines() if "glTF Hi-Z |" in line)
             print(status, flush=True)
@@ -366,6 +373,58 @@ def check_lod(exe, folder):
         raise RuntimeError("Stale draw or incorrect LOD after camera movement")
 
 
+def check_lod_transitions(exe, folder):
+    path = folder / "lod.gltf"
+    camera = folder / "transition.cam"
+
+    def move(z, cut=0):
+        camera.write_text("EugenixCamera 1 84 4\n0 0 0 4.65 -90 0 0 1\n.06 0 0 4.65 -90 0 0 0\n"
+                          f".075 0 0 {z} -90 0 0 {cut}\n1 0 0 {z} -90 0 0 0\n")
+
+    def capture(tag, *args, frame=8, pixels="1.5", fade=None):
+        options = ("--camera-play", camera, "--fps", "60", "--lod-pixels", pixels, *args)
+        return render(exe, path, variant=f"-transition-{tag}", instances=72, commands=3,
+                      options=options, lod="1/1/70", frame=frame, fade=fade)
+
+    def match(a, b, tag):
+        if difference(exe, a, b, folder / f"{tag}-delta.png", 0, 15)["changed"]:
+            raise RuntimeError(f"LOD transition mismatch: {tag}")
+
+    move(18)
+    smooth = "--lod-smooth"
+    mid = capture("mid", smooth, "--frames-in-flight", "1", fade=True)
+    for mode in ("--no-bindless", "--hiz", "--temporal-hiz"):
+        result = capture(mode[2:], smooth, mode, "--frames-in-flight", "2", fade=True)
+        match(mid, result, f"fade{mode}")
+
+    far = capture("discrete")
+    # The large patch crosses both thresholds, so allow both 150 ms transitions to finish.
+    match(far, capture("done", smooth, frame=28, fade=True), "settled")
+    move(18, cut=1)
+    match(far, capture("cut", smooth, "--temporal-hiz", fade=False), "cut-reset")
+
+    # The mirrored instance crosses the discrete LOD1/2 boundary, but stays inside the band.
+    move(5.1)
+    held = capture("held", smooth, frame=18, fade=False)
+    match(held, capture("fine", pixels="1.35", frame=18), "hysteresis")
+
+    # Only the mirrored instance changes here. For complementary masks every pixel
+    # in the intermediate frame belongs to exactly one of the two endpoint images.
+    move(6.25)
+    fine = capture("start", pixels="1.12")
+    coarse = capture("end")
+    blend = capture("blend", smooth)
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"mask-{name}.png", 0, 15)["changed"]
+
+    total = changed(fine, coarse, "endpoints")
+    before = changed(fine, blend, "before")
+    after = changed(blend, coarse, "after")
+    if before + after != total or (total and not min(before, after)):
+        raise RuntimeError(f"Non-complementary LOD masks: {before} + {after} != {total}")
+    print(f"LOD mask pixels: {before} + {after} = {total}", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -404,6 +463,7 @@ if __name__ == "__main__":
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)
+        check_lod_transitions(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

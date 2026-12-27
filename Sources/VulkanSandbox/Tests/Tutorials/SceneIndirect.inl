@@ -56,8 +56,7 @@ void buildBatches(InstancedScene& scene)
     gpu.batches.clear();
     gpu.hasLods = false;
     gpu.transparent.clear();
-    gpu.completed = {};
-    gpu.historyValid = false;
+    scene.resetHistory();
     gpu.objectCount = scene.objects.size();
 
     _queue.Begin({}, scene.objects.size(), Render::QueueSubmission::MultiDraw);
@@ -216,8 +215,7 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     }
     if (!scene.stats.indirect)
     {
-        gpu.completed = {};
-        gpu.historyValid = false;
+        scene.resetHistory();
         return;
     }
 
@@ -237,6 +235,7 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
         (!stats.hiZ || stats.temporal || groups <= gpu.maxGroups / 3))
         stats.lodStride = 3;
     stats.commands = groups * stats.lodStride;
+    stats.smoothLod = stats.lodStride > 1 && scene.transitions.enabled;
 }
 
 Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const Sun& sun)
@@ -251,6 +250,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     const bool temporal = scene.stats.temporal;
     if (!temporal || app._cameraCut)
         gpu.historyValid = false;
+    if (!scene.stats.smoothLod || app._cameraCut)
+        gpu.lodValid = false;
     if (scene.stats.hiZ)
         EX_TRY(prepareDepthPyramid(app, scene));
     if (temporal && (!gpu.history || gpu.history->size() < candidates * sizeof(uint32_t)))
@@ -265,7 +266,10 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
 
     // Temporal rendering keeps separate shadow, early and late lists plus a frustum count per batch.
     const auto slices = temporal ? 4u : scene.stats.hiZ ? 3u : 2u;
-    const auto commandBytes = slices * count * sizeof(VkDrawIndexedIndirectCommand);
+    // Append one outgoing count per LOD command for each camera pass. These slots are never drawn.
+    const auto fadeBase = scene.stats.smoothLod ? slices * count : 0u;
+    const auto extras = scene.stats.smoothLod ? (scene.stats.hiZ ? 2u : 1u) : 0u;
+    const auto commandBytes = (slices + extras) * count * sizeof(VkDrawIndexedIndirectCommand);
     if (!gpu.commands || gpu.commands->size() < commandBytes)
     {
         EX_ASSIGN(gpu.commands, app.frameStorage(commandBytes));
@@ -275,7 +279,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     // Frame storage rotates after submission. This slot's fence has signalled before render().
     auto& slot = gpu.completed[app._frameIndex];
     scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless && slot.hiZ == scene.stats.hiZ &&
-                           slot.temporal == temporal && slot.lodStride == scene.stats.lodStride;
+                           slot.temporal == temporal && slot.lodStride == scene.stats.lodStride &&
+                           slot.fadeBase == fadeBase;
     scene.stats.seeded = scene.stats.feedback && slot.seeded;
     if (!slot.ready)
         EX_TRY(gpu.groups->write(gpu.batches.data(), groups * sizeof(Batch)));
@@ -297,25 +302,51 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
             input[i] = {mat4(1), vec4(0), vec4(0, 0, 0, 1), vec3(0)};
     }
 
+    if (scene.stats.smoothLod)
+    {
+        constexpr auto stride = 3 * sizeof(uint32_t); // std430 Transition, two uints and a float.
+        if (!gpu.lodHistory || gpu.lodHistory->size() < candidates * stride)
+        {
+            EX_ASSIGN(gpu.lodHistory, app.storage(candidates * stride));
+            gpu.lodValid = false;
+        }
+    }
+    const float duration = scene.transitions.durationMs * .001f;
+    const float step = duration > 0 ? std::clamp(app.delta / duration, 0.f, 1.f) : 1.f;
     struct alignas(16) Cull
     {
         Math::Frustum::Planes shadow, camera;
         glm::uvec4 config;
         mat4 cameraVP;
         vec4 eyeLod;
+        float hysteresis, fadeStep;
+        uint32_t fadeBase, resetLod;
     };
-    static_assert(sizeof(Cull) == 288);
+    static_assert(sizeof(Cull) == 304 && offsetof(Cull, hysteresis) == 288);
     const Cull params{Math::Frustum::ExtractPlanes(sun.viewProjection, Math::Frustum::NearZO),
                       queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                            : Math::Frustum::Planes{},
                       {candidates, count, scene.stats.hiZ ? app.extent.width : 0u,
                        scene.stats.hiZ ? app.extent.height : 0u}, view.stableVP,
-                      {view.eye, scene.stats.lodStride > 1 ? view.pixelBudget / view.focalPixels : 0.f}};
+                      {view.eye, scene.stats.lodStride > 1 ? view.pixelBudget / view.focalPixels : 0.f},
+                      std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid};
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
     const Push pass{.mode = {int(temporal), !gpu.historyValid, 0, 0}};
-    const Inputs bindings{.vertices = temporal ? scene.stream : gpu.input, .instances = gpu.groups,
+    auto* sourceTransforms = temporal ? scene.stream : gpu.input;
+    if (scene.stats.smoothLod)
+    {
+        // Update each candidate exactly once, including when both temporal passes consume the stream.
+        // Global sync also covers subsequent writes to the disjoint output slices of the same SSBO.
+        const Inputs lod{.vertices = sourceTransforms, .instances = gpu.groups, .extra = gpu.lodHistory,
+                         .constants = gpu.constants,
+                         .storageAccess = {Access::ReadWrite, Access::Input, Access::ReadWrite},
+                         .sync = ComputeSync::Global};
+        EX_TRY(app.dispatch("BistroGltfLod.comp", lod, pass, groups));
+        gpu.lodValid = true;
+    }
+    const Inputs bindings{.vertices = sourceTransforms, .instances = gpu.groups,
                           .extra = temporal ? gpu.history : scene.stream, .auxiliary = gpu.commands,
                           .constants = gpu.constants,
                           .storageAccess = {temporal ? Access::ReadWrite : Access::Input, Access::Input,
@@ -396,10 +427,38 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         {
             std::span<VkDrawIndexedIndirectCommand> source;
             EX_ASSIGN(source, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
-            const auto first = slot.hiZ && !temporal ? 2 * count : count;
-            const auto camera = source.subspan(first, temporal ? 2 * count : count);
-            for (size_t i = 0; i < camera.size(); ++i)
-                stats.levels[i % stats.lodStride] += camera[i].instanceCount;
+            // The outgoing copy costs triangles but must not count as another visible object.
+            const auto outgoing = [&](uint32_t viewIndex, uint32_t i)
+            {
+                return fadeBase ? source[fadeBase + (viewIndex - 1) * count + i].instanceCount : 0u;
+            };
+            const auto first = slot.hiZ && !temporal ? 2u : 1u;
+            const auto last = temporal ? 2u : first;
+            for (uint32_t passIndex = first; passIndex <= last; ++passIndex)
+            {
+                uint32_t fading = 0;
+                for (uint32_t i = 0; i < count; ++i)
+                {
+                    const auto copies = source[passIndex * count + i].instanceCount;
+                    const auto extra = outgoing(passIndex, i);
+                    if (extra > copies)
+                        return fail(ErrorKind::InvalidState, "glTF invalid LOD transition count");
+                    stats.levels[i % stats.lodStride] += copies - extra;
+                    fading += extra;
+                }
+                stats.fading += fading;
+                if (temporal)
+                {
+                    auto& visible = passIndex == 1 ? stats.early : stats.late;
+                    if (fading > visible)
+                        return fail(ErrorKind::InvalidState, "glTF invalid temporal LOD transition count");
+                    visible -= fading;
+                }
+            }
+            if (stats.fading > stats.visible)
+                return fail(ErrorKind::InvalidState, "glTF invalid visible LOD transition count");
+            stats.visible -= stats.fading;
+            queue.opaque -= stats.fading;
             if (stats.levels[0] + stats.levels[1] + stats.levels[2] != stats.visible)
                 return fail(ErrorKind::InvalidState, "glTF LOD and draw counts differ");
         }
@@ -409,9 +468,15 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         {
             std::span<VkDrawIndexedIndirectCommand> frustum;
             EX_ASSIGN(frustum, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
-            for (const auto& draw : frustum.subspan(temporal ? 3 * count : count, temporal ? groups : count))
+            const auto draws = frustum.subspan(temporal ? 3 * count : count, temporal ? groups : count);
+            stats.depthInstances = 0;
+            for (uint32_t i = 0; i < draws.size(); ++i)
             {
-                stats.depthInstances += draw.instanceCount;
+                const auto& draw = draws[i];
+                const auto extra = fadeBase && !temporal ? frustum[fadeBase + i].instanceCount : 0u;
+                if (extra > draw.instanceCount)
+                    return fail(ErrorKind::InvalidState, "glTF invalid depth LOD transition count");
+                stats.depthInstances += draw.instanceCount - extra;
                 if (!temporal)
                     app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
             }
@@ -428,7 +493,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     else if (!scene.stats.bindless)
         app._stats.draws += 2 * count;
     slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ,
-            temporal, temporal && !gpu.historyValid, active, scene.stats.lodStride};
+            temporal, temporal && !gpu.historyValid, active, scene.stats.lodStride, fadeBase};
     return {};
 }
 

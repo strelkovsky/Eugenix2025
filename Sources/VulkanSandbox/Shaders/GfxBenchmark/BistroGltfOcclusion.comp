@@ -10,6 +10,8 @@ layout(std430, binding = 3) writeonly buffer OutputStream { Transform visible[];
 layout(std430, binding = 4) buffer Indirect { Command commands[]; };
 #include "BistroGltfHiZ.glsl"
 
+shared uint outgoing;
+
 void main()
 {
     uint group = gl_WorkGroupID.x;
@@ -18,6 +20,12 @@ void main()
     Command draw = commands[config.y + group];
     // Remove the shadow slice but retain the LOD slice used by the depth prepass.
     uint first = draw.firstInstance - config.x;
+    if (fadeBase != 0)
+    {
+        if (lane == 0)
+            outgoing = 0;
+        barrier();
+    }
     uint count = 0;
     for (uint base = 0; base < draw.instanceCount; base += 64)
     {
@@ -25,7 +33,17 @@ void main()
         bool keep = base + lane < draw.instanceCount && !occluded(batch, candidates[index]);
         uint target = first + compactIndex(keep, count);
         if (keep)
+        {
             visible[target] = candidates[index];
+            if (fadeBase != 0 && abs(candidates[index].normalY.w) >= 64.0)
+                atomicAdd(outgoing, 1u);
+        }
+    }
+    if (fadeBase != 0)
+    {
+        barrier();
+        if (lane == 0)
+            commands[fadeBase + config.y + group].instanceCount = outgoing;
     }
     // Preserve the frustum list for statistics and the independent sun list for shadow rendering.
     if (lane == 0)

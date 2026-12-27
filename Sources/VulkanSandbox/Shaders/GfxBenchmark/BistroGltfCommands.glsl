@@ -21,6 +21,9 @@ layout(std140, binding = 0) uniform Cull
     uvec4 config;    // candidates, command capacity per view, Hi-Z viewport width and height (zero when disabled)
     mat4 cameraVP;
     vec4 eyeLod;     // world-space eye, pixel budget / focal length in pixels
+    float hysteresis, fadeStep;
+    uint fadeBase;   // first extra command slot for transition counts, zero for discrete LOD
+    uint resetLod;
 };
 
 uint lodStride()

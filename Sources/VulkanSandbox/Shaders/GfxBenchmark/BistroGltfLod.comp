@@ -1,0 +1,61 @@
+#version 460
+
+layout(local_size_x = 64) in;
+#include "BistroGltfCommands.glsl"
+#include "BistroGltfTransform.glsl"
+#include "BistroGltfLod.glsl"
+
+struct Transition
+{
+    uint source, target;
+    float phase;
+};
+
+layout(std430, binding = 1) buffer Stream { Transform candidates[]; };
+layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
+layout(std430, binding = 3) buffer LodHistory { Transition history[]; };
+
+void main()
+{
+    Batch batch = batches[gl_WorkGroupID.x];
+    // In two-pass mode the source follows the shadow, early and late transform slices.
+    uint first = mode.x == 1 ? (1 + 2 * lodStride()) * config.x : 0;
+    for (uint i = gl_LocalInvocationID.x; i < batch.range.y; i += 64)
+    {
+        uint index = batch.range.x + i;
+        Transform t = candidates[first + index];
+        if (t.normalY.w != 0.0)
+        {
+            history[index] = Transition(0, 0, -1.0);
+            continue;
+        }
+
+        Transition state = Transition(0, 0, -1.0);
+        if (resetLod == 0)
+            state = history[index];
+        bool reset = state.phase < 0.0;
+        uint desired = selectLod(batch, t, state.target, reset ? 0.0 : hysteresis);
+        if (reset || fadeStep >= 1.0)
+            state = Transition(desired, desired, 1.0);
+        else
+        {
+            if (state.source == state.target && desired != state.target)
+                state = Transition(state.target, desired, 0.0);
+            else if (state.source != state.target && desired == state.source)
+                state = Transition(state.target, state.source, 1.0 - state.phase);
+
+            // Finish a pair before switching to a third level. No triple rendering.
+            state.phase = min(state.phase + fadeStep, 1.0);
+            if (state.phase >= 1.0)
+                state.source = state.target;
+        }
+        history[index] = state;
+
+        // The source material comes from Batch. Reuse its unused input word for this frame only.
+        uint steps = uint(round(state.phase * 64.0));
+        uint target = steps == 0 ? state.source : state.target;
+        uint source = steps >= 64 ? target : state.source;
+        uint coarse = source < target ? steps : 64 - steps;
+        candidates[first + index].materialIndex = target | (source << 2) | (coarse << 4);
+    }
+}

@@ -44,7 +44,8 @@ namespace Eugenix::Vulkan::Tutorial
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
-            uint32_t lodStride{1};
+            uint32_t lodStride{1}, fading{};
+            bool smoothLod{};
             std::array<uint32_t, 3> levels{};
             uint32_t cameraCommands{}, shadowCommands{};
             uint32_t depthInstances{}, occluded{};
@@ -60,11 +61,23 @@ namespace Eugenix::Vulkan::Tutorial
             Texture* pyramid{};
         } occlusion;
 
+        struct LodTransitions
+        {
+            bool enabled{};
+            float hysteresis = .10f;
+            float durationMs = 150.f;
+        } transitions;
+
+        void resetHistory()
+        {
+            gpu.historyValid = gpu.lodValid = false;
+            gpu.completed = {};
+        }
+
         void resetOcclusionTargets()
         {
             occlusion = {};
-            gpu.historyValid = false;
-            gpu.completed = {};
+            resetHistory();
         }
 
         bool gpuCulling{}, bindless{}, hiZ{}, temporalHiZ{};
@@ -101,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Slot
             {
                 bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
-                uint32_t active{}, lodStride{};
+                uint32_t active{}, lodStride{}, fadeBase{};
             };
 
             size_t objectCount{};
@@ -110,6 +123,8 @@ namespace Eugenix::Vulkan::Tutorial
             VkDeviceSize maxStorageRange{};
             Buffer* history{}; // Persistent across frame slots, accessed only on the graphics queue.
             bool historyValid{};
+            Buffer* lodHistory{}; // One source/target/phase record per original candidate.
+            bool lodValid{};
             DynamicUniformSlice constants{};
             Buffer* groups{};
             Buffer* input{};

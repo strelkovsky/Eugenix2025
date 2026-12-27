@@ -150,6 +150,7 @@ file(READ "${bistro}/BistroGltf.glsl" gltfHeader)
 file(READ "${bistro}/BistroGltfTransform.glsl" gltfTransform)
 file(READ "${bistro}/BistroGltfCommands.glsl" gltfCommands)
 file(READ "${bistro}/BistroGltfHiZ.glsl" gltfHiZ)
+file(READ "${bistro}/BistroGltfLod.glsl" gltfLod)
 file(READ "${bistro}/BistroWind.glsl" windHeader)
 file(READ "${bistro}/BistroMaterials.glsl" materialsHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
@@ -189,7 +190,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
+                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -197,6 +198,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"BistroWind.glsl\"" "${windHeader}" source "${source}")
     string(REPLACE "#include \"BistroMaterials.glsl\"" "${materialsHeader}" source "${source}")
+    string(REPLACE "#include \"BistroGltfLod.glsl\"" "${gltfLod}" source "${source}")
     string(REPLACE "#include \"BistroGltfHiZ.glsl\"" "${gltfHiZ}" source "${source}")
     string(REPLACE "#include \"BistroGltfCommands.glsl\"" "${gltfCommands}" source "${source}")
     string(REPLACE "#include \"BistroGltfTransform.glsl\"" "${gltfTransform}" source "${source}")
