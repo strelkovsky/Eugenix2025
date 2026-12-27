@@ -119,7 +119,7 @@ static Result<> buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* py
 }
 
 // Camera-only depth. The material table and alpha test are identical to the shadow pass.
-Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rasterVP,
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
@@ -131,7 +131,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneVie
     constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
     app.select(scene.mesh);
     app.begin({}, scene.occlusion.depth);
-    cameraDepth.params.vp = view.stableVP;
+    cameraDepth.params.vp = rasterVP;
     cameraDepth.program.usesTextureTable = true;
     app.use(cameraDepth);
     Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream};
@@ -272,7 +272,7 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     stats.smoothLod = stats.cameraTolerance > 0 && scene.transitions.enabled;
 }
 
-Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view)
+Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const mat4& rasterVP)
 {
     using Batch = InstancedScene::Batch;
     using Transform = InstancedScene::Transform;
@@ -375,7 +375,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     Cull params{{}, queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                          : Math::Frustum::Planes{},
                 {candidates, count, state.hiZ ? app.extent.width : 0u, state.hiZ ? app.extent.height : 0u},
-                view.stableVP, {view.eye, state.cameraTolerance},
+                rasterVP, {view.eye, state.cameraTolerance},
                 std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid};
     // Keep list offsets fixed even when only a subset of the atlas needs updating.
     params.limits.w = float(state.tileCount);
@@ -419,7 +419,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     if (scene.stats.bindless)
     {
         if (scene.stats.hiZ && !temporal)
-            EX_TRY(filterOccluded(app, scene, view, gpu.constants));
+            EX_TRY(filterOccluded(app, scene, rasterVP, gpu.constants));
 
         const auto views = state.split || state.tileCount > 1 ? slices : temporal ? 3u : 2u;
         const auto bytes = views * count * sizeof(VkDrawIndexedIndirectCommand);
@@ -600,7 +600,9 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         program.vertex = depthOnly ? "BistroGltfBindlessShadow.vert" :
                          motion ? "BistroGltfBindlessMotion.vert" : "BistroGltfBindless.vert";
         program.fragment = depthOnly ? "BistroGltfBindlessShadow.frag" :
-                           motion ? "BistroGltfBindlessMotion.frag" :
+                           surface.program.fragment == "BistroGltfMotion.frag" ? "BistroGltfBindlessMotion.frag" :
+                           surface.program.fragment == "BistroGltfVelocityIBL.frag" ? "BistroGltfBindlessVelocityIBL.frag" :
+                           motion ? "BistroGltfBindlessVelocity.frag" :
                            surface.program.fragment == "BistroGltfSSR.frag" ? "BistroGltfBindlessSSR.frag" :
                            surface.params.positionStep.w > 0.f ? "BistroGltfBindlessIBL.frag" : "BistroGltfBindless.frag";
         program.usesTextureTable = true;

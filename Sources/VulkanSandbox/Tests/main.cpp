@@ -403,7 +403,8 @@ int main(int argc, char** argv)
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
-            key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" || key == "--motion-view")
+            key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
+            key == "--motion-view" || key == "--taa")
         {
             if (!test || test->key != "84")
             {
@@ -422,6 +423,7 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
+            TestRunner::viewer.taa |= key == "--taa";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";

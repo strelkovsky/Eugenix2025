@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
-            bool cameraOnly{}, motionView{};
+            bool cameraOnly{}, motionView{}, taa{};
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
@@ -42,6 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
+            _taa = options.taa;
             _ssr = options.ssr || options.ssrView || options.ssrFilter != SSRFilter::None;
             _reflections.filter = options.ssrFilter;
             _reflections.showConfidence = options.ssrView;
@@ -94,6 +95,8 @@ namespace Eugenix::Vulkan::Tutorial
             _canIBL = SceneRenderer::supportsIBL(*this);
             _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
             _canMotion = _canSSR && SceneRenderer::supportsMotion(*this);
+            if (_taa && _ssr && !_canMotion)
+                return fail(ErrorKind::Unsupported, "TAA with SSR requires five color attachments");
             if (_reflections.showMotion && !_canMotion)
                 return fail(ErrorKind::Unsupported, "Motion view requires SSR and five color attachments");
             _reflections.motionVectors &= _canMotion;
@@ -178,6 +181,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _scene.resetOcclusionTargets();
             _reflections.targets = {};
+            _antialiasing.targets = {};
             _atlas = nullptr;
             return {};
         }
@@ -189,6 +193,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _environment.ready = false;
             _environment.invalidateProbes();
             _reflections.resetHistory();
+            _antialiasing.resetHistory();
             _scene.invalidateShadowMap();
         }
 
@@ -224,15 +229,27 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF SSR normals", t.normals);
                 list.add("glTF SSR specular", t.specular);
                 list.add("glTF SSR resolved", t.resolved);
-                if (_reflections.usesMotion() && t.motion)
+                if ((_reflections.usesMotion() || _antialiasing.targets.frames) && t.motion)
                 {
                     list.add("glTF motion vectors", t.motion);
-                    list.add("glTF previous transforms", _reflections.previousTransforms);
+                    list.add("glTF previous transforms", _reflections.transforms.previousTransforms);
                 }
                 if (_reflections.filter != SSRFilter::None && t.receiver)
                     list.add("glTF SSR receiver", t.receiver);
                 if (t.frames)
                     list.add("glTF SSR history", t.history[(t.frames - 1) & 1]);
+            }
+            const auto& taa = _antialiasing.targets;
+            if (taa.frames)
+            {
+                const auto index = (taa.frames - 1) & 1;
+                list.add("glTF TAA history", taa.color[index]);
+                list.add("glTF TAA depth", taa.depth[index]);
+                if (!_ibl || !_ssr)
+                {
+                    list.add("glTF motion vectors", taa.motion);
+                    list.add("glTF previous transforms", _antialiasing.transforms.previousTransforms);
+                }
             }
             if (_scene.occlusion.pyramid)
             {
@@ -304,8 +321,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_ibl || !_ssr || bake)
                 _reflections.resetHistory();
+            if (!_taa || bake)
+                _antialiasing.resetHistory();
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
-                                     _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr));
+                                     _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
+                                     _taa ? &_antialiasing : nullptr));
+            if (_antialiasing.targets.frames == 1)
+                std::printf("glTF TAA | history reset | camera cut %d\n", int(_cameraCut));
+            if (_antialiasing.targets.frames == 2)
+                std::printf("glTF TAA | accumulating | Halton 8 | shared SSR velocity %d\n", int(_ibl && _ssr));
             if (_reflections.targets.frames == 1)
                 std::printf("glTF temporal SSR | history reset | camera cut %d\n", int(_cameraCut));
             if (_reflections.targets.frames == 2)
@@ -743,6 +767,21 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
+                ImGui::BeginDisabled(_ibl && _ssr && !_canMotion);
+                ImGui::Checkbox("Temporal anti-aliasing", &_taa);
+                ImGui::EndDisabled();
+                if (_taa)
+                {
+                    ImGui::SliderFloat("TAA history weight", &_antialiasing.historyWeight, .1f, .98f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::Button("Reset TAA history"))
+                        _antialiasing.resetHistory();
+                    ImGui::SameLine();
+                    if (_antialiasing.targets.frames)
+                        ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_antialiasing.targets.frames));
+                    else
+                        ImGui::TextDisabled("Waiting for scene color");
+                }
                 ImGui::BeginDisabled(!_canIBL);
                 ImGui::Checkbox("Image-based lighting", &_ibl);
                 if (_ibl)
@@ -752,7 +791,7 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                     probeControls();
-                    ImGui::BeginDisabled(!_canSSR);
+                    ImGui::BeginDisabled(!_canSSR || (_taa && !_canMotion));
                     ImGui::Checkbox("Screen space reflections", &_ssr);
                     if (_ssr && ImGui::TreeNode("SSR settings"))
                     {
@@ -842,7 +881,8 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
         SceneRenderer::ScreenReflections _reflections;
-        bool _ssr{}, _canSSR{}, _canMotion{};
+        SceneRenderer::TemporalAA _antialiasing;
+        bool _ssr{}, _canSSR{}, _canMotion{}, _taa{};
         bool _ibl{}, _showSky{}, _canIBL{}, _room{};
         int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;

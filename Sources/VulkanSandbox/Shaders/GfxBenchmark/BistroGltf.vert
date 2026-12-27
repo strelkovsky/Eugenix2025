@@ -14,6 +14,7 @@ layout(std430, binding = 2) readonly buffer TransformStream
 layout(std430, binding = 3) readonly buffer PreviousTransforms { mat4 previousWorld[]; };
 layout(location = 6) out vec4 previousClip;
 layout(location = 7) out vec3 currentXYW;
+layout(location = 8) flat out uint movingNode;
 #endif
 
 layout(location = 0) in vec3 position;
@@ -57,6 +58,7 @@ void main()
     // In the forward motion variant the inverseVP slot holds the previous VP.
     previousClip = inverseVP * old;
     currentXYW = gl_Position.xyw;
+    movingNode = previousWorld[node] != t.world ? 1u : 0u;
 #endif
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 #endif

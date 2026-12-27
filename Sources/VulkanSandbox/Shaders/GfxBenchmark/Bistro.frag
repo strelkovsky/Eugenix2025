@@ -38,16 +38,23 @@ layout(location = 2) in vec2 uv;
 #ifdef GLTF_MOTION
 layout(location = 6) in vec4 previousClip;
 layout(location = 7) in vec3 currentXYW;
+layout(location = 8) flat in uint movingNode;
+#ifdef GLTF_SSR
 layout(location = 4) out vec4 motionVectors;
+#else
+layout(location = 1) out vec4 motionVectors;
+#endif
 
 vec4 surfaceMotion()
 {
-    // Interpolate both homogeneous positions before dividing. Depth is the
-    // expected positive view depth of this same surface in the previous frame.
+    // XY maps the current raster sample to the previous (jittered) raster.
+    // Z is expected previous depth, zero when invalid. W stores current depth
+    // with the moving-node sign used by TAA. A cleared sky has both depths zero.
+    float depth = movingNode != 0u ? -currentXYW.z : currentXYW.z;
     if (previousClip.w <= 0.0 || any(greaterThan(abs(previousClip.xyz), vec3(previousClip.w))))
-        return vec4(0);
+        return vec4(0, 0, 0, depth);
     vec2 delta = .5 * (previousClip.xy / previousClip.w - currentXYW.xy / currentXYW.z);
-    return vec4(delta, previousClip.w, 1.0);
+    return vec4(delta, previousClip.w, depth);
 }
 #endif
 #ifdef DEPTH_ONLY
@@ -259,11 +266,11 @@ void main()
         discard;
 #endif
 
-#ifdef GLTF_SSR
-    storeNormals(n, g);
 #ifdef GLTF_MOTION
     motionVectors = surfaceMotion();
 #endif
+#ifdef GLTF_SSR
+    storeNormals(n, g);
 #elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
 #endif

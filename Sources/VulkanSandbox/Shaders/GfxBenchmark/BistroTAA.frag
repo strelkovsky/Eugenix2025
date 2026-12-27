@@ -10,6 +10,14 @@ layout(binding = 6) uniform sampler2D velocity;
 layout(binding = 7) uniform sampler2D previous;
 layout(location = 0) out vec4 resolved;
 
+#ifdef GLTF_TAA
+// glTF presentation composites the sky after TAA. Preserve premultiplied
+// coverage in the HDR target and store signed history depth separately.
+layout(binding = 8) uniform sampler2D previousDepth;
+layout(location = 1) out float depthOut;
+float coverage;
+#endif
+
 #ifdef OUTPUT_MOTION
 layout(location = 1) out vec4 displayMotion;
 #endif
@@ -17,6 +25,13 @@ layout(location = 1) out vec4 displayMotion;
 vec4 readMotion(ivec2 pixel)
 {
     vec4 v = texelFetch(velocity, pixel, 0);
+#ifdef GLTF_TAA
+    // SSR samples jittered history, TAA samples the stable display grid.
+    if (v.w == 0.0)
+        return vec4(0);
+    vec2 delta = (v.xy + jitter.xy - temporal.zw) * jitter.zw;
+    return vec4(delta, v.w, v.z > 0.0 ? v.z : -1.0);
+#endif
 #ifdef TSR
     v.xy *= jitter.zw / vec2(textureSize(velocity, 0));
 #endif
@@ -58,6 +73,10 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     vec3 lo = center, hi = center;
     vec3 sum = vec3(0), squares = vec3(0), filtered = vec3(0);
     float kernel = 0.0;
+#ifdef GLTF_TAA
+    float alphaSum = 0.0;
+    float alphaLo = 1.0, alphaHi = 0.0;
+#endif
 #ifdef TSR
     vec4 spatial = vec4(0);
 #endif
@@ -90,6 +109,12 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         float w = mix(sharp, smoothWeight, .75 * soften);
 #else
         float w = exp2(-3.1 * dot(delta, delta));
+#endif
+#ifdef GLTF_TAA
+        float alpha = texelFetch(scene, at, 0).a;
+        alphaSum += alpha * w;
+        alphaLo = min(alphaLo, alpha);
+        alphaHi = max(alphaHi, alpha);
 #endif
         filtered += tap * w;
         kernel += w;
@@ -125,6 +150,10 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         }
     }
     vec3 value = filtered / kernel;
+#ifdef GLTF_TAA
+    coverage = alphaSum / kernel;
+    float historyAlpha = 0.0;
+#endif
 #ifdef TSR
     value = clipHistory(value, lo, hi);
 #endif
@@ -153,6 +182,10 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, ivec2(jitter.zw))))
             continue;
         vec4 old = texelFetch(previous, at, 0);
+#ifdef GLTF_TAA
+        float oldAlpha = old.a;
+        old.a = texelFetch(previousDepth, at, 0).r;
+#endif
         // Never apply the stationary jitter exception to a newly uncovered
         // background pixel. Its velocity can be zero while the occluder moves.
         if ((old.a < 0.0) != dynamicSurface || old.a == mixedCoverage)
@@ -171,6 +204,9 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
                 stationary = max(stationary, .45 * depthEdge);
             w *= .6 * stationary * (1.0 - edge);
         }
+#ifdef GLTF_TAA
+        historyAlpha += w * oldAlpha;
+#endif
         history += w * encodeColor(old.rgb);
         weight += w;
     }
@@ -230,6 +266,13 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     else
         trust *= smoothstep(.08, .53, weight) * (1.0 - .65 * edge);
     trust *= 1.0 - .65 * smoothstep(.04, .25, abs(history.x - bounded.x));
+#ifdef GLTF_TAA
+    trust = min(trust, temporal.y);
+    float oldCoverage = clamp(historyAlpha / weight, alphaLo, alphaHi);
+    // Drop stale transparent layers. BLEND has no independent velocity.
+    trust *= 1.0 - smoothstep(.1, .6, abs(coverage - oldCoverage)) * speed;
+    coverage = mix(coverage, oldCoverage, trust);
+#endif
     return decodeColor(mix(value, bounded, trust));
 }
 
@@ -253,5 +296,10 @@ void main()
     vec3 current = texelFetch(scene, pixel, 0).rgb;
     float depth;
     vec3 rgb = accumulate(pixel, shift, current, motion, depth);
+#ifdef GLTF_TAA
+    resolved = vec4(rgb, coverage);
+    depthOut = depth;
+#else
     resolved = vec4(rgb, depth);
+#endif
 }

@@ -132,6 +132,11 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                              f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
+        if "--taa" in options and "--motion-view" not in options and "--ssr-view" not in options:
+            resets = log.count("glTF TAA | history reset")
+            if resets != ssr_cuts:
+                raise RuntimeError(f"TAA resets {resets}/{ssr_cuts} ({variant}, exit {process.returncode}): {log[-1600:]}")
+            expected += ("glTF TAA | accumulating | Halton 8",)
         if "--probes" in options:
             mode = options[options.index("--probes") + 1]
             if log.count("glTF probes |") != int(mode != "global"):
@@ -770,6 +775,15 @@ def check_ssr(exe, folder):
             if delta(spin, capture(tag, "--motion-view", "--spin", *option), tag):
                 raise RuntimeError(f"Instance motion changed with {option}")
 
+        # Both algorithms share the raster motion vectors, but only TAA removes jitter.
+        taa = (*moving, "--taa")
+        first = capture("taa-single", *taa, "--frames-in-flight", "1")
+        second = capture("taa-double", *taa, "--frames-in-flight", "2")
+        if delta(first, second, "taa-flight"):
+            raise RuntimeError("TAA with temporal SSR depends on the frame slot")
+        if delta(spin, capture("taa-debug", "--taa", "--motion-view", "--spin"), "taa-debug"):
+            raise RuntimeError("TAA jitter contaminated the motion diagnostic")
+
         # Check that the temporal pass actually consumes the vectors. A glossy moving
         # receiver changes SSR confidence even when the camera is fixed.
         data = json.loads(path.read_text())
@@ -792,6 +806,48 @@ def check_ssr(exe, folder):
         raise RuntimeError("Object motion leaked across a camera cut")
     capture("camera-only", "--ssr-camera-only", "--spin", cuts=2)
     print("Spatial and temporal SSR, motion vectors, frame slots and camera cut passed", flush=True)
+
+
+def check_taa(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
+
+    def capture(tag, *args, cuts=1):
+        return render(exe, path, meshes=3, materials=2, instances=3, variant="-taa-" + tag,
+                      options=("--fps", "60", "--camera-play", camera, *args), frame=19, ssr_cuts=cuts)
+
+    def compare(a, b, tag):
+        return difference(exe, a, b, folder / f"taa-{tag}-diff.png", 0, 15)
+
+    # Standalone forward without IBL or SSR, including a mirrored instance and BLEND.
+    raw = capture("raw", "--spin")
+    reference = capture("filtered", "--taa", "--spin")
+    if compare(raw, reference, "resolve")["changed"] < 100:
+        raise RuntimeError("Missing temporal anti-aliasing")
+    for option in ("--cpu-culling", "--no-bindless", "--hiz", "--temporal-hiz"):
+        image = capture(option, "--taa", "--spin", option)
+        diff = compare(reference, image, option)
+        if diff["changed"]:
+            raise RuntimeError(f"TAA changed with {option}: {diff}")
+
+    # The first sample after a cut must have zero jitter and no inherited coverage.
+    camera.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
+                      ".31 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    cut = capture("cut", "--taa", "--ibl", cuts=2)
+    camera.write_text("EugenixCamera 1 84 2\n0 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    fresh = render(exe, path, meshes=3, materials=2, instances=3, variant="-taa-fresh",
+                   options=("--fps", "60", "--camera-play", camera, "--taa", "--ibl"), frame=0)
+    if compare(cut, fresh, "cut")["changed"]:
+        raise RuntimeError("TAA retained previous color, coverage or jitter across a camera cut")
+
+    # Same static scene and Halton phase. A purely spatial filter would return identical pixels.
+    def phase(frame):
+        return render(exe, path, meshes=3, materials=2, instances=3, variant=f"-taa-phase-{frame}",
+                      options=("--fps", "60", "--camera-play", camera, "--taa"), frame=frame)
+
+    if compare(phase(1), phase(9), "accumulation")["changed"] < 100:
+        raise RuntimeError("TAA did not accumulate subpixel samples")
+    print("Standalone TAA, transparency, camera cut and CPU/GPU equivalence passed", flush=True)
 
 
 def check_mixed(exe, folder):
@@ -840,6 +896,7 @@ if __name__ == "__main__":
         check_ibl(exe, folder)
         check_probes(exe, folder)
         check_ssr(exe, folder)
+        check_taa(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

@@ -34,48 +34,23 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
 
 // Resolve resets before rasterization so the motion target and the temporal
 // pass always agree on which previous frame, if any, can be sampled.
-static Result<> prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
-                                  ScreenReflections& ssr, const Params& p, bool showCascades)
+static void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
+                                  ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered)
 {
     if (ssr.filter != ScreenReflections::Filter::Temporal)
     {
         ssr.resetHistory();
-        return {};
+        return;
     }
 
     auto& t = ssr.targets;
     const ScreenReflections::HistoryKey key{
         &scene, scene.staticRevision, p.sun, p.probeFrame,
         {ssr.nearPlane, ssr.maxDistance, ssr.thickness, env.intensity},
-        p.shadowFilter, p.probes, showCascades, ssr.usesMotion()};
+        p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;
-    if (!ssr.usesMotion())
-        return {};
-
-    if (!t.motion)
-    {
-        if (!supportsMotion(app))
-            return fail(ErrorKind::Unsupported, "Motion vectors require five color attachments");
-        EX_ASSIGN(t.motion, app.texture(app.extent));
-    }
-
-    const size_t count = scene.graph.size();
-    if (ssr.previousWorld.size() != count)
-    {
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
-        // Float IDs are exact up to 2^24, independent of the transform's mirror sign.
-        if (count > (1u << 24) || count > props.limits.maxStorageBufferRange / sizeof(mat4))
-            return fail(ErrorKind::Unsupported, "Motion transform stream exceeds node or SSBO limits");
-        const auto bytes = count * sizeof(mat4);
-        if (!ssr.previousTransforms || ssr.previousTransforms->size() < bytes)
-            EX_ASSIGN(ssr.previousTransforms, app.frameStorage(bytes));
-        ssr.previousWorld.resize(count, mat4(0.f));
-        ssr.resetHistory();
-    }
-    return ssr.previousTransforms->write(ssr.previousWorld.data(), count * sizeof(mat4));
 }
 
 static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Texture* trace, Params p)
@@ -99,7 +74,7 @@ static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* d
             vec4 filterParams;
         };
         const Reprojection frame{p.inverseVP, t.frames ? t.previousVP : mat4(0.f),
-                                 {ssr.historyWeight, float(ssr.usesMotion()), 0.f, 0.f}};
+                                 {ssr.historyWeight, float(t.frames && ssr.usesMotion()), 0.f, 0.f}};
         filtered->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
         app.bindings = {.textures = {t.response, t.normals, receiver, depth, trace, previous},
                         .cube = motion, .output = filtered, .sync = ComputeSync::ImageTransition};

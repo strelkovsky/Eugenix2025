@@ -38,7 +38,7 @@ vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
     if (filterParams.y > 0.0)
     {
         vec4 motion = texelFetch(motionMap, pixel, 0);
-        if (motion.w == 0.0)
+        if (motion.z == 0.0)
             return value;
         pos = vec2(pixel) + motion.xy * vec2(size);
         expectedDepth = motion.z;
