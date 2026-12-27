@@ -17,36 +17,35 @@ struct Command
 
 layout(std140, binding = 0) uniform Cull
 {
-    vec4 planes[12]; // shadow (ZO), camera (NO)
+    vec4 planes[24]; // Three orthographic tiles (ZO), camera (NO).
     uvec4 config;    // candidates, command capacity per view, Hi-Z viewport width and height (zero when disabled)
     mat4 cameraVP;
     vec4 eyeLod;     // world-space eye, pixel budget / focal length in pixels
     float hysteresis, fadeStep;
     uint fadeBase;   // first extra command slot for transition counts, zero for discrete LOD
     uint resetLod;
-    float shadowLimit; // world-space deviation allowed by the orthographic shadow map
+    vec4 limits;  // XYZ shadow LOD limits, W tile count.
+    uvec4 jobs[7]; // Command list, logical view, tile, static pass.
 };
 
 // Both command lists have the same stride. Only enabled views need extra transform slices.
-uint shadowSlices() { return shadowLimit > 0.0 ? 3u : 1u; }
+uint tileSlices() { return limits.x > 0.0 ? 3u : 1u; }
+uint shadowSlices() { return uint(limits.w) * tileSlices(); }
 uint cameraSlices() { return eyeLod.w > 0.0 ? 3u : 1u; }
-uint lodStride() { return max(shadowSlices(), cameraSlices()); }
+uint lodStride() { return max(tileSlices(), cameraSlices()); }
 uint sourceOffset() { return (shadowSlices() + 2 * cameraSlices()) * config.x; }
 
 layout(push_constant) uniform CullPass
 {
-    // x: regular / early / late, z: first view (1 skips cached sun), w: optional static command list.
+    // x: regular / early / late, w: split static and dynamic casters.
     layout(offset = 96) ivec4 mode;
 };
 #define resetHistory (mode.y != 0)
 const uint dynamicCaster = 0x80000000u;
 
-uint commandView()
+uvec4 cullJob()
 {
-    if (mode.x == 2)
-        return 2u;
-    uint row = uint(mode.z) + gl_WorkGroupID.y;
-    return row == 2 ? uint(mode.w) : row;
+    return mode.x == 2 ? uvec4(2, 2, 0, 0) : jobs[gl_WorkGroupID.y];
 }
 
 // Both passes compact blocks of 64 lanes in source order without subgroup size assumptions.

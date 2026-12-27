@@ -11,7 +11,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file;
             std::optional<float> lodPixels, shadowTexels;
-            bool smoothLod{}, shadowCache{}, shadowSplit{};
+            bool smoothLod{}, shadowCache{}, shadowSplit{}, csm{}, csmView{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
@@ -23,7 +23,8 @@ namespace Eugenix::Vulkan::Tutorial
               _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
               _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
               _shadowLod(options.shadowTexels.value_or(0.f) > 0), _requestCache(options.shadowCache),
-              _requestSplit(options.shadowSplit), _lodPixels(_lod ? *options.lodPixels : 1.f),
+              _requestSplit(options.shadowSplit), _csm(options.csm), _csmView(options.csmView),
+              _lodPixels(_lod ? *options.lodPixels : 1.f),
               _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
@@ -97,6 +98,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> resizeSample() override
         {
             _scene.resetOcclusionTargets();
+            _atlas = nullptr;
             return {};
         }
 
@@ -108,6 +110,8 @@ namespace Eugenix::Vulkan::Tutorial
         void sampleResources(ResourceCatalog& list) override
         {
             list.add(_scene.stats.split ? "glTF static shadow" : "glTF sun shadow", _shadow);
+            if (_atlas)
+                list.add("glTF cascaded shadow atlas", _atlas);
             if (_scene.combinedShadow())
                 list.add("glTF combined shadow", _scene.combinedShadow());
             if (_scene.occlusion.pyramid)
@@ -143,7 +147,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), .02f, 100.f);
-            const SceneView view{.stableVP = projection * _camera.CalculateViewMatrix(),
+            const auto camera = _camera.CalculateViewMatrix();
+            const SceneView view{.stableVP = projection * camera,
                                  .eye = _camera.getCameraPosition(),
                                  .focalPixels = .5f * height() * std::abs(projection[1][1]),
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
@@ -152,9 +157,42 @@ namespace Eugenix::Vulkan::Tutorial
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
-            const SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
-            EX_TRY(_renderer.forward(*this, _scene, view, lighting, _shadow, _draws));
+            SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
+            if (_csm)
+            {
+                if (!_atlas)
+                {
+                    VkPhysicalDeviceProperties props{};
+                    vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+                    const auto& limits = props.limits;
+                    const auto tile = std::min({6144u, limits.maxImageDimension2D, limits.maxFramebufferWidth,
+                                                limits.maxViewportDimensions[0]}) / 3;
+                    EX_ASSIGN(_atlas, texture({3 * tile, tile}, VK_FORMAT_D32_SFLOAT));
+                }
+                const vec3 forward(-camera[0].z, -camera[1].z, -camera[2].z);
+                lighting.fitCascades(view.eye, forward, std::tan(radians(verticalFov * .5f)),
+                                     float(width()) / height(), 4.4f, _atlas->extent.height, cascadeEnds);
+                lighting.showCascades = _csmView;
+            }
+            EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws));
             const auto& stats = _scene.stats;
+            if (_csm)
+            {
+                const auto rebuild = stats.split ? stats.staticMask : stats.shadowMask;
+                for (uint32_t i = 0; i < stats.tileCount; ++i)
+                    _updates[i] += (rebuild >> i) & 1u;
+                if (_lastRebuild != rebuild)
+                {
+                    std::printf("glTF CSM | tile %u | rebuild mask %u | updates near/mid/far %zu/%zu/%zu\n",
+                                _atlas->extent.height, rebuild, _updates[1], _updates[2], _updates[0]);
+                    _lastRebuild = rebuild;
+                }
+            }
+            else
+            {
+                _updates = {};
+                _lastRebuild = ~0u;
+            }
             if (_scene.cacheShadows)
             {
                 const bool hit = stats.shadowReused || stats.staticReused;
@@ -208,6 +246,13 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF shadow LOD | enabled %d | budget %.3f texels | levels %u/%u/%u | triangles %u\n",
                             int(stats.shadowLimit > 0), lighting.lodTexels, stats.shadowLevels[0],
                             stats.shadowLevels[1], stats.shadowLevels[2], stats.shadowTriangles);
+                if (_csm)
+                    for (auto i : {1u, 2u, 0u})
+                    {
+                        const auto& tile = stats.tiles[i];
+                        std::printf("glTF CSM tile %u | limit %.6f | levels %u/%u/%u | triangles %u\n", i,
+                                    tile.limit, tile.levels[0], tile.levels[1], tile.levels[2], tile.triangles);
+                    }
                 if (stats.smoothLod)
                     std::printf("glTF smooth LOD | hysteresis %.0f%% | duration %.0f ms\n",
                                 100.f * _scene.transitions.hysteresis, _scene.transitions.durationMs);
@@ -442,6 +487,17 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                ImGui::Checkbox("Cascaded shadows", &_csm);
+                if (_csm)
+                {
+                    ImGui::SameLine();
+                    ImGui::Checkbox("Show splits", &_csmView);
+                    ImGui::Text("Near %.2f   mid %.2f   far scene", cascadeEnds[0], cascadeEnds[1]);
+                    ImGui::Text("Map updates   %zu / %zu / %zu", _updates[1], _updates[2], _updates[0]);
+                    if (stats.tileCount == 3 && (!stats.indirect || stats.shadowFeedback))
+                        ImGui::TextDisabled("Triangles   %u / %u / %u", stats.tiles[1].triangles,
+                                            stats.tiles[2].triangles, stats.tiles[0].triangles);
+                }
                 ImGui::Checkbox("Shadow cache", &_scene.cacheShadows);
                 if (_scene.cacheShadows)
                 {
@@ -514,6 +570,10 @@ namespace Eugenix::Vulkan::Tutorial
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
         bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
         bool _requestCache{}, _requestSplit{}, _lastHit{};
+        bool _csm{}, _csmView{};
+        static constexpr std::array cascadeEnds{.9f, 2.1f};
+        std::array<size_t, 3> _updates{};
+        uint32_t _lastRebuild = ~0u;
         std::optional<size_t> _spinning;
         size_t _cacheHits{}, _cacheBuilds{};
         float _lodPixels{}, _shadowTexels{};
@@ -522,7 +582,7 @@ namespace Eugenix::Vulkan::Tutorial
         InstancedScene _scene;
         std::vector<Edit> _edits;
         SceneDrawStats _draws;
-        Texture* _shadow{};
+        Texture* _shadow{}, *_atlas{};
         size_t _treeSize{}, _objectCount{}, _images{}, _selected{};
         static constexpr float verticalFov = 42.f;
         vec3 _extents{};

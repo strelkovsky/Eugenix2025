@@ -45,18 +45,20 @@ shared uint outgoing[3];
 void main()
 {
     uint group = gl_WorkGroupID.x;
-    uint list = commandView();
-    bool staticPass = mode.w != 0 && list == uint(mode.w);
-    uint view = staticPass ? 0u : list;
+    uvec4 job = cullJob();
+    uint list = job.x, view = job.y, tile = job.z;
+    bool staticPass = job.w != 0;
 #ifdef LATE
     uint frustumCount = 0;
 #endif
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];
     uint stride = lodStride();
-    uint slices = view == 0 ? shadowSlices() : cameraSlices();
+    uint slices = view == 0 ? tileSlices() : cameraSlices();
     uint first = batch.range.x;
-    if (view != 0)
+    if (view == 0)
+        first += tile * tileSlices() * config.x;
+    else
         first += (shadowSlices() + (view - 1) * cameraSlices()) * config.x;
     bool track = fadeBase != 0 && view != 0;
     if (track)
@@ -80,7 +82,7 @@ void main()
         bool selected = valid;
         if (valid && view == 0 && mode.w != 0)
             selected = ((t.materialIndex & dynamicCaster) == 0) == staticPass;
-        bool keep = selected && intersects(batch, t, min(view, 1u));
+        bool keep = selected && intersects(batch, t, view == 0 ? tile : 3u);
 #ifdef LATE
         compactIndex(keep, frustumCount);
         if (valid)
@@ -100,7 +102,7 @@ void main()
         if (keep && slices > 1 && batch.lodIndices.y != 0)
         {
             if (view == 0)
-                old = level = selectLevel(batch, mat3(t.world), shadowLimit, 0, 0.0);
+                old = level = selectLevel(batch, mat3(t.world), limits[tile], 0, 0.0);
             else if (track)
             {
                 level = t.materialIndex & 3u;

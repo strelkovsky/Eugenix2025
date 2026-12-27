@@ -246,6 +246,13 @@ void main()
     radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy);
 #ifdef GLTF_MATERIAL
+    if (shadowFilter.y > 0.0 && cascades[0].z > 0.0)
+    {
+        vec3 weights = cascadeWeights(world);
+        vec3 tint = weights.x * vec3(.12, .95, .38) + weights.y * vec3(1.0, .48, .05) +
+                    weights.z * vec3(.12, .42, 1.0);
+        radiance.rgb = mix(radiance.rgb, tint, .65);
+    }
     // Keep HDR coverage for compositing the sky in the presentation pass.
     if (gltf.flags.z != 0u)
         radiance *= base.a * gltf.baseColor.a;

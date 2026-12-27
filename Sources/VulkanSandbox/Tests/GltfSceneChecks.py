@@ -113,7 +113,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
-        if "--shadow-cache" in options:
+        if "--csm" in options and "--shadow-cache" in options:
+            expected += ("| rebuild mask 7 | updates near/mid/far 1/1/1", "| rebuild mask 0 |")
+            updates = [line for line in log.splitlines() if "glTF CSM |" in line]
+            if not updates or any(not line.endswith("/1") for line in updates):
+                raise RuntimeError(f"Camera invalidated the far tile: {updates}")
+        elif "--shadow-cache" in options:
             expected += ("glTF shadow cache | render | hits 0 | builds 1 |",)
             if "--spin" in options:
                 expected += ("glTF shadow cache | render | hits 0 | builds 2 |",)
@@ -521,6 +526,40 @@ def check_split_shadows(exe, folder):
     print("Split shadow depth matches full redraw for 576 static and 72 rotating instances", flush=True)
 
 
+def check_cascades(exe, folder):
+    path = folder / "lod.gltf"
+    camera = folder / "csm.cam"
+    # Small translations cross different snapped tile boundaries. The far projection stays fixed.
+    camera.write_text("EugenixCamera 1 84 5\n0 0 0 1 -90 0 0 1\n.08 0 0 1 -90 0 0 0\n"
+                      ".2 .07 0 1 -90 0 0 0\n.32 .09 .01 .95 -90 0 0 0\n1 .09 .01 .95 -90 0 0 0\n")
+    common = ("--grid", "--camera-play", camera, "--fps", "60", "--frames-in-flight", "2")
+
+    def capture(tag, *args, expected=()):
+        return render(exe, path, variant=f"-csm-{tag}", instances=72, options=(*common, *args),
+                      frame=24, expected=expected)
+
+    def match(a, b, name):
+        if difference(exe, a, b, folder / f"csm-{name}-diff.png", 0, 15)["changed"]:
+            raise RuntimeError(f"Cascade mismatch: {name}")
+
+    cpu = capture("cpu", "--csm", "--cpu-culling")
+    match(cpu, capture("gpu", "--csm"), "cpu-gpu")
+    debug = capture("debug", "--csm-view")
+    if not difference(exe, cpu, debug, folder / "csm-overlay.png", 0, 15)["changed"]:
+        raise RuntimeError("Missing cascade overlay")
+
+    for name, mode in (("temporal", "--temporal-hiz"), ("prepass", "--hiz"), ("fixed", "--no-bindless")):
+        options = ("--csm", "--shadow-lod", "--lod-smooth", mode)
+        redraw = capture(name, *options, expected=("glTF CSM tile 0", "glTF CSM tile 1", "glTF CSM tile 2"))
+        cached = capture(name + "-cache", *options, "--shadow-cache",
+                         expected=("| rebuild mask 2 |", "| rebuild mask 4 |"))
+        match(redraw, cached, name)
+    moving = ("--csm", "--spin", "--shadow-lod", "--lod-smooth", "--temporal-hiz")
+    match(capture("spin", *moving), capture("split", *moving, "--shadow-split",
+          expected=("| rebuild mask 2 |", "| rebuild mask 4 |", "glTF shadow split |")), "split")
+    print("Three shadow cascades match full redraw after independent near and middle updates", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -571,6 +610,7 @@ if __name__ == "__main__":
         check_shadow_lod(exe, folder)
         check_shadow_cache(exe, folder)
         check_split_shadows(exe, folder)
+        check_cascades(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

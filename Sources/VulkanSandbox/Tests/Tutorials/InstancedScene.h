@@ -1,6 +1,7 @@
 #pragma once
 
 #include "RasterLesson.h"
+#include <bit>
 #include <optional>
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Scene/SceneGraph.h"
@@ -40,6 +41,15 @@ namespace Eugenix::Vulkan::Tutorial
         Mesh mesh;
         uint32_t vertexCount{}, indexCount{}, lodIndexCount{};
 
+        struct ShadowTile
+        {
+            mat4 projection{1.f};
+            VkRect2D rect{};
+            std::array<uint32_t, 3> levels{};
+            uint32_t triangles{};
+            float limit{};
+        };
+
         struct Stats
         {
             size_t changedNodes{};
@@ -49,11 +59,23 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t staticCasters{}, dynamicCasters{};
             bool split{}, staticReused{};
 
-            // Place static shadow commands after all camera lists (including frustum counts).
-            uint32_t viewCount() const { return temporal ? 4u : hiZ ? 3u : 2u; }
+            // Tile zero covers the entire scene. The two camera crops follow the fixed camera
+            // command slots, then the optional static lists, one per tile.
+            std::array<ShadowTile, 3> tiles{};
+            uint32_t tileCount{1}, shadowMask{}, staticMask{};
+            uint32_t viewCount() const { return (temporal ? 4u : hiZ ? 3u : 2u) + tileCount - 1; }
             uint32_t staticView() const { return split ? viewCount() : 0u; }
-            bool buildStatic() const { return split && !staticReused; }
-            uint32_t shadowCapacity() const { return buildStatic() ? 2 * commands : commands; }
+            uint32_t shadowView(uint32_t tile, bool stationary) const
+            {
+                if (stationary)
+                    return staticView() + tile;
+                return tile ? viewCount() - tileCount + tile : 0;
+            }
+            uint32_t shadowCapacity() const
+            {
+                const auto lists = std::popcount(shadowMask) + std::popcount(staticMask);
+                return commands * std::max(1, lists);
+            }
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
             std::array<uint32_t, 3> levels{}, shadowLevels{};
@@ -63,7 +85,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t lodStride() const { return std::max(cameraSlices(), shadowSlices()); }
             uint32_t streamSlices() const
             {
-                return shadowSlices() + cameraSlices() + (temporal ? cameraSlices() + 1 : 0);
+                return tileCount * shadowSlices() + cameraSlices() + (temporal ? cameraSlices() + 1 : 0);
             }
 
             uint32_t cameraCommands{}, shadowCommands{};
@@ -97,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             occlusion = {};
             // The combined map shares the resize pool, but the original static map survives.
-            compositeShadow = nullptr;
+            compositeShadows = {};
             resetHistory();
         }
 
@@ -116,7 +138,7 @@ namespace Eugenix::Vulkan::Tutorial
         // The scene owns the contents of its shadow target. Invalidate after external writes
         // or in-place edits to geometry, alpha textures or material factors.
         bool cacheShadows{}, splitShadows{};
-        void invalidateShadowMap() { cachedShadow.reset(); }
+        void invalidateShadowMap() { cachedShadow = {}; }
 
         // A dynamic root includes its descendants. The imported graph remains renderer-independent.
         void setDynamicCaster(size_t node, bool enabled)
@@ -127,7 +149,7 @@ namespace Eugenix::Vulkan::Tutorial
             dynamicRoots[node] = enabled;
         }
 
-        Texture* combinedShadow() const { return compositeShadow; }
+        Texture* combinedShadow() const { return compositeShadows[stats.tileCount > 1]; }
 
       private:
         friend class SceneRenderer;
@@ -142,8 +164,9 @@ namespace Eugenix::Vulkan::Tutorial
 
             bool operator==(const ShadowKey&) const = default;
         };
-        std::optional<ShadowKey> cachedShadow;
-        Texture* compositeShadow{}; // Resize-dependent pool, allocated only for mixed scenes.
+        std::array<std::optional<ShadowKey>, 3> cachedShadow{};
+        // Retain at most one working image per mode across UI switches, until resize.
+        std::array<Texture*, 2> compositeShadows{};
         std::vector<uint8_t> dynamicRoots, dynamicNodes;
         bool dynamicDirty{};
 
@@ -169,9 +192,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             struct Slot
             {
-                bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{}, shadowReused{};
+                bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
                 uint32_t active{}, cameraSlices{}, shadowSlices{}, fadeBase{}, staticView{};
-                bool builtStatic{};
+                uint32_t tileCount{}, shadowMask{}, staticMask{};
             };
 
             size_t objectCount{};

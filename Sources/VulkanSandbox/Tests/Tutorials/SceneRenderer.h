@@ -68,6 +68,40 @@ namespace Eugenix::Vulkan::Tutorial
             vec3 direction;
             mat4 viewProjection; // Vulkan depth [0, 1].
             float lodTexels{};   // Orthographic shadow map. Zero keeps all casters at LOD0.
+            std::array<vec4, 2> cascades{}; // XY centre and scale in far NDC, end in view space.
+            bool showCascades{};
+
+            // Square, rotation-invariant bounds for a perspective frustum from the eye to each
+            // split. Keep the full light depth range for occluders outside the camera frustum.
+            void fitCascades(vec3 eye, vec3 forward, float tanHalfFov, float aspect, float sunWidth,
+                             uint32_t resolution, std::array<float, 2> ends)
+            {
+                const float slope = tanHalfFov * std::sqrt(1.f + aspect * aspect);
+                const float centre = std::min(1.f, .5f * (1.f + slope * slope));
+                for (size_t i = 0; i < ends.size(); ++i)
+                {
+                    const auto position = eye + forward * (centre * ends[i]);
+                    const auto xy = vec2(viewProjection * vec4(position, 1));
+                    const float radius = std::max(centre, slope) * ends[i];
+                    // Leave room for rounding and the PCF footprint. Snap in whole texel blocks
+                    // so small camera movements preserve the projected positions of static edges.
+                    const float scale = .5f * sunWidth * .92f / radius;
+                    const float step = 2.f * 32.f / (resolution * scale);
+                    cascades[i] = vec4(glm::round(xy / step) * step, scale, ends[i]);
+                }
+            }
+
+            mat4 projection(uint32_t tile) const
+            {
+                if (!tile)
+                    return viewProjection;
+                const auto crop = cascades[tile - 1];
+                mat4 transform(1.f);
+                transform[0][0] = transform[1][1] = crop.z;
+                transform[3][0] = -crop.x * crop.z;
+                transform[3][1] = -crop.y * crop.z;
+                return transform * viewProjection;
+            }
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
@@ -95,7 +129,7 @@ namespace Eugenix::Vulkan::Tutorial
             shadow.program.fragment = "BistroShadow.frag";
             surface.program.vertex = "Bistro.vert";
             surface.program.fragment = "BistroProbe.frag";
-            return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass)
+            return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t)
             {
                 return pass == ScenePass::Shadow ? drawShadows(app, scene.view(), p, p.lightVP)
                                                  : draw(app, scene.view(), view, shadowMap, stats);
@@ -135,13 +169,28 @@ namespace Eugenix::Vulkan::Tutorial
         {
             stats = {};
             EX_TRY(scene.update());
-            prepareCulling(app, scene, view, sun, shadowMap->extent);
+            auto& state = scene.stats;
+            if (sun.cascades[0].z > 0.f)
+            {
+                if (shadowMap->extent.width != 3 * shadowMap->extent.height ||
+                    !(sun.cascades[1].z > 0.f && sun.cascades[0].w > 0.f && sun.cascades[1].w > sun.cascades[0].w))
+                    return fail(ErrorKind::InvalidState, "Expected three square CSM tiles and increasing splits");
+                state.tileCount = 3;
+            }
+            const auto width = shadowMap->extent.width / state.tileCount;
+            for (uint32_t i = 0; i < state.tileCount; ++i)
+            {
+                auto& tile = state.tiles[i];
+                tile.projection = sun.projection(i);
+                tile.rect = {{int32_t(i * width), 0}, {width, shadowMap->extent.height}};
+            }
+            prepareCulling(app, scene, view, sun);
 
-            EX_TRY(prepareShadows(app, scene, sun, shadowMap));
-            auto* lightingMap = scene.stats.split ? scene.compositeShadow : shadowMap;
+            EX_TRY(prepareShadows(app, scene, shadowMap));
+            auto* lightingMap = state.split ? scene.combinedShadow() : shadowMap;
 
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
-                                                       : 2 * scene.objects.size();
+                                                       : (1 + state.tileCount) * scene.objects.size();
             const auto bytes = capacity * sizeof(InstancedScene::Transform);
             if (!bytes)
                 return fail(ErrorKind::InvalidState, "No scene instances");
@@ -152,22 +201,22 @@ namespace Eugenix::Vulkan::Tutorial
                 if (bytes > props.limits.maxStorageBufferRange)
                     return fail(ErrorKind::Unsupported, "Instance stream exceeds maxStorageBufferRange");
                 EX_ASSIGN(scene.stream, app.frameStorage(bytes));
-                scene.ordered.reserve(2 * scene.objects.size());
+                scene.ordered.reserve((1 + state.tileCount) * scene.objects.size());
             }
 
             if (scene.stats.indirect)
-                EX_TRY(cullInstances(app, scene, view, sun));
+                EX_TRY(cullInstances(app, scene, view));
             stats.triangles = stats.visibleTriangles = scene.stats.triangles;
             stats.levels = scene.stats.levels;
             shadow.program.vertex = "BistroGltfShadow.vert";
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
             surface.program.fragment = "BistroGltf.frag";
-            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass)
+            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t tile)
             {
                 if (isShadow(pass))
                     shadow.params = p;
-                return drawInstances(app, scene, view, lightingMap, stats, pass);
+                return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
             }, &scene));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
@@ -178,7 +227,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * stride, offset * stride));
             }
             if (scene.cacheShadows)
-                scene.cachedShadow = shadowKey(scene, sun, shadowMap);
+                for (uint32_t i = 0; i < state.tileCount; ++i)
+                    scene.cachedShadow[i] = shadowKey(scene, shadowMap, i);
             scene.dynamicDirty = false;
             return {};
         }
@@ -319,14 +369,14 @@ namespace Eugenix::Vulkan::Tutorial
             return pass == ScenePass::Shadow || pass == ScenePass::StaticShadow;
         }
 
-        static InstancedScene::ShadowKey shadowKey(const InstancedScene& scene, const Sun& sun, Texture* map)
+        static InstancedScene::ShadowKey shadowKey(const InstancedScene& scene, Texture* map, uint32_t tile)
         {
             const auto& stats = scene.stats;
-            return {map->handle(), sun.viewProjection, scene.objects.size(), stats.shadowLimit,
+            return {map->handle(), stats.tiles[tile].projection, scene.objects.size(), stats.tiles[tile].limit,
                     stats.indirect, stats.bindless, stats.split};
         }
 
-        static Result<> prepareShadows(RasterLesson& app, InstancedScene& scene, const Sun& sun, Texture* map)
+        static Result<> prepareShadows(RasterLesson& app, InstancedScene& scene, Texture* map)
         {
             auto& stats = scene.stats;
             if (stats.split && (map->format != VK_FORMAT_D32_SFLOAT || map->samples != VK_SAMPLE_COUNT_1_BIT ||
@@ -341,37 +391,58 @@ namespace Eugenix::Vulkan::Tutorial
             // combined depth back into it, even when a moving object stops or becomes invisible.
             const auto layout = stats.split ? VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL
                                             : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-            const bool hit = scene.cacheShadows && scene.cachedShadow == shadowKey(scene, sun, map) &&
-                             map->layout == layout;
-            if (!hit)
-                scene.invalidateShadowMap();
-            stats.shadowReused = hit;
-            if (!stats.split)
-                return {};
-
-            auto*& combined = scene.compositeShadow;
-            if (!combined || combined->extent.width != map->extent.width || combined->extent.height != map->extent.height)
+            if (stats.split)
             {
-                combined = &app.images.emplace_back();
-                EX_TRY(combined->init(app._device, app._deviceMemoryProperties, map->extent, map->format, 1,
-                                      VK_SAMPLE_COUNT_1_BIT, 1, app.imageBarriers, VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+                auto*& combined = scene.compositeShadows[stats.tileCount > 1];
+                if (!combined || combined->extent.width != map->extent.width ||
+                    combined->extent.height != map->extent.height)
+                {
+                    combined = &app.images.emplace_back();
+                    EX_TRY(combined->init(app._device, app._deviceMemoryProperties, map->extent, map->format, 1,
+                                          VK_SAMPLE_COUNT_1_BIT, 1, app.imageBarriers, VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+                }
             }
-            stats.staticReused = hit;
-            stats.shadowReused = hit && !scene.dynamicDirty && combined->layout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            const bool restore = stats.split && (scene.dynamicDirty ||
+                                 scene.combinedShadow()->layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            for (uint32_t i = 0; i < stats.tileCount; ++i)
+            {
+                const bool hit = scene.cacheShadows && map->layout == layout &&
+                                 scene.cachedShadow[i] == shadowKey(scene, map, i);
+                if (!hit)
+                {
+                    scene.cachedShadow[i].reset();
+                    if (stats.split)
+                        stats.staticMask |= 1u << i;
+                }
+                if (!hit || restore)
+                    stats.shadowMask |= 1u << i;
+            }
+            stats.shadowReused = !stats.shadowMask;
+            stats.staticReused = stats.split && !stats.staticMask;
             return {};
         }
 
-        static void restoreStaticDepth(RasterLesson& app, Texture* source, Texture* target)
+        static void restoreStaticDepth(RasterLesson& app, Texture* source, Texture* target,
+                                       const InstancedScene::Stats& stats)
         {
             if (source->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
                 source->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             target->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkImageCopy copy{};
-            copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-            copy.extent = {source->extent.width, source->extent.height, 1};
+            std::array<VkImageCopy, 3> copies{};
+            uint32_t count = 0;
+            for (uint32_t i = 0; i < stats.tileCount; ++i)
+            {
+                if (!(stats.shadowMask & (1u << i)))
+                    continue;
+                auto& copy = copies[count++];
+                const auto rect = stats.tiles[i].rect;
+                copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+                copy.srcOffset = copy.dstOffset = {rect.offset.x, rect.offset.y, 0};
+                copy.extent = {rect.extent.width, rect.extent.height, 1};
+            }
             ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyRead, .image = source->handle()});
             ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyWrite, .image = target->handle()});
-            vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, 1, &copy);
+            vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, count, copies.data());
         }
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
@@ -383,29 +454,66 @@ namespace Eugenix::Vulkan::Tutorial
             p.sun = vec4(sun.direction, 0);
             p.lightVP = sun.viewProjection;
             p.shadowFilter.w = 1.f;
+            if (instances && instances->stats.tileCount > 1)
+            {
+                p.cascades = sun.cascades;
+                p.shadowFilter.w = 1.f / instances->stats.tileCount;
+                p.shadowFilter.y = float(sun.showCascades);
+            }
             p.positionStep = vec4(1, 1, 1, -1);
             p.specularAA = 1.f;
 
             app.select(mesh);
             const bool split = instances && instances->stats.split;
-            auto* lightingMap = split ? instances->compositeShadow : shadowMap;
+            auto* lightingMap = split ? instances->combinedShadow() : shadowMap;
             if (!instances || !instances->stats.shadowReused)
             {
-                const auto depthPass = [&](Texture* target, ScenePass pass, bool load)
+                // A partial update must preserve the untouched tiles. Dynamic depth always loads
+                // the freshly restored static tiles, even on a full atlas rebuild.
+                const uint32_t count = instances ? instances->stats.tileCount : 1;
+                const auto depthPass = [&](Texture* target, ScenePass pass, uint32_t mask, bool restore)
                 {
+                    const bool partial = mask != (1u << count) - 1;
                     app.bindings = {};
-                    app.begin({}, target, load);
-                    auto result = record(p, pass);
+                    app.begin({}, target, restore || partial);
+                    Result<> result{};
+                    auto light = p;
+                    for (uint32_t i = 0; i < count; ++i)
+                    {
+                        if (!(mask & (1u << i)))
+                            continue;
+                        if (count > 1)
+                        {
+                            const auto& tile = instances->stats.tiles[i];
+                            light.lightVP = tile.projection;
+                            const auto rect = tile.rect;
+                            if (partial && !restore)
+                            {
+                                VkClearAttachment depth{};
+                                depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                                depth.clearValue.depthStencil.depth = 1.f;
+                                const VkClearRect clear{rect, 0, 1};
+                                vkCmdClearAttachments(app.cmd, 1, &depth, 1, &clear);
+                            }
+                            const VkViewport viewport{float(rect.offset.x), float(rect.offset.y),
+                                                      float(rect.extent.width), float(rect.extent.height), 0.f, 1.f};
+                            vkCmdSetViewport(app.cmd, 0, 1, &viewport);
+                            vkCmdSetScissor(app.cmd, 0, 1, &rect);
+                        }
+                        result = record(light, pass, i);
+                        if (!result)
+                            break;
+                    }
                     app.end();
                     return result;
                 };
                 if (split)
                 {
-                    if (instances->stats.buildStatic())
-                        EX_TRY(depthPass(shadowMap, ScenePass::StaticShadow, false));
-                    restoreStaticDepth(app, shadowMap, lightingMap);
+                    if (instances->stats.staticMask)
+                        EX_TRY(depthPass(shadowMap, ScenePass::StaticShadow, instances->stats.staticMask, false));
+                    restoreStaticDepth(app, shadowMap, lightingMap, instances->stats);
                 }
-                EX_TRY(depthPass(lightingMap, ScenePass::Shadow, split));
+                EX_TRY(depthPass(lightingMap, ScenePass::Shadow, instances ? instances->stats.shadowMask : 1u, split));
                 app.sample(lightingMap);
             }
 
@@ -417,7 +525,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 auto* depth = instances->occlusion.depth;
                 app.begin({app.color}, depth);
-                auto early = record(p, ScenePass::Early);
+                auto early = record(p, ScenePass::Early, 0);
                 app.end();
                 if (!early)
                     return early;
@@ -430,7 +538,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else
                 app.start();
-            auto rendered = record(p, ScenePass::Camera);
+            auto rendered = record(p, ScenePass::Camera, 0);
             app.end();
             return rendered;
         }
@@ -460,7 +568,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
         Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
-                               Texture* shadowMap, SceneDrawStats& stats, ScenePass stage)
+                               Texture* shadowMap, SceneDrawStats& stats, ScenePass stage, uint32_t tile)
         {
             const bool depthOnly = isShadow(stage);
             auto& pass = depthOnly ? shadow : surface;
@@ -471,7 +579,7 @@ namespace Eugenix::Vulkan::Tutorial
             const bool indirect = scene.stats.indirect;
             if (indirect)
             {
-                EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage));
+                EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage, tile));
                 if (stage != ScenePass::Camera || scene.gpu.transparent.empty())
                     return {};
             }
@@ -520,6 +628,8 @@ namespace Eugenix::Vulkan::Tutorial
 
                 if (depthOnly)
                 {
+                    scene.stats.tiles[tile].levels[0] += count;
+                    scene.stats.tiles[tile].triangles += count * (range.count / 3);
                     scene.stats.shadowCasters += count;
                     scene.stats.shadowLevels[0] += count;
                     scene.stats.shadowTriangles += count * (range.count / 3);

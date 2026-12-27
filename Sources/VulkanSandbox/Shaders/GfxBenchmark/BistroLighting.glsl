@@ -22,7 +22,7 @@ float visibility(vec3 world, vec3 n)
     vec3 p = (lightVP * vec4(world + n * .025, 1)).xyz;
     float bias = .00008 + .00019 * (1.0 - max(0.0, dot(n, sun.xyz)));
     float lit = 0.0, farWeight = 1.0;
-#ifndef CAPTURE_STREET
+#if !defined(CAPTURE_STREET) || defined(GLTF_MATERIAL)
     if (cascades[0].z > 0.0)
     {
         vec3 weights = cascadeWeights(world);
@@ -30,15 +30,23 @@ float visibility(vec3 world, vec3 n)
         {
             if (weights[i] <= 0.0)
                 continue;
-            // Each tile has half as many texels per axis as the far map.
             vec4 tile = cascades[i];
+#ifdef GLTF_MATERIAL
+            // The viewer uses three equal squares arranged horizontally.
+            float density = tile.z;
+#else
             float density = .5 * tile.z;
+#endif
             vec3 q = (lightVP * vec4(world + n * (.025 / density), 1)).xyz;
             vec2 local = (q.xy - tile.xy) * tile.z;
             // Fall back to the full map if the filter footprint could reach a neighbour.
             if (max(abs(local.x), abs(local.y)) > .93 || q.z <= 0.0 || q.z >= 1.0)
                 continue;
+#ifdef GLTF_MATERIAL
+            vec2 st = globalShadowUV(local * .5 + .5 + vec2(float(i + 1), 0.0));
+#else
             vec2 st = vec2(shadowFilter.w, .5 * float(i)) + (local * .5 + .5) * vec2(.5 * shadowFilter.w, .5);
+#endif
             lit += weights[i] * sampleSun(st, q.z - bias / density, n, density);
             farWeight -= weights[i];
         }
