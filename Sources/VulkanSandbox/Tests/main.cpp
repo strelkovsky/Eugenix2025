@@ -402,6 +402,7 @@ int main(int argc, char** argv)
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
+            key == "--physical-sky" || key == "--sky-no-disc" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
             key == "--volumetrics" || key == "--volume-no-shadows" ||
@@ -414,6 +415,8 @@ int main(int argc, char** argv)
                 std::cerr << "Use " << key << " with sample 84.\n";
                 return 2;
             }
+            TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc";
+            TestRunner::viewer.hideSun |= key == "--sky-no-disc";
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
             TestRunner::viewer.probeRoom |= key == "--probe-room";
@@ -530,6 +533,21 @@ int main(int argc, char** argv)
             using Mode = decltype(TestRunner::viewer.probes)::value_type;
             TestRunner::viewer.probes = value == "global" ? Mode::Global :
                                         value == "local" ? Mode::Local : Mode::Corrected;
+            continue;
+        }
+        if (key == "--sun-elevation" || key == "--sun-azimuth")
+        {
+            const bool elevation = key == "--sun-elevation";
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(elevation ? number >= 0.f && number <= 89.f : number >= -180.f && number <= 180.f))
+            {
+                std::cerr << "Use 84 --sun-elevation 0..89 or --sun-azimuth -180..180 (degrees).\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            (elevation ? viewer.sunElevation : viewer.sunAzimuth) = number;
             continue;
         }
         if (key == "--ibl-intensity" || key == "--ibl-yaw")
@@ -775,6 +793,11 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.physicalSky && (!TestRunner::viewer.panorama.empty() || TestRunner::viewer.yaw != 0.f))
+    {
+        std::cerr << "Physical sky replaces --ibl-hdr and follows --sun-azimuth instead of --ibl-yaw.\n";
+        return 2;
+    }
     if (TestRunner::viewer.volume.debug() &&
         (TestRunner::viewer.contactView || TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights ||
          TestRunner::viewer.motionView || TestRunner::viewer.ssrView || TestRunner::viewer.csmView))

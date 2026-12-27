@@ -17,6 +17,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file, panorama;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
+            bool physicalSky{}, hideSun{};
+            std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
@@ -76,7 +78,12 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.showConfidence = options.ssrView;
             _reflections.motionVectors = !options.cameraOnly;
             _reflections.showMotion = options.motionView;
-            _ibl = options.ibl || _room || options.probes.has_value() || _ssr;
+            _ibl = options.ibl || _room || options.probes.has_value() || _ssr || options.physicalSky;
+            _environment.physicalSky = options.physicalSky;
+            _showSun = !options.hideSun;
+            _azimuth = options.sunAzimuth.value_or(_azimuth);
+            if (options.sunElevation)
+                _elevation = std::tan(radians(*options.sunElevation));
             _environment.mode = options.probes.value_or(_room ? ProbeMode::Corrected : ProbeMode::Global);
             _showSky = !options.hideSky;
             _panorama = options.panorama;
@@ -221,8 +228,11 @@ namespace Eugenix::Vulkan::Tutorial
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
+                changed.contains("BistroGltfSky.comp") || changed.contains("BistroSkyView.frag") ||
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
                 _environment.ready = false;
+            if (changed.contains("BistroBRDF.comp"))
+                _environment.brdfReady = false;
             _environment.invalidateProbes();
             _reflections.resetHistory();
             _antialiasing.resetHistory();
@@ -241,6 +251,8 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF HDR panorama", _environment.panorama);
             if (_environment.ready)
             {
+                if (_environment.bakedSky && _environment.skyView)
+                    list.add("glTF sky view LUT", _environment.skyView);
                 list.add("glTF environment", _environment.source);
                 list.add("glTF irradiance", _environment.diffuse);
                 list.add("glTF GGX prefilter", _environment.specular);
@@ -385,12 +397,8 @@ namespace Eugenix::Vulkan::Tutorial
                                      float(width()) / height(), 4.4f, _atlas->extent.height, cascadeEnds);
                 lighting.showCascades = _csmView;
             }
-            const bool bake = _ibl && !_environment.ready;
-            if (_ibl)
-            {
-                _environment.yaw = radians(_yaw);
-                _skyRay = rotate(mat4(1), _environment.yaw, vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
-            }
+            const bool bake = _ibl && _environment.needsBake(lighting);
+            _environment.yaw = radians(_yaw);
             if (!_ibl || !_ssr || bake)
                 _reflections.resetHistory();
             if (!_gtao || bake)
@@ -401,6 +409,8 @@ namespace Eugenix::Vulkan::Tutorial
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
                                      _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr,
                                      _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr));
+            if (_ibl && _showSky)
+                _skyRay = rotate(mat4(1), _environment.rotation(), vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             if (_ao.targets.frames == 1)
                 std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
             if (_ao.targets.frames == 2)
@@ -418,9 +428,16 @@ namespace Eugenix::Vulkan::Tutorial
             if (_reflections.targets.frames == 2)
                 std::printf("glTF temporal SSR | reprojecting\n");
             if (bake)
+            {
+                const auto source = _environment.physicalSky ? "physical sky" : _environment.panorama ? "HDR" : "studio";
                 std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
-                            _environment.panorama ? "HDR" : "studio", ++_bakes, _environment.intensity,
-                            _yaw, _environment.specular->levels);
+                            source, ++_bakes, _environment.intensity, degrees(_environment.rotation()),
+                            _environment.specular->levels);
+                if (_environment.physicalSky)
+                    std::printf("glTF physical sky | elevation %.2f | azimuth %.2f | disc %d | LUT %ux%u\n",
+                                degrees(std::atan(_elevation)), _azimuth, int(_showSky && _showSun),
+                                _environment.skyView->extent.width, _environment.skyView->extent.height);
+            }
             if (_ibl && _environment.mode != ProbeMode::Global && _environment.refreshed)
                 std::printf("glTF probes | %s | refreshed %u | captures %u/%u\n",
                             _environment.mode == ProbeMode::Corrected ? "corrected" : "local",
@@ -561,9 +578,18 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 push.model = _skyRay;
                 push.params.y = _environment.intensity;
-                // Reuse the GGX convolution for a soft background without blurring the material reflections.
-                push.params.z = _skyBlur * float(_environment.specular->levels - 1);
-                inputs.cube = _skyBlur > 0.f ? _environment.specular : _environment.source;
+                if (_environment.physicalSky)
+                {
+                    inputs.cube = _environment.source;
+                    push.color = vec4(_environment.skySun, .00465f); // Apparent solar radius, about 0.266 degrees.
+                    push.mode.z = int(_showSun);
+                }
+                else
+                {
+                    // Reuse the GGX convolution for a soft studio or panorama background.
+                    push.params.z = _skyBlur * float(_environment.specular->levels - 1);
+                    inputs.cube = _skyBlur > 0.f ? _environment.specular : _environment.source;
+                }
                 return fullscreen(taa.frames ? "BistroSceneIBLTAA.frag" : "BistroSceneIBL.frag", inputs, push);
             }
             return fullscreen(taa.frames ? "BistroScenePresentTAA.frag" : "BistroScenePresent.frag", inputs, push);
@@ -968,10 +994,14 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Checkbox("Image-based lighting", &_ibl);
                 if (_ibl)
                 {
-                    ImGui::TextDisabled("%s   bakes %u", _environment.panorama ? "Radiance HDR" : "Studio", _bakes);
+                    ImGui::Checkbox("Physical sky", &_environment.physicalSky);
+                    const auto source = _environment.physicalSky ? "Rayleigh + Mie" :
+                                        _environment.panorama ? "Radiance HDR" : "Studio";
+                    ImGui::TextDisabled("%s   bakes %u", source, _bakes);
                     ImGui::SliderFloat("IBL intensity", &_environment.intensity, .01f, 4.f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                    if (!_environment.physicalSky)
+                        ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                     probeControls();
                     ImGui::BeginDisabled(!_canSSR || maskView() || (!_ssr && !fits(true, _gtao, _contacts)));
                     ImGui::Checkbox("Screen space reflections", &_ssr);
@@ -1018,12 +1048,16 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     ImGui::EndDisabled();
                     ImGui::Checkbox("Environment sky", &_showSky);
-                    if (_showSky)
+                    if (_showSky && _environment.physicalSky)
+                        ImGui::Checkbox("Solar disc", &_showSun);
+                    else if (_showSky)
                         ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 ImGui::EndDisabled();
-                ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f);
-                ImGui::SliderFloat("Sun height", &_elevation, .1f, 2.f);
+                ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                float elevation = degrees(std::atan(_elevation));
+                if (ImGui::SliderFloat("Sun elevation", &elevation, 0.f, 89.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
+                    _elevation = std::tan(radians(elevation));
                 ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
                 if (ImGui::Button("Reset camera"))
                 {
@@ -1074,7 +1108,7 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::TemporalAA _antialiasing;
         bool _ssr{}, _canSSR{}, _canMotion{}, _taa{}, _taaWeights{};
         float _taaSharpness{};
-        bool _ibl{}, _showSky{}, _canIBL{}, _room{};
+        bool _ibl{}, _showSky{}, _showSun{}, _canIBL{}, _room{};
         int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;
         uint32_t _bakes{};

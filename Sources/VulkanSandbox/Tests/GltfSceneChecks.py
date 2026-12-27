@@ -123,7 +123,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
-        if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
+        ibl = any(str(arg).startswith("--ibl") or arg in ("--physical-sky", "--sky-no-disc") for arg in options)
+        if ibl and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
         temporal = any(arg in options for arg in ("--ssr-temporal", "--ssr-camera-only", "--motion-view"))
         if temporal or any(arg in options for arg in ("--ssr", "--ssr-view", "--ssr-spatial")):
@@ -983,6 +984,50 @@ def check_contacts(exe, folder):
     print("Contact shadows, mask, controls and CPU/GPU equivalence passed", flush=True)
 
 
+def check_physical_sky(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "sky.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 5 0 -90 11 0 1\n1 0 5 0 -90 11 0 0\n")
+
+    def capture(tag, *args):
+        return render(exe, path, variant="-sky-" + tag, options=("--physical-sky", *args),
+                      meshes=3, materials=2, instances=3, frame=19,
+                      expected=("glTF IBL | physical sky | bake 1", "LUT 256x128"))
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"sky-{name}-diff.png", 0, 15)
+
+    # The disc is camera-only. Aim into empty sky and move the sun across the frame.
+    for azimuth in (-100, -80):
+        args = ("--fps", "60", "--camera-play", camera, "--sun-azimuth", str(azimuth), "--sun-elevation", "11")
+        visible = capture(str(azimuth), *args)
+        hidden = capture(f"hidden{azimuth}", *args, "--sky-no-disc")
+        delta = compare(visible, hidden, f"disc{azimuth}")
+        if not 10 < delta["changed"] < 1000:
+            raise RuntimeError(f"Unexpected solar disc footprint: {delta}")
+        x0, y0, x1, y1 = delta["bounds"]
+        if ((x0 + x1 > delta["width"]) != (azimuth > -90) or x1 - x0 > 25 or y1 - y0 > 25):
+            raise RuntimeError(f"Solar disc did not follow azimuth: {delta}")
+
+    # Hide the environment background to isolate changes on actual materials.
+    model = capture("lit", "--ibl-no-sky")
+    studio = render(exe, path, variant="-sky-studio", options=("--ibl-no-sky",), frame=19,
+                    meshes=3, materials=2, instances=3)
+    if compare(studio, model, "lighting")["changed"] < 100:
+        raise RuntimeError("Physical sky did not affect surface lighting")
+    if compare(model, capture("no-disc", "--ibl-no-sky", "--sky-no-disc"), "no-disc")["changed"]:
+        raise RuntimeError("Solar disc entered the lighting integrals")
+    if compare(model, capture("low", "--ibl-no-sky", "--sun-elevation", "1"), "low")["changed"] < 100:
+        raise RuntimeError("Sun elevation did not affect the model")
+
+    args = ("--probes", "corrected", "--spin", "--taa", "--volumetrics", "--csm")
+    full = capture("full", *args, "--frames-in-flight", "2")
+    early = capture("early", *args, "--frames-in-flight", "1", "--temporal-hiz")
+    if compare(full, early, "combined")["changed"]:
+        raise RuntimeError("Physical sky depends on temporal Hi-Z or frame slot")
+    print("Physical sky, solar disc direction, lighting and local probes passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1080,6 +1125,7 @@ if __name__ == "__main__":
         check_gtao(exe, folder)
         check_contacts(exe, folder)
         check_volume(exe, folder)
+        check_physical_sky(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

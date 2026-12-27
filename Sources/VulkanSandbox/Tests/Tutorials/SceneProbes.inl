@@ -14,7 +14,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
         return {};
 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
-                       env.intensity, env.yaw};
+                       env.intensity, env.rotation()};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -83,7 +83,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.sun = vec4(sun.direction, 0);
     p.shadowFilter.w = 1.f;
     p.positionStep = vec4(1, 1, 1, env.intensity);
-    p.probeFrame = vec4(std::cos(env.yaw), std::sin(env.yaw), 0, 0);
+    p.probeFrame = env.frame(ProbeMode::Global);
     p.specularAA = 1.f;
     const auto draw = [&](bool depthOnly) -> Result<>
     {

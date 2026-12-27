@@ -4,7 +4,20 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 12, rgba16f) uniform writeonly imageCube environment;
 
-#ifdef HDR_PANORAMA
+#ifdef GLTF_PHYSICAL_SKY
+#include "BistroAtmosphere.glsl"
+layout(binding = 5) uniform sampler2D skyView;
+layout(std140, binding = 0) uniform Sky { vec4 sun; };
+
+vec3 radiance(vec3 d)
+{
+    // Bake about +X. Azimuth rotates the lookup, never the convolution.
+    // The solar disc belongs to the camera only, not the IBL integrals.
+    vec3 light = skyViewRadiance(skyView, d, vec2(1, 0));
+    vec3 ground = vec3(.29, .20, .14) * attenuatedSun(vec3(1), sun.y);
+    return mix(ground, light, smoothstep(-.25, 0.0, d.y));
+}
+#elif defined(HDR_PANORAMA)
 layout(binding = 5) uniform sampler2D panorama;
 
 vec3 radiance(vec3 d)

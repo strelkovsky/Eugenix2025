@@ -11,11 +11,7 @@ layout(location = 0) out vec4 color;
 void main()
 {
     vec3 ray = normalize(worldPosition(uv, .5) - eye.xyz);
-    vec2 horizontal = ray.xz / max(length(ray.xz), 1e-6);
-    float cosine = clamp(dot(horizontal, normalize(sun.xz)), -1.0, 1.0);
-    vec2 st = vec2(acos(cosine) / 3.14159265, sqrt(max(ray.y, 0.0)));
-    vec2 size = vec2(textureSize(skyView, 0));
-    vec3 light = textureLod(skyView, (st * (size - 1.0) + .5) / size, 0.0).rgb;
+    vec3 light = skyViewRadiance(skyView, ray, normalize(sun.xz));
     vec3 ground = night() ? vec3(.012, .01, .01) : vec3(.29, .20, .14);
     light = mix(ground, light, smoothstep(-.25, 0.0, ray.y));
 

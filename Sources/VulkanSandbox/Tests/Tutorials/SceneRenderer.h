@@ -381,7 +381,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (ssr && !environment)
                 return fail(ErrorKind::InvalidState, "SSR requires an IBL fallback");
             if (environment)
-                EX_TRY(bakeEnvironment(app, *environment));
+                EX_TRY(bakeEnvironment(app, *environment, sun));
             EX_TRY(scene.update());
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
@@ -705,7 +705,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.positionStep = vec4(1, 1, 1, environment ? environment->intensity : -1.f);
             if (environment)
             {
-                p.probeFrame = vec4(std::cos(environment->yaw), std::sin(environment->yaw), float(environment->mode), 0);
+                p.probeFrame = environment->frame(environment->mode);
                 if (environment->mode != ProbeMode::Global)
                     for (size_t i = 0; i < p.probes.size(); ++i)
                     {

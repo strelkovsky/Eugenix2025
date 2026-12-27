@@ -6,6 +6,7 @@ layout(binding = 5) uniform sampler2D hdr;
 layout(binding = 6) uniform sampler2D taaMetadata;
 #endif
 #ifdef GLTF_IBL
+#include "BistroAtmosphere.glsl"
 layout(binding = 11) uniform samplerCube environment;
 #endif
 layout(location = 0) in vec2 uv;
@@ -69,6 +70,16 @@ void main()
     vec2 ndc = vec2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
     vec3 ray = (display.model * vec4(ndc, 1, 1)).xyz;
     vec3 sky = textureLod(environment, ray, display.params.z).rgb * display.params.y;
+    if (display.mode.z != 0)
+    {
+        // The inverse view already rotates into the canonical environment.
+        vec3 sun = display.tint.xyz;
+        float radius = display.tint.w;
+        float distanceToSun = length(normalize(ray) - sun);
+        float edge = max(.5 * fwidth(distanceToSun), 1e-5);
+        float disc = 1.0 - smoothstep(radius - edge, radius + edge, distanceToSun);
+        sky += attenuatedSun(vec3(8.7, 6.75, 4.65), sun.y) * (6.0 * disc);
+    }
 #else
     vec3 sky = mix(vec3(.12, .31, .68), vec3(1.7, 1.42, 1.15), smoothstep(.02, .55, uv.y));
 #endif
