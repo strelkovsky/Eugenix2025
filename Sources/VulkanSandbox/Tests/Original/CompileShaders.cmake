@@ -188,7 +188,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
                       BistroMotionTiles.frag BistroMotionNeighbors.frag BistroMotionBlur.frag
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
-                      BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
+                      BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
                       BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroEnvironment.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
@@ -275,6 +275,10 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroScenePresentTAA.frag" "${presentTAA}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_TAA" skyTAA "${sky}")
         compile_stage("BistroSceneIBLTAA.frag" "${skyTAA}")
+    endif()
+    if(name STREQUAL "BistroGTAOTemporal.frag")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_AO_HISTORY" gltfAO "${source}")
+        compile_stage("BistroGltfGTAOTemporal.frag" "${gltfAO}")
     endif()
     if(name STREQUAL "BistroTAA.frag")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_TAA" gltfTaa "${source}")
@@ -420,6 +424,23 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltfMotion.frag" "${motion}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_MOTION" motion "${gltfSSRIndexed}")
         compile_stage("BistroGltfBindlessMotion.frag" "${motion}")
+        foreach(kind IN ITEMS GTAO IBLGTAO SSRGTAO)
+            if(kind STREQUAL "GTAO")
+                set(base "${gltf}")
+            elseif(kind STREQUAL "IBLGTAO")
+                set(base "${environment}")
+            else()
+                set(base "${gltfSSR}")
+            endif()
+            string(REPLACE "#version 460" "#version 460\n#define GLTF_GTAO" ao "${base}")
+            string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" indexed "${ao}")
+            compile_stage("BistroGltf${kind}.frag" "${ao}")
+            compile_stage("BistroGltfBindless${kind}.frag" "${indexed}")
+            string(REPLACE "#version 460" "#version 460\n#define GLTF_MOTION" motion "${ao}")
+            compile_stage("BistroGltf${kind}Motion.frag" "${motion}")
+            string(REPLACE "#version 460" "#version 460\n#define GLTF_MOTION" motion "${indexed}")
+            compile_stage("BistroGltfBindless${kind}Motion.frag" "${motion}")
+        endforeach()
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS\n#define DEPTH_ONLY" depth "${source}")
         compile_stage("BistroDepth.frag" "${depth}")
     elseif(name STREQUAL "BistroRay.comp" OR name STREQUAL "BistroOpacityBake.comp")

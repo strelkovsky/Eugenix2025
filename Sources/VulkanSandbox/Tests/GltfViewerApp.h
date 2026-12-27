@@ -19,6 +19,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
+            bool gtao{}, gtaoSpatial{}, gtaoView{};
+            std::optional<float> gtaoRadius, gtaoStrength, gtaoHistory;
             float taaSharpness = .65f;
             std::optional<float> taaAntiGhosting, taaHistory;
             float intensity = 1.f, yaw{};
@@ -44,6 +46,12 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
+            _gtao = options.gtao;
+            _ao.temporal = !options.gtaoSpatial;
+            _ao.show = options.gtaoView;
+            _ao.radius = options.gtaoRadius.value_or(_ao.radius);
+            _ao.strength = options.gtaoStrength.value_or(_ao.strength);
+            _ao.historyWeight = options.gtaoHistory.value_or(_ao.historyWeight);
             _taa = options.taa;
             _taaWeights = options.taaWeights;
             _taaSharpness = options.taaSharpness;
@@ -103,7 +111,8 @@ namespace Eugenix::Vulkan::Tutorial
             _canIBL = SceneRenderer::supportsIBL(*this);
             _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
             _canMotion = _canSSR && SceneRenderer::supportsMotion(*this);
-            if (_taa && _ssr && !_canMotion)
+            _canCombinedAO = _canSSR && SceneRenderer::supportsAttachments(*this, 6);
+            if (_taa && _ssr && !_canMotion && !_ao.show)
                 return fail(ErrorKind::Unsupported, "TAA with SSR requires five color attachments");
             if (_reflections.showMotion && !_canMotion)
                 return fail(ErrorKind::Unsupported, "Motion view requires SSR and five color attachments");
@@ -190,6 +199,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scene.resetOcclusionTargets();
             _reflections.targets = {};
             _antialiasing.targets = {};
+            _ao.targets = {};
             _atlas = nullptr;
             return {};
         }
@@ -202,6 +212,7 @@ namespace Eugenix::Vulkan::Tutorial
             _environment.invalidateProbes();
             _reflections.resetHistory();
             _antialiasing.resetHistory();
+            _ao.resetHistory();
             _scene.invalidateShadowMap();
         }
 
@@ -228,7 +239,26 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF probe capture", _environment.capture);
                 list.add("glTF probe shadow", _environment.shadow);
             }
-            if (_ibl && _ssr && _reflections.targets.resolved)
+            const bool sharedSSR = _ibl && _ssr && !(_gtao && _ao.show);
+            if (_gtao && (_ao.show || _ao.strength > 0.f) && _ao.targets.raw)
+            {
+                const auto& t = _ao.targets;
+                list.add("glTF GTAO raw", t.raw);
+                list.add("glTF GTAO diffuse indirect", t.indirect);
+                if (t.frames)
+                    list.add("glTF GTAO history", t.history[(t.frames - 1) & 1]);
+                if (!sharedSSR)
+                {
+                    list.add("glTF GTAO depth", _scene.stats.temporal ? _scene.occlusion.depth : t.depth);
+                    list.add("glTF GTAO normals", t.normals);
+                    if (t.frames && !_antialiasing.targets.frames)
+                    {
+                        list.add("glTF motion vectors", t.motion);
+                        list.add("glTF previous transforms", _ao.transforms.previousTransforms);
+                    }
+                }
+            }
+            if (sharedSSR && _reflections.targets.resolved)
             {
                 const auto& t = _reflections.targets;
                 list.add("glTF SSR depth", _scene.stats.temporal ? _scene.occlusion.depth : t.depth);
@@ -237,7 +267,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF SSR normals", t.normals);
                 list.add("glTF SSR specular", t.specular);
                 list.add("glTF SSR resolved", t.resolved);
-                if ((_reflections.usesMotion() || _antialiasing.targets.frames) && t.motion)
+                if ((_reflections.usesMotion() || _antialiasing.targets.frames || _ao.targets.frames) && t.motion)
                 {
                     list.add("glTF motion vectors", t.motion);
                     list.add("glTF previous transforms", _reflections.transforms.previousTransforms);
@@ -329,11 +359,17 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_ibl || !_ssr || bake)
                 _reflections.resetHistory();
+            if (!_gtao || bake)
+                _ao.resetHistory();
             if (!_taa || bake)
                 _antialiasing.resetHistory();
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
-                                     _taa ? &_antialiasing : nullptr));
+                                     _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr));
+            if (_ao.targets.frames == 1)
+                std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
+            if (_ao.targets.frames == 2)
+                std::printf("glTF temporal GTAO | accumulating\n");
             if (_antialiasing.targets.frames == 1)
                 std::printf("glTF TAA | history reset | camera cut %d\n", int(_cameraCut));
             if (_antialiasing.targets.frames == 2)
@@ -407,7 +443,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
-                if (_ibl && _ssr)
+                if (_gtao)
+                    std::printf("glTF GTAO | temporal %d | view %d | radius %.3f | strength %.3f | history %.3f\n",
+                                int(_ao.temporal), int(_ao.show), _ao.radius, _ao.strength, _ao.historyWeight);
+                if (_ibl && _ssr && !(_gtao && _ao.show))
                 {
                     std::printf("glTF SSR | %s | min depth levels %u | distance %.2f | thickness %.3f\n",
                                 _reflections.showConfidence ? "confidence" : "resolve", _reflections.targets.pyramid->levels,
@@ -460,6 +499,11 @@ namespace Eugenix::Vulkan::Tutorial
             Push push;
             push.params.x = _exposure;
             Inputs inputs{.textures = {result}};
+            if (_gtao && _ao.show)
+            {
+                push.mode.y = 1;
+                return fullscreen("BistroScenePresent.frag", inputs, push);
+            }
             const auto& taa = _antialiasing.targets;
             if (taa.frames)
             {
@@ -787,7 +831,30 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
-                ImGui::BeginDisabled(_ibl && _ssr && !_canMotion);
+                const bool combined = _taa || _reflections.usesMotion() || _ao.temporal ? _canCombinedAO : _canMotion;
+                ImGui::BeginDisabled(_ibl && _ssr && !combined && !_gtao);
+                ImGui::Checkbox("Ground truth ambient occlusion", &_gtao);
+                ImGui::EndDisabled();
+                if (_gtao && ImGui::TreeNode("GTAO settings"))
+                {
+                    ImGui::SliderFloat("AO radius", &_ao.radius, .02f, 3.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("AO strength", &_ao.strength, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Checkbox("Show GTAO", &_ao.show);
+                    ImGui::BeginDisabled(_ibl && _ssr && !_canCombinedAO && !_ao.temporal);
+                    ImGui::Checkbox("Temporal GTAO", &_ao.temporal);
+                    ImGui::EndDisabled();
+                    if (_ao.temporal)
+                    {
+                        ImGui::SliderFloat("AO history weight", &_ao.historyWeight, 0.f, .98f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        if (ImGui::Button("Reset GTAO history"))
+                            _ao.resetHistory();
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_ao.targets.frames));
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::BeginDisabled((_gtao && _ao.show) || (_ibl && _ssr && !(_gtao ? _canCombinedAO : _canMotion)));
                 ImGui::Checkbox("Temporal anti-aliasing", &_taa);
                 ImGui::EndDisabled();
                 if (_taa)
@@ -817,7 +884,7 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                     probeControls();
-                    ImGui::BeginDisabled(!_canSSR || (_taa && !_canMotion));
+                    ImGui::BeginDisabled(!_canSSR || (_taa && !_canMotion) || (_gtao && (!combined || _ao.show) && !_ssr));
                     ImGui::Checkbox("Screen space reflections", &_ssr);
                     if (_ssr && ImGui::TreeNode("SSR settings"))
                     {
@@ -829,6 +896,8 @@ namespace Eugenix::Vulkan::Tutorial
                         if (ImGui::Combo("Denoising", &filter, "Off\0Spatial\0Temporal + spatial\0"))
                         {
                             _reflections.filter = SSRFilter(filter);
+                            if (_gtao && !_canCombinedAO)
+                                _reflections.motionVectors = false;
                             _reflections.resetHistory();
                         }
                         if (_reflections.filter != SSRFilter::None)
@@ -836,7 +905,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                ImGuiSliderFlags_AlwaysClamp);
                         if (_reflections.filter == SSRFilter::Temporal)
                         {
-                            ImGui::BeginDisabled(!_canMotion);
+                            ImGui::BeginDisabled(_gtao ? !_canCombinedAO : !_canMotion);
                             ImGui::Checkbox("Motion vectors", &_reflections.motionVectors);
                             if (_reflections.motionVectors)
                             {
@@ -907,6 +976,8 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
         SceneRenderer::ScreenReflections _reflections;
+        SceneRenderer::AmbientOcclusion _ao;
+        bool _gtao{}, _canCombinedAO{};
         SceneRenderer::TemporalAA _antialiasing;
         bool _ssr{}, _canSSR{}, _canMotion{}, _taa{}, _taaWeights{};
         float _taaSharpness{};

@@ -35,7 +35,8 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
 // Resolve resets before rasterization so the motion target and the temporal
 // pass always agree on which previous frame, if any, can be sampled.
 static void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
-                                  ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered)
+                                  ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered,
+                                  const AmbientOcclusion* ao)
 {
     if (ssr.filter != ScreenReflections::Filter::Temporal)
     {
@@ -47,7 +48,7 @@ static void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, co
     const ScreenReflections::HistoryKey key{
         &scene, scene.staticRevision, p.sun, p.probeFrame,
         {ssr.nearPlane, ssr.maxDistance, ssr.thickness, env.intensity},
-        p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered};
+        p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered, ao ? ao->settings() : vec4(0.f)};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;
@@ -114,10 +115,6 @@ static Result<> resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* d
     auto* trace = ssr.filter == ScreenReflections::Filter::Spatial ? t.history[0] : t.resolved;
     trace->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
 
-    // Keep XY in render-target coordinates. Presentation flips Y after compositing.
-    mat4 toVulkan(1.f);
-    toVulkan[2][2] = toVulkan[3][2] = .5f;
-    p.inverseVP = inverse(toVulkan * p.vp);
     p.settings = {ssr.maxDistance, ssr.nearPlane, filtered ? 1.f : ssr.showConfidence ? -1.f : 0.f, ssr.thickness};
     app.bindings = {.textures = {t.response, t.normals, t.specular, depth, app.color},
                     .cube = t.pyramid, .output = trace, .sync = ComputeSync::ImageTransition};

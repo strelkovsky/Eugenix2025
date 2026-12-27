@@ -404,6 +404,7 @@ int main(int argc, char** argv)
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
+            key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
             if (!test || test->key != "84")
@@ -423,6 +424,9 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
+            TestRunner::viewer.gtao |= key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial";
+            TestRunner::viewer.gtaoView |= key == "--gtao-view";
+            TestRunner::viewer.gtaoSpatial |= key == "--gtao-spatial";
             TestRunner::viewer.taa |= key == "--taa" || key == "--taa-weights";
             TestRunner::viewer.taaWeights |= key == "--taa-weights";
             TestRunner::viewer.grid |= key == "--grid";
@@ -534,6 +538,28 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--gtao-radius" || key == "--gtao-strength" || key == "--gtao-history")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            const float minimum = key == "--gtao-radius" ? .02f : 0.f;
+            const float maximum = key == "--gtao-radius" ? 3.f : key == "--gtao-history" ? .98f : 1.f;
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " " << minimum << ".." << maximum << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.gtao = true;
+            if (key == "--gtao-radius")
+                viewer.gtaoRadius = number;
+            else if (key == "--gtao-strength")
+                viewer.gtaoStrength = number;
+            else
+                viewer.gtaoHistory = number;
             continue;
         }
         if (key == "--taa-sharpness" || key == "--taa-anti-ghost" || key == "--taa-history")
@@ -679,6 +705,12 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.gtaoView &&
+        (TestRunner::viewer.taaWeights || TestRunner::viewer.motionView || TestRunner::viewer.ssrView))
+    {
+        std::cerr << "Use --gtao-view without --taa-weights, --motion-view or --ssr-view.\n";
+        return 2;
+    }
     if (TestRunner::viewer.taaWeights && (TestRunner::viewer.motionView || TestRunner::viewer.ssrView))
     {
         std::cerr << "Use --taa-weights without --motion-view or --ssr-view.\n";

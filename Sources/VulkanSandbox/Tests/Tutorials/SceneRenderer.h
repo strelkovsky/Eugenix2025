@@ -119,18 +119,48 @@ namespace Eugenix::Vulkan::Tutorial
             return (format.optimalTilingFeatures & required) == required;
         }
 
-        static bool supportsMotion(const RasterLesson& app)
+        static bool supportsAttachments(const RasterLesson& app, unsigned attachments)
         {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
-            return props.limits.maxColorAttachments >= 5 && props.limits.maxFragmentOutputAttachments >= 5;
+            return props.limits.maxColorAttachments >= attachments && props.limits.maxFragmentOutputAttachments >= attachments;
         }
+
+        static bool supportsMotion(const RasterLesson& app) { return supportsAttachments(app, 5); }
 
         struct MotionStream
         {
             // Scene nodes retain their identity across CPU sorting, culling and frame slots.
             Buffer* previousTransforms{};
             std::vector<mat4> previousWorld;
+        };
+
+        struct AmbientOcclusion
+        {
+            bool temporal = true, show{};
+            float radius = .32f, strength = 1.f, historyWeight = .875f;
+            MotionStream transforms;
+
+            struct Key
+            {
+                const InstancedScene* scene;
+                uint64_t revision;
+                size_t nodes;
+                float radius;
+                bool jittered, reflections;
+                bool operator==(const Key&) const = default;
+            };
+            struct Targets
+            {
+                Texture *depth{}, *normals{}, *indirect{}, *raw{}, *motion{};
+                std::array<Texture*, 2> history{};
+                mat4 previousVP{0.f};
+                std::optional<Key> key;
+                uint64_t frames{};
+            } targets;
+
+            void resetHistory() { targets.frames = 0; }
+            vec4 settings() const { return {radius, strength, float(temporal), historyWeight}; }
         };
 
         struct ScreenReflections
@@ -156,6 +186,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec4 sun, probeFrame, trace, shadow;
                 std::array<ReflectionProbe, 2> probes;
                 bool showCascades, motion, jittered;
+                vec4 ao;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -189,6 +220,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::array<ReflectionProbe, 2> probes;
                 bool cascades, debugCascades, reflections, objectMotion;
                 ScreenReflections::Filter filter;
+                vec4 ao;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -255,9 +287,23 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
-                         ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr)
+                         ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr, AmbientOcclusion* ao = nullptr)
         {
             stats = {};
+            if (ao && !ao->show && ao->strength == 0.f)
+            {
+                ao->resetHistory();
+                ao = nullptr;
+            }
+            if (ao && ao->show)
+            {
+                if (taa)
+                    taa->resetHistory();
+                if (ssr)
+                    ssr->resetHistory();
+                taa = nullptr;
+                ssr = nullptr;
+            }
             if (taa && ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)))
             {
                 taa->resetHistory();
@@ -308,9 +354,9 @@ namespace Eugenix::Vulkan::Tutorial
             auto rasterVP = view.stableVP;
             if (taa)
             {
-                if (ssr && !supportsMotion(app))
+                if (ssr && !supportsAttachments(app, 5))
                     return fail(ErrorKind::Unsupported, "TAA with SSR requires five color attachments");
-                prepareJitter(app, *taa, scene, sun, environment, ssr, rasterVP);
+                prepareJitter(app, *taa, scene, sun, environment, ssr, ao, rasterVP);
             }
             if (scene.stats.indirect)
                 EX_TRY(cullInstances(app, scene, view, rasterVP));
@@ -327,7 +373,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene, environment, ssr, taa, &rasterVP));
+            }, &scene, environment, ssr, taa, &rasterVP, ao));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -558,7 +604,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
                                const Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
-                               TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr)
+                               TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
+                               AmbientOcclusion* ao = nullptr)
         {
             Params p{};
             p.vp = rasterVP ? *rasterVP : view.stableVP;
@@ -669,38 +716,67 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareSSR(app, *ssr, temporal));
                 if (!temporal)
                     depth = ssr->targets.depth;
-                if (ssr->usesMotion() && !taa && !ssr->targets.motion && !supportsMotion(app))
+                if (ssr->usesMotion() && !taa && !ssr->targets.motion && !supportsAttachments(app, 5))
                     return fail(ErrorKind::Unsupported, "Motion vectors require five color attachments");
-                prepareSSRHistory(app, *instances, *environment, *ssr, p, sun.showCascades, taa != nullptr);
+                prepareSSRHistory(app, *instances, *environment, *ssr, p, sun.showCascades, taa != nullptr, ao);
                 surface.program.fragment = "BistroGltfSSR.frag";
             }
 
-            const bool velocity = taa || (ssr && ssr->usesMotion());
+            const bool velocity = taa || (ssr && ssr->usesMotion()) || (ao && ao->temporal);
+            if (ao)
+            {
+                if (ssr && !supportsAttachments(app, velocity ? 6 : 5))
+                    return fail(ErrorKind::Unsupported, velocity ?
+                                "GTAO with SSR and velocity requires six color attachments" :
+                                "GTAO with SSR requires five color attachments");
+                EX_TRY(prepareGTAO(app, *instances, *ao, temporal, ssr != nullptr, taa != nullptr, view.focalPixels));
+                if (!temporal && !ssr)
+                    depth = ao->targets.depth;
+            }
+
+            // One raster-to-raster velocity and node stream for all temporal consumers.
+            MotionStream* stream{};
+            Texture* motion{};
             if (velocity)
             {
-                auto& stream = ssr ? ssr->transforms : taa->transforms;
-                auto& target = ssr ? ssr->targets.motion : taa->targets.motion;
-                EX_TRY(prepareMotion(app, *instances, stream, target));
+                stream = ssr ? &ssr->transforms : taa ? &taa->transforms : &ao->transforms;
+                auto& target = ssr ? ssr->targets.motion : taa ? taa->targets.motion : ao->targets.motion;
+                EX_TRY(prepareMotion(app, *instances, *stream, target));
+                motion = target;
                 surface.program.vertex = "BistroGltfMotion.vert";
                 surface.program.fragment = ssr ? "BistroGltfMotion.frag" :
                                            environment ? "BistroGltfVelocityIBL.frag" : "BistroGltfVelocity.frag";
-                const bool valid = taa ? taa->targets.frames != 0 : ssr->targets.frames != 0;
-                surface.params.inverseVP = !valid ? mat4(0.f) :
-                                           taa ? taa->targets.previousVP : ssr->targets.previousVP;
-                app.bindings.extra = stream.previousTransforms;
+                const auto previous = [](const auto& t) { return t.frames ? t.previousVP : mat4(0.f); };
+                surface.params.inverseVP = taa ? previous(taa->targets) :
+                    ssr && ssr->usesMotion() ? previous(ssr->targets) : previous(ao->targets);
+                app.bindings.extra = stream->previousTransforms;
+            }
+            if (ao)
+            {
+                surface.program.fragment = ssr ? "BistroGltfSSRGTAO" :
+                                           environment ? "BistroGltfIBLGTAO" : "BistroGltfGTAO";
+                surface.program.fragment += velocity ? "Motion.frag" : ".frag";
             }
             const auto beginCamera = [&](bool load)
             {
                 if (ssr)
                 {
                     const auto& t = ssr->targets;
-                    if (velocity)
+                    if (ao && velocity)
+                        app.begin({t.response, t.normals, t.specular, app.color, ao->targets.indirect, motion}, depth, load);
+                    else if (ao)
+                        app.begin({t.response, t.normals, t.specular, app.color, ao->targets.indirect}, depth, load);
+                    else if (velocity)
                         app.begin({t.response, t.normals, t.specular, app.color, t.motion}, depth, load);
                     else
                         app.begin({t.response, t.normals, t.specular, app.color}, depth, load);
                 }
+                else if (ao && velocity)
+                    app.begin({app.color, ao->targets.normals, ao->targets.indirect, motion}, depth, load);
+                else if (ao)
+                    app.begin({app.color, ao->targets.normals, ao->targets.indirect}, depth, load);
                 else if (taa)
-                    app.begin({app.color, taa->targets.motion}, depth, load);
+                    app.begin({app.color, motion}, depth, load);
                 else
                     app.begin({app.color}, depth, load);
             };
@@ -718,23 +794,34 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
             beginCamera(temporal);
-            auto rendered = record(p, (ssr || taa) ? ScenePass::Opaque : ScenePass::Camera, 0);
+            auto rendered = record(p, (ssr || taa || ao) ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
-            if (!rendered || (!ssr && !taa))
+            if (!rendered || (!ssr && !taa && !ao))
                 return rendered;
 
+            if (ssr || ao)
+            {
+                // Vulkan depth is [0,1]. Presentation flips Y after compositing.
+                mat4 toVulkan(1.f);
+                toVulkan[2][2] = toVulkan[3][2] = .5f;
+                p.inverseVP = inverse(toVulkan * p.vp);
+            }
+            if (ao)
+                EX_TRY(resolveGTAO(app, *ao, depth, ssr ? ssr->targets.normals : ao->targets.normals,
+                                   motion, view.focalPixels, p));
             if (ssr)
                 EX_TRY(resolveSSR(app, *ssr, depth, p));
             if (velocity)
             {
-                auto& stream = ssr ? ssr->transforms : taa->transforms;
                 for (size_t i = 0; i < instances->graph.size(); ++i)
                 {
                     const auto& node = instances->graph[i];
-                    stream.previousWorld[i] = node.worldVisible ? node.world : mat4(0.f);
+                    stream->previousWorld[i] = node.worldVisible ? node.world : mat4(0.f);
                 }
                 surface.program.vertex = "BistroGltf.vert";
             }
+            if (ao && ao->show)
+                return {};
             if (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)))
                 return {};
 
@@ -752,7 +839,7 @@ namespace Eugenix::Vulkan::Tutorial
                     return transparent;
             }
             if (taa)
-                EX_TRY(resolveTAA(app, *taa, ssr ? ssr->targets.motion : taa->targets.motion, p.vp));
+                EX_TRY(resolveTAA(app, *taa, motion, p.vp));
             return {};
         }
 
@@ -762,6 +849,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneProbes.inl"
 #include "SceneSSR.inl"
 #include "SceneTAA.inl"
+#include "SceneGTAO.inl"
 
         Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
                                       bool depthOnly)

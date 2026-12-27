@@ -25,9 +25,9 @@ int main()
     {
         ResourceEvents::Scope capture(&events, cmd);
         const auto depth = reinterpret_cast<VkImage>(uintptr_t(4));
-        ResourceEvents::attachment(cmd, 4, image, false, 0, 1);
+        ResourceEvents::attachment(cmd, ResourceEvents::maxColors - 1, image, false, 0, 1);
         ResourceEvents::attachment(cmd, ResourceEvents::depthSlot, depth, true, 0, 1);
-        ResourceEvents::clear(cmd, 4);
+        ResourceEvents::clear(cmd, ResourceEvents::maxColors - 1);
         ResourceEvents::clear(cmd, ResourceEvents::depthSlot);
         CHECK(events.events.size() == 4);
         CHECK(events.events[2].image == image && !events.events[2].depth);

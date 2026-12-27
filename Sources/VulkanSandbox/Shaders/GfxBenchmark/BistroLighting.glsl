@@ -268,6 +268,11 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     baseRoughness = vec4(sqrt(max(response * ao, vec3(0))), rough);
     emissionMetal = vec4(response * ao * reflection, 1.0);
 #endif
+#ifdef GLTF_GTAO
+    // Keep material occlusion in this term. The screen-space pass subtracts
+    // only its obscured fraction, preserving direct light, emission and specular.
+    diffuseIndirect = vec4((1.0 - response) * diffuse * ambient * ao, 0.0);
+#endif
     indirect *= ao;
     return vec4(direct + indirect + emissive, 1.0);
 #else

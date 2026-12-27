@@ -16,10 +16,12 @@ vec3 octDecode(vec2 p)
     return normalize(n);
 }
 
+#if defined(GBUFFER) || defined(GLTF_GTAO)
+layout(location = 1) out vec4 surfaceNormals;
 #ifdef GBUFFER
 layout(location = 0) out vec4 baseRoughness;
-layout(location = 1) out vec4 surfaceNormals;
 layout(location = 2) out vec4 emissionMetal;
+#endif
 
 void storeNormals(vec3 n, vec3 g)
 {
@@ -31,6 +33,7 @@ void storeNormals(vec3 n, vec3 g)
     surfaceNormals = vec4(shading & 255u, high) / 255.0;
 }
 
+#ifdef GBUFFER
 void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags, float reliefVisibility)
 {
     storeNormals(n, g);
@@ -42,6 +45,7 @@ void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags,
     vec3 encoded = kind == 3u ? vec3(reliefVisibility, 0, 0) : sqrt(emissive);
     emissionMetal = vec4(encoded, float(bits) / 255.0);
 }
+#endif
 #else
 #ifdef GTAO_POST
 layout(binding = 13) uniform sampler2D surfaces[4]; // Three G-buffer targets and the BRDF LUT.

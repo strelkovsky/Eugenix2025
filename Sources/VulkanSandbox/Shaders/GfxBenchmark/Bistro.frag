@@ -39,7 +39,11 @@ layout(location = 2) in vec2 uv;
 layout(location = 6) in vec4 previousClip;
 layout(location = 7) in vec3 currentXYW;
 layout(location = 8) flat in uint movingNode;
-#ifdef GLTF_SSR
+#if defined(GLTF_GTAO) && defined(GLTF_SSR)
+layout(location = 5) out vec4 motionVectors;
+#elif defined(GLTF_GTAO)
+layout(location = 3) out vec4 motionVectors;
+#elif defined(GLTF_SSR)
 layout(location = 4) out vec4 motionVectors;
 #else
 layout(location = 1) out vec4 motionVectors;
@@ -64,7 +68,14 @@ void main()
         discard;
 }
 #else
-#ifdef GBUFFER
+#ifdef GLTF_GTAO
+#ifdef GLTF_SSR
+layout(location = 4) out vec4 diffuseIndirect;
+#else
+layout(location = 2) out vec4 diffuseIndirect;
+#endif
+#endif
+#if defined(GBUFFER) || defined(GLTF_GTAO)
 #include "BistroGBuffer.glsl"
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
@@ -269,7 +280,7 @@ void main()
 #ifdef GLTF_MOTION
     motionVectors = surfaceMotion();
 #endif
-#ifdef GLTF_SSR
+#if defined(GLTF_SSR) || defined(GLTF_GTAO)
     storeNormals(n, g);
 #elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
@@ -284,6 +295,9 @@ void main()
         vec3 tint = weights.x * vec3(.12, .95, .38) + weights.y * vec3(1.0, .48, .05) +
                     weights.z * vec3(.12, .42, 1.0);
         radiance.rgb = mix(radiance.rgb, tint, .65);
+#ifdef GLTF_GTAO
+        diffuseIndirect.rgb *= .35;
+#endif
     }
     // Keep HDR coverage for compositing the sky in the presentation pass.
     if (gltf.flags.z != 0u)

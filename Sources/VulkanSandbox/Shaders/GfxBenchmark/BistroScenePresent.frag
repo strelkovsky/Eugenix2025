@@ -60,6 +60,11 @@ void main()
     }
 #endif
     vec4 scene = texture(hdr, st);
+    if (display.mode.y != 0)
+    {
+        color = vec4(scene.rgb, 1.0);
+        return;
+    }
 #ifdef GLTF_IBL
     vec2 ndc = vec2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
     vec3 ray = (display.model * vec4(ndc, 1, 1)).xyz;

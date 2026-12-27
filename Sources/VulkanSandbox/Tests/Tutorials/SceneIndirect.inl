@@ -599,12 +599,10 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         const bool motion = !depthOnly && surface.program.vertex == "BistroGltfMotion.vert";
         program.vertex = depthOnly ? "BistroGltfBindlessShadow.vert" :
                          motion ? "BistroGltfBindlessMotion.vert" : "BistroGltfBindless.vert";
-        program.fragment = depthOnly ? "BistroGltfBindlessShadow.frag" :
-                           surface.program.fragment == "BistroGltfMotion.frag" ? "BistroGltfBindlessMotion.frag" :
-                           surface.program.fragment == "BistroGltfVelocityIBL.frag" ? "BistroGltfBindlessVelocityIBL.frag" :
-                           motion ? "BistroGltfBindlessVelocity.frag" :
-                           surface.program.fragment == "BistroGltfSSR.frag" ? "BistroGltfBindlessSSR.frag" :
-                           surface.params.positionStep.w > 0.f ? "BistroGltfBindlessIBL.frag" : "BistroGltfBindless.frag";
+        if (depthOnly)
+            program.fragment = "BistroGltfBindlessShadow.frag";
+        else
+            program.fragment.insert(sizeof("BistroGltf") - 1, "Bindless");
         program.usesTextureTable = true;
         auto inputs = app.bindings;
         inputs.vertices = gpu.materialTable;

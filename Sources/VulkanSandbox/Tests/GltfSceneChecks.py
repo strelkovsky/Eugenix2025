@@ -96,6 +96,9 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if "--gtao" in options and process.returncode and "GTAO with SSR and velocity requires six color attachments" in log:
+        print("No sixth color attachment, skipping combined GTAO, SSR and TAA", flush=True)
+        return None
     if "--motion-view" in options and process.returncode and "Motion view requires SSR and five color attachments" in log:
         print("No fifth color attachment, skipping motion visualization", flush=True)
         return None
@@ -132,6 +135,16 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                              f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
+        if any(str(arg).startswith("--gtao") for arg in options):
+            enabled = ("--gtao-view" in options or "--gtao-strength" not in options or
+                       float(options[options.index("--gtao-strength") + 1]) > 0)
+            temporal_ao = "--gtao-spatial" not in options
+            resets = log.count("glTF temporal GTAO | history reset")
+            if resets != (ssr_cuts if temporal_ao and enabled else 0):
+                raise RuntimeError(f"Unexpected GTAO resets ({variant}): {log[-1600:]}")
+            expected += (f"glTF GTAO | temporal {int(temporal_ao)} | view {int('--gtao-view' in options)}",)
+            if temporal_ao and enabled:
+                expected += ("glTF temporal GTAO | accumulating",)
         taa = any(arg in options for arg in ("--taa", "--taa-sharpness", "--taa-anti-ghost",
                                               "--taa-history", "--taa-weights"))
         if taa and "--motion-view" not in options and "--ssr-view" not in options:
@@ -871,6 +884,56 @@ def check_taa(exe, folder):
     print("TAA, display sharpening, anti-ghosting, transparency, camera cut and CPU/GPU equivalence passed", flush=True)
 
 
+def check_gtao(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
+
+    def capture(tag, *args, cuts=1, room=True):
+        options = ("--fps", "60", "--camera-play", camera, "--spin", *args)
+        if room:
+            options += ("--probe-room",)
+        return render(exe, path, variant="-gtao-" + tag, options=options, frame=19, ssr_cuts=cuts,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"gtao-{name}-diff.png", 0, 15)["changed"]
+
+    base = capture("base")
+    shaded = capture("shaded", "--gtao")
+    if changed(base, shaded, "shading") < 100:
+        raise RuntimeError("Missing indirect diffuse occlusion")
+    if changed(base, capture("zero", "--gtao-strength", "0"), "zero"):
+        raise RuntimeError("Zero-strength GTAO changed HDR composition")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz", "--frames-in-flight"):
+        extra = ("1",) if option == "--frames-in-flight" else ()
+        if changed(shaded, capture(option, "--gtao", option, *extra), option):
+            raise RuntimeError(f"GTAO changed with {option}")
+
+    # Keep the sampling phase identical. Only history is disabled in the second run.
+    filtered = capture("filtered", "--gtao-view")
+    current = capture("current", "--gtao-view", "--gtao-history", "0")
+    if changed(filtered, current, "history") < 100:
+        raise RuntimeError("GTAO did not accumulate samples")
+    capture("standalone", "--gtao", room=False)
+    capture("spatial", "--gtao-spatial", room=False)
+
+    # Six MRTs, one shared velocity. Exercise both camera passes and frame slots.
+    shared = ("--ssr-temporal", "--taa", "--gtao")
+    combined = capture("combined", *shared, "--frames-in-flight", "2")
+    if combined is not None:
+        early = capture("early", *shared, "--temporal-hiz", "--frames-in-flight", "1")
+        if changed(combined, early, "combined"):
+            raise RuntimeError("Shared GTAO, SSR and TAA changed with temporal Hi-Z or frame slot")
+
+    camera.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
+                      ".31 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    cut = capture("cut", "--gtao-view", cuts=2)
+    fresh = capture("fresh", "--gtao-view", "--gtao-spatial")
+    if changed(cut, fresh, "cut"):
+        raise RuntimeError("GTAO retained history or noise phase on a camera cut")
+    print("GTAO, reprojection, reset, composition and CPU/GPU equivalence passed", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -918,6 +981,7 @@ if __name__ == "__main__":
         check_probes(exe, folder)
         check_ssr(exe, folder)
         check_taa(exe, folder)
+        check_gtao(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)
