@@ -404,6 +404,7 @@ int main(int argc, char** argv)
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--physical-sky" || key == "--sky-no-disc" ||
             key == "--auto-exposure" || key == "--exposure-trace" ||
+            key == "--bloom" || key == "--lens-effects" || key == "--bloom-view" ||
             key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
@@ -419,6 +420,10 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.exposure.automatic |= key == "--auto-exposure" || key == "--exposure-trace";
             TestRunner::viewer.traceExposure |= key == "--exposure-trace";
+            auto& bloom = TestRunner::viewer.bloom;
+            bloom.enabled |= key == "--bloom" || key == "--lens-effects" || key == "--bloom-view";
+            bloom.lens |= key == "--lens-effects";
+            bloom.preview |= key == "--bloom-view";
             TestRunner::viewer.clouds |= key == "--clouds" || key == "--cloud-no-shadows";
             TestRunner::viewer.noCloudShadows |= key == "--cloud-no-shadows";
             TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc" || TestRunner::viewer.clouds;
@@ -592,6 +597,31 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--bloom-strength" || key == "--bloom-threshold" ||
+            key == "--lens-streaks" || key == "--lens-ghosts")
+        {
+            const float maximum = key == "--bloom-threshold" ? 8.f : key == "--lens-ghosts" ? .25f : .5f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= 0.f && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " in [0, " << maximum << "].\n";
+                return 2;
+            }
+            auto& bloom = TestRunner::viewer.bloom;
+            bloom.enabled = true;
+            bloom.lens |= key == "--lens-streaks" || key == "--lens-ghosts";
+            if (key == "--bloom-strength")
+                bloom.strength = number;
+            else if (key == "--bloom-threshold")
+                bloom.threshold = number;
+            else if (key == "--lens-streaks")
+                bloom.streaks = number;
+            else
+                bloom.ghosts = number;
             continue;
         }
         if (key == "--exposure-ev" || key == "--adapt-dark" || key == "--adapt-bright")

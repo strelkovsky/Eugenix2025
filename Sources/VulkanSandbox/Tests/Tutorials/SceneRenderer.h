@@ -110,6 +110,7 @@ namespace Eugenix::Vulkan::Tutorial
 
 #include "SceneIBL.inl"
 #include "SceneExposure.inl"
+#include "SceneBloom.inl"
 
         static bool supportsDepthPyramid(const RasterLesson& app)
         {

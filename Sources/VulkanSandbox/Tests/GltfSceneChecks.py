@@ -1181,6 +1181,41 @@ def check_exposure(exe, folder):
     print("Exposure compensation, adaptation rates, frame slots and diagnostics passed", flush=True)
 
 
+def check_bloom(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "bloom.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 .1 2 -90 -3 0 1\n1 0 .1 2 -90 -3 0 0\n")
+
+    def capture(tag, *args, meter=None, expected=()):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", *args)
+        return render(exe, path, variant="-bloom-" + tag, options=options, expected=expected,
+                      meshes=4, materials=8, instances=30, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"bloom-{name}.png", 0, 15)["changed"]
+
+    opts = ("--physical-sky", "--exposure-trace", "--taa", "--frames-in-flight", "2")
+    before, after = [], []
+    base = capture("off", *opts, meter=before)
+    glow = capture("on", *opts, "--bloom", expected=("glTF HDR bloom | 6 levels",))
+    lens = capture("lens", *opts, "--lens-effects", meter=after, expected=("glTF lens |",))
+    if not before or before != after:
+        raise RuntimeError("Bloom changed the exposure meter")
+    if changes(base, glow, "visible") < 1000 or changes(glow, lens, "lens") < 100:
+        raise RuntimeError("Bloom or lens contribution missing")
+    zero = capture("zero", *opts, "--bloom-strength", "0", "--lens-streaks", "0", "--lens-ghosts", "0")
+    if changes(base, zero, "zero"):
+        raise RuntimeError("Zero bloom and lens strengths changed the scene")
+    preview = capture("preview", "--bloom-view", "--bloom-threshold", ".2")
+    high = capture("high", "--bloom-view", "--bloom-threshold", "8")
+    if changes(preview, high, "threshold") < 1000:
+        raise RuntimeError("Isolated bloom did not respond to the threshold")
+    debug = ("--volume-view", "visibility")
+    if changes(capture("debug", *debug), capture("paused", *debug, "--lens-effects", "--bloom-view"), "debug"):
+        raise RuntimeError("Lens effects changed the visibility diagnostic")
+    print("HDR bloom, lens effects, threshold, metering and diagnostic bypass passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1282,6 +1317,7 @@ if __name__ == "__main__":
         check_clouds(exe, folder)
         check_god_rays(exe, folder)
         check_exposure(exe, folder)
+        check_bloom(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

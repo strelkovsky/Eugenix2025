@@ -60,6 +60,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --god-rays --csm --sun-elevation 20 --sun-azimuth -96 --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --god-rays --volume-view visibility --sun-azimuth -90 --sun-elevation 15
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --god-rays --auto-exposure
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -766,6 +767,41 @@ $scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Bench
 4. [Финальный проход](../../Shaders/GfxBenchmark/BistroScenePresent.frag) применяет множитель `exp2(EV)` в том же кадре. ImGui и лог получают показания после завершения работы GPU с соответствующим кадром, поэтому могут отставать на несколько кадров. В GPU Resource Inspector доступны `glTF exposure histogram`, `glTF exposure history` и `glTF metered exposure`.
 
 **Ограничения.** Замер глобальный. Большая область яркого неба может затемнить объект в тени. Для работы нужна поддержка compute в графической очереди. В диагностических режимах замер приостанавливается, чтобы сохранить шкалы визуализации.
+
+**Этап 29 — HDR Bloom & Lens Effects**
+
+В семпле 84 включи **HDR bloom** и раскрой **Bloom settings**. По умолчанию свечение и эффекты объектива выключены. **Show bloom only** показывает вклад эффектов на чёрном фоне. В GPU Resource Inspector доступны уровни `glTF bloom 0` … `glTF bloom 5` и текстура `glTF lens streaks and ghosts`.
+
+Для сравнения используй [маршрут из этапа 28](../Benchmark/GltfExposure.cam). На кадре 87 виден солнечный диск у края облаков, на 221 и 364 хорошо заметно свечение оранжевых и голубых ламп. Сравни три запуска с одной и той же автоэкспозицией.
+
+```powershell
+$scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfExposure.cam --fps 60 --frames 960 --no-ui --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009 --god-rays --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --auto-exposure'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene
+.\Bin\x64\VulkanSandbox.exe @scene --bloom
+.\Bin\x64\VulkanSandbox.exe @scene --lens-effects
+```
+
+| Управление | Что меняется |
+| --- | --- |
+| **HDR bloom** или `--bloom` | Включает рассеянное свечение ярких участков. Работает с ручной и автоматической экспозицией |
+| **Bloom strength** или `--bloom-strength` | Сила свечения от 0 до 0,5. По умолчанию 0,085. При нуле можно оставить только блики |
+| **Threshold** или `--bloom-threshold` | Порог яркости после учёта экспозиции от 0 до 8. По умолчанию 0,95 |
+| **Soft knee** и **Bloom radius** | Плавность перехода через порог от 0 до 1 и радиус фильтра от 0,5 до 2 текселей. По умолчанию 0,5 и 1 |
+| **Lens effects** или `--lens-effects` | Включает bloom и дополнительный проход для бликов |
+| **Lens streaks** или `--lens-streaks` | Сила горизонтальных световых полос от 0 до 0,5. По умолчанию 0,045 |
+| **Ghosts and halo** или `--lens-ghosts` | Сила внутренних отражений и кольцевого ореола от 0 до 0,25. По умолчанию 0,012 |
+| **Show bloom only** или `--bloom-view` | Показывает свечение после тональной компрессии. Добавь `--lens-effects`, чтобы увидеть и блики |
+
+Числовые ключи включают соответствующий эффект. В режиме просмотра масок, векторов движения, весов TAA и каскадов теней эффекты приостанавливаются.
+
+**Как работает эффект**
+
+1. [SceneBloom.inl](SceneBloom.inl) запускает обработку после TAA и замера экспозиции. [Первый проход](../../Shaders/GfxBenchmark/BistroBloomDown.frag) собирает четыре HDR-выборки с учётом видимой части неба и облаков. Порог применяется к самому яркому цветовому каналу с учётом экспозиции текущего кадра. Результат остаётся в линейном HDR.
+2. Шесть уровней от половины до 1/64 размера кадра строятся с округлением вверх. После первого уровня каждый следующий использует фильтр из 13 выборок. Четыре прохода [обратного масштабирования](../../Shaders/GfxBenchmark/BistroBloomUp.frag) смешивают уровни с помощью фильтра 3×3. Первый уровень сохраняет мелкие яркие детали для бликов.
+3. [BistroLens.frag](../../Shaders/GfxBenchmark/BistroLens.frag) в четверти ширины и высоты выделяет компактные источники по разности уровней, строит горизонтальные полосы, цветные отражения и ореол. При нулевой силе обоих компонентов этот проход пропускается.
+4. [BistroScenePresent.frag](../../Shaders/GfxBenchmark/BistroScenePresent.frag) добавляет результат перед тональной компрессией. Свечение не попадает в историю TAA и гистограмму экспозиции. Ресурсы выделяются при первом включении и пересоздаются при изменении размера окна.
+
+**Ограничения.** Это экранная имитация оптики. Источники за границами кадра не участвуют. Блики плавно затухают у края экрана. Собственной временной фильтрации у бликов нет, поэтому мелкие яркие источники могут мерцать в движении.
 
 **Как переиспользовать рендерер**
 

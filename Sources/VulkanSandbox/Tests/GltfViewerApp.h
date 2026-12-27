@@ -24,6 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             SceneRenderer::Exposure::Settings exposure;
+            SceneRenderer::Bloom::Settings bloom;
             bool traceExposure{};
             bool volumetrics{};
             SceneRenderer::VolumetricLighting volume;
@@ -57,6 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _room = options.probeRoom;
             _meter.settings = options.exposure;
+            _bloom.settings = options.bloom;
             _traceExposure = options.traceExposure;
             _volumetrics = options.volumetrics;
             _volume = options.volume;
@@ -235,6 +237,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.targets = {};
             _contact.targets = {};
             _volume.targets = {};
+            _bloom.targets = {};
             _environment.clouds.layer = nullptr;
             _atlas = nullptr;
             return {};
@@ -267,6 +270,12 @@ namespace Eugenix::Vulkan::Tutorial
 
         void sampleResources(ResourceCatalog& list) override
         {
+            const auto& targets = _bloom.targets;
+            for (size_t i = 0; i < targets.levels.size(); ++i)
+                if (targets.levels[i])
+                    list.add(std::format("glTF bloom {}", i), targets.levels[i]);
+            if (targets.lens)
+                list.add("glTF lens streaks and ghosts", targets.lens);
             if (_meter.history)
             {
                 list.add("glTF exposure histogram", _meter.histogram);
@@ -617,11 +626,11 @@ namespace Eugenix::Vulkan::Tutorial
         bool volumeView() const { return _volumetrics && _volume.debug(); }
         bool maskView() const { return contactView() || (_gtao && _ao.show) || volumeView(); }
 
-        bool automaticExposure() const
+        bool sceneView() const
         {
             const bool reflectionView = _ibl && _ssr && (_reflections.showConfidence ||
                                         (_reflections.usesMotion() && _reflections.showMotion));
-            return _meter.settings.automatic && !maskView() && !reflectionView &&
+            return !maskView() && !reflectionView &&
                    !(_taa && _taaWeights) && !(_csm && _csmView);
         }
 
@@ -632,7 +641,7 @@ namespace Eugenix::Vulkan::Tutorial
             push = {};
             push.params.x = _exposure;
             inputs = {.textures = {result}};
-            const bool automatic = automaticExposure();
+            const bool automatic = _meter.settings.automatic && sceneView();
             if (_cameraCut || (!automatic && _meter.valid))
                 _meter.reset();
             if (maskView())
@@ -678,6 +687,15 @@ namespace Eugenix::Vulkan::Tutorial
                                 _meter.settings.compensation, _meter.settings.darkRate, _meter.settings.brightRate);
                 EX_TRY(SceneRenderer::meterExposure(*this, _meter, inputs, push));
             }
+            if (sceneView() && _bloom.settings.active())
+            {
+                if (!_bloom.targets.levels.front())
+                    std::printf("glTF HDR bloom | 6 levels | threshold %.3f | strength %.3f\n",
+                                _bloom.settings.threshold, _bloom.settings.strength);
+                if (_bloom.settings.useLens() && !_bloom.targets.lens)
+                    std::printf("glTF lens | streaks %.3f | ghosts %.3f\n", _bloom.settings.streaks, _bloom.settings.ghosts);
+                EX_TRY(SceneRenderer::applyBloom(*this, _bloom, inputs, push));
+            }
             return {};
         }
 
@@ -688,6 +706,8 @@ namespace Eugenix::Vulkan::Tutorial
                 shader += "TAA";
             if (_displayInputs.instances)
                 shader += "Auto";
+            if (_displayInputs.textures[3])
+                shader += "Glow";
             return fullscreen(shader + ".frag", _displayInputs, _displayPush);
         }
 
@@ -1181,7 +1201,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (meter.automatic)
                 {
-                    if (!automaticExposure())
+                    if (!sceneView())
                         ImGui::TextDisabled("Meter paused in diagnostic views");
                     else if (_meter.reading)
                     {
@@ -1198,6 +1218,26 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
+                auto& bloom = _bloom.settings;
+                ImGui::Checkbox("HDR bloom", &bloom.enabled);
+                if (bloom.enabled && ImGui::TreeNode("Bloom settings"))
+                {
+                    constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+                    if (!sceneView())
+                        ImGui::TextDisabled("Bloom paused in diagnostic views");
+                    ImGui::SliderFloat("Bloom strength", &bloom.strength, 0.f, .5f, "%.3f", clamp);
+                    ImGui::SliderFloat("Threshold", &bloom.threshold, 0.f, 8.f, "%.2f", clamp);
+                    ImGui::SliderFloat("Soft knee", &bloom.knee, 0.f, 1.f, "%.2f", clamp);
+                    ImGui::SliderFloat("Bloom radius", &bloom.radius, .5f, 2.f, "%.2f", clamp);
+                    ImGui::Checkbox("Lens effects", &bloom.lens);
+                    if (bloom.lens)
+                    {
+                        ImGui::SliderFloat("Lens streaks", &bloom.streaks, 0.f, .5f, "%.3f", clamp);
+                        ImGui::SliderFloat("Ghosts and halo", &bloom.ghosts, 0.f, .25f, "%.3f", clamp);
+                    }
+                    ImGui::Checkbox("Show bloom only", &bloom.preview);
+                    ImGui::TreePop();
+                }
                 if (ImGui::Button("Reset camera"))
                 {
                     _reflections.resetHistory();
@@ -1239,6 +1279,7 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
+        SceneRenderer::Bloom _bloom;
         Inputs _displayInputs;
         Push _displayPush;
         bool _canMeter{}, _traceExposure{};

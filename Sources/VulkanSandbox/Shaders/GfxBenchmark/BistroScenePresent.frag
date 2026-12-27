@@ -9,13 +9,28 @@ layout(binding = 6) uniform sampler2D taaMetadata;
 #ifdef GLTF_AUTO
 layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 #endif
+#ifdef GLTF_BLOOM
+layout(std140, binding = 0) uniform Bloom { vec4 glow; }; // Strength, lens enabled, isolated preview.
+layout(binding = 8) uniform sampler2D highlights;
+layout(binding = 9) uniform sampler2D diffuseGlow;
+layout(binding = 10) uniform sampler2D lens;
+
+vec3 cameraGlow(vec2 st)
+{
+    vec3 light = mix(texture(highlights, st).rgb, texture(diffuseGlow, st).rgb, .88);
+    light *= 3.0 * glow.x;
+    if (glow.y > 0.0)
+        light += texture(lens, st).rgb;
+    return light;
+}
+#endif
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
 
 #ifdef GLTF_TAA
 // Work in display-linear colour after tone mapping. Neither this detail
 // nor the environment background is fed back to the temporal filter.
-vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust, float exposure)
+vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust, float exposure, vec3 bloom)
 {
     const ivec2 offsets[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
     ivec2 last = textureSize(hdr, 0) - 1;
@@ -25,7 +40,7 @@ vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust, float exposu
     {
         vec4 tap = texelFetch(hdr, clamp(pixel + offsets[i], ivec2(0), last), 0);
         solid = min(solid, tap.a);
-        vec3 rgb = toneMap(tap.rgb, uv, exposure);
+        vec3 rgb = toneMap(tap.rgb + bloom, uv, exposure);
         lo = min(lo, rgb);
         hi = max(hi, rgb);
         sum += rgb;
@@ -66,10 +81,20 @@ void main()
 #else
     float exposure = display.params.x;
 #endif
-    vec3 rgb = toneMap(radiance, uv, exposure);
+    // Use the same low-frequency contribution for every sharpening tap.
+    vec3 bloom = vec3(0);
+#ifdef GLTF_BLOOM
+    bloom = cameraGlow(st);
+    if (glow.z > 0.0)
+    {
+        color = vec4(toneMap(bloom, uv, exposure), 1.0);
+        return;
+    }
+#endif
+    vec3 rgb = toneMap(radiance + bloom, uv, exposure);
 #ifdef GLTF_TAA
     if (display.params.w > 0.0 && scene.a >= .999)
-        rgb = sharpen(pixel, rgb, scene.a, texelFetch(taaMetadata, pixel, 0).g, exposure);
+        rgb = sharpen(pixel, rgb, scene.a, texelFetch(taaMetadata, pixel, 0).g, exposure, bloom);
 #endif
     color = vec4(rgb, 1.0);
 }
