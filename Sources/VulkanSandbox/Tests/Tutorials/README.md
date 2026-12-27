@@ -59,6 +59,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --sun-azimuth 85 --sun-elevation 32
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --god-rays --csm --sun-elevation 20 --sun-azimuth -96 --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --god-rays --volume-view visibility --sun-azimuth -90 --sun-elevation 15
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --god-rays --auto-exposure
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -735,6 +736,36 @@ $scene = '84 --cloud-cover 0.53 --cloud-speed 48 --sun-azimuth -57 --sun-elevati
 | God rays с картой пропускания | 3,306 мс | 3,371 мс | 4,037 мс |
 
 На этом маршруте медиана с лучами оказалась ниже на 0,50 мс (13,2%). Одновременно изменился способ расчёта теней в тумане. Вместо процедурной оценки облачности для каждого шага шейдер читает готовую карту. Во всех четырёх запусках с лучами карта строилась один раз во время прогрева. Замер не включает её построение и не показывает отдельную стоимость дальнего участка луча. В полном пролёте из 960 кадров при тех же настройках карта перестроилась ещё раз, когда центр сместился на 1024 м.
+
+**Этап 28 — Auto Exposure & Eye Adaptation**
+
+В семпле 84 включи **Auto exposure**. По умолчанию сохраняется ручная экспозиция 1×. В автоматическом режиме камера постепенно высветляет тёмные участки при входе в галерею и быстрее снижает экспозицию при выходе на солнце.
+
+Для сравнения запусти один и тот же [16-секундный пролёт](../Benchmark/GltfExposure.cam) дважды. Кадр 87 показывает открытое небо, 221 — вход, 364 — шлем внутри галереи, 768 — выход на свет.
+
+```powershell
+$scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfExposure.cam --fps 60 --frames 960 --no-ui --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009 --god-rays --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene
+.\Bin\x64\VulkanSandbox.exe @scene --exposure-trace
+```
+
+| Управление | Что меняется |
+| --- | --- |
+| **Auto exposure** или `--auto-exposure` | Включает замер на GPU. Остальные ключи в таблице тоже включают его |
+| **Exposure compensation** или `--exposure-ev` | Поправка от −3 до +3 EV, по умолчанию 0. До ограничения диапазона +1 EV удваивает целевую экспозицию |
+| **Adapt to dark** или `--adapt-dark` | Скорость увеличения экспозиции, по умолчанию 1,5 с⁻¹ |
+| **Adapt to bright** или `--adapt-bright` | Скорость уменьшения экспозиции, по умолчанию 4 с⁻¹. Для обеих скоростей допустимы значения от 0,1 до 10 |
+| **Reset adaptation** | На следующем кадре сразу устанавливает целевую экспозицию |
+| `--exposure-trace` | Выводит в лог номер замера, текущую и целевую EV, среднюю логарифмическую яркость и множитель экспозиции |
+
+**Как работает замер**
+
+1. [SceneExposure.inl](SceneExposure.inl) запускает два вычислительных прохода после разрешения TAA и до тональной компрессии. [Гистограмма](../../Shaders/GfxBenchmark/BistroHistogram.comp) берёт 256×144 выборки независимо от размера окна. [Общий расчёт HDR-цвета](../../Shaders/GfxBenchmark/BistroSceneRadiance.glsl) учитывает видимую часть неба, облака и геометрию. Повышение резкости, виньетка и интерфейс на замер не влияют.
+2. [BistroExposure.comp](../../Shaders/GfxBenchmark/BistroExposure.comp) объединяет гистограммы по 64 интервала log₂ яркости от −12 до +4. Отбрасываются 10 % самых тёмных и 5 % самых ярких выборок. Для среднего оставшихся значений L целевая экспозиция равна `clamp(0.75 * (log2(0.09) - L) + compensation, -1.5, 2.5)`. Частичная компенсация сохраняет разницу между освещением на улице и внутри помещения.
+3. За время Δt экспозиция в EV проходит долю `1 − exp(−rate × Δt)` пути до цели. При скоростях по умолчанию камера проходит 63 % пути примерно за 0,67 с при входе в темноту и за 0,25 с при выходе на свет. При скачке камеры, изменении размера окна и возврате из диагностического режима адаптация начинается заново.
+4. [Финальный проход](../../Shaders/GfxBenchmark/BistroScenePresent.frag) применяет множитель `exp2(EV)` в том же кадре. ImGui и лог получают показания после завершения работы GPU с соответствующим кадром, поэтому могут отставать на несколько кадров. В GPU Resource Inspector доступны `glTF exposure histogram`, `glTF exposure history` и `glTF metered exposure`.
+
+**Ограничения.** Замер глобальный. Большая область яркого неба может затемнить объект в тени. Для работы нужна поддержка compute в графической очереди. В диагностических режимах замер приостанавливается, чтобы сохранить шкалы визуализации.
 
 **Как переиспользовать рендерер**
 

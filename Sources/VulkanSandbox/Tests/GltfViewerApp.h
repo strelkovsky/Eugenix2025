@@ -23,6 +23,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
+            SceneRenderer::Exposure::Settings exposure;
+            bool traceExposure{};
             bool volumetrics{};
             SceneRenderer::VolumetricLighting volume;
             bool contacts{}, contactView{};
@@ -54,6 +56,8 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
+            _meter.settings = options.exposure;
+            _traceExposure = options.traceExposure;
             _volumetrics = options.volumetrics;
             _volume = options.volume;
             _contacts = options.contacts;
@@ -133,6 +137,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            _canMeter = SceneRenderer::graphicsCompute(*this);
+            if (_meter.settings.automatic && !_canMeter)
+                return fail(ErrorKind::Unsupported, "Auto exposure requires compute on the graphics queue");
             _canIBL = SceneRenderer::supportsIBL(*this);
             _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
             _canMotion = _canSSR && SceneRenderer::supportsMotion(*this);
@@ -221,6 +228,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> resizeSample() override
         {
+            _meter.reset();
             _scene.resetOcclusionTargets();
             _reflections.targets = {};
             _antialiasing.targets = {};
@@ -234,6 +242,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
+            _meter.reset();
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
                 changed.contains("BistroGltfSky.comp") || changed.contains("BistroSkyView.frag") ||
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
@@ -251,8 +260,19 @@ namespace Eugenix::Vulkan::Tutorial
             _scene.invalidateShadowMap();
         }
 
+        void onFrameComplete(RenderStats&, std::span<const double>) override
+        {
+            _meter.complete(_frameIndex, _traceExposure);
+        }
+
         void sampleResources(ResourceCatalog& list) override
         {
+            if (_meter.history)
+            {
+                list.add("glTF exposure histogram", _meter.histogram);
+                list.add("glTF exposure history", _meter.history);
+                list.add("glTF metered exposure", _meter.slots[_frameIndex].buffer);
+            }
             list.add(_scene.stats.split ? "glTF static shadow" : "glTF sun shadow", _shadow);
             if (_atlas)
                 list.add("glTF cascaded shadow atlas", _atlas);
@@ -590,22 +610,35 @@ namespace Eugenix::Vulkan::Tutorial
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
             }
-            return {};
+            return prepareDisplay();
         }
 
         bool contactView() const { return _contacts && _contact.show; }
         bool volumeView() const { return _volumetrics && _volume.debug(); }
         bool maskView() const { return contactView() || (_gtao && _ao.show) || volumeView(); }
 
-        Result<> present() override
+        bool automaticExposure() const
         {
-            Push push;
+            const bool reflectionView = _ibl && _ssr && (_reflections.showConfidence ||
+                                        (_reflections.usesMotion() && _reflections.showMotion));
+            return _meter.settings.automatic && !maskView() && !reflectionView &&
+                   !(_taa && _taaWeights) && !(_csm && _csmView);
+        }
+
+        Result<> prepareDisplay()
+        {
+            auto& push = _displayPush;
+            auto& inputs = _displayInputs;
+            push = {};
             push.params.x = _exposure;
-            Inputs inputs{.textures = {result}};
+            inputs = {.textures = {result}};
+            const bool automatic = automaticExposure();
+            if (_cameraCut || (!automatic && _meter.valid))
+                _meter.reset();
             if (maskView())
             {
                 push.mode.y = int(!volumeView() || _volume.view != VolumeView::Scatter);
-                return fullscreen("BistroScenePresent.frag", inputs, push);
+                return {};
             }
             const auto& taa = _antialiasing.targets;
             if (taa.frames)
@@ -637,9 +670,25 @@ namespace Eugenix::Vulkan::Tutorial
                     push.params.z = _skyBlur * float(_environment.specular->levels - 1);
                     inputs.cube = _skyBlur > 0.f ? _environment.specular : _environment.source;
                 }
-                return fullscreen(taa.frames ? "BistroSceneIBLTAA.frag" : "BistroSceneIBL.frag", inputs, push);
             }
-            return fullscreen(taa.frames ? "BistroScenePresentTAA.frag" : "BistroScenePresent.frag", inputs, push);
+            if (automatic)
+            {
+                if (!_meter.valid)
+                    std::printf("glTF auto exposure | reset | compensation %.2f | dark %.2f | bright %.2f\n",
+                                _meter.settings.compensation, _meter.settings.darkRate, _meter.settings.brightRate);
+                EX_TRY(SceneRenderer::meterExposure(*this, _meter, inputs, push));
+            }
+            return {};
+        }
+
+        Result<> present() override
+        {
+            std::string shader = _displayInputs.cube ? "BistroSceneIBL" : "BistroScenePresent";
+            if (_displayInputs.textures[1])
+                shader += "TAA";
+            if (_displayInputs.instances)
+                shader += "Auto";
+            return fullscreen(shader + ".frag", _displayInputs, _displayPush);
         }
 
         struct Edit
@@ -1126,11 +1175,34 @@ namespace Eugenix::Vulkan::Tutorial
                 float elevation = degrees(std::atan(_elevation));
                 if (ImGui::SliderFloat("Sun elevation", &elevation, 0.f, 89.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
                     _elevation = std::tan(radians(elevation));
-                ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
+                auto& meter = _meter.settings;
+                ImGui::BeginDisabled(!_canMeter);
+                ImGui::Checkbox("Auto exposure", &meter.automatic);
+                ImGui::EndDisabled();
+                if (meter.automatic)
+                {
+                    if (!automaticExposure())
+                        ImGui::TextDisabled("Meter paused in diagnostic views");
+                    else if (_meter.reading)
+                    {
+                        const auto value = *_meter.reading;
+                        ImGui::Text("Exposure %.2fx   EV %+.2f   Target %+.2f", value.x, value.y, value.z);
+                        ImGui::TextDisabled("Mean log2 luminance %.2f", value.w);
+                    }
+                    ImGui::SliderFloat("Exposure compensation", &meter.compensation, -3.f, 3.f, "%+.2f EV",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Adapt to dark", &meter.darkRate, .1f, 10.f, "%.2f /s", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Adapt to bright", &meter.brightRate, .1f, 10.f, "%.2f /s", ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::Button("Reset adaptation"))
+                        _meter.reset();
+                }
+                else
+                    ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
                 if (ImGui::Button("Reset camera"))
                 {
                     _reflections.resetHistory();
                     _camera = initialCamera();
+                    _meter.reset();
                     _scene.resetHistory();
                 }
                 ImGui::TextDisabled("WASD + right mouse button");
@@ -1166,6 +1238,10 @@ namespace Eugenix::Vulkan::Tutorial
         float _lodPixels{}, _shadowTexels{};
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
+        SceneRenderer::Exposure _meter;
+        Inputs _displayInputs;
+        Push _displayPush;
+        bool _canMeter{}, _traceExposure{};
         SceneRenderer::ScreenReflections _reflections;
         SceneRenderer::AmbientOcclusion _ao;
         SceneRenderer::VolumetricLighting _volume;

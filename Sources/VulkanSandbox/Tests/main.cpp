@@ -403,6 +403,7 @@ int main(int argc, char** argv)
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--physical-sky" || key == "--sky-no-disc" ||
+            key == "--auto-exposure" || key == "--exposure-trace" ||
             key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
@@ -416,6 +417,8 @@ int main(int argc, char** argv)
                 std::cerr << "Use " << key << " with sample 84.\n";
                 return 2;
             }
+            TestRunner::viewer.exposure.automatic |= key == "--auto-exposure" || key == "--exposure-trace";
+            TestRunner::viewer.traceExposure |= key == "--exposure-trace";
             TestRunner::viewer.clouds |= key == "--clouds" || key == "--cloud-no-shadows";
             TestRunner::viewer.noCloudShadows |= key == "--cloud-no-shadows";
             TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc" || TestRunner::viewer.clouds;
@@ -589,6 +592,29 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--exposure-ev" || key == "--adapt-dark" || key == "--adapt-bright")
+        {
+            const bool ev = key == "--exposure-ev";
+            const float minimum = ev ? -3.f : .1f;
+            const float maximum = ev ? 3.f : 10.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " in [" << minimum << ", " << maximum << "].\n";
+                return 2;
+            }
+            auto& exposure = TestRunner::viewer.exposure;
+            exposure.automatic = true;
+            if (ev)
+                exposure.compensation = number;
+            else if (key == "--adapt-dark")
+                exposure.darkRate = number;
+            else
+                exposure.brightRate = number;
             continue;
         }
         if (key == "--shaft-strength")

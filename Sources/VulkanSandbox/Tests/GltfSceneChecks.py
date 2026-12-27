@@ -1,7 +1,9 @@
 """Exercise the real glTF loader, GPU upload and rasterization without third-party test assets."""
 from copy import deepcopy
 import json
+import math
 import os
+import re
 from pathlib import Path
 import struct
 import subprocess
@@ -86,7 +88,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None, ssr_cuts=1):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -96,6 +98,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if meter is not None:
+        pattern = r"glTF meter (\d+) \| EV (\S+) \| target (\S+) \| logL (\S+) \| multiplier (\S+)"
+        meter.extend((int(i), float(ev), float(target), float(luma), float(gain))
+                     for i, ev, target, luma, gain in re.findall(pattern, log))
     if "--contact-shadows" in options and "--ssr-temporal" in options and process.returncode and \
             "Insufficient color attachments for contact shadows" in log:
         print("No seventh color attachment, skipping combined contact shadows", flush=True)
@@ -1125,6 +1131,56 @@ def check_god_rays(exe, folder):
     print("Light shafts, moving cloud map, geometry and frame-slot equivalence passed", flush=True)
 
 
+def check_exposure(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "exposure.cam"
+    camera.write_text("EugenixCamera 1 84 5\n0 0 .2 5 -90 24 0 1\n.25 0 .1 2 -90 -3 0 0\n"
+                      ".5 0 .1 2 -90 -3 0 0\n.75 0 .2 5 -90 24 0 0\n1 0 .2 5 -90 24 0 0\n")
+
+    def capture(tag, *args, meter=None):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", "--physical-sky", *args)
+        return render(exe, path, variant="-exposure-" + tag, options=options, frame=54,
+                      meshes=4, materials=8, instances=30, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"exposure-{name}.png", 0, 15)["changed"]
+
+    opts = ("--exposure-trace", "--exposure-ev", ".5", "--adapt-dark", "2", "--adapt-bright", "5", "--taa")
+    readings = []
+    full = capture("full", *opts, "--frames-in-flight", "2", meter=readings)
+    if len(readings) < 54:
+        raise RuntimeError(f"Missing GPU exposure data: {readings[-2:]}")
+    previous = None
+    directions = set()
+    for frame, (index, ev, target, luma, gain) in enumerate(readings):
+        goal = min(2.5, max(-1.5, .75 * (math.log2(.09) - luma) + .5))
+        adapted = goal
+        if previous is not None:
+            rate = 2 if goal > previous else 5
+            adapted = goal + (previous - goal) * math.exp(-rate / 60)
+            if abs(previous - goal) > .05:
+                directions.add(rate)
+        if index != frame or not all(math.isclose(a, b, abs_tol=2e-5) for a, b in
+                                    ((target, goal), (ev, adapted), (gain, 2 ** ev))):
+            raise RuntimeError(f"Unexpected adaptation at frame {frame}: {ev}, {target}, {gain}")
+        previous = ev
+    if len(directions) != 2:
+        raise RuntimeError("Exposure test did not exercise both adaptation rates")
+    single = capture("single", *opts, "--frames-in-flight", "1")
+    if changes(full, single, "slots"):
+        raise RuntimeError("Exposure history depends on frame slot")
+    if changes(full, capture("manual", "--taa"), "manual") < 1000:
+        raise RuntimeError("Meter did not change display exposure")
+
+    # Pause metering while diagnostic values replace the scene.
+    debug = ("--volume-view", "visibility")
+    paused = []
+    diagnostic = capture("debug", *debug, "--exposure-trace", meter=paused)
+    if paused or changes(diagnostic, capture("reference", *debug), "debug"):
+        raise RuntimeError("Exposure changed the visibility diagnostic")
+    print("Exposure compensation, adaptation rates, frame slots and diagnostics passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1225,6 +1281,7 @@ if __name__ == "__main__":
         check_physical_sky(exe, folder)
         check_clouds(exe, folder)
         check_god_rays(exe, folder)
+        check_exposure(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

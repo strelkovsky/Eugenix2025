@@ -5,24 +5,17 @@ layout(binding = 5) uniform sampler2D hdr;
 #ifdef GLTF_TAA
 layout(binding = 6) uniform sampler2D taaMetadata;
 #endif
-#ifdef GLTF_IBL
-#include "BistroAtmosphere.glsl"
-layout(binding = 7) uniform sampler2D cloudLayer;
-layout(binding = 11) uniform samplerCube environment;
+#include "BistroSceneRadiance.glsl"
+#ifdef GLTF_AUTO
+layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 #endif
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
-layout(push_constant) uniform Display
-{
-    mat4 model;
-    vec4 tint, params;
-    ivec4 mode;
-} display;
 
 #ifdef GLTF_TAA
 // Work in display-linear colour after tone mapping. Neither this detail
 // nor the environment background is fed back to the temporal filter.
-vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust)
+vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust, float exposure)
 {
     const ivec2 offsets[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
     ivec2 last = textureSize(hdr, 0) - 1;
@@ -32,7 +25,7 @@ vec3 sharpen(ivec2 pixel, vec3 center, float coverage, float trust)
     {
         vec4 tap = texelFetch(hdr, clamp(pixel + offsets[i], ivec2(0), last), 0);
         solid = min(solid, tap.a);
-        vec3 rgb = toneMap(tap.rgb, uv, display.params.x);
+        vec3 rgb = toneMap(tap.rgb, uv, exposure);
         lo = min(lo, rgb);
         hi = max(hi, rgb);
         sum += rgb;
@@ -67,36 +60,16 @@ void main()
         color = vec4(scene.rgb, 1.0);
         return;
     }
-#ifdef GLTF_IBL
-    vec2 ndc = vec2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
-    vec3 ray = (display.model * vec4(ndc, 1, 1)).xyz;
-    vec3 sky = textureLod(environment, ray, display.params.z).rgb * display.params.y;
-    float transmission = 1.0;
-    if (display.mode.w != 0)
-    {
-        vec4 layer = textureLod(cloudLayer, st, 0);
-        transmission = layer.a;
-        sky = sky * transmission + layer.rgb * display.params.y;
-    }
-    if (display.mode.z != 0)
-    {
-        // The inverse view already rotates into the canonical environment.
-        vec3 sun = display.tint.xyz;
-        float radius = display.tint.w;
-        float distanceToSun = length(normalize(ray) - sun);
-        float edge = max(.5 * fwidth(distanceToSun), 1e-5);
-        float disc = 1.0 - smoothstep(radius - edge, radius + edge, distanceToSun);
-        disc *= transmission * smoothstep(.008, .06, transmission);
-        sky += attenuatedSun(vec3(8.7, 6.75, 4.65), sun.y) * (6.0 * disc);
-    }
+    vec3 radiance = sceneRadiance(scene, st, uv);
+#ifdef GLTF_AUTO
+    float exposure = metering.x;
 #else
-    vec3 sky = mix(vec3(.12, .31, .68), vec3(1.7, 1.42, 1.15), smoothstep(.02, .55, uv.y));
+    float exposure = display.params.x;
 #endif
-    vec3 radiance = scene.rgb + (1.0 - scene.a) * sky;
-    vec3 rgb = toneMap(radiance, uv, display.params.x);
+    vec3 rgb = toneMap(radiance, uv, exposure);
 #ifdef GLTF_TAA
     if (display.params.w > 0.0 && scene.a >= .999)
-        rgb = sharpen(pixel, rgb, scene.a, texelFetch(taaMetadata, pixel, 0).g);
+        rgb = sharpen(pixel, rgb, scene.a, texelFetch(taaMetadata, pixel, 0).g, exposure);
 #endif
     color = vec4(rgb, 1.0);
 }

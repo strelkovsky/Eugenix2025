@@ -3,6 +3,9 @@
 // One private histogram per workgroup. Every bin is replaced each frame.
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(binding = 5) uniform sampler2D hdr;
+#ifdef GLTF_METER
+#include "BistroSceneRadiance.glsl"
+#endif
 layout(std430, binding = 1) buffer Meter { uint counts[]; };
 shared uint bins[64];
 
@@ -18,7 +21,12 @@ void main()
         for (int x = 0; x < 2; ++x)
         {
             vec2 uv = (vec2(gl_GlobalInvocationID.xy) * 2.0 + vec2(x, y) + .5) / grid;
-            vec3 rgb = textureLod(hdr, uv, 0).rgb;
+            vec4 scene = textureLod(hdr, uv, 0);
+#ifdef GLTF_METER
+            vec3 rgb = sceneRadiance(scene, uv, vec2(uv.x, 1.0 - uv.y));
+#else
+            vec3 rgb = scene.rgb;
+#endif
             float luminance = dot(rgb, vec3(.2126, .7152, .0722));
             float ev = log2(max(luminance, 1.0 / 4096.0));
             uint bin = uint(clamp((ev + 12.0) * 4.0, 0.0, 63.0));
