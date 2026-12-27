@@ -1,10 +1,12 @@
 // Included by SceneRenderer. The projection offset is in render-target UV.
 static void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& scene, const Sun& sun,
                           const Environment* env, const ScreenReflections* ssr, const AmbientOcclusion* ao,
-                          const ContactShadows* contacts, mat4& rasterVP)
+                          const ContactShadows* contacts, const VolumetricLighting* volume, mat4& rasterVP)
 {
     auto& t = taa.targets;
     TemporalAA::Key key{&scene, scene.staticRevision, scene.graph.size(), vec4(sun.direction, sun.angularRadius)};
+    key.volume = volume ? volume->settings() : vec4(0.f);
+    key.volumeShadows = volume && volume->shadows;
     key.contacts = contacts ? contacts->settings() : vec4(0.f);
     key.ao = ao ? ao->settings() : vec4(0.f);
     key.cascades = sun.cascades[0].z > 0.f;

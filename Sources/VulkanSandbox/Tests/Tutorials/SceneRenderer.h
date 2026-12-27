@@ -146,6 +146,22 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<mat4> previousWorld;
         };
 
+        struct VolumetricLighting
+        {
+            enum class View { Scene, Scatter, Transmittance, Visibility };
+            View view = View::Scene;
+            float density = .085f, range = 6.f, falloff = .65f, anisotropy = .4f;
+            bool shadows = true;
+
+            struct Targets
+            {
+                Texture *depth{}, *visibility{};
+            } targets;
+
+            bool debug() const { return view != View::Scene; }
+            vec4 settings() const { return {density, range, falloff, anisotropy}; }
+        };
+
         struct ContactShadows
         {
             float length = .16f, thickness = .04f, strength = .85f;
@@ -244,7 +260,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::array<ReflectionProbe, 2> probes;
                 bool cascades, debugCascades, reflections, objectMotion;
                 ScreenReflections::Filter filter;
-                vec4 ao, contacts;
+                vec4 ao, contacts, volume;
+                bool volumeShadows;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -312,9 +329,20 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
                          ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr, AmbientOcclusion* ao = nullptr,
-                         ContactShadows* contacts = nullptr)
+                         ContactShadows* contacts = nullptr, VolumetricLighting* volume = nullptr)
         {
             stats = {};
+            if (volume && volume->debug())
+            {
+                if (ao)
+                    ao->resetHistory();
+                ao = nullptr;
+                contacts = nullptr;
+            }
+            else if (volume && (volume->density == 0.f || (contacts && contacts->show) || (ao && ao->show) ||
+                     (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)))))
+                volume = nullptr;
+
             if (contacts && !contacts->show && contacts->strength == 0.f)
                 contacts = nullptr;
             if (contacts && contacts->show && ao)
@@ -329,7 +357,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (ao && ao->show)
                 contacts = nullptr;
-            if ((ao && ao->show) || (contacts && contacts->show))
+            if ((ao && ao->show) || (contacts && contacts->show) || (volume && volume->debug()))
             {
                 if (taa)
                     taa->resetHistory();
@@ -397,7 +425,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (ssr && !supportsAttachments(app, 5))
                     return fail(ErrorKind::Unsupported, "TAA with SSR requires five color attachments");
-                prepareJitter(app, *taa, scene, sun, environment, ssr, ao, contacts, rasterVP);
+                prepareJitter(app, *taa, scene, sun, environment, ssr, ao, contacts, volume, rasterVP);
             }
             if (scene.stats.indirect)
                 EX_TRY(cullInstances(app, scene, view, rasterVP));
@@ -414,7 +442,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts));
+            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -646,7 +674,8 @@ namespace Eugenix::Vulkan::Tutorial
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
                                const Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
                                TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
-                               AmbientOcclusion* ao = nullptr, ContactShadows* contacts = nullptr)
+                               AmbientOcclusion* ao = nullptr, ContactShadows* contacts = nullptr,
+                               VolumetricLighting* volume = nullptr)
         {
             Params p{};
             p.vp = rasterVP ? *rasterVP : view.stableVP;
@@ -782,6 +811,14 @@ namespace Eugenix::Vulkan::Tutorial
                     depth = contacts->targets.depth;
             }
 
+            if (volume)
+            {
+                const bool sharedDepth = temporal || ssr || ao || contacts;
+                EX_TRY(prepareVolume(app, *volume, sharedDepth));
+                if (!sharedDepth)
+                    depth = volume->targets.depth;
+            }
+
             // One raster-to-raster velocity and node stream for all temporal consumers.
             MotionStream* stream{};
             Texture* motion{};
@@ -848,12 +885,12 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
             beginCamera(temporal);
-            auto rendered = record(p, (ssr || taa || ao || contacts) ? ScenePass::Opaque : ScenePass::Camera, 0);
+            auto rendered = record(p, (ssr || taa || ao || contacts || volume) ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
-            if (!rendered || (!ssr && !taa && !ao && !contacts))
+            if (!rendered || (!ssr && !taa && !ao && !contacts && !volume))
                 return rendered;
 
-            if (ssr || ao || contacts)
+            if (ssr || ao || contacts || volume)
             {
                 // Vulkan depth is [0,1]. Presentation flips Y after compositing.
                 mat4 toVulkan(1.f);
@@ -882,7 +919,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite
             // the sorted tail in HDR, then resolve coverage before sky and tone mapping.
-            if (std::ranges::any_of(instances->materials, [](const auto& m) { return m.transparent(); }))
+            if ((!volume || !volume->debug()) &&
+                std::ranges::any_of(instances->materials, [](const auto& m) { return m.transparent(); }))
             {
                 surface.program.fragment = environment ? "BistroGltfIBL.frag" : "BistroGltf.frag";
                 surface.params = p;
@@ -893,6 +931,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!transparent)
                     return transparent;
             }
+            if (volume)
+                EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, p));
             if (taa)
                 EX_TRY(resolveTAA(app, *taa, motion, p.vp));
             return {};
@@ -906,6 +946,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneTAA.inl"
 #include "SceneGTAO.inl"
 #include "SceneContacts.inl"
+#include "SceneVolume.inl"
 
         Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
                                       bool depthOnly)

@@ -10,6 +10,7 @@ namespace Eugenix::Vulkan::Tutorial
     {
       public:
         using ProbeMode = SceneRenderer::ProbeMode;
+        using VolumeView = SceneRenderer::VolumetricLighting::View;
         using SSRFilter = SceneRenderer::ScreenReflections::Filter;
 
         struct Options
@@ -19,6 +20,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
+            bool volumetrics{};
+            SceneRenderer::VolumetricLighting volume;
             bool contacts{}, contactView{};
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
@@ -48,6 +51,8 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
+            _volumetrics = options.volumetrics;
+            _volume = options.volume;
             _contacts = options.contacts;
             _contact.show = options.contactView;
             _contact.length = options.contactLength.value_or(_contact.length);
@@ -119,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
             _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
             _canMotion = _canSSR && SceneRenderer::supportsMotion(*this);
             _attachmentLimit = SceneRenderer::attachmentLimit(*this);
-            if (_taa && _ssr && !_canMotion && !_ao.show && !_contact.show)
+            if (_taa && _ssr && !_canMotion && !maskView())
                 return fail(ErrorKind::Unsupported, "TAA with SSR requires five color attachments");
             if (_reflections.showMotion && !_canMotion)
                 return fail(ErrorKind::Unsupported, "Motion view requires SSR and five color attachments");
@@ -208,6 +213,7 @@ namespace Eugenix::Vulkan::Tutorial
             _antialiasing.targets = {};
             _ao.targets = {};
             _contact.targets = {};
+            _volume.targets = {};
             _atlas = nullptr;
             return {};
         }
@@ -248,9 +254,17 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF probe shadow", _environment.shadow);
             }
             const bool sharedSSR = _ibl && _ssr && !maskView();
-            const bool activeAO = _gtao && (_ao.show || _ao.strength > 0.f) && !contactView();
-            if (_contacts && (_contact.show || _contact.strength > 0.f) && !(_gtao && _ao.show) &&
-                _contact.targets.sunlight)
+            const bool activeAO = _gtao && (_ao.show || _ao.strength > 0.f) && !contactView() && !volumeView();
+            const bool activeContact = _contacts && (_contact.show || _contact.strength > 0.f) &&
+                                       !(_gtao && _ao.show) && !volumeView();
+            if (_volumetrics && (_volume.debug() || (_volume.density > 0.f && !maskView())) &&
+                _volume.targets.visibility)
+            {
+                list.add("glTF volume visibility and distance", _volume.targets.visibility);
+                if (!sharedSSR && !activeAO && !activeContact)
+                    list.add("glTF volume depth", _scene.stats.temporal ? _scene.occlusion.depth : _volume.targets.depth);
+            }
+            if (activeContact && _contact.targets.sunlight)
             {
                 const auto& t = _contact.targets;
                 list.add("glTF contact sunlight", t.sunlight);
@@ -386,7 +400,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
                                      _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr,
-                                     _contacts ? &_contact : nullptr));
+                                     _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr));
             if (_ao.targets.frames == 1)
                 std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
             if (_ao.targets.frames == 2)
@@ -464,10 +478,14 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
-                if (_contacts && !(_gtao && _ao.show))
+                if (_volumetrics && (volumeView() || !maskView()))
+                    std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
+                                "anisotropy %.2f | shadows %d\n", int(_volume.view), _volume.density, _volume.range,
+                                _volume.falloff, _volume.anisotropy, int(_volume.shadows));
+                if (_contacts && !(_gtao && _ao.show) && !volumeView())
                     std::printf("glTF contact shadows | view %d | length %.3f | thickness %.3f | strength %.3f\n",
                                 int(_contact.show), _contact.length, _contact.thickness, _contact.strength);
-                if (_gtao && !contactView())
+                if (_gtao && !contactView() && !volumeView())
                     std::printf("glTF GTAO | temporal %d | view %d | radius %.3f | strength %.3f | history %.3f\n",
                                 int(_ao.temporal), int(_ao.show), _ao.radius, _ao.strength, _ao.historyWeight);
                 if (_ibl && _ssr && !maskView())
@@ -519,7 +537,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool contactView() const { return _contacts && _contact.show; }
-        bool maskView() const { return contactView() || (_gtao && _ao.show); }
+        bool volumeView() const { return _volumetrics && _volume.debug(); }
+        bool maskView() const { return contactView() || (_gtao && _ao.show) || volumeView(); }
 
         Result<> present() override
         {
@@ -528,7 +547,7 @@ namespace Eugenix::Vulkan::Tutorial
             Inputs inputs{.textures = {result}};
             if (maskView())
             {
-                push.mode.y = 1;
+                push.mode.y = int(!volumeView() || _volume.view != VolumeView::Scatter);
                 return fullscreen("BistroScenePresent.frag", inputs, push);
             }
             const auto& taa = _antialiasing.targets;
@@ -864,6 +883,23 @@ namespace Eugenix::Vulkan::Tutorial
                                         (ao && _ao.temporal);
                     return SceneRenderer::cameraAttachments(ssr, ao, contacts, motion) <= _attachmentLimit;
                 };
+                ImGui::Checkbox("Volumetric lighting", &_volumetrics);
+                if (_volumetrics && ImGui::TreeNode("Volume settings"))
+                {
+                    ImGui::SliderFloat("Fog density", &_volume.density, 0.f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Fog range", &_volume.range, .25f, 40.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Height falloff", &_volume.falloff, 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Anisotropy", &_volume.anisotropy, -.8f, .85f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Checkbox("Volume shadows", &_volume.shadows);
+                    int view = int(_volume.view);
+                    if (ImGui::Combo("Volume view", &view, "Scene\0In-scattering\0Transmittance\0Sun visibility\0"))
+                    {
+                        _volume.view = VolumeView(view);
+                        if (_volume.debug())
+                            _ao.show = _contact.show = false;
+                    }
+                    ImGui::TreePop();
+                }
                 ImGui::BeginDisabled(!_contacts && !fits(_ssr, _gtao, true));
                 ImGui::Checkbox("Contact shadows", &_contacts);
                 ImGui::EndDisabled();
@@ -875,7 +911,10 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Contact strength", &_contact.strength, 0.f, 1.f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
                     if (ImGui::Checkbox("Show contact shadows", &_contact.show) && _contact.show)
+                    {
                         _ao.show = false;
+                        _volume.view = VolumeView::Scene;
+                    }
                     ImGui::TreePop();
                 }
                 ImGui::BeginDisabled(!_gtao && !fits(_ssr, true, _contacts));
@@ -886,7 +925,10 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("AO radius", &_ao.radius, .02f, 3.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("AO strength", &_ao.strength, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     if (ImGui::Checkbox("Show GTAO", &_ao.show) && _ao.show)
+                    {
                         _contact.show = false;
+                        _volume.view = VolumeView::Scene;
+                    }
                     ImGui::BeginDisabled(!_ao.temporal && !fits(_ssr, true, _contacts, true));
                     ImGui::Checkbox("Temporal GTAO", &_ao.temporal);
                     ImGui::EndDisabled();
@@ -1024,6 +1066,8 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::Environment _environment;
         SceneRenderer::ScreenReflections _reflections;
         SceneRenderer::AmbientOcclusion _ao;
+        SceneRenderer::VolumetricLighting _volume;
+        bool _volumetrics{};
         SceneRenderer::ContactShadows _contact;
         unsigned _attachmentLimit{};
         bool _gtao{}, _contacts{};

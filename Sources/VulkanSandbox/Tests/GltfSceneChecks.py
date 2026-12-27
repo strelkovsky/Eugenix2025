@@ -139,6 +139,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                              f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
+        if any(str(arg).startswith("--volume") for arg in options):
+            view = options[options.index("--volume-view") + 1] if "--volume-view" in options else "scene"
+            mode = ("scene", "scatter", "transmittance", "visibility").index(view)
+            expected += (f"glTF volumetrics | view {mode}",)
         if any(str(arg).startswith("--contact-") for arg in options):
             expected += (f"glTF contact shadows | view {int('--contact-view' in options)}",)
         if any(str(arg).startswith("--gtao") for arg in options):
@@ -979,6 +983,53 @@ def check_contacts(exe, folder):
     print("Contact shadows, mask, controls and CPU/GPU equivalence passed", flush=True)
 
 
+def check_volume(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
+
+    def capture(tag, *args, room=True):
+        options = ("--fps", "60", "--camera-play", camera, "--spin", *args)
+        if room:
+            options += ("--probe-room",)
+        return render(exe, path, variant="-volume-" + tag, options=options, frame=19,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"volume-{name}-diff.png", 0, 15)["changed"]
+
+    base = capture("base", room=False)
+    if changed(base, capture("zero", "--volume-density", "0", room=False), "zero"):
+        raise RuntimeError("Zero-density fog changed the image")
+    if changed(base, capture("analytic", "--volumetrics", room=False), "sky") < 100:
+        raise RuntimeError("Missing volume on standalone forward geometry and sky")
+
+    # Extinction is independent of sun occlusion. Scattered radiance is not.
+    transmission = ("--volume-view", "transmittance")
+    through = capture("transmission", *transmission)
+    if changed(through, capture("unlit", *transmission, "--volume-no-shadows"), "extinction"):
+        raise RuntimeError("Shadow visibility changed transmittance")
+    if changed(through, capture("short", *transmission, "--volume-range", "1"), "range") < 100:
+        raise RuntimeError("Volume ignored the distance limit")
+    scatter = ("--volume-view", "scatter", "--csm")
+    lit = capture("scatter", *scatter)
+    if changed(lit, capture("no-shadows", *scatter, "--volume-no-shadows"), "shadow") < 100:
+        raise RuntimeError("Volume ignored the directional shadow atlas")
+    if changed(lit, capture("isotropic", *scatter, "--volume-anisotropy", "0"), "phase") < 100:
+        raise RuntimeError("Missing anisotropic scattering")
+    visibility = ("--volume-view", "visibility", "--csm")
+    mask = capture("visibility", *visibility)
+    if changed(mask, capture("split", *visibility, "--shadow-split"), "split"):
+        raise RuntimeError("Static and dynamic casters changed volume visibility")
+
+    shared = ("--ssr-temporal", "--taa", "--gtao", "--contact-shadows", "--volumetrics", "--pcss", "--csm")
+    full = capture("full", *shared, "--frames-in-flight", "2")
+    if full is not None:
+        early = capture("early", *shared, "--temporal-hiz", "--frames-in-flight", "1")
+        if changed(full, early, "combined"):
+            raise RuntimeError("Volumetrics depend on frame slot or temporal Hi-Z")
+    print("Volume extinction, sun scattering, CSM, split shadows and temporal Hi-Z passed", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -1028,6 +1079,7 @@ if __name__ == "__main__":
         check_taa(exe, folder)
         check_gtao(exe, folder)
         check_contacts(exe, folder)
+        check_volume(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

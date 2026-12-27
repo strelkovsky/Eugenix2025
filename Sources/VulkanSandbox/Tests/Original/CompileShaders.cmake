@@ -188,6 +188,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
                       BistroMotionTiles.frag BistroMotionNeighbors.frag BistroMotionBlur.frag
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
+                      BistroGltfVolume.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
                       BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
@@ -275,6 +276,10 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroScenePresentTAA.frag" "${presentTAA}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_TAA" skyTAA "${sky}")
         compile_stage("BistroSceneIBLTAA.frag" "${skyTAA}")
+    endif()
+    if(name STREQUAL "BistroGltfVolume.frag")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_VOLUME_RESOLVE" resolve "${source}")
+        compile_stage("BistroGltfVolumeResolve.frag" "${resolve}")
     endif()
     if(name STREQUAL "BistroContact.frag")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_CONTACT_RESOLVE" contact "${source}")

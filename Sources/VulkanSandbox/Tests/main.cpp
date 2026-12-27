@@ -404,6 +404,7 @@ int main(int argc, char** argv)
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
+            key == "--volumetrics" || key == "--volume-no-shadows" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -425,6 +426,9 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
+            TestRunner::viewer.volumetrics |= key == "--volumetrics" || key == "--volume-no-shadows";
+            if (key == "--volume-no-shadows")
+                TestRunner::viewer.volume.shadows = false;
             TestRunner::viewer.contacts |= key == "--contact-shadows" || key == "--contact-view";
             TestRunner::viewer.contactView |= key == "--contact-view";
             TestRunner::viewer.gtao |= key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial";
@@ -541,6 +545,47 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--volume-view")
+        {
+            if (!test || test->key != "84" ||
+                (value != "scatter" && value != "transmittance" && value != "visibility"))
+            {
+                std::cerr << "Use 84 --volume-view scatter, transmittance or visibility.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            using View = decltype(viewer.volume.view);
+            viewer.volumetrics = true;
+            viewer.volume.view = value == "scatter" ? View::Scatter :
+                                 value == "transmittance" ? View::Transmittance : View::Visibility;
+            continue;
+        }
+        if (key == "--volume-density" || key == "--volume-range" ||
+            key == "--volume-falloff" || key == "--volume-anisotropy")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            const float minimum = key == "--volume-range" ? .25f : key == "--volume-anisotropy" ? -.8f : 0.f;
+            const float maximum = key == "--volume-range" ? 40.f : key == "--volume-anisotropy" ? .85f :
+                                  key == "--volume-falloff" ? 4.f : 1.f;
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " " << minimum << ".." << maximum << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.volumetrics = true;
+            if (key == "--volume-density")
+                viewer.volume.density = number;
+            else if (key == "--volume-range")
+                viewer.volume.range = number;
+            else if (key == "--volume-falloff")
+                viewer.volume.falloff = number;
+            else
+                viewer.volume.anisotropy = number;
             continue;
         }
         if (key == "--contact-length" || key == "--contact-thickness" || key == "--contact-strength")
@@ -730,6 +775,13 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.volume.debug() &&
+        (TestRunner::viewer.contactView || TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights ||
+         TestRunner::viewer.motionView || TestRunner::viewer.ssrView || TestRunner::viewer.csmView))
+    {
+        std::cerr << "Use --volume-view without other diagnostic views.\n";
+        return 2;
+    }
     if (TestRunner::viewer.contactView &&
         (TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights || TestRunner::viewer.motionView ||
          TestRunner::viewer.ssrView || TestRunner::viewer.csmView))
