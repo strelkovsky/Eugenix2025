@@ -7,16 +7,27 @@ namespace Eugenix::Vulkan::Tutorial
     class GltfViewerApp final : public RasterLesson
     {
       public:
-        GltfViewerApp(const char* title, int frames, fs::path file = {}, bool grid = false,
-                      bool spin = false, bool cpuCulling = false)
-            : RasterLesson(title, frames), _grid(grid), _spin(spin), _cpuCulling(cpuCulling),
-              _file(file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
-                                 : std::move(file))
+        struct Options
         {
+            fs::path file;
+            bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{};
+        };
+
+        GltfViewerApp(const char* title, int frames) : GltfViewerApp(title, frames, Options{}) {}
+
+        GltfViewerApp(const char* title, int frames, const Options& options)
+            : RasterLesson(title, frames), _grid(options.grid), _spin(options.spin),
+              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
+              _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
+                                         : options.file)
+        {
+            if (options.noInstancing)
+                disableInstancing();
             _config.window = {title, 1440, 900};
             _config.vulkan.demoteToHelper = true;
             _config.vulkan.optionalMultiDrawIndirect = true;
             _config.vulkan.optionalIndirectFirstInstance = true;
+            _config.vulkan.descriptorIndexing = true;
             _reload.bistro = true;
             maxDraws = 4096;
             uniformBytesPerDraw = sizeof(SceneRenderer::Params);
@@ -51,7 +62,9 @@ namespace Eugenix::Vulkan::Tutorial
             _camera = initialCamera();
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root));
-            _renderer.configureIndirect(*this, _scene);
+            EX_TRY(_renderer.configureIndirect(*this, _scene));
+            if (_noBindless)
+                _scene.bindless = false;
             if (_cpuCulling)
                 _scene.gpuCulling = false;
             EX_ASSIGN(_shadow, texture({2048, 2048}, VK_FORMAT_D32_SFLOAT));
@@ -96,6 +109,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
                             int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
+                std::printf("glTF bindless | supported %d | enabled %d | maps %u | camera %u/%u | shadow %u/%u\n",
+                            int(_scene.supportsBindless()), int(stats.bindless), textureTable.size,
+                            stats.cameraCommands, stats.commands, stats.shadowCommands, stats.commands);
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -252,8 +268,18 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Checkbox("GPU culling", &_scene.gpuCulling);
                 ImGui::EndDisabled();
                 ImGui::SameLine();
-                if (stats.indirect)
-                    ImGui::Text("Indirect x%u", stats.commands);
+                ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.supportsBindless());
+                ImGui::Checkbox("Bindless", &_scene.bindless);
+                ImGui::EndDisabled();
+                if (stats.bindless)
+                {
+                    ImGui::Text("Indirect Count   %u maps", textureTable.size);
+                    if (stats.feedback)
+                        ImGui::Text("Commands   camera %u/%u   shadow %u/%u", stats.cameraCommands, stats.commands,
+                                    stats.shadowCommands, stats.commands);
+                }
+                else if (stats.indirect)
+                    ImGui::Text("Fixed indirect   %u commands per view", stats.commands);
                 else
                     ImGui::TextDisabled("CPU direct");
                 if (stats.indirect)
@@ -290,7 +316,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {{0, 0, std::max(4.65f, distance)}, {0, 1, 0}, -90.f, 0.f, 2.f, .12f};
         }
 
-        bool _grid{}, _spin{}, _cpuCulling{}, _reported{};
+        bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _reported{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

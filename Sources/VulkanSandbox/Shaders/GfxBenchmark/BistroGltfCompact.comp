@@ -1,0 +1,28 @@
+#version 460
+#include "BistroGltfCommands.glsl"
+
+// One workgroup per view. The order of surviving batches stays deterministic.
+layout(local_size_x = 64) in;
+layout(std430, binding = 1) readonly buffer Source { Command inputDraws[]; };
+layout(std430, binding = 2) writeonly buffer Compacted { Command draws[]; };
+layout(std430, binding = 3) writeonly buffer Counts { uint counts[2]; };
+
+void main()
+{
+    uint view = gl_WorkGroupID.y;
+    uint lane = gl_LocalInvocationID.x;
+    uint first = view * config.y;
+    uint count = 0;
+    for (uint base = 0; base < config.y; base += 64)
+    {
+        uint index = first + base + lane;
+        bool keep = base + lane < config.y && inputDraws[index].instanceCount != 0;
+        uint target = first + compactIndex(keep, count);
+        if (keep)
+            draws[target] = inputDraws[index];
+    }
+
+    // Replace both counters on every dispatch, even if a camera cut hides the entire scene.
+    if (lane == 0)
+        counts[view] = count;
+}

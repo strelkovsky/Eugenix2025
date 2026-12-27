@@ -85,7 +85,7 @@ def layers(folder, reverse):
 
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
-           instances=2, materials=None, commands=0, multi_draw=None):
+           instances=2, materials=None, commands=0, multi_draw=None, bindless=()):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -108,6 +108,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     print(f"Multi-draw and transparent tail match ({multi_draw})", flush=True)
             else:
                 expected += ("glTF culling | CPU direct | commands per view 0 | GPU supported 0",)
+        if commands and "--no-bindless" not in options and "glTF bindless | supported 1" in log:
+            expected += ("| enabled 1 |", *bindless)
+            if bindless:
+                print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
         if process.returncode or any(item not in log for item in (scene, *expected)):
             raise RuntimeError(log[-3000:])
     return target
@@ -166,6 +170,47 @@ def check_culling(exe, folder):
         raise RuntimeError("Stale indirect command after a camera cut")
 
 
+def check_bindless(exe, folder):
+    # Interleave visible and hidden batches across more than one 64-command block.
+    path = fixture(folder, "materials.gltf")
+    data = json.loads(path.read_text())
+    data["samplers"] = [{"wrapS": 33071, "wrapT": 33071}]
+    data["textures"].append({"source": 0, "sampler": 0})
+    mesh, material = data["meshes"][0], data["materials"][0]
+    data["meshes"], data["materials"], data["nodes"] = [], [], []
+    for i in range(99):
+        part = deepcopy(mesh)
+        part["primitives"][0]["material"] = i
+        data["meshes"].append(part)
+        m = deepcopy(material)
+        pbr = m["pbrMetallicRoughness"]
+        pbr["baseColorTexture"]["index"] = i % 2
+        pbr["baseColorFactor"] = [(i % 11 + 1) / 11, (i // 11 + 1) / 9, .4, 1]
+        if i % 3 == 0:
+            m["alphaMode"] = "MASK"
+            pbr["baseColorFactor"][3] = 0 if i % 9 == 0 else 1
+        data["materials"].append(m)
+        data["nodes"].append({"mesh": i, "translation": [i % 11 - 5, i // 11 - 4, 0],
+                              "scale": [-.78 if i % 2 else .78, .78, 1]})
+    data["scenes"][0]["nodes"] = list(range(99))
+    path.write_text(json.dumps(data))
+    camera = folder / "materials.cam"
+    args = ("--camera-play", camera, "--fps", "60")
+    for x, visible in [(3, 45), (9, 0)]:
+        pose = f"{x} 0 4.65 -90 0 0"
+        camera.write_text(f"EugenixCamera 1 84 2\n0 {pose} 1\n1 {pose} 0\n")
+        fixed = render(exe, path, meshes=99, instances=99, commands=99, variant=f"-fixed{x}",
+                       options=(*args, "--no-bindless", "--frames-in-flight", "1"),
+                       expected=("| enabled 0 |",))
+        counted = render(exe, path, meshes=99, instances=99, commands=99, variant=f"-counted{x}",
+                         options=(*args, "--frames-in-flight", "2"),
+                         bindless=(f"camera {visible}/99 | shadow 99/99",
+                                   f"glTF draws | camera 1/{visible} | shadow 1/99"))
+        delta = difference(exe, fixed, counted, folder / f"materials-diff{x}.png", 0, 15)
+        if delta["changed"]:
+            raise RuntimeError(f"Bindless and fixed indirect materials differ: {delta}")
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -197,6 +242,7 @@ if __name__ == "__main__":
         check_instancing(exe, folder / "nested.gltf")
         check_culling(exe, folder)
         check_mixed(exe, folder)
+        check_bindless(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

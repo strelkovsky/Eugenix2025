@@ -148,6 +148,7 @@ endif()
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
 file(READ "${bistro}/BistroGltf.glsl" gltfHeader)
 file(READ "${bistro}/BistroGltfTransform.glsl" gltfTransform)
+file(READ "${bistro}/BistroGltfCommands.glsl" gltfCommands)
 file(READ "${bistro}/BistroWind.glsl" windHeader)
 file(READ "${bistro}/BistroMaterials.glsl" materialsHeader)
 file(READ "${bistro}/BistroAtlas.glsl" atlasHeader)
@@ -187,7 +188,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp BistroGltfCull.comp
+                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -195,6 +196,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     file(READ "${bistro}/${name}" source)
     string(REPLACE "#include \"BistroWind.glsl\"" "${windHeader}" source "${source}")
     string(REPLACE "#include \"BistroMaterials.glsl\"" "${materialsHeader}" source "${source}")
+    string(REPLACE "#include \"BistroGltfCommands.glsl\"" "${gltfCommands}" source "${source}")
     string(REPLACE "#include \"BistroGltfTransform.glsl\"" "${gltfTransform}" source "${source}")
     string(REPLACE "#include \"BistroGltf.glsl\"" "${gltfHeader}" source "${source}")
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
@@ -268,6 +270,10 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     if(name STREQUAL "BistroGltf.vert")
         string(REPLACE "#version 460" "#version 460\n#define SHADOW_PASS" gltfShadow "${source}")
         compile_stage("BistroGltfShadow.vert" "${gltfShadow}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${source}")
+        compile_stage("BistroGltfBindless.vert" "${gltfIndexed}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${gltfShadow}")
+        compile_stage("BistroGltfBindlessShadow.vert" "${gltfIndexed}")
     endif()
     if(name STREQUAL "Bistro.vert" OR name STREQUAL "BistroShadow.vert")
         string(REPLACE "#version 460" "#version 460\n#define PACKED_VERTICES" packed "${source}")
@@ -332,6 +338,8 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     elseif(name STREQUAL "BistroShadow.frag")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_MATERIAL" gltf "${source}")
         compile_stage("BistroGltfShadow.frag" "${gltf}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${gltf}")
+        compile_stage("BistroGltfBindlessShadow.frag" "${gltfIndexed}")
     elseif(name STREQUAL "Bistro.frag")
         string(REPLACE "#version 460" "#version 460\n#define TASK_SHADER" task "${indexed}")
         compile_stage("BistroTask.frag" "${task}")
@@ -347,6 +355,8 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroProbe.frag" "${capture}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_MATERIAL" gltf "${capture}")
         compile_stage("BistroGltf.frag" "${gltf}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${gltf}")
+        compile_stage("BistroGltfBindless.frag" "${gltfIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define BINDLESS\n#define DEPTH_ONLY" depth "${source}")
         compile_stage("BistroDepth.frag" "${depth}")
     elseif(name STREQUAL "BistroRay.comp" OR name STREQUAL "BistroOpacityBake.comp")

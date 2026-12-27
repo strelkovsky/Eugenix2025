@@ -219,8 +219,7 @@ namespace
     class TestRunner
     {
       public:
-        inline static std::filesystem::path scenePath;
-        inline static bool grid{}, spin{}, noInstancing{}, cpuCulling{};
+        inline static GltfViewerApp::Options viewer;
         inline static Capture::Options capture;
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
@@ -246,11 +245,8 @@ namespace
         static int Run(const TestEntry& test, int frames, int inFlight, bool hideUi)
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
-            auto app = scenePath.empty() && !grid && !spin && !cpuCulling
-                     ? test.make(test.title, frames)
-                     : std::make_shared<GltfViewerApp>(test.title, frames, scenePath, grid, spin, cpuCulling);
-            if (noInstancing)
-                app->disableInstancing();
+            auto app = test.key == "84" ? std::make_shared<GltfViewerApp>(test.title, frames, viewer)
+                                        : test.make(test.title, frames);
             app->configureCapture(capture, test.key, renderDoc);
             app->inspect(resource);
             if (passes)
@@ -402,17 +398,19 @@ int main(int argc, char** argv)
             renderDoc.open |= key == "--renderdoc-open";
             continue;
         }
-        if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling")
+        if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
+            key == "--no-bindless")
         {
             if (!test || test->key != "84")
             {
-                std::cerr << "Use --grid, --spin, --no-instancing and --cpu-culling with sample 84.\n";
+                std::cerr << "Use --grid, --spin, --no-instancing, --cpu-culling and --no-bindless with sample 84.\n";
                 return 2;
             }
-            TestRunner::grid |= key == "--grid";
-            TestRunner::spin |= key == "--spin";
-            TestRunner::noInstancing |= key == "--no-instancing";
-            TestRunner::cpuCulling |= key == "--cpu-culling";
+            TestRunner::viewer.grid |= key == "--grid";
+            TestRunner::viewer.spin |= key == "--spin";
+            TestRunner::viewer.noInstancing |= key == "--no-instancing";
+            TestRunner::viewer.cpuCulling |= key == "--cpu-culling";
+            TestRunner::viewer.noBindless |= key == "--no-bindless";
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")
@@ -494,12 +492,12 @@ int main(int argc, char** argv)
                 return 2;
             if (key == "--scene")
             {
-                if (!test || test->key != "84" || !TestRunner::scenePath.empty())
+                if (!test || test->key != "84" || !TestRunner::viewer.file.empty())
                 {
                     std::cerr << "Use 84 --scene file.gltf or 84 --scene file.glb.\n";
                     return 2;
                 }
-                TestRunner::scenePath = path;
+                TestRunner::viewer.file = path;
             }
             else if (key == "--benchmark-csv")
                 benchmark.csv = path;

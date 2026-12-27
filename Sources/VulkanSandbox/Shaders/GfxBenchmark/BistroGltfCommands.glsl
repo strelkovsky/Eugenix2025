@@ -1,0 +1,36 @@
+struct Command
+{
+    uint indexCount, instanceCount, firstIndex;
+    int vertexOffset;
+    uint firstInstance;
+};
+
+layout(std140, binding = 0) uniform Cull
+{
+    vec4 planes[12]; // shadow (ZO), camera (NO)
+    uvec4 config;    // candidates per view, batches per view
+};
+
+// Both passes compact blocks of 64 lanes in source order without subgroup size assumptions.
+shared uint masks[2];
+
+uint compactIndex(bool keep, inout uint count)
+{
+    uint lane = gl_LocalInvocationID.x;
+    if (lane < 2)
+        masks[lane] = 0;
+    barrier();
+
+    uint bit = 1u << (lane & 31u);
+    if (keep)
+        atomicOr(masks[lane >> 5], bit);
+    barrier();
+
+    uint lo = masks[0], hi = masks[1];
+    uint rank = lane < 32 ? bitCount(lo & (bit - 1u))
+                          : bitCount(lo) + bitCount(hi & (bit - 1u));
+    uint index = count + rank;
+    count += bitCount(lo) + bitCount(hi);
+    barrier();
+    return index;
+}

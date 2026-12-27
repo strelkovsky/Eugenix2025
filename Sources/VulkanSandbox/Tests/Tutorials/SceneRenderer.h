@@ -100,24 +100,25 @@ namespace Eugenix::Vulkan::Tutorial
             });
         }
 
-        void configureIndirect(RasterLesson& app, InstancedScene& scene)
+        Result<> configureIndirect(RasterLesson& app, InstancedScene& scene)
         {
             const auto& features = app._config.vulkan.features;
             if (!features.drawIndirectFirstInstance)
-                return;
+                return {};
 
             uint32_t count{};
             vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, nullptr);
             std::vector<VkQueueFamilyProperties> families(count);
             vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, families.data());
             if (!(families[*app._queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT))
-                return;
+                return {};
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
             scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
             scene.gpuCulling = true;
+            return prepareBindless(app, scene, props.limits);
         }
 
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,

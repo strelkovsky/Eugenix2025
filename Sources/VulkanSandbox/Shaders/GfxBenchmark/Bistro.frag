@@ -1,11 +1,13 @@
 #version 460
-#ifdef BINDLESS
+#if defined(BINDLESS) || defined(GLTF_BINDLESS)
 #extension GL_EXT_nonuniform_qualifier : require
 #endif
 #include "Bistro.glsl"
 #ifdef GLTF_MATERIAL
 #include "BistroGltf.glsl"
+#ifndef GLTF_BINDLESS
 layout(binding = 10) uniform sampler2D occlusion;
+#endif
 #endif
 
 #ifdef BINDLESS
@@ -19,7 +21,7 @@ layout(set = 1, binding = 0) uniform sampler2D textures[512];
 #define normals textures[nonuniformEXT(materials[materialIndex].maps.y)]
 #define properties textures[nonuniformEXT(materials[materialIndex].maps.z)]
 #define emission textures[nonuniformEXT(materials[materialIndex].maps.w)]
-#else
+#elif !defined(GLTF_BINDLESS)
 layout(binding = 5) uniform sampler2D albedo;
 layout(binding = 6) uniform sampler2D normals;
 layout(binding = 7) uniform sampler2D properties;
@@ -145,6 +147,8 @@ void main()
         discard;
 #endif
     vec4 flags = materials[materialIndex].flags;
+#elif defined(GLTF_BINDLESS)
+    vec4 flags = gltf.lighting;
 #else
     vec4 flags = material;
 #endif

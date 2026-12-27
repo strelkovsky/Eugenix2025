@@ -41,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> init(VkDevice device, VkDescriptorSetLayout base, VkPushConstantRange range,
                       VkSampler sampler, std::span<Texture* const> textures, uint32_t capacity,
-                      VkAccelerationStructureKHR scene = {})
+                      VkAccelerationStructureKHR scene = {}, VkSampler clampSampler = {})
         {
             if (textures.empty() || textures.size() > capacity || layout)
                 return fail(ErrorKind::Initialization, "Invalid static texture table");
@@ -86,7 +86,10 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<VkDescriptorImageInfo> images;
             images.reserve(capacity);
             for (const auto* texture : textures)
-                images.push_back({sampler, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            {
+                const auto filter = clampSampler && !texture->repeat ? clampSampler : sampler;
+                images.push_back({filter, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            }
             images.resize(capacity, images.front());
             VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
             write.dstSet = set;

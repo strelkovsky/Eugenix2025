@@ -11,6 +11,9 @@ layout(std430, binding = 2) readonly buffer TransformStream
 layout(location = 0) in vec3 position;
 layout(location = 2) in vec2 coordinates;
 layout(location = 3) flat out uint mirrored;
+#ifdef GLTF_BINDLESS
+layout(location = 4) flat out uint materialIndex;
+#endif
 
 #ifdef SHADOW_PASS
 layout(location = 0) out vec2 uv;
@@ -26,6 +29,9 @@ void main()
     Transform t = transforms[gl_InstanceIndex];
     precise vec4 p = t.world * vec4(position, 1.0);
     mirrored = t.normalX.w < 0.0 ? 1u : 0u;
+#ifdef GLTF_BINDLESS
+    materialIndex = t.materialIndex;
+#endif
     uv = coordinates;
 #ifdef SHADOW_PASS
     gl_Position = lightVP * p;

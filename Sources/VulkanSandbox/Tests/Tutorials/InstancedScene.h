@@ -25,9 +25,11 @@ namespace Eugenix::Vulkan::Tutorial
         struct alignas(16) Transform
         {
             mat4 world;
-            vec4 normalX, normalY, normalZ;
+            vec4 normalX, normalY;
+            vec3 normalZ;
+            uint32_t materialIndex{};
         };
-        static_assert(offsetof(Transform, normalX) == 64 && sizeof(Transform) == 112);
+        static_assert(offsetof(Transform, materialIndex) == 108 && sizeof(Transform) == 112);
 
         Eugenix::Scene::SceneGraph graph;
         std::vector<Object> objects;
@@ -41,10 +43,12 @@ namespace Eugenix::Vulkan::Tutorial
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
-            bool indirect{}, feedback{};
+            uint32_t cameraCommands{}, shadowCommands{};
+            bool indirect{}, feedback{}, bindless{};
         } stats;
 
-        bool gpuCulling{};
+        bool gpuCulling{}, bindless{};
+        bool supportsBindless() const { return gpu.materialTable != nullptr; }
         bool supportsGpuCulling() const { return gpu.maxGroups != 0; }
 
         // Appending objects is detected automatically. Invalidate after editing mesh/material links in place.
@@ -55,16 +59,19 @@ namespace Eugenix::Vulkan::Tutorial
 
         struct alignas(16) Batch
         {
-            vec4 center, extents;
+            vec4 center;
+            vec3 extents;
+            uint32_t materialIndex;
             glm::uvec4 range;
         };
-        static_assert(sizeof(Batch) == 48 && sizeof(VkDrawIndexedIndirectCommand) == 20);
+        static_assert(offsetof(Batch, materialIndex) == 28 && sizeof(Batch) == 48);
+        static_assert(sizeof(VkDrawIndexedIndirectCommand) == 20);
 
         struct Indirect
         {
             struct Slot
             {
-                bool ready{}, culling{};
+                bool ready{}, culling{}, bindless{};
                 uint32_t active{};
             };
 
@@ -74,7 +81,10 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* groups{};
             Buffer* input{};
             Buffer* commands{};
-            std::vector<uint32_t> nodes, materials;
+            Buffer* materialTable{};
+            Buffer* compacted{};
+            Buffer* counts{};
+            std::vector<uint32_t> nodes;
             std::vector<Batch> batches;
             std::vector<Object> transparent;
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
@@ -111,7 +121,7 @@ namespace Eugenix::Vulkan::Tutorial
 
                 revisions[i] = node.revision;
                 transforms[i] = {node.world, vec4(normals[0], det < 0.f ? -1.f : 1.f),
-                                 vec4(normals[1], 0), vec4(normals[2], 0)};
+                                 vec4(normals[1], 0), normals[2]};
             }
             return {};
         }
