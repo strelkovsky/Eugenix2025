@@ -3,14 +3,6 @@
 // One workgroup per (material, mesh, view). Stable compaction preserves coincident surfaces.
 layout(local_size_x = 64) in;
 
-struct Batch
-{
-    vec4 center;
-    vec3 extents;
-    uint materialIndex;
-    uvec4 range; // first candidate, candidate count, first index, index count
-};
-
 #include "BistroGltfCommands.glsl"
 #include "BistroGltfTransform.glsl"
 

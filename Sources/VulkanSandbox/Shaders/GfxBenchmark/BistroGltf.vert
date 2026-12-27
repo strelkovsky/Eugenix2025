@@ -33,11 +33,13 @@ void main()
     materialIndex = t.materialIndex;
 #endif
     uv = coordinates;
-#ifdef SHADOW_PASS
+#if defined(SHADOW_PASS) && !defined(CAMERA_DEPTH)
     gl_Position = lightVP * p;
 #else
+#ifndef CAMERA_DEPTH
     world = p.xyz;
     geometric = normalize(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * normal);
+#endif
     gl_Position = vp * p;
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 #endif

@@ -82,6 +82,74 @@ void buildBatches(InstancedScene& scene)
     gpu.ordered = plan.ordered;
 }
 
+// Camera-only depth. The material table and alpha test are identical to the shadow pass.
+Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+                        const DynamicUniformSlice& constants)
+{
+    auto& gpu = scene.gpu;
+    auto& targets = scene.occlusion;
+    const auto size = app.extent;
+    if (!targets.pyramid)
+    {
+        EX_ASSIGN(targets.depth, app.texture(size, VK_FORMAT_D32_SFLOAT));
+        const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
+        const auto levels = std::bit_width(std::max(half.width, half.height));
+        targets.pyramid = &app.images.emplace_back();
+        EX_TRY(targets.pyramid->init(app._device, app._deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT,
+                                     1, VK_SAMPLE_COUNT_1_BIT, levels, app.imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
+        targets.pyramid->nearest = true;
+    }
+
+    const auto bytes = gpu.nodes.size() * sizeof(InstancedScene::Transform);
+    if (!gpu.filtered || gpu.filtered->size() < bytes)
+        EX_ASSIGN(gpu.filtered, app.frameStorage(bytes));
+
+    const auto count = scene.stats.commands;
+    constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
+    app.select(scene.mesh);
+    app.begin({}, targets.depth);
+    cameraDepth.params.vp = view.stableVP;
+    cameraDepth.program.usesTextureTable = true;
+    app.use(cameraDepth);
+    Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream};
+    auto bound = app.bindDraw(cameraDepth.program, inputs);
+    if (bound)
+    {
+        // The middle slice contains the current frustum survivors, including empty batches.
+        app.issueIndirect(app.cmd, gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
+        ++app._stats.drawCalls;
+    }
+    app.end();
+    if (!bound)
+        return bound;
+    app.sample(targets.depth);
+
+    auto* pyramid = targets.pyramid;
+    pyramid->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
+    for (uint32_t level = 0; level < pyramid->levels; ++level)
+    {
+        Inputs reduce{.textures = {level ? pyramid : targets.depth}, .output = pyramid, .outputLevel = level,
+                      .inputMip = level ? level - 1 : VK_REMAINING_MIP_LEVELS, .sync = ComputeSync::SampleNextMip};
+        const auto width = std::max(1u, pyramid->extent.width >> level);
+        const auto height = std::max(1u, pyramid->extent.height >> level);
+        EX_TRY(app.dispatch("BistroReduce.comp", reduce, {}, (width + 7) / 8, (height + 7) / 8));
+    }
+    app.sample(pyramid);
+
+    // Reuse the command allocation with a disjoint output slice. Publish both prior accesses
+    // because set 0 exposes the entire allocation to the shader.
+    app.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+    using Access = PassInspector::Access;
+    const Inputs filter{.vertices = scene.stream, .instances = gpu.groups, .extra = gpu.filtered,
+                        .auxiliary = gpu.commands, .textures = {pyramid}, .constants = constants,
+                        .storageAccess = {Access::Input, Access::Input, Access::Target, Access::ReadWrite},
+                        .sync = ComputeSync::IndirectInstances};
+    return app.dispatch("BistroGltfOcclusion.comp", filter, {}, count);
+}
+
 Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const Sun& sun)
 {
     using Batch = InstancedScene::Batch;
@@ -101,19 +169,25 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
 
     const uint32_t count = uint32_t(gpu.batches.size());
     const uint32_t candidates = uint32_t(gpu.nodes.size());
+    scene.stats.indirect = true;
+    scene.stats.bindless = scene.bindless && scene.supportsBindless() && count <= gpu.maxDraws;
+    scene.stats.hiZ = scene.stats.bindless && scene.hiZ && scene.supportsHiZ() && queue.frustumCulling;
     if (!gpu.input || gpu.input->size() < candidates * sizeof(Transform))
         EX_ASSIGN(gpu.input, app.frameStorage(candidates * sizeof(Transform)));
-    if (!gpu.commands || gpu.groups->size() < count * sizeof(Batch))
-    {
+    if (!gpu.groups || gpu.groups->size() < count * sizeof(Batch))
         EX_ASSIGN(gpu.groups, app.frameStorage(count * sizeof(Batch)));
-        EX_ASSIGN(gpu.commands, app.frameStorage(2 * count * sizeof(VkDrawIndexedIndirectCommand)));
+
+    // Shadow, camera frustum, and optionally the camera after occlusion. Preserve the frustum list for stats.
+    const auto commandBytes = (scene.stats.hiZ ? 3 : 2) * count * sizeof(VkDrawIndexedIndirectCommand);
+    if (!gpu.commands || gpu.commands->size() < commandBytes)
+    {
+        EX_ASSIGN(gpu.commands, app.frameStorage(commandBytes));
+        gpu.completed = {};
     }
 
     // Frame storage rotates after submission. This slot's fence has signalled before render().
     auto& slot = gpu.completed[app._frameIndex];
-    scene.stats.indirect = true;
-    scene.stats.bindless = scene.bindless && scene.supportsBindless() && count <= gpu.maxDraws;
-    scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless;
+    scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless && slot.hiZ == scene.stats.hiZ;
     scene.stats.commands = count;
     if (!slot.ready)
         EX_TRY(gpu.groups->write(gpu.batches.data(), count * sizeof(Batch)));
@@ -137,12 +211,14 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     {
         Math::Frustum::Planes shadow, camera;
         glm::uvec4 config;
+        mat4 cameraVP;
     };
-    static_assert(sizeof(Cull) == 208);
+    static_assert(sizeof(Cull) == 272);
     const Cull params{Math::Frustum::ExtractPlanes(sun.viewProjection, Math::Frustum::NearZO),
                       queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                            : Math::Frustum::Planes{},
-                      {candidates, count, 0, 0}};
+                      {candidates, count, scene.stats.hiZ ? app.extent.width : 0u,
+                       scene.stats.hiZ ? app.extent.height : 0u}, view.stableVP};
     using Access = PassInspector::Access;
     Inputs bindings{.vertices = gpu.input, .instances = gpu.groups, .extra = scene.stream,
                     .auxiliary = gpu.commands,
@@ -153,8 +229,12 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
 
     if (scene.stats.bindless)
     {
-        if (!gpu.compacted || gpu.compacted->size() < gpu.commands->size())
-            EX_ASSIGN(gpu.compacted, app.frameStorage(gpu.commands->size()));
+        if (scene.stats.hiZ)
+            EX_TRY(filterOccluded(app, scene, view, bindings.constants));
+
+        const auto bytes = 2 * count * sizeof(VkDrawIndexedIndirectCommand);
+        if (!gpu.compacted || gpu.compacted->size() < bytes)
+            EX_ASSIGN(gpu.compacted, app.frameStorage(bytes));
         if (!gpu.counts)
             EX_ASSIGN(gpu.counts, app.frameStorage(2 * sizeof(uint32_t)));
 
@@ -207,6 +287,17 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
             }
             app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
         }
+        if (slot.hiZ)
+        {
+            std::span<VkDrawIndexedIndirectCommand> frustum;
+            EX_ASSIGN(frustum, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
+            for (const auto& draw : frustum.subspan(count, count))
+            {
+                stats.depthInstances += draw.instanceCount;
+                app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+            }
+            stats.occluded = stats.depthInstances - stats.visible;
+        }
         if (slot.culling)
         {
             queue.tested += slot.active;
@@ -215,7 +306,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     }
     else if (!scene.stats.bindless)
         app._stats.draws += 2 * count;
-    slot = {true, queue.frustumCulling, scene.stats.bindless, active};
+    slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ, active};
     return {};
 }
 
@@ -234,6 +325,8 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         program.usesTextureTable = true;
         auto inputs = app.bindings;
         inputs.vertices = gpu.materialTable;
+        if (scene.stats.hiZ && !depthOnly)
+            inputs.instances = gpu.filtered;
         if (!depthOnly)
             inputs.textures[4] = shadowMap;
         EX_TRY(app.bindDraw(program, inputs));

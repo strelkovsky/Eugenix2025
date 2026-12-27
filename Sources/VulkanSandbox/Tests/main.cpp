@@ -399,11 +399,11 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
-            key == "--no-bindless")
+            key == "--no-bindless" || key == "--hiz")
         {
             if (!test || test->key != "84")
             {
-                std::cerr << "Use --grid, --spin, --no-instancing, --cpu-culling and --no-bindless with sample 84.\n";
+                std::cerr << "Use " << key << " with sample 84.\n";
                 return 2;
             }
             TestRunner::viewer.grid |= key == "--grid";
@@ -411,6 +411,7 @@ int main(int argc, char** argv)
             TestRunner::viewer.noInstancing |= key == "--no-instancing";
             TestRunner::viewer.cpuCulling |= key == "--cpu-culling";
             TestRunner::viewer.noBindless |= key == "--no-bindless";
+            TestRunner::viewer.hiZ |= key == "--hiz";
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")

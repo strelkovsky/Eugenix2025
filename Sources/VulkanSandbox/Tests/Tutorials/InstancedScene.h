@@ -44,10 +44,25 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
             uint32_t cameraCommands{}, shadowCommands{};
-            bool indirect{}, feedback{}, bindless{};
+            uint32_t depthInstances{}, occluded{};
+            bool indirect{}, feedback{}, bindless{}, hiZ{};
         } stats;
 
-        bool gpuCulling{}, bindless{};
+        // Owned by the sample's resize-dependent image pool.
+        struct OcclusionTargets
+        {
+            Texture* depth{};
+            Texture* pyramid{};
+        } occlusion;
+
+        void resetOcclusionTargets()
+        {
+            occlusion = {};
+            gpu.completed = {};
+        }
+
+        bool gpuCulling{}, bindless{}, hiZ{};
+        bool supportsHiZ() const { return gpu.depthPyramid && supportsBindless(); }
         bool supportsBindless() const { return gpu.materialTable != nullptr; }
         bool supportsGpuCulling() const { return gpu.maxGroups != 0; }
 
@@ -71,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             struct Slot
             {
-                bool ready{}, culling{}, bindless{};
+                bool ready{}, culling{}, bindless{}, hiZ{};
                 uint32_t active{};
             };
 
@@ -82,6 +97,8 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* input{};
             Buffer* commands{};
             Buffer* materialTable{};
+            bool depthPyramid{};
+            Buffer* filtered{};
             Buffer* compacted{};
             Buffer* counts{};
             std::vector<uint32_t> nodes;

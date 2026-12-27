@@ -188,7 +188,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfCompact.comp
+                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -274,6 +274,8 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltfBindless.vert" "${gltfIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" gltfIndexed "${gltfShadow}")
         compile_stage("BistroGltfBindlessShadow.vert" "${gltfIndexed}")
+        string(REPLACE "#version 460" "#version 460\n#define CAMERA_DEPTH" gltfDepth "${gltfIndexed}")
+        compile_stage("BistroGltfDepth.vert" "${gltfDepth}")
     endif()
     if(name STREQUAL "Bistro.vert" OR name STREQUAL "BistroShadow.vert")
         string(REPLACE "#version 460" "#version 460\n#define PACKED_VERTICES" packed "${source}")

@@ -10,14 +10,14 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
-            bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{};
+            bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{};
         };
 
         GltfViewerApp(const char* title, int frames) : GltfViewerApp(title, frames, Options{}) {}
 
         GltfViewerApp(const char* title, int frames, const Options& options)
             : RasterLesson(title, frames), _grid(options.grid), _spin(options.spin),
-              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
+              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless), _requestHiZ(options.hiZ),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -65,6 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
+            _scene.hiZ = _requestHiZ && _scene.supportsHiZ();
             if (_cpuCulling)
                 _scene.gpuCulling = false;
             EX_ASSIGN(_shadow, texture({2048, 2048}, VK_FORMAT_D32_SFLOAT));
@@ -79,6 +80,21 @@ namespace Eugenix::Vulkan::Tutorial
                         scene->nodes.size(), _scene.ranges.size(), _scene.objects.size(), _scene.materials.size(), _images);
             std::printf("glTF geometry | %u vertices | %u indices\n", _scene.vertexCount, _scene.indexCount);
             return {};
+        }
+
+        Result<> resizeSample() override
+        {
+            _scene.resetOcclusionTargets();
+            return {};
+        }
+
+        void sampleResources(ResourceCatalog& list) override
+        {
+            if (_scene.occlusion.pyramid)
+            {
+                list.add("glTF depth prepass", _scene.occlusion.depth);
+                list.add("glTF Hi-Z pyramid", _scene.occlusion.pyramid);
+            }
         }
 
         void update(float dt) override
@@ -112,6 +128,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF bindless | supported %d | enabled %d | maps %u | camera %u/%u | shadow %u/%u\n",
                             int(_scene.supportsBindless()), int(stats.bindless), textureTable.size,
                             stats.cameraCommands, stats.commands, stats.shadowCommands, stats.commands);
+                std::printf("glTF Hi-Z | supported %d | enabled %d | occluded %u/%u | levels %u\n",
+                            int(_scene.supportsHiZ()), int(stats.hiZ), stats.occluded, stats.depthInstances,
+                            stats.hiZ ? _scene.occlusion.pyramid->levels : 0u);
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -271,6 +290,16 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.supportsBindless());
                 ImGui::Checkbox("Bindless", &_scene.bindless);
                 ImGui::EndDisabled();
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.bindless || !_scene.supportsHiZ());
+                ImGui::Checkbox("Hi-Z", &_scene.hiZ);
+                ImGui::EndDisabled();
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Extra depth pass and mip reduction. Compare GPU time with Hi-Z off.");
+                if (stats.hiZ && stats.feedback)
+                    ImGui::Text("Hi-Z   occluded %u/%u   depth draws 1", stats.occluded, stats.depthInstances);
+                else if (_scene.hiZ && !stats.hiZ)
+                    ImGui::TextDisabled("Hi-Z needs bindless and frustum culling");
                 if (stats.bindless)
                 {
                     ImGui::Text("Indirect Count   %u maps", textureTable.size);
@@ -316,7 +345,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {{0, 0, std::max(4.65f, distance)}, {0, 1, 0}, -90.f, 0.f, 2.f, .12f};
         }
 
-        bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _reported{};
+        bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _reported{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

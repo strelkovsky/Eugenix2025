@@ -85,7 +85,7 @@ def layers(folder, reverse):
 
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
-           instances=2, materials=None, commands=0, multi_draw=None, bindless=()):
+           instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=()):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -112,6 +112,11 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
+        if hiz:
+            status = next(line for line in log.splitlines() if "glTF Hi-Z |" in line)
+            print(status, flush=True)
+            if "supported 1" in status:
+                expected += ("glTF Hi-Z | supported 1 | enabled 1", *hiz)
         if process.returncode or any(item not in log for item in (scene, *expected)):
             raise RuntimeError(log[-3000:])
     return target
@@ -124,7 +129,7 @@ def check_instancing(exe, path):
     direct = (geometry, "glTF draws | camera 18/18 | shadow 18/18")
     grid = render(exe, path, variant="-grid", options=("--grid",), expected=batched)
     animated = render(exe, path, variant="-animated", expected=batched, commands=1,
-                      options=("--grid", "--spin", "--frames-in-flight", "2"))
+                      options=("--grid", "--spin", "--hiz", "--frames-in-flight", "2"))
     separate = render(exe, path, variant="-direct", expected=direct,
                       options=("--grid", "--spin", "--no-instancing", "--frames-in-flight", "1"))
     if difference(exe, grid, animated, path.parent / "motion.png", 0, 15)["changed"] < 100:
@@ -211,6 +216,49 @@ def check_bindless(exe, folder):
             raise RuntimeError(f"Bindless and fixed indirect materials differ: {delta}")
 
 
+def check_occlusion(exe, folder):
+    # One large foreground occluder, 70 hidden copies, one silhouette crossing its edge,
+    # and a separate batch whose only instance is fully hidden.
+    path = fixture(folder, "occlusion.gltf")
+    data = json.loads(path.read_text())
+    for i in [1, 2]:
+        part = deepcopy(data["meshes"][0])
+        part["primitives"][0]["material"] = i
+        data["meshes"].append(part)
+        data["materials"].append(deepcopy(data["materials"][0]))
+    data["nodes"] = [{"mesh": 0, "translation": [0, 0, .45], "scale": [2.8, 2.8, 1]}]
+    data["nodes"].extend({"mesh": 1, "translation": [.09 * (x - 4.5), .085 * y - .6, -.45],
+                          "scale": [-.055 if x % 2 else .055, .05, 1]}
+                         for y in range(7) for x in range(10))
+    data["nodes"].extend([{"mesh": 1, "translation": [.85, 0, -.45], "scale": [.44, .44, 1]},
+                          {"mesh": 2, "translation": [0, .1, -.45], "scale": [.08, .08, 1]}])
+    data["scenes"][0]["nodes"] = list(range(73))
+    path.write_text(json.dumps(data))
+    camera = folder / "occlusion.cam"
+    camera.write_text("EugenixCamera 1 84 3\n0 0 0 4.65 -90 0 0 1\n"
+                      ".06 3 0 3 -135 0 0 1\n1 3 0 3 -135 0 0 0\n")
+    for mode, args in [("solid", ()), ("cut", ("--camera-play", camera, "--fps", "60")), ("mask", ())]:
+        if mode == "mask":
+            # A fully rejected alpha mask must leave the entire background visible.
+            data["materials"][0]["alphaMode"] = "MASK"
+            path.write_text(json.dumps(data))
+        baseline = render(exe, path, meshes=3, instances=73, commands=3, variant=f"-{mode}-off",
+                          options=(*args, "--frames-in-flight", "1"),
+                          expected=("| enabled 0 | occluded 0/0",))
+        hidden = 0 if mode == "mask" else 71
+        gpu = render(exe, path, meshes=3, instances=73, commands=3, variant=f"-{mode}-on",
+                     options=(*args, "--hiz", "--frames-in-flight", "2"),
+                     hiz=(f"occluded {hidden}/73", f"camera {3 if not hidden else 2}/3 | shadow 3/3",
+                          f"glTF draws | camera 1/{73 - hidden} | shadow 1/73"))
+        delta = difference(exe, baseline, gpu, folder / f"{mode}-diff.png", 0, 15)
+        if delta["changed"]:
+            raise RuntimeError(f"Hi-Z changed visible pixels ({mode}): {delta}")
+        if mode == "solid":
+            initial = gpu
+        elif difference(exe, initial, gpu, folder / f"{mode}-motion.png", 0, 15)["changed"] < 1000:
+            raise RuntimeError(f"Expected visible change after {mode}")
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -228,7 +276,7 @@ def check_mixed(exe, folder):
     cpu = render(exe, path, variant="-cpu", meshes=3, materials=2, instances=3,
                  options=("--cpu-culling",), expected=("camera 3/3 | shadow 2/2",))
     gpu = render(exe, path, variant="-gpu", meshes=3, materials=2, instances=3, commands=2,
-                 multi_draw="camera 2/3 | shadow 1/2")
+                 options=("--hiz",), multi_draw="camera 2/3 | shadow 1/2")
     if difference(exe, cpu, gpu, folder / "mixed-diff.png", 0, 15)["changed"]:
         raise RuntimeError("Transparent tail or multi-draw differs from CPU")
 
@@ -243,6 +291,7 @@ if __name__ == "__main__":
         check_culling(exe, folder)
         check_mixed(exe, folder)
         check_bindless(exe, folder)
+        check_occlusion(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

@@ -1,3 +1,11 @@
+struct Batch
+{
+    vec4 center;
+    vec3 extents;
+    uint materialIndex;
+    uvec4 range; // first candidate, candidate count, first index, index count
+};
+
 struct Command
 {
     uint indexCount, instanceCount, firstIndex;
@@ -8,7 +16,8 @@ struct Command
 layout(std140, binding = 0) uniform Cull
 {
     vec4 planes[12]; // shadow (ZO), camera (NO)
-    uvec4 config;    // candidates per view, batches per view
+    uvec4 config;    // candidates, batches, Hi-Z viewport width and height (zero when disabled)
+    mat4 cameraVP;
 };
 
 // Both passes compact blocks of 64 lanes in source order without subgroup size assumptions.

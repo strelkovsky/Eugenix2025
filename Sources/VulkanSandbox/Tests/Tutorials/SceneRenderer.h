@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StaticScene.h"
+#include <bit>
 #include "InstancedScene.h"
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Render/RenderQueue.h"
@@ -118,7 +119,13 @@ namespace Eugenix::Vulkan::Tutorial
             scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
             scene.gpuCulling = true;
-            return prepareBindless(app, scene, props.limits);
+            EX_TRY(prepareBindless(app, scene, props.limits));
+            VkFormatProperties format{};
+            vkGetPhysicalDeviceFormatProperties(app._physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+            scene.gpu.depthPyramid = (format.optimalTilingFeatures & required) == required;
+            return {};
         }
 
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
@@ -321,6 +328,8 @@ namespace Eugenix::Vulkan::Tutorial
             app.end();
             return rendered;
         }
+
+        Pass<Params> cameraDepth{{"BistroGltfDepth.vert", "BistroGltfBindlessShadow.frag"}};
 
 #include "SceneIndirect.inl"
 
