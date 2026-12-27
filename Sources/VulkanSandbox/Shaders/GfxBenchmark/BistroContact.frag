@@ -1,10 +1,12 @@
 #version 460
 #include "Bistro.glsl"
 #include "BistroGBuffer.glsl"
+#ifndef GLTF_CONTACT_RESOLVE
 #include "BistroIBL.glsl"
 #include "BistroAmbient.glsl"
 #include "BistroLights.glsl"
 #include "BistroSun.glsl"
+#endif
 
 layout(binding = 9) uniform sampler2D lighting;
 layout(location = 0) in vec2 uv;
@@ -39,7 +41,11 @@ float contactVisibility(vec3 world, vec3 g, float depth)
     // Keep a deterministic pattern with FXAA and when inspecting the mask.
     float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)) + settings.z));
     float bias = .002 + .45 * footprint;
+#ifdef GLTF_CONTACT_RESOLVE
+    float thickness = material.z + min(material.z, 3.0 * footprint);
+#else
     float thickness = .065 + min(.055, 3.0 * footprint);
+#endif
     float obstruction = 0.0;
     for (int i = 0; i < count; ++i)
     {
@@ -52,7 +58,12 @@ float contactVisibility(vec3 world, vec3 g, float depth)
         float z = texelFetch(depthMap, ivec2(st), 0).r;
         // Interpolate reciprocal view depth along the projected segment.
         float ray = 1.0 / mix(1.0 / start.w, 1.0 / end.w, t);
+#ifdef GLTF_CONTACT_RESOLVE
+        // Recover clip W from the actual perspective projection (also with TAA).
+        float surface = 1.0 / (inverseVP[2].w * z + inverseVP[3].w);
+#else
         float surface = 1.0 / mix(1.0 / material.x, 1.0 / material.y, z);
+#endif
         float gap = ray - surface;
         if (gap <= bias || gap >= thickness)
             continue;
@@ -76,6 +87,21 @@ void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 light = texelFetch(lighting, pixel, 0);
+#ifdef GLTF_CONTACT_RESOLVE
+    bool show = material.w > 0.0;
+    radiance = show ? vec4(1) : vec4(0);
+    if (!show && all(lessThanEqual(light.rgb, vec3(0))))
+        return;
+
+    float z = texelFetch(depthMap, pixel, 0).r;
+    if (z >= 1.0)
+        return;
+    uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).zw * 255.0));
+    vec4 world = inverseVP * vec4(uv * 2.0 - 1.0, z, 1.0);
+    float contact = contactVisibility(world.xyz / world.w, geometricNormal(high), 1.0 / world.w);
+    // Signed additive correction over the opaque HDR target preserves coverage.
+    radiance = show ? vec4(vec3(contact), 1.0) : vec4((contact - 1.0) * light.rgb, 0.0);
+#else
     // RGB already contains lamp, IBL and emissive terms. A holds the raster visibility.
     radiance = vec4(light.rgb, 1);
     if (light.a <= 0.0)
@@ -98,4 +124,5 @@ void main()
     vec3 diffuse = base * (1.0 - rm.y);
     radiance.rgb += sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, light.a * contact);
     radiance.a = contact;
+#endif
 }

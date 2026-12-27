@@ -16,7 +16,7 @@ vec3 octDecode(vec2 p)
     return normalize(n);
 }
 
-#if defined(GBUFFER) || defined(GLTF_GTAO)
+#if defined(GBUFFER) || defined(GLTF_GTAO) || defined(GLTF_CONTACT)
 layout(location = 1) out vec4 surfaceNormals;
 #ifdef GBUFFER
 layout(location = 0) out vec4 baseRoughness;

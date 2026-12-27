@@ -28,6 +28,19 @@ static Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, Ambi
     return {};
 }
 
+// Both visibility effects remove only their own lighting term. Each load
+// depends on the preceding color writes, including the other effect's blend.
+static Result<> blendLighting(RasterLesson& app, const char* shader, const Inputs& inputs, bool show)
+{
+    app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    app.begin({app.color}, nullptr, !show);
+    auto result = app.fullscreen(shader, inputs, {}, show ? Blend::Opaque : Blend::Add);
+    app.end();
+    return result;
+}
+
 static Result<> resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* depth, Texture* normals,
                             Texture* motion, float focalPixels, Params p)
 {
@@ -69,11 +82,5 @@ static Result<> resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* de
     p.settings = {ao.strength, float(ao.show), 0.f, 0.f};
     Inputs resolve{.textures = {t.indirect, normals, nullptr, depth, filtered}};
     EX_ASSIGN(resolve.constants, app.writeUniforms(&p, sizeof(p)));
-    app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
-                VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    app.begin({app.color}, nullptr, !ao.show);
-    auto result = app.fullscreen("BistroGltfGTAOResolve.frag", resolve, {}, ao.show ? Blend::Opaque : Blend::Add);
-    app.end();
-    return result;
+    return blendLighting(app, "BistroGltfGTAOResolve.frag", resolve, ao.show);
 }

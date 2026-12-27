@@ -216,6 +216,10 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     // Carry raster visibility to the sun pass and shade all other lights here.
     bool delaySun = sun.w < 0.0;
     vec3 direct = delaySun ? vec3(0) : sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
+#ifdef GLTF_CONTACT
+    // Keep only sunlight after shadow mapping. Local lights stay untouched.
+    directSun = vec4(direct, 0.0);
+#endif
     for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;

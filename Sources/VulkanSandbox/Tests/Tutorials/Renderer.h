@@ -371,7 +371,13 @@ namespace Eugenix::Vulkan::Tutorial
             beginRendering(colors, depth, load, nullptr, 0, false, {}, {}, false, true);
         }
 
-        void beginRendering(std::initializer_list<Texture*> colors, Texture* depth, bool load,
+        void beginTargets(std::span<Texture* const> colors, Texture* depth, bool load)
+        {
+            ++_stats.passes;
+            beginRendering(colors, depth, load);
+        }
+
+        void beginRendering(std::span<Texture* const> colors, Texture* depth, bool load,
                             Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
                             std::string_view label = {}, std::span<Texture* const> sampleBefore = {},
                             bool singleFace = false, bool prepared = false)

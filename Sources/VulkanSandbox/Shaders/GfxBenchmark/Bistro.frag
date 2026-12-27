@@ -35,19 +35,33 @@ layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 geometric;
 layout(location = 2) in vec2 uv;
 
+// Camera attachment order matches SceneRenderer. Optional lighting terms
+// follow the base attachments, then velocity is always last.
+#ifdef GLTF_SSR
+const int lightLocation = 4;
+#elif defined(GLTF_GTAO) || defined(GLTF_CONTACT)
+const int lightLocation = 2;
+#else
+const int lightLocation = 1;
+#endif
+#ifdef GLTF_GTAO
+layout(location = lightLocation) out vec4 diffuseIndirect;
+const int sunLocation = lightLocation + 1;
+#else
+const int sunLocation = lightLocation;
+#endif
+#ifdef GLTF_CONTACT
+layout(location = sunLocation) out vec4 directSun;
+const int motionLocation = sunLocation + 1;
+#else
+const int motionLocation = sunLocation;
+#endif
+
 #ifdef GLTF_MOTION
 layout(location = 6) in vec4 previousClip;
 layout(location = 7) in vec3 currentXYW;
 layout(location = 8) flat in uint movingNode;
-#if defined(GLTF_GTAO) && defined(GLTF_SSR)
-layout(location = 5) out vec4 motionVectors;
-#elif defined(GLTF_GTAO)
-layout(location = 3) out vec4 motionVectors;
-#elif defined(GLTF_SSR)
-layout(location = 4) out vec4 motionVectors;
-#else
-layout(location = 1) out vec4 motionVectors;
-#endif
+layout(location = motionLocation) out vec4 motionVectors;
 
 vec4 surfaceMotion()
 {
@@ -68,14 +82,7 @@ void main()
         discard;
 }
 #else
-#ifdef GLTF_GTAO
-#ifdef GLTF_SSR
-layout(location = 4) out vec4 diffuseIndirect;
-#else
-layout(location = 2) out vec4 diffuseIndirect;
-#endif
-#endif
-#if defined(GBUFFER) || defined(GLTF_GTAO)
+#if defined(GBUFFER) || defined(GLTF_GTAO) || defined(GLTF_CONTACT)
 #include "BistroGBuffer.glsl"
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
@@ -280,7 +287,7 @@ void main()
 #ifdef GLTF_MOTION
     motionVectors = surfaceMotion();
 #endif
-#if defined(GLTF_SSR) || defined(GLTF_GTAO)
+#if defined(GLTF_SSR) || defined(GLTF_GTAO) || defined(GLTF_CONTACT)
     storeNormals(n, g);
 #elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
@@ -297,6 +304,9 @@ void main()
         radiance.rgb = mix(radiance.rgb, tint, .65);
 #ifdef GLTF_GTAO
         diffuseIndirect.rgb *= .35;
+#endif
+#ifdef GLTF_CONTACT
+        directSun.rgb *= .35;
 #endif
     }
     // Keep HDR coverage for compositing the sky in the presentation pass.

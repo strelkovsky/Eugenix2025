@@ -404,6 +404,7 @@ int main(int argc, char** argv)
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
+            key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
@@ -424,6 +425,8 @@ int main(int argc, char** argv)
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
             TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
             TestRunner::viewer.motionView |= key == "--motion-view";
+            TestRunner::viewer.contacts |= key == "--contact-shadows" || key == "--contact-view";
+            TestRunner::viewer.contactView |= key == "--contact-view";
             TestRunner::viewer.gtao |= key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial";
             TestRunner::viewer.gtaoView |= key == "--gtao-view";
             TestRunner::viewer.gtaoSpatial |= key == "--gtao-spatial";
@@ -538,6 +541,28 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--contact-length" || key == "--contact-thickness" || key == "--contact-strength")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            const float minimum = key == "--contact-length" ? .01f : key == "--contact-thickness" ? .005f : 0.f;
+            const float maximum = key == "--contact-thickness" ? .25f : 1.f;
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " " << minimum << ".." << maximum << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.contacts = true;
+            if (key == "--contact-length")
+                viewer.contactLength = number;
+            else if (key == "--contact-thickness")
+                viewer.contactThickness = number;
+            else
+                viewer.contactStrength = number;
             continue;
         }
         if (key == "--gtao-radius" || key == "--gtao-strength" || key == "--gtao-history")
@@ -705,6 +730,13 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.contactView &&
+        (TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights || TestRunner::viewer.motionView ||
+         TestRunner::viewer.ssrView || TestRunner::viewer.csmView))
+    {
+        std::cerr << "Use --contact-view without other diagnostic views.\n";
+        return 2;
+    }
     if (TestRunner::viewer.gtaoView &&
         (TestRunner::viewer.taaWeights || TestRunner::viewer.motionView || TestRunner::viewer.ssrView))
     {

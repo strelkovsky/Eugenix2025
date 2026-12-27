@@ -96,6 +96,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if "--contact-shadows" in options and "--ssr-temporal" in options and process.returncode and \
+            "Insufficient color attachments for contact shadows" in log:
+        print("No seventh color attachment, skipping combined contact shadows", flush=True)
+        return None
     if "--gtao" in options and process.returncode and "GTAO with SSR and velocity requires six color attachments" in log:
         print("No sixth color attachment, skipping combined GTAO, SSR and TAA", flush=True)
         return None
@@ -135,6 +139,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                              f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
+        if any(str(arg).startswith("--contact-") for arg in options):
+            expected += (f"glTF contact shadows | view {int('--contact-view' in options)}",)
         if any(str(arg).startswith("--gtao") for arg in options):
             enabled = ("--gtao-view" in options or "--gtao-strength" not in options or
                        float(options[options.index("--gtao-strength") + 1]) > 0)
@@ -934,6 +940,45 @@ def check_gtao(exe, folder):
     print("GTAO, reprojection, reset, composition and CPU/GPU equivalence passed", flush=True)
 
 
+def check_contacts(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
+
+    def capture(tag, *args, room=True):
+        options = ("--fps", "60", "--camera-play", camera, "--spin", *args)
+        if room:
+            options += ("--probe-room",)
+        return render(exe, path, variant="-contact-" + tag, options=options, frame=19,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"contact-{name}-diff.png", 0, 15)["changed"]
+
+    base = capture("base")
+    shaded = capture("shaded", "--contact-shadows")
+    if changed(base, shaded, "lighting") < 10:
+        raise RuntimeError("Contact shadows did not change sunlight")
+    if changed(base, capture("zero", "--contact-strength", "0"), "zero"):
+        raise RuntimeError("Zero contact strength changed the image")
+    mask = capture("mask", "--contact-view")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        if changed(mask, capture(option, "--contact-view", option), option):
+            raise RuntimeError(f"Contact mask differs with {option}")
+    for option, value in (("--contact-strength", "0"), ("--contact-length", ".02"), ("--contact-thickness", ".005")):
+        if changed(mask, capture(option, "--contact-view", option, value), option) < 10:
+            raise RuntimeError(f"Contact mask ignored {option}")
+
+    # Exercise analytic lighting without probes or motion, then the seven-attachment path.
+    capture("analytic", "--contact-shadows", room=False)
+    shared = ("--ssr-temporal", "--taa", "--gtao", "--contact-shadows", "--pcss", "--csm")
+    full = capture("full", *shared, "--frames-in-flight", "2")
+    if full is not None:
+        early = capture("early", *shared, "--frames-in-flight", "1", "--temporal-hiz")
+        if changed(full, early, "combined"):
+            raise RuntimeError("Contact shadows depend on frame slot or temporal Hi-Z")
+    print("Contact shadows, mask, controls and CPU/GPU equivalence passed", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -982,6 +1027,7 @@ if __name__ == "__main__":
         check_ssr(exe, folder)
         check_taa(exe, folder)
         check_gtao(exe, folder)
+        check_contacts(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)
