@@ -14,6 +14,8 @@ namespace Eugenix::Vulkan
         enum class Op { Barrier, Global, CopyRead, CopyWrite, Upload, Update, Fill, BlitRead, BlitWrite,
                         Load, Clear, Resolve, BufferBarrier };
         static constexpr size_t limit = 32768;
+        static constexpr unsigned maxColors = 5;
+        static constexpr unsigned depthSlot = maxColors;
         struct BarrierStats
         {
             unsigned calls{}, batches{}, saved{}, largest{};
@@ -62,18 +64,18 @@ namespace Eugenix::Vulkan
         static void attachment(VkCommandBuffer cmd, unsigned slot, VkImage image, bool load,
                                unsigned layer, unsigned layers, VkImage resolve = {})
         {
-            if (!current || current->command != cmd)
+            if (!current || current->command != cmd || slot > depthSlot)
                 return;
             current->attachments[slot] = image;
             if (resolve)
                 current->resolve = resolve;
-            add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers, .depth = slot == 4});
+            add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers, .depth = slot == depthSlot});
         }
 
         static void clear(VkCommandBuffer cmd, unsigned slot)
         {
-            if (current && slot < 5 && current->attachments[slot])
-                add(cmd, {.op = Op::Clear, .image = current->attachments[slot], .depth = slot == 4});
+            if (current && slot <= depthSlot && current->attachments[slot])
+                add(cmd, {.op = Op::Clear, .image = current->attachments[slot], .depth = slot == depthSlot});
         }
 
         static void endRendering(VkCommandBuffer cmd)
@@ -174,7 +176,7 @@ namespace Eugenix::Vulkan
 
       private:
         inline static thread_local ResourceEvents* current{};
-        VkImage attachments[5]{}, resolve{};
+        VkImage attachments[depthSlot + 1]{}, resolve{};
         VkCommandBuffer command{};
         size_t before{}, pass{}, completed{};
     };

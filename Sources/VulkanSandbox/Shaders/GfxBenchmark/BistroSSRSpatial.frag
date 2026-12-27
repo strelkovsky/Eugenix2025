@@ -9,6 +9,23 @@
 #include "BistroSSRFilter.glsl"
 #include "BistroSSRNetwork.glsl"
 
+#ifdef GLTF_SSR
+layout(binding = 11) uniform sampler2D motionMap;
+
+// Display forward motion in screen pixels. Hue follows direction, brightness follows speed.
+vec3 motionColor(ivec2 pixel)
+{
+    vec2 velocity = texelFetch(motionMap, pixel, 0).xy * vec2(textureSize(motionMap, 0));
+    velocity.x = -velocity.x; // Presentation also flips the render target vertically.
+    float speed = length(velocity);
+    if (speed < .002)
+        return vec3(0);
+    float hue = atan(velocity.y, velocity.x);
+    vec3 wheel = .5 + .5 * cos(hue + vec3(0, -2.0943951, 2.0943951));
+    return wheel * min(1.0, speed / settings.w);
+}
+#endif
+
 layout(binding = 7) uniform sampler2D sceneColor;
 layout(location = 0) out vec4 resolved;
 layout(location = 1) out vec4 receiver;
@@ -95,6 +112,13 @@ void main()
     ivec2 pixel = ivec2(gl_FragCoord.xy);
     vec4 world;
     receiver = receiverAt(pixel, world);
+#ifdef GLTF_SSR
+    if (settings.z > 0.0)
+    {
+        resolved = vec4(motionColor(pixel), 1.0);
+        return;
+    }
+#endif
     vec4 correction = filterReflection(pixel, receiver);
     vec4 scene = texelFetch(sceneColor, pixel, 0);
 #ifdef GLTF_SSR

@@ -22,6 +22,17 @@ int main()
     snapshot.allocations.push_back({{.image = image}, 5, 2048});
     snapshot.allocations.push_back({{.buffer = buffer}, 6, 32});
     ResourceEvents events;
+    {
+        ResourceEvents::Scope capture(&events, cmd);
+        const auto depth = reinterpret_cast<VkImage>(uintptr_t(4));
+        ResourceEvents::attachment(cmd, 4, image, false, 0, 1);
+        ResourceEvents::attachment(cmd, ResourceEvents::depthSlot, depth, true, 0, 1);
+        ResourceEvents::clear(cmd, 4);
+        ResourceEvents::clear(cmd, ResourceEvents::depthSlot);
+        CHECK(events.events.size() == 4);
+        CHECK(events.events[2].image == image && !events.events[2].depth);
+        CHECK(events.events[3].image == depth && events.events[3].depth);
+    }
     DrawTrace trace;
     Pipelines::Catalog pipelines;
     ResourceHistory history;

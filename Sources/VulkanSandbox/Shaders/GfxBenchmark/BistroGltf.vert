@@ -8,6 +8,14 @@ layout(std430, binding = 2) readonly buffer TransformStream
     Transform transforms[];
 };
 
+#ifdef GLTF_MOTION
+// The instance stream is sorted and compacted independently in each camera pass.
+// Index the previous frame by scene node, never by gl_InstanceIndex.
+layout(std430, binding = 3) readonly buffer PreviousTransforms { mat4 previousWorld[]; };
+layout(location = 6) out vec4 previousClip;
+layout(location = 7) out vec3 currentXYW;
+#endif
+
 layout(location = 0) in vec3 position;
 layout(location = 2) in vec2 coordinates;
 layout(location = 3) flat out uint mirrored;
@@ -43,6 +51,13 @@ void main()
     geometric = normalize(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * normal);
 #endif
     gl_Position = vp * p;
+#ifdef GLTF_MOTION
+    uint node = uint(abs(t.normalX.w)) - 1u;
+    precise vec4 old = previousWorld[node] * vec4(position, 1.0);
+    // In the forward motion variant the inverseVP slot holds the previous VP.
+    previousClip = inverseVP * old;
+    currentXYW = gl_Position.xyw;
+#endif
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 #endif
 }

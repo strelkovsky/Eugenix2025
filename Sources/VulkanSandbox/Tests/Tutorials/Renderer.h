@@ -87,7 +87,7 @@ namespace Eugenix::Vulkan::Tutorial
         Stencil stencil{};
         VkCullModeFlags cull{};
         bool depthWrite = true, wire = false;
-        std::array<VkFormat, 4> formats{};
+        std::array<VkFormat, ResourceEvents::maxColors> formats{};
         VkFormat depth{};
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
         VertexLayout vertexLayout;
@@ -421,7 +421,7 @@ namespace Eugenix::Vulkan::Tutorial
                     batch.add(depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             }
 
-            VkRenderingAttachmentInfo color[4]{};
+            VkRenderingAttachmentInfo color[ResourceEvents::maxColors]{};
             for (auto t : colors)
             {
                 pass.formats[info.colorAttachmentCount] = t->format;
@@ -460,7 +460,8 @@ namespace Eugenix::Vulkan::Tutorial
                                            colorTarget->layers == 6 ? unsigned(face) : 0u, 1,
                                            resolve ? resolve->handle() : VK_NULL_HANDLE);
             if (depth)
-                ResourceEvents::attachment(cmd, 4, depth->handle(), load || preserveDepth, 0, info.layerCount);
+                ResourceEvents::attachment(cmd, ResourceEvents::depthSlot, depth->handle(),
+                                           load || preserveDepth, 0, info.layerCount);
             vkCmdBeginRendering(cmd, &info);
             VkViewport vp{0, 0, float(size.width), float(size.height), 0, 1};
             vkCmdSetViewport(cmd, 0, 1, &vp);
@@ -665,7 +666,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ds.back.depthFailOp = VK_STENCIL_OP_INCREMENT_AND_WRAP;
                 }
             }
-            VkPipelineColorBlendAttachmentState blends[4]{};
+            VkPipelineColorBlendAttachmentState blends[ResourceEvents::maxColors]{};
             uint32_t count = 0;
             for (auto f : p.formats)
                 if (f != VK_FORMAT_UNDEFINED)

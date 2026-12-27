@@ -403,7 +403,7 @@ int main(int argc, char** argv)
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
-            key == "--ssr-spatial" || key == "--ssr-temporal")
+            key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" || key == "--motion-view")
         {
             if (!test || test->key != "84")
             {
@@ -418,8 +418,10 @@ int main(int argc, char** argv)
             using SSRFilter = decltype(TestRunner::viewer.ssrFilter);
             if (key == "--ssr-spatial")
                 TestRunner::viewer.ssrFilter = SSRFilter::Spatial;
-            if (key == "--ssr-temporal")
+            if (key == "--ssr-temporal" || key == "--ssr-camera-only" || key == "--motion-view")
                 TestRunner::viewer.ssrFilter = SSRFilter::Temporal;
+            TestRunner::viewer.cameraOnly |= key == "--ssr-camera-only";
+            TestRunner::viewer.motionView |= key == "--motion-view";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";
@@ -653,6 +655,12 @@ int main(int argc, char** argv)
     }
 
     const auto& resource = TestRunner::resource;
+    if (TestRunner::viewer.motionView && (TestRunner::viewer.cameraOnly || TestRunner::viewer.ssrView ||
+        TestRunner::viewer.ssrFilter != decltype(TestRunner::viewer.ssrFilter)::Temporal))
+    {
+        std::cerr << "Use --motion-view with motion-enabled temporal SSR and without --ssr-view.\n";
+        return 2;
+    }
     if (resource.name.empty() && (resource.mip || resource.layer))
         return 2;
     if ((TestRunner::passes || TestRunner::memory || TestRunner::pipelines ||

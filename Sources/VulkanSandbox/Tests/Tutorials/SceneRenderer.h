@@ -118,6 +118,13 @@ namespace Eugenix::Vulkan::Tutorial
             return (format.optimalTilingFeatures & required) == required;
         }
 
+        static bool supportsMotion(const RasterLesson& app)
+        {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            return props.limits.maxColorAttachments >= 5 && props.limits.maxFragmentOutputAttachments >= 5;
+        }
+
         struct ScreenReflections
         {
             float nearPlane = .02f, maxDistance = 4.f, thickness = .025f;
@@ -126,6 +133,13 @@ namespace Eugenix::Vulkan::Tutorial
             enum class Filter { None, Spatial, Temporal };
             Filter filter = Filter::None;
             float historyWeight = .86f, spatialStrength = 1.f;
+            bool motionVectors{}, showMotion{};
+            float motionScale = 8.f;
+            bool usesMotion() const { return filter == Filter::Temporal && motionVectors; }
+
+            // Scene nodes retain their identity across CPU sorting, culling and frame slots.
+            Buffer* previousTransforms{};
+            std::vector<mat4> previousWorld;
 
             // Projection and camera position change during a continuous flight. Only changes
             // to the reflected scene, lighting or trace parameters invalidate the whole image.
@@ -135,7 +149,7 @@ namespace Eugenix::Vulkan::Tutorial
                 uint64_t revision;
                 vec4 sun, probeFrame, trace, shadow;
                 std::array<ReflectionProbe, 2> probes;
-                bool showCascades;
+                bool showCascades, motion;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -143,7 +157,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Targets
             {
                 Texture *depth{}, *pyramid{}, *response{}, *normals{}, *specular{}, *resolved{};
-                Texture* receiver{};
+                Texture *receiver{}, *motion{};
                 std::array<Texture*, 2> history{};
                 mat4 previousVP{0.f};
                 std::optional<HistoryKey> key;
@@ -603,14 +617,26 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareSSR(app, *ssr, temporal));
                 if (!temporal)
                     depth = ssr->targets.depth;
-                surface.program.fragment = "BistroGltfSSR.frag";
+                EX_TRY(prepareSSRHistory(app, *instances, *environment, *ssr, p, sun.showCascades));
+                if (ssr->usesMotion())
+                {
+                    surface.program.vertex = "BistroGltfMotion.vert";
+                    surface.program.fragment = "BistroGltfMotion.frag";
+                    surface.params.inverseVP = ssr->targets.frames ? ssr->targets.previousVP : mat4(0.f);
+                    app.bindings.extra = ssr->previousTransforms;
+                }
+                else
+                    surface.program.fragment = "BistroGltfSSR.frag";
             }
             const auto beginCamera = [&](bool load)
             {
                 if (ssr)
                 {
                     const auto& t = ssr->targets;
-                    app.begin({t.response, t.normals, t.specular, app.color}, depth, load);
+                    if (ssr->usesMotion())
+                        app.begin({t.response, t.normals, t.specular, app.color, t.motion}, depth, load);
+                    else
+                        app.begin({t.response, t.normals, t.specular, app.color}, depth, load);
                 }
                 else
                     app.begin({app.color}, depth, load);
@@ -634,19 +660,18 @@ namespace Eugenix::Vulkan::Tutorial
             if (!rendered || !ssr)
                 return rendered;
 
-            if (ssr->filter == ScreenReflections::Filter::Temporal)
-            {
-                const ScreenReflections::HistoryKey key{
-                    instances, instances->staticRevision, p.sun, p.probeFrame,
-                    {ssr->nearPlane, ssr->maxDistance, ssr->thickness, environment->intensity},
-                    p.shadowFilter, p.probes, sun.showCascades};
-                if (app._cameraCut || environment->refreshed || ssr->targets.key != key)
-                    ssr->resetHistory();
-                ssr->targets.key = key;
-            }
-            else
-                ssr->resetHistory();
             EX_TRY(resolveSSR(app, *ssr, depth, p));
+            if (ssr->usesMotion())
+            {
+                for (size_t i = 0; i < instances->graph.size(); ++i)
+                {
+                    const auto& node = instances->graph[i];
+                    ssr->previousWorld[i] = node.worldVisible ? node.world : mat4(0.f);
+                }
+                surface.program.vertex = "BistroGltf.vert";
+                if (ssr->showMotion)
+                    return {};
+            }
             // BLEND has no single depth or normal. Composite the sorted tail over resolved HDR.
             if (ssr->showConfidence || std::ranges::none_of(instances->materials,
                                                            [](const auto& m) { return m.transparent(); }))

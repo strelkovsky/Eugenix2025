@@ -5169,7 +5169,7 @@ namespace Eugenix::Vulkan::Tutorial
                 VkClearAttachment depth{};
                 depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
                 depth.clearValue.depthStencil.depth = 1.f;
-                ResourceEvents::clear(cmd, 4);
+                ResourceEvents::clear(cmd, ResourceEvents::depthSlot);
                 vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
             }
             shadowViewport(rect);

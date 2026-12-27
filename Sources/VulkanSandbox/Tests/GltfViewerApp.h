@@ -18,6 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
+            bool cameraOnly{}, motionView{};
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
@@ -44,6 +45,8 @@ namespace Eugenix::Vulkan::Tutorial
             _ssr = options.ssr || options.ssrView || options.ssrFilter != SSRFilter::None;
             _reflections.filter = options.ssrFilter;
             _reflections.showConfidence = options.ssrView;
+            _reflections.motionVectors = !options.cameraOnly;
+            _reflections.showMotion = options.motionView;
             _ibl = options.ibl || _room || options.probes.has_value() || _ssr;
             _environment.mode = options.probes.value_or(_room ? ProbeMode::Corrected : ProbeMode::Global);
             _showSky = !options.hideSky;
@@ -90,6 +93,10 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _canIBL = SceneRenderer::supportsIBL(*this);
             _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
+            _canMotion = _canSSR && SceneRenderer::supportsMotion(*this);
+            if (_reflections.showMotion && !_canMotion)
+                return fail(ErrorKind::Unsupported, "Motion view requires SSR and five color attachments");
+            _reflections.motionVectors &= _canMotion;
             if (_ssr && !_canSSR)
                 return fail(ErrorKind::Unsupported, "SSR requires IBL and an R32F depth pyramid");
             if (_ibl && !_canIBL)
@@ -217,6 +224,11 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF SSR normals", t.normals);
                 list.add("glTF SSR specular", t.specular);
                 list.add("glTF SSR resolved", t.resolved);
+                if (_reflections.usesMotion() && t.motion)
+                {
+                    list.add("glTF motion vectors", t.motion);
+                    list.add("glTF previous transforms", _reflections.previousTransforms);
+                }
                 if (_reflections.filter != SSRFilter::None && t.receiver)
                     list.add("glTF SSR receiver", t.receiver);
                 if (t.frames)
@@ -366,6 +378,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 _reflections.maxDistance, _reflections.thickness);
                     std::printf("glTF SSR filter | %s\n", _reflections.filter == SSRFilter::Temporal ? "temporal" :
                                 _reflections.filter == SSRFilter::Spatial ? "spatial" : "off");
+                    if (_reflections.filter == SSRFilter::Temporal)
+                        std::printf("glTF motion | supported %d | enabled %d | view %d\n",
+                                    int(_canMotion), int(_reflections.usesMotion()), int(_reflections.showMotion));
                 }
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
@@ -756,6 +771,16 @@ namespace Eugenix::Vulkan::Tutorial
                                                ImGuiSliderFlags_AlwaysClamp);
                         if (_reflections.filter == SSRFilter::Temporal)
                         {
+                            ImGui::BeginDisabled(!_canMotion);
+                            ImGui::Checkbox("Motion vectors", &_reflections.motionVectors);
+                            if (_reflections.motionVectors)
+                            {
+                                ImGui::Checkbox("Show motion", &_reflections.showMotion);
+                                if (_reflections.showMotion)
+                                    ImGui::SliderFloat("Full speed (px)", &_reflections.motionScale, .5f, 64.f, "%.1f",
+                                                       ImGuiSliderFlags_AlwaysClamp);
+                            }
+                            ImGui::EndDisabled();
                             ImGui::SliderFloat("History weight", &_reflections.historyWeight, 0.f, .95f, "%.2f",
                                                ImGuiSliderFlags_AlwaysClamp);
                             if (ImGui::Button("Reset SSR history"))
@@ -763,7 +788,9 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::SameLine();
                             ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_reflections.targets.frames));
                         }
+                        ImGui::BeginDisabled(_reflections.usesMotion() && _reflections.showMotion);
                         ImGui::Checkbox("Show confidence", &_reflections.showConfidence);
+                        ImGui::EndDisabled();
                         ImGui::TreePop();
                     }
                     ImGui::EndDisabled();
@@ -815,7 +842,7 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
         SceneRenderer::ScreenReflections _reflections;
-        bool _ssr{}, _canSSR{};
+        bool _ssr{}, _canSSR{}, _canMotion{};
         bool _ibl{}, _showSky{}, _canIBL{}, _room{};
         int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;

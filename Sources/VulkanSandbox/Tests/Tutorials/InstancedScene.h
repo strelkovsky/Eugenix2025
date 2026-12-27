@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t mesh, material;
         };
 
-        // std430, binding 2. Store the sign of the determinant in the unused column padding.
+        // std430, binding 2. normalX.w stores a one-based node ID with the determinant sign.
         struct alignas(16) Transform
         {
             mat4 world;
@@ -285,7 +285,9 @@ namespace Eugenix::Vulkan::Tutorial
                         return fail(ErrorKind::Asset, "Non-finite instance transform: " + node.name);
 
                 revisions[i] = node.revision;
-                transforms[i] = {node.world, vec4(normals[0], det < 0.f ? -1.f : 1.f),
+                // Sorting, LOD transitions and early/late compaction all preserve this word.
+                const float id = float(i + 1);
+                transforms[i] = {node.world, vec4(normals[0], det < 0.f ? -id : id),
                                  vec4(normals[1], 0), normals[2]};
             }
 

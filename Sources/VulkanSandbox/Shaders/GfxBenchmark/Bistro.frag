@@ -34,6 +34,22 @@ layout(binding = 8) uniform sampler2D emission;
 layout(location = 0) in vec3 world;
 layout(location = 1) in vec3 geometric;
 layout(location = 2) in vec2 uv;
+
+#ifdef GLTF_MOTION
+layout(location = 6) in vec4 previousClip;
+layout(location = 7) in vec3 currentXYW;
+layout(location = 4) out vec4 motionVectors;
+
+vec4 surfaceMotion()
+{
+    // Interpolate both homogeneous positions before dividing. Depth is the
+    // expected positive view depth of this same surface in the previous frame.
+    if (previousClip.w <= 0.0 || any(greaterThan(abs(previousClip.xyz), vec3(previousClip.w))))
+        return vec4(0);
+    vec2 delta = .5 * (previousClip.xy / previousClip.w - currentXYW.xy / currentXYW.z);
+    return vec4(delta, previousClip.w, 1.0);
+}
+#endif
 #ifdef DEPTH_ONLY
 void main()
 {
@@ -245,6 +261,9 @@ void main()
 
 #ifdef GLTF_SSR
     storeNormals(n, g);
+#ifdef GLTF_MOTION
+    motionVectors = surfaceMotion();
+#endif
 #elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
 #endif

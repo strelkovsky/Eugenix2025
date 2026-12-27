@@ -96,6 +96,9 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if "--motion-view" in options and process.returncode and "Motion view requires SSR and five color attachments" in log:
+        print("No fifth color attachment, skipping motion visualization", flush=True)
+        return None
     if error:
         if not process.returncode or error not in log:
             raise RuntimeError(log[-2000:])
@@ -115,13 +118,18 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
         if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
-        if any(arg in options for arg in ("--ssr", "--ssr-view", "--ssr-spatial", "--ssr-temporal")):
-            mode = "temporal" if "--ssr-temporal" in options else "spatial" if "--ssr-spatial" in options else "off"
+        temporal = any(arg in options for arg in ("--ssr-temporal", "--ssr-camera-only", "--motion-view"))
+        if temporal or any(arg in options for arg in ("--ssr", "--ssr-view", "--ssr-spatial")):
+            mode = "temporal" if temporal else "spatial" if "--ssr-spatial" in options else "off"
             expected += (f"glTF SSR filter | {mode}",)
             if mode == "temporal":
                 if log.count("glTF temporal SSR | history reset") != ssr_cuts:
                     raise RuntimeError(f"Unexpected SSR history resets ({variant}): {log[-1600:]}")
-                expected += ("glTF temporal SSR | reprojecting",)
+                supported = "glTF motion | supported 1" in log
+                enabled = supported and "--ssr-camera-only" not in options
+                view = "--motion-view" in options
+                expected += ("glTF temporal SSR | reprojecting",
+                             f"glTF motion | supported {int(supported)} | enabled {int(enabled)} | view {int(view)}")
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
         if "--probes" in options:
@@ -750,13 +758,40 @@ def check_ssr(exe, folder):
     if delta(single, double, "flight"):
         raise RuntimeError("Reflection history depends on the frame slot")
 
+    # Hold the camera still. Only the rotating model should write nonzero vectors.
+    camera.write_text("EugenixCamera 1 84 2\n0 -.47 .15 2.67 -80 -4 0 1\n1 -.47 .15 2.67 -80 -4 0 0\n")
+    still = capture("still", "--motion-view")
+    if still is not None:
+        spin = capture("spin", "--motion-view", "--spin")
+        if delta(black, still, "stationary") or delta(still, spin, "rotation") < 100:
+            raise RuntimeError("Incorrect motion for a stationary camera and rotating mesh")
+        for option in (("--cpu-culling",), ("--no-bindless",), ("--temporal-hiz", "--frames-in-flight", "1")):
+            tag = "spin" + option[0]
+            if delta(spin, capture(tag, "--motion-view", "--spin", *option), tag):
+                raise RuntimeError(f"Instance motion changed with {option}")
+
+        # Check that the temporal pass actually consumes the vectors. A glossy moving
+        # receiver changes SSR confidence even when the camera is fixed.
+        data = json.loads(path.read_text())
+        data["materials"][0]["pbrMetallicRoughness"].update(roughnessFactor=.18, metallicFactor=.9)
+        path = folder / "glossy.gltf"
+        path.write_text(json.dumps(data))
+        baseline = capture("camera", "--ssr-camera-only", "--spin", "--ssr-view")
+        tracked = capture("tracked", "--ssr-temporal", "--spin", "--ssr-view")
+        if not difference(exe, baseline, tracked, folder / "ssr-reprojection-diff.png", 8, 15)["changed"]:
+            raise RuntimeError("Object motion did not affect the glossy receiver")
+        path = folder / "mixed.gltf"
+
     # Cut at frame 19. With no valid prior samples the same pose must match spatial-only.
     camera.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
                       ".31 .49 .12 2.7 -100 -4 0 1\n1 -.25 .16 2.6 -85 -3 0 0\n")
     cut = capture("cut", "--ssr-temporal", cuts=2)
     if delta(cut, capture("fresh", "--ssr-spatial"), "cut"):
         raise RuntimeError("Reflection history leaked across a camera cut")
-    print("Spatial and temporal SSR, rotating geometry, frame slots and camera cut passed", flush=True)
+    if still is not None and delta(black, capture("cut-motion", "--motion-view", "--spin", cuts=2), "cut-motion"):
+        raise RuntimeError("Object motion leaked across a camera cut")
+    capture("camera-only", "--ssr-camera-only", "--spin", cuts=2)
+    print("Spatial and temporal SSR, motion vectors, frame slots and camera cut passed", flush=True)
 
 
 def check_mixed(exe, folder):
