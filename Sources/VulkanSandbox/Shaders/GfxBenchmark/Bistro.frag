@@ -246,7 +246,7 @@ void main()
     radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy);
 #ifdef GLTF_MATERIAL
-    if (shadowFilter.y > 0.0 && cascades[0].z > 0.0)
+    if (settings.w > 0.0 && cascades[0].z > 0.0)
     {
         vec3 weights = cascadeWeights(world);
         vec3 tint = weights.x * vec3(.12, .95, .38) + weights.y * vec3(1.0, .48, .05) +

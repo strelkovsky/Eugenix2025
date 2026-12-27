@@ -29,6 +29,14 @@ float pcss(vec2 st, float receiver, vec3 n, vec2 texel, float density)
     vec2 slope = (lightVP * vec4(n, 0)).xy * shadowFilter.z / (denom * density);
     vec2 filterScale = shadowFilter.xy * density;
     vec2 center = st / texel - .5;
+#ifdef GLTF_MATERIAL
+    // Equal square tiles in a horizontal atlas. The full-scene tile can be sampled
+    // right up to its edge. Keep both texelFetch and the entire 2x2 gather inside it.
+    int size = textureSize(shadowMap, 0).y;
+    ivec2 first = ivec2(int(st.x / shadowFilter.w) * size, 0);
+    ivec2 last = first + size - 1;
+    filterScale.y = max(1.0, filterScale.y);
+#endif
     float search = min(filterScale.y, receiver * filterScale.x);
     float separation = 0.0;
     float count = 0.0;
@@ -39,6 +47,9 @@ float pcss(vec2 st, float receiver, vec3 n, vec2 texel, float density)
         float t = float(i) / 16.0;
         vec2 delta = disk[i % 16] * (search * t * t);
         ivec2 at = ivec2(floor(center + delta + .5));
+#ifdef GLTF_MATERIAL
+        at = clamp(at, first, last);
+#endif
         float z = texelFetch(shadowMap, at, 0).r;
         vec2 offset = vec2(at) - center;
         float gap = receiver + dot(slope, offset) - z;
@@ -59,6 +70,9 @@ float pcss(vec2 st, float receiver, vec3 n, vec2 texel, float density)
     for (int i = 0; i < 16; ++i)
     {
         vec2 pos = center + disk[i] * (radius * sqrt((float(i) + .5) / 16.0));
+#ifdef GLTF_MATERIAL
+        pos = clamp(pos, vec2(first), vec2(last) - .01);
+#endif
         vec2 f = fract(pos);
         vec4 depths = textureGather(shadowMap, (pos + .5) * texel, 0);
         // textureGather order is (0,1), (1,1), (1,0), (0,0). Compare before interpolating.

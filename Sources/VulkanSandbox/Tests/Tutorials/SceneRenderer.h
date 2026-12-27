@@ -70,6 +70,7 @@ namespace Eugenix::Vulkan::Tutorial
             float lodTexels{};   // Orthographic shadow map. Zero keeps all casters at LOD0.
             std::array<vec4, 2> cascades{}; // XY centre and scale in far NDC, end in view space.
             bool showCascades{};
+            float angularRadius{}; // Radians. Zero selects the original 3x3 PCF filter.
 
             // Square, rotation-invariant bounds for a perspective frustum from the eye to each
             // split. Keep the full light depth range for occluders outside the camera frustum.
@@ -458,7 +459,20 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 p.cascades = sun.cascades;
                 p.shadowFilter.w = 1.f / instances->stats.tileCount;
-                p.shadowFilter.y = float(sun.showCascades);
+                p.settings.w = float(sun.showCascades);
+            }
+            if (sun.angularRadius > 0.f)
+            {
+                // Square orthographic tiles, linear Vulkan depth. Only the receiver shader
+                // needs these values, so changing the sun radius keeps cached depth valid.
+                const auto rows = transpose(sun.viewProjection);
+                const float halfWidth = 1.f / length(vec3(rows[0]));
+                const float depthRange = 1.f / length(vec3(rows[2]));
+                const float texel = 2.f * halfWidth / shadowMap->extent.height;
+                p.shadowFilter.x = std::tan(sun.angularRadius) * depthRange / texel;
+                p.shadowFilter.y = 16.f; // Maximum radius in far-map texels.
+                p.shadowFilter.z = halfWidth * texel / depthRange;
+                p.settings.x = 1.5f * texel; // glTF receiver offset along the normal.
             }
             p.positionStep = vec4(1, 1, 1, -1);
             p.specularAA = 1.f;

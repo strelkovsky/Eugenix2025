@@ -557,7 +557,49 @@ def check_cascades(exe, folder):
     moving = ("--csm", "--spin", "--shadow-lod", "--lod-smooth", "--temporal-hiz")
     match(capture("spin", *moving), capture("split", *moving, "--shadow-split",
           expected=("| rebuild mask 2 |", "| rebuild mask 4 |", "glTF shadow split |")), "split")
+    soft = (*moving, "--pcss-radius", "1")
+    match(capture("soft-spin", *soft), capture("soft-split", *soft, "--shadow-split",
+          expected=("glTF PCSS | sun radius 1.000 deg", "glTF shadow split |")), "soft-split")
     print("Three shadow cascades match full redraw after independent near and middle updates", flush=True)
+
+
+def check_pcss(exe, folder):
+    # Project the same small triangle onto a larger one at two separations.
+    # A wider sun should affect the distant shadow much more than the contact edge.
+    path = fixture(folder, "penumbra.gltf")
+    scene = json.loads(path.read_text())
+    scene["nodes"] = [{"mesh": 0, "scale": [2, 2, 1]},
+                      {"mesh": 0, "scale": [.36, .36, 1]}]
+    scene["scenes"][0]["nodes"] = [0, 1]
+    camera = folder / "penumbra.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 .18 -.32 .6 -90 0 0 1\n1 .18 -.32 .6 -90 0 0 0\n")
+
+    def capture(tag, *args):
+        return render(exe, path, variant="-" + tag, options=args)
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"{name}-diff.png", 0, 15)["changed"]
+
+    def spread(name, gap):
+        scene["nodes"][1]["translation"] = [.15 - .7 * gap, -.25 + .88 * gap, gap]
+        path.write_text(json.dumps(scene))
+        narrow = capture(name + "-narrow", "--pcss-radius", ".1")
+        wide = capture(name + "-wide", "--pcss-radius", "2")
+        return delta(narrow, wide, name)
+
+    contact = spread("contact", .025)
+    distant = spread("distant", .45)
+    print(f"PCSS radius change: {contact} contact pixels, {distant} distant pixels", flush=True)
+    if distant < 100 or distant < 3 * contact:
+        raise RuntimeError("Expected PCSS penumbra to grow with blocker distance")
+
+    options = ("--csm", "--camera-play", camera, "--fps", "60")
+    soft = capture("soft", *options, "--pcss")
+    if delta(soft, capture("pcf", *options), "soft-pcf") < 100:
+        raise RuntimeError("PCSS did not change cascaded shadows")
+    cached = capture("cached", *options, "--pcss-radius", ".5", "--shadow-cache", "--cpu-culling")
+    if delta(soft, cached, "soft-cache"):
+        raise RuntimeError("Cached CPU cascades differ from PCSS redraw")
 
 
 def check_mixed(exe, folder):
@@ -611,6 +653,7 @@ if __name__ == "__main__":
         check_shadow_cache(exe, folder)
         check_split_shadows(exe, folder)
         check_cascades(exe, folder)
+        check_pcss(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

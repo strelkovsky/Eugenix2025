@@ -1,12 +1,12 @@
 layout(binding = 9) uniform sampler2D shadowMap;
-#ifndef CAPTURE_STREET
+#if !defined(CAPTURE_STREET) || defined(GLTF_MATERIAL)
 #include "BistroPCSS.glsl"
 #endif
 
 float sampleSun(vec2 st, float receiver, vec3 n, float density)
 {
     vec2 texel = 1.0 / textureSize(shadowMap, 0);
-#ifndef CAPTURE_STREET
+#if !defined(CAPTURE_STREET) || defined(GLTF_MATERIAL)
     if (shadowFilter.x > 0.0)
         return pcss(st, receiver, n, texel, density);
 #endif
@@ -19,7 +19,12 @@ float sampleSun(vec2 st, float receiver, vec3 n, float density)
 
 float visibility(vec3 world, vec3 n)
 {
-    vec3 p = (lightVP * vec4(world + n * .025, 1)).xyz;
+    float normalOffset = .025;
+#ifdef GLTF_MATERIAL
+    if (shadowFilter.x > 0.0)
+        normalOffset = settings.x;
+#endif
+    vec3 p = (lightVP * vec4(world + n * normalOffset, 1)).xyz;
     float bias = .00008 + .00019 * (1.0 - max(0.0, dot(n, sun.xyz)));
     float lit = 0.0, farWeight = 1.0;
 #if !defined(CAPTURE_STREET) || defined(GLTF_MATERIAL)
@@ -37,7 +42,7 @@ float visibility(vec3 world, vec3 n)
 #else
             float density = .5 * tile.z;
 #endif
-            vec3 q = (lightVP * vec4(world + n * (.025 / density), 1)).xyz;
+            vec3 q = (lightVP * vec4(world + n * (normalOffset / density), 1)).xyz;
             vec2 local = (q.xy - tile.xy) * tile.z;
             // Fall back to the full map if the filter footprint could reach a neighbour.
             if (max(abs(local.x), abs(local.y)) > .93 || q.z <= 0.0 || q.z >= 1.0)

@@ -401,7 +401,7 @@ int main(int argc, char** argv)
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
-            key == "--shadow-split" || key == "--csm" || key == "--csm-view")
+            key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss")
         {
             if (!test || test->key != "84")
             {
@@ -422,6 +422,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.smoothLod |= key == "--lod-smooth";
             if ((key == "--lod" || key == "--lod-smooth") && !TestRunner::viewer.lodPixels)
                 TestRunner::viewer.lodPixels = 1.f;
+            if (key == "--pcss" && !TestRunner::viewer.pcssRadius)
+                TestRunner::viewer.pcssRadius = TestRunner::viewer.defaultRadius;
             if (key == "--shadow-lod" && !TestRunner::viewer.shadowTexels)
                 TestRunner::viewer.shadowTexels = 1.f;
             continue;
@@ -490,6 +492,19 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--pcss-radius")
+        {
+            float degrees{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), degrees);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(degrees >= .1f && degrees <= 2.f))
+            {
+                std::cerr << "Use 84 --pcss-radius 0.1..2 (degrees).\n";
+                return 2;
+            }
+            TestRunner::viewer.pcssRadius = degrees;
+            continue;
+        }
         if (key == "--lod-pixels" || key == "--shadow-lod-texels")
         {
             float pixels{};

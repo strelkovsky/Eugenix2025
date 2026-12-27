@@ -10,7 +10,8 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
-            std::optional<float> lodPixels, shadowTexels;
+            std::optional<float> lodPixels, shadowTexels, pcssRadius;
+            static constexpr float defaultRadius = .5f;
             bool smoothLod{}, shadowCache{}, shadowSplit{}, csm{}, csmView{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
@@ -24,6 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
               _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
               _shadowLod(options.shadowTexels.value_or(0.f) > 0), _requestCache(options.shadowCache),
               _requestSplit(options.shadowSplit), _csm(options.csm), _csmView(options.csmView),
+              _pcss(options.pcssRadius.has_value()), _pcssRadius(options.pcssRadius.value_or(Options::defaultRadius)),
               _lodPixels(_lod ? *options.lodPixels : 1.f),
               _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
@@ -158,6 +160,8 @@ namespace Eugenix::Vulkan::Tutorial
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
             SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
+            if (_pcss)
+                lighting.angularRadius = radians(_pcssRadius);
             if (_csm)
             {
                 if (!_atlas)
@@ -243,6 +247,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF LOD | enabled %d | budget %.3f px | levels %u/%u/%u | triangles %u\n",
                             int(stats.cameraTolerance > 0), view.pixelBudget, _draws.levels[0], _draws.levels[1],
                             _draws.levels[2], _draws.triangles);
+                if (_pcss)
+                    std::printf("glTF PCSS | sun radius %.3f deg\n", _pcssRadius);
                 std::printf("glTF shadow LOD | enabled %d | budget %.3f texels | levels %u/%u/%u | triangles %u\n",
                             int(stats.shadowLimit > 0), lighting.lodTexels, stats.shadowLevels[0],
                             stats.shadowLevels[1], stats.shadowLevels[2], stats.shadowTriangles);
@@ -487,6 +493,13 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                ImGui::Checkbox("Soft shadows (PCSS)", &_pcss);
+                if (_pcss)
+                {
+                    ImGui::SliderFloat("Sun radius", &_pcssRadius, .1f, 2.f, "%.2f deg", ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Angular radius. Larger values widen the penumbra away from contact.");
+                }
                 ImGui::Checkbox("Cascaded shadows", &_csm);
                 if (_csm)
                 {
@@ -570,7 +583,8 @@ namespace Eugenix::Vulkan::Tutorial
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
         bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
         bool _requestCache{}, _requestSplit{}, _lastHit{};
-        bool _csm{}, _csmView{};
+        bool _csm{}, _csmView{}, _pcss{};
+        float _pcssRadius{};
         static constexpr std::array cascadeEnds{.9f, 2.1f};
         std::array<size_t, 3> _updates{};
         uint32_t _lastRebuild = ~0u;
