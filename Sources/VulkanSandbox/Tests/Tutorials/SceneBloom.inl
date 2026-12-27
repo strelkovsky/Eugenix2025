@@ -21,7 +21,7 @@ struct Bloom
     Buffer* neutral{};
 };
 
-static Result<> applyBloom(RasterLesson& app, Bloom& bloom, Inputs& display, const Push& sky)
+static Result<> prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, const Push& sky)
 {
     const auto& s = bloom.settings;
     if (!s.active())
@@ -93,7 +93,5 @@ static Result<> applyBloom(RasterLesson& app, Bloom& bloom, Inputs& display, con
     display.textures[3] = levels[0];
     display.textures[4] = levels[1];
     display.textures[5] = s.useLens() ? lens : levels[0];
-    const vec4 composite(s.strength, float(s.useLens()), float(s.preview), 0);
-    EX_ASSIGN(display.constants, app.writeUniforms(&composite, sizeof(composite)));
     return {};
 }

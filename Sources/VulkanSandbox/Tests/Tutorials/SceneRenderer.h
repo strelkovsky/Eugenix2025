@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StaticScene.h"
+#include "../GfxBenchmark/ColorGrading.h"
 #include "TemporalJitter.h"
 #include "Engine/Math/Cubemap.h"
 #include <bit>
@@ -111,6 +112,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneIBL.inl"
 #include "SceneExposure.inl"
 #include "SceneBloom.inl"
+#include "SceneGrading.inl"
 
         static bool supportsDepthPyramid(const RasterLesson& app)
         {

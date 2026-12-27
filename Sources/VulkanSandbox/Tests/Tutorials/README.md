@@ -61,6 +61,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --god-rays --volume-view visibility --sun-azimuth -90 --sun-elevation 15
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --god-rays --auto-exposure
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects --grade cinema
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -802,6 +803,39 @@ $scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Bench
 4. [BistroScenePresent.frag](../../Shaders/GfxBenchmark/BistroScenePresent.frag) добавляет результат перед тональной компрессией. Свечение не попадает в историю TAA и гистограмму экспозиции. Ресурсы выделяются при первом включении и пересоздаются при изменении размера окна.
 
 **Ограничения.** Это экранная имитация оптики. Источники за границами кадра не участвуют. Блики плавно затухают у края экрана. Собственной временной фильтрации у бликов нет, поэтому мелкие яркие источники могут мерцать в движении.
+
+**Этап 30 — Color Grading & 3D LUT**
+
+В семпле 84 включи **Color grading** и раскрой **3D LUT**. По умолчанию цветокоррекция выключена. При первом включении в ImGui выбран Cinema. В командной строке пресет задаёт ключ `--grade`.
+
+| Пресет | Результат |
+| --- | --- |
+| `off` | Исходный цвет. Проход вывода не читает LUT |
+| `neutral` | Нулевая поправка. Используй для проверки пути с реальной 3D-текстурой |
+| `cinema` | Холодные тени, тёплые света и повышенный контраст |
+| `golden` | Тёплый баланс белого, слегка приподнятый чёрный |
+| `noir` | Чёрно-белый кадр с усиленным контрастом |
+
+**Intensity** или `--grade-strength` задаёт силу выбранного пресета от 0 до 1. По умолчанию она равна 1. При нуле рендерер пропускает цветокоррекцию. Сам по себе ключ интенсивности не включает эффект. Вручную можно изменить температуру, оттенок, контраст, насыщенность, раздельное тонирование теней и светов, а также уровень чёрного. **Reset preset** восстанавливает выбранный пресет и полную интенсивность.
+
+Для сравнения запусти [пролёт из этапа 28](../Benchmark/GltfExposure.cam) с одинаковыми экспозицией и настройками объектива. На кадре 87 хорошо виден оттенок неба, на 364 — баланс оранжевого и голубого света на шлеме.
+
+```powershell
+$scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfExposure.cam --fps 60 --frames 960 --no-ui --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009 --god-rays --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --auto-exposure --lens-effects'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene --grade off
+.\Bin\x64\VulkanSandbox.exe @scene --grade cinema
+.\Bin\x64\VulkanSandbox.exe @scene --grade golden --grade-strength 0.65
+.\Bin\x64\VulkanSandbox.exe @scene --grade noir
+```
+
+**Как работает LUT**
+
+1. [SceneGrading.inl](SceneGrading.inl) и [ColorGrading.h](../GfxBenchmark/ColorGrading.h) используются в Viewer и Bistro. При первом применении в Viewer создаётся 3D-текстура 32×32×32 в формате RGBA16F. Данные занимают 256 КиБ без выравнивания. В GPU Resource Inspector она называется `glTF color grading LUT`.
+2. [BistroGrade.comp](../../Shaders/GfxBenchmark/BistroGrade.comp) вычисляет знаковую поправку к RGB. Координаты пропорциональны квадратному корню из линейного цвета, поэтому в тенях сетка плотнее. Таблица пересчитывается при выборе пресета, правке его параметров или перезагрузке вычислительного шейдера. Смена интенсивности, экспозиции, ракурса и размера окна сохраняет таблицу.
+3. [BistroScenePresent.frag](../../Shaders/GfxBenchmark/BistroScenePresent.frag) применяет [трилинейную выборку](../../Shaders/GfxBenchmark/BistroColorGrading.glsl) после bloom, тональной компрессии и повышения резкости. Исходный и скорректированный цвета смешиваются в линейном пространстве до кодирования sRGB. Дополнительного полноэкранного прохода нет.
+4. Замер экспозиции, история TAA, диагностика и ImGui сохраняют исходные значения. В режиме **Show bloom only** цветокоррекция также приостанавливается.
+
+**Ограничения.** LUT процедурная, внешние файлы `.cube` не загружаются. Для эффекта нужны compute в графической очереди и поддержка фильтруемых 3D-текстур RGBA16F с записью из шейдера.
 
 **Как переиспользовать рендерер**
 

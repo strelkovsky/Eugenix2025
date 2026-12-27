@@ -9,8 +9,14 @@ layout(binding = 6) uniform sampler2D taaMetadata;
 #ifdef GLTF_AUTO
 layout(std430, binding = 2) readonly buffer Exposure { vec4 metering; };
 #endif
+#if defined(GLTF_BLOOM) || defined(COLOR_GRADING)
+layout(std140, binding = 0) uniform Effects { vec4 glow; }; // Bloom, lens, isolated preview, grade strength.
+#endif
+#ifdef COLOR_GRADING
+#include "BistroColorGrading.glsl"
+layout(binding = 13) uniform sampler3D gradeLut;
+#endif
 #ifdef GLTF_BLOOM
-layout(std140, binding = 0) uniform Bloom { vec4 glow; }; // Strength, lens enabled, isolated preview.
 layout(binding = 8) uniform sampler2D highlights;
 layout(binding = 9) uniform sampler2D diffuseGlow;
 layout(binding = 10) uniform sampler2D lens;
@@ -95,6 +101,9 @@ void main()
 #ifdef GLTF_TAA
     if (display.params.w > 0.0 && scene.a >= .999)
         rgb = sharpen(pixel, rgb, scene.a, texelFetch(taaMetadata, pixel, 0).g, exposure, bloom);
+#endif
+#ifdef COLOR_GRADING
+    rgb = gradeColor(gradeLut, rgb, glow.w);
 #endif
     color = vec4(rgb, 1.0);
 }

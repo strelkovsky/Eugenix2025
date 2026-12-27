@@ -84,6 +84,14 @@ namespace Eugenix::Vulkan::Tutorial
             return &item;
         }
 
+        Result<Texture*> persistentVolume(VkExtent3D size, VkFormat format)
+        {
+            auto& item = images.emplace_front();
+            EX_TRY(item.initVolume(_device, _deviceMemoryProperties, size, format, imageBarriers));
+            ++permanentImages;
+            return &item;
+        }
+
         Result<Texture*> pixels(uint32_t w, uint32_t h, VkFormat format, const void* bytes, size_t length,
                                 bool mipmaps = false, uint32_t layers = 1)
         {

@@ -25,6 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::Bloom::Settings bloom;
+            Bistro::ColorGrading grade{.enabled = false};
             bool traceExposure{};
             bool volumetrics{};
             SceneRenderer::VolumetricLighting volume;
@@ -59,6 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             _room = options.probeRoom;
             _meter.settings = options.exposure;
             _bloom.settings = options.bloom;
+            _grade = options.grade;
             _traceExposure = options.traceExposure;
             _volumetrics = options.volumetrics;
             _volume = options.volume;
@@ -139,6 +141,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            _canGrade = SceneRenderer::supportsGrading(*this);
+            if (_grade.enabled && !_canGrade)
+                return fail(ErrorKind::Unsupported, "Color grading requires compute and a filterable RGBA16F storage volume");
             _canMeter = SceneRenderer::graphicsCompute(*this);
             if (_meter.settings.automatic && !_canMeter)
                 return fail(ErrorKind::Unsupported, "Auto exposure requires compute on the graphics queue");
@@ -246,6 +251,8 @@ namespace Eugenix::Vulkan::Tutorial
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
             _meter.reset();
+            if (changed.contains("BistroGrade.comp"))
+                _grade.dirty = true;
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
                 changed.contains("BistroGltfSky.comp") || changed.contains("BistroSkyView.frag") ||
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
@@ -270,6 +277,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         void sampleResources(ResourceCatalog& list) override
         {
+            if (_gradeLut)
+                list.add("glTF color grading LUT", _gradeLut);
             const auto& targets = _bloom.targets;
             for (size_t i = 0; i < targets.levels.size(); ++i)
                 if (targets.levels[i])
@@ -687,14 +696,27 @@ namespace Eugenix::Vulkan::Tutorial
                                 _meter.settings.compensation, _meter.settings.darkRate, _meter.settings.brightRate);
                 EX_TRY(SceneRenderer::meterExposure(*this, _meter, inputs, push));
             }
-            if (sceneView() && _bloom.settings.active())
+            if (!sceneView())
+                return {};
+
+            const auto& bloom = _bloom.settings;
+            const bool preview = bloom.enabled && bloom.preview;
+            const bool graded = _grade.enabled && _grade.strength > 0.f && !preview;
+            if (bloom.active())
             {
                 if (!_bloom.targets.levels.front())
                     std::printf("glTF HDR bloom | 6 levels | threshold %.3f | strength %.3f\n",
                                 _bloom.settings.threshold, _bloom.settings.strength);
                 if (_bloom.settings.useLens() && !_bloom.targets.lens)
                     std::printf("glTF lens | streaks %.3f | ghosts %.3f\n", _bloom.settings.streaks, _bloom.settings.ghosts);
-                EX_TRY(SceneRenderer::applyBloom(*this, _bloom, inputs, push));
+                EX_TRY(SceneRenderer::prepareBloom(*this, _bloom, inputs, push));
+            }
+            if (graded)
+                EX_TRY(SceneRenderer::prepareGrading(*this, _grade, _gradeLut, inputs));
+            if (bloom.active() || graded)
+            {
+                const vec4 effects(bloom.strength, float(bloom.useLens()), float(preview), graded ? _grade.strength : 0.f);
+                EX_ASSIGN(inputs.constants, writeUniforms(&effects, sizeof(effects)));
             }
             return {};
         }
@@ -708,6 +730,8 @@ namespace Eugenix::Vulkan::Tutorial
                 shader += "Auto";
             if (_displayInputs.textures[3])
                 shader += "Glow";
+            if (_displayInputs.table[0])
+                shader += "Graded";
             return fullscreen(shader + ".frag", _displayInputs, _displayPush);
         }
 
@@ -1238,6 +1262,11 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Checkbox("Show bloom only", &bloom.preview);
                     ImGui::TreePop();
                 }
+                ImGui::BeginDisabled(!_canGrade);
+                _grade.controls("Color grading");
+                ImGui::EndDisabled();
+                if (_grade.enabled && (!sceneView() || (bloom.enabled && bloom.preview)))
+                    ImGui::TextDisabled("Color grading paused in diagnostic views");
                 if (ImGui::Button("Reset camera"))
                 {
                     _reflections.resetHistory();
@@ -1280,6 +1309,9 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
         SceneRenderer::Bloom _bloom;
+        Bistro::ColorGrading _grade;
+        Texture* _gradeLut{};
+        bool _canGrade{};
         Inputs _displayInputs;
         Push _displayPush;
         bool _canMeter{}, _traceExposure{};

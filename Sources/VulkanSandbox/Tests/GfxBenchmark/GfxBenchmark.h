@@ -6666,40 +6666,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareGrading()
         {
-            constexpr auto size = Bistro::ColorGrading::size;
-            VkImageFormatProperties image{};
-            VkFormatProperties format{};
-            vkGetPhysicalDeviceFormatProperties(_physicalDevice, hdr, &format);
-            if (!_maxLightGroup || !(format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) ||
-                vkGetPhysicalDeviceImageFormatProperties(_physicalDevice, hdr, VK_IMAGE_TYPE_3D,
-                                                         VK_IMAGE_TILING_OPTIMAL, Texture::volumeUsage, 0,
-                                                         &image) != VK_SUCCESS ||
-                image.maxExtent.width < size || image.maxExtent.height < size || image.maxExtent.depth < size)
+            if (!_maxLightGroup || !SceneRenderer::supportsGrading(*this))
             {
                 std::puts("Bistro grading unavailable, using ungraded presentation");
                 return {};
             }
 
-            _gradeLut = &images.emplace_back();
-            EX_TRY(_gradeLut->initVolume(_device, _deviceMemoryProperties, {size, size, size},
-                                         hdr, imageBarriers));
+            EX_ASSIGN(_gradeLut, SceneRenderer::createGradeLut(*this));
             _profiler.memory.lighting += _gradeLut->allocationBytes();
-            return {};
-        }
-
-        Result<> bakeGrading()
-        {
-            const auto& look = _grade.look;
-            Push values;
-            values.color = vec4(look.temperature, look.tint, look.contrast, look.saturation);
-            values.params = vec4(look.split, look.lift, 0, 0);
-            constexpr auto groups = (Bistro::ColorGrading::size + 3) / 4;
-            _gradeLut->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            EX_TRY(dispatch("BistroGrade.comp", {.output = _gradeLut, .sync = ComputeSync::ImageTransition},
-                            values, groups, groups, groups));
-            sample(_gradeLut);
-            ++_grade.builds;
-            _grade.dirty = false;
             return {};
         }
 
@@ -7689,7 +7663,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             // The LUT is independent of the scene, exposure, temporal histories and viewport size.
             if (useGrading() && _grade.dirty)
-                EX_TRY(bakeGrading());
+                EX_TRY(SceneRenderer::bakeGrading(*this, _grade, _gradeLut));
             const bool recording = !_run.finished && _run.submitted < _run.warmup + _run.samples;
             if (_drs.enabled && useTAA() && (recording || _run.finished))
                 _resolutionSlots[_frameIndex] = {_activeLevel, recording && _run.submitted >= _run.warmup};

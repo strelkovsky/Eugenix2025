@@ -48,6 +48,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 if (name == names[i])
                 {
+                    enabled = true;
                     select(i);
                     return true;
                 }
@@ -61,9 +62,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         // Intensity is applied during presentation. It does not change the LUT.
-        bool controls()
+        bool controls(const char* label = "Color grading (Tab)")
         {
-            const bool toggled = ImGui::Checkbox("Color grading (Tab)", &enabled);
+            const bool toggled = ImGui::Checkbox(label, &enabled);
             if (!enabled || !ImGui::TreeNode("3D LUT"))
                 return toggled;
 

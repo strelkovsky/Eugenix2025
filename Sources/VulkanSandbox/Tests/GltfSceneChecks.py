@@ -1216,6 +1216,47 @@ def check_bloom(exe, folder):
     print("HDR bloom, lens effects, threshold, metering and diagnostic bypass passed", flush=True)
 
 
+def check_grading(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "grade.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 .1 2 -90 -3 0 1\n1 0 .1 2 -90 -3 0 0\n")
+
+    def capture(tag, grade, *args, strength="1", meter=None):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", "--physical-sky", "--taa",
+                   "--lens-effects", "--exposure-trace", "--grade", grade, "--grade-strength", strength, *args)
+        expected = () if grade == "off" or strength == "0" or "--bloom-view" in args else (
+            f"glTF grade {grade} | LUT builds 1 | intensity {float(strength):.2f}",)
+        return render(exe, path, variant="-grade-" + tag, options=options, expected=expected,
+                      meshes=4, materials=8, instances=30, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"grade-{name}.png", 0, 15)["changed"]
+
+    before, after = [], []
+    base = capture("off", "off", meter=before)
+    neutral = capture("neutral", "neutral")
+    zero = capture("zero", "cinema", strength="0")
+    # The graded fragment variant can round isolated channels differently.
+    identity = difference(exe, base, neutral, folder / "grade-neutral.png", 0, 15)
+    if identity["peak"] > 1 or identity["changed"] > 16:
+        raise RuntimeError(f"Neutral LUT changed the image: {identity}")
+    if changes(base, zero, "zero"):
+        raise RuntimeError("Zero intensity did not bypass the grading shader")
+    cinema = capture("cinema", "cinema", meter=after)
+    if not before or before != after:
+        raise RuntimeError("Grading changed auto exposure")
+    half = capture("half", "cinema", strength=".5")
+    golden = capture("golden", "golden")
+    noir = capture("noir", "noir")
+    for a, b, name in ((base, half, "half"), (half, cinema, "full"), (cinema, golden, "golden"), (golden, noir, "noir")):
+        if changes(a, b, name) < 1000:
+            raise RuntimeError(f"Missing color grading response for {name}")
+    preview = capture("preview", "off", "--bloom-view")
+    if changes(preview, capture("paused", "noir", "--bloom-view"), "preview"):
+        raise RuntimeError("Color grading changed the bloom diagnostic")
+    print("Neutral LUT, strength, presets, metering and grading bypass passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1318,6 +1359,7 @@ if __name__ == "__main__":
         check_god_rays(exe, folder)
         check_exposure(exe, folder)
         check_bloom(exe, folder)
+        check_grading(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

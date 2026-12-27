@@ -599,6 +599,28 @@ int main(int argc, char** argv)
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
             continue;
         }
+        if (key == "--grade")
+        {
+            if (!test || test->key != "84" || value.empty() || !TestRunner::viewer.grade.configure(value))
+            {
+                std::cerr << "Use 84 --grade off, neutral, cinema, golden or noir.\n";
+                return 2;
+            }
+            continue;
+        }
+        if (key == "--grade-strength")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(strength >= 0.f && strength <= 1.f))
+            {
+                std::cerr << "Use 84 --grade-strength 0..1.\n";
+                return 2;
+            }
+            TestRunner::viewer.grade.strength = strength;
+            continue;
+        }
         if (key == "--bloom-strength" || key == "--bloom-threshold" ||
             key == "--lens-streaks" || key == "--lens-ghosts")
         {

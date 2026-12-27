@@ -13,19 +13,14 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
 
 #ifdef COLOR_GRADING
+#include "BistroColorGrading.glsl"
 layout(binding = 7) uniform sampler3D gradeLut;
 #endif
 
 vec4 displayColor(vec3 rgb)
 {
 #ifdef COLOR_GRADING
-    // Grade once after TAA sharpening or FXAA. The sRGB attachment encodes the result.
-    vec3 linear = clamp(rgb, 0.0, 1.0);
-    vec3 encoded = sqrt(linear);
-    vec3 size = vec3(textureSize(gradeLut, 0));
-    vec3 uvw = (encoded * (size - 1.0) + .5) / size;
-    vec3 graded = clamp(encoded + textureLod(gradeLut, uvw, 0.0).rgb, 0.0, 1.0);
-    return vec4(mix(linear, graded * graded, tint.w), 1);
+    return vec4(gradeColor(gradeLut, rgb, tint.w), 1);
 #else
     return vec4(rgb, 1);
 #endif
