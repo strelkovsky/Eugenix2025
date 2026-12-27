@@ -115,6 +115,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
         if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
+        if "--probes" in options:
+            mode = options[options.index("--probes") + 1]
+            if log.count("glTF probes |") != int(mode != "global"):
+                raise RuntimeError(f"Unexpected probe rebuild ({variant}): {log[-1600:]}")
+            if mode != "global":
+                expected += (f"glTF probes | {mode} | refreshed 3 | captures 1/1",)
         if "--csm" in options and "--shadow-cache" in options:
             expected += ("| rebuild mask 7 | updates near/mid/far 1/1/1", "| rebuild mask 0 |")
             updates = [line for line in log.splitlines() if "glTF CSM |" in line]
@@ -637,6 +643,45 @@ def check_ibl(exe, folder):
     print("Studio and HDR lighting, rotation, intensity, sky and transparent tail passed", flush=True)
 
 
+def check_probes(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "probe.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 -.47 .15 2.67 -80 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+
+    def capture(tag, mode, *args, room=True):
+        options = ("--probes", mode, "--fps", "60", "--camera-play", camera, *args)
+        if room:
+            options += ("--probe-room",)
+        return render(exe, path, variant="-probe-" + tag, options=options, frame=19,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"probe-{name}-diff.png", 0, 15)["changed"]
+
+    global_ibl = capture("global", "global")
+    local = capture("local", "local")
+    corrected = capture("box", "corrected")
+    if delta(global_ibl, local, "local") < 100 or delta(local, corrected, "box") < 100:
+        raise RuntimeError("Missing local reflection or parallax correction")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        if delta(corrected, capture(option, "corrected", option), option):
+            raise RuntimeError(f"Local reflections differ with {option}")
+
+    # Spin marks the whole object dynamic. The gallery is static and captured only once.
+    moving = ("--spin", "--csm", "--pcss", "--temporal-hiz")
+    full = capture("moving", "corrected", *moving)
+    cached = capture("split", "corrected", *moving, "--shadow-split")
+    if delta(full, cached, "split"):
+        raise RuntimeError("Local probes changed with shadow cache mode")
+
+    # Without the room every object is dynamic. Uncovered texels must return global IBL.
+    empty = capture("empty", "corrected", "--spin", room=False)
+    reference = capture("empty-global", "global", "--spin", room=False)
+    if delta(empty, reference, "fallback"):
+        raise RuntimeError("Empty local probes lost the global environment")
+    print("Local reflections, box projection, static capture reuse and global fallback passed", flush=True)
+
+
 def check_mixed(exe, folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
@@ -681,6 +726,7 @@ if __name__ == "__main__":
         check_culling(exe, folder)
         check_mixed(exe, folder)
         check_ibl(exe, folder)
+        check_probes(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

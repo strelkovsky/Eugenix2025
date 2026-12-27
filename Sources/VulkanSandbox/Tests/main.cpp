@@ -402,7 +402,7 @@ int main(int argc, char** argv)
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
-            key == "--ibl" || key == "--ibl-no-sky")
+            key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room")
         {
             if (!test || test->key != "84")
             {
@@ -411,6 +411,7 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
+            TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";
@@ -495,6 +496,18 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--probes")
+        {
+            if (!test || test->key != "84" || (value != "global" && value != "local" && value != "corrected"))
+            {
+                std::cerr << "Use 84 --probes global, local or corrected.\n";
+                return 2;
+            }
+            using Mode = decltype(TestRunner::viewer.probes)::value_type;
+            TestRunner::viewer.probes = value == "global" ? Mode::Global :
+                                        value == "local" ? Mode::Local : Mode::Corrected;
+            continue;
+        }
         if (key == "--ibl-intensity" || key == "--ibl-yaw")
         {
             const bool yaw = key == "--ibl-yaw";

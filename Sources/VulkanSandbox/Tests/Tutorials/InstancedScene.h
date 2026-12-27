@@ -132,6 +132,7 @@ namespace Eugenix::Vulkan::Tutorial
         void invalidateBatches()
         {
             gpu.objectCount = 0;
+            ++staticRevision;
             invalidateShadowMap();
         }
 
@@ -169,6 +170,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 2> compositeShadows{};
         std::vector<uint8_t> dynamicRoots, dynamicNodes;
         bool dynamicDirty{};
+        uint64_t staticRevision{}; // Independent of the shadow cache and camera visibility.
 
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
@@ -235,7 +237,8 @@ namespace Eugenix::Vulkan::Tutorial
             revisions.resize(graph.size());
             ordered.clear();
             const bool partition = cacheShadows && splitShadows;
-            if (partition)
+            const bool trackMotion = partition || !dynamicRoots.empty();
+            if (trackMotion)
             {
                 dynamicRoots.resize(graph.size());
                 dynamicNodes.resize(graph.size());
@@ -244,19 +247,24 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& node = graph[i];
                 bool moving = false;
-                if (partition)
+                if (trackMotion)
                 {
                     moving = dynamicRoots[i] || (node.parent && dynamicNodes[*node.parent]);
                     // A change in membership must remove the old silhouette from the static map.
                     if (bool(dynamicNodes[i]) != moving)
+                    {
+                        ++staticRevision;
                         invalidateShadowMap();
+                    }
                     dynamicNodes[i] = moving;
                 }
                 if (revisions[i] == node.revision)
                     continue;
 
                 // Hiding a subtree removes its old silhouette even though no transform is uploaded.
-                if (moving)
+                if (!moving)
+                    ++staticRevision;
+                if (partition && moving)
                     dynamicDirty = true;
                 else
                     invalidateShadowMap();

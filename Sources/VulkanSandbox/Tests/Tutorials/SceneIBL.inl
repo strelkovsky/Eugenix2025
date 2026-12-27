@@ -1,10 +1,45 @@
 // Included by SceneRenderer. The viewer owns the controls, the application owns the images.
+enum class ProbeMode { Global, Local, Corrected };
+
+struct LocalProbe
+{
+    vec3 origin, lower, upper;
+    float fade;
+    Texture* filtered{};
+    vec3 capturedAt{};
+    uint32_t captures{};
+};
+
+struct ProbeKey
+{
+    const InstancedScene* scene;
+    uint64_t revision;
+    size_t objects;
+    mat4 lightVP;
+    vec3 sun;
+    float intensity, yaw;
+
+    bool operator==(const ProbeKey&) const = default;
+};
+
 struct Environment
 {
     Texture* panorama{}; // Optional equirectangular linear HDR input. Null selects the studio.
     Texture *source{}, *diffuse{}, *specular{}, *brdf{};
     float intensity = 1.f, yaw{}; // Rotation about world Y in radians.
     bool ready{};
+
+    // World-space boxes for the normalized viewer. Only the capture origin affects the image.
+    ProbeMode mode = ProbeMode::Global;
+    std::array<LocalProbe, 2> probes{{
+        {{-.625f, 0, .45f}, {-2, -2, -2}, {.48f, 2, 2}, .55f},
+        {{ .625f, 0, .45f}, {-.48f, -2, -2}, {2, 2, 2}, .55f}
+    }};
+    Texture *capture{}, *depth{}, *shadow{};
+    Buffer* stream{};
+    std::optional<ProbeKey> cached;
+    uint32_t refreshed{};
+    void invalidateProbes() { cached.reset(); }
 };
 
 static bool graphicsCompute(const RasterLesson& app)
@@ -37,7 +72,7 @@ static Result<> integrateBRDF(RasterLesson& app, Texture* target)
 
 // The same convolution serves captured Bistro probes and the viewer's HDR environment.
 // One output level stores E/pi. A mip chain stores successive GGX roughness levels.
-static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* target)
+static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* target, bool keepCoverage = false)
 {
     struct alignas(16) Bake
     {
@@ -45,6 +80,7 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
         uint32_t samples;
     };
 
+    const auto* kernel = keepCoverage ? "BistroLocalIBL.comp" : "BistroIBL.comp";
     target->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
     app.bindings = {.cube = source, .output = target, .sync = ComputeSync::ImageTransition};
     for (uint32_t mip = 0; mip < target->levels; ++mip)
@@ -54,7 +90,7 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
         const bool diffuse = target->levels == 1;
         const float roughness = diffuse ? -1.f : float(mip) / float(target->levels - 1);
         const uint32_t samples = diffuse ? 1024u : mip <= 2 ? 128u : 512u;
-        EX_TRY(app.run(RasterLesson::Kernel<Bake>{"BistroIBL.comp", {roughness, samples}}, count, count, 6));
+        EX_TRY(app.run(RasterLesson::Kernel<Bake>{kernel, {roughness, samples}}, count, count, 6));
     }
     app.sample(target);
     app.bindings = {};
@@ -86,6 +122,7 @@ static Result<> bakeEnvironment(RasterLesson& app, Environment& env)
     EX_TRY(integrateBRDF(app, env.brdf));
     EX_TRY(filterEnvironment(app, env.source, env.diffuse));
     EX_TRY(filterEnvironment(app, env.source, env.specular));
+    env.invalidateProbes();
     env.ready = true;
     return {};
 }

@@ -1,5 +1,18 @@
 #include "BistroAmbient.glsl"
 
+#if !defined(CAPTURE_STREET) || defined(GLTF_IBL)
+vec3 projectedDirection(ReflectionProbe probe, vec3 point, vec3 ray)
+{
+    // Only called inside the proxy. The nearest forward face is the exit.
+    vec3 distanceToFace = mix(probe.upper.xyz - point, point - probe.lower.xyz, lessThan(ray, vec3(0)));
+    vec3 speed = abs(ray);
+    vec3 t = distanceToFace / max(speed, vec3(1e-6));
+    t = mix(vec3(1e20), t, greaterThan(speed, vec3(1e-6)));
+    vec3 hit = point + ray * min(min(t.x, t.y), t.z);
+    return hit - probe.center.xyz;
+}
+#endif
+
 #ifndef CAPTURE_STREET
 layout(binding = 10) uniform sampler2D brdfLut;
 layout(binding = 13) uniform samplerCube iblMaps[4]; // Diffuse E/pi, global specular, two local specular maps.
@@ -13,17 +26,6 @@ float probeWeight(ReflectionProbe probe, vec3 point)
     float bottom = smoothstep(0.0, .25, point.y - probe.lower.y);
     float top = smoothstep(0.0, probe.upper.y - 5.0, probe.upper.y - point.y);
     return sides * bottom * top;
-}
-
-vec3 projectedDirection(ReflectionProbe probe, vec3 point, vec3 ray)
-{
-    // Only called inside the proxy. The nearest forward face is the exit.
-    vec3 distanceToFace = mix(probe.upper.xyz - point, point - probe.lower.xyz, lessThan(ray, vec3(0)));
-    vec3 speed = abs(ray);
-    vec3 t = distanceToFace / max(speed, vec3(1e-6));
-    t = mix(vec3(1e20), t, greaterThan(speed, vec3(1e-6)));
-    vec3 hit = point + ray * min(min(t.x, t.y), t.z);
-    return hit - probe.center.xyz;
 }
 
 vec3 streetReflection(vec3 world, vec3 r, float lod)

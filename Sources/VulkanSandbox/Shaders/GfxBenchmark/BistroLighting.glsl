@@ -81,6 +81,35 @@ vec3 environmentDirection(vec3 d)
     float c = probeFrame.x, s = probeFrame.y;
     return vec3(c * d.x + s * d.z, d.y, c * d.z - s * d.x);
 }
+
+// Local maps are captured in world space with premultiplied coverage. Only the
+// uncovered fraction sees the rotated global environment, even after GGX filtering.
+vec3 localReflection(vec3 point, vec3 ray, float lod, vec3 globalLight)
+{
+    if (probeFrame.z == 0.0)
+        return globalLight;
+
+    vec2 w = vec2(0);
+    for (int i = 0; i < 2; ++i)
+    {
+        vec3 edge = min(point - probes[i].lower.xyz, probes[i].upper.xyz - point);
+        w[i] = smoothstep(0.0, probes[i].center.w, min(edge.x, min(edge.y, edge.z)));
+    }
+    float coverage = 1.0 - (1.0 - w.x) * (1.0 - w.y);
+    w *= coverage / max(w.x + w.y, 1e-6);
+    vec4 local = vec4(0);
+    if (w.x > 0.0)
+    {
+        vec3 d = probeFrame.z > 1.0 ? projectedDirection(probes[0], point, ray) : ray;
+        local += w.x * textureLod(iblMaps[2], d, lod);
+    }
+    if (w.y > 0.0)
+    {
+        vec3 d = probeFrame.z > 1.0 ? projectedDirection(probes[1], point, ray) : ray;
+        local += w.y * textureLod(iblMaps[3], d, lod);
+    }
+    return local.rgb + globalLight * (1.0 - local.a);
+}
 #else
 layout(binding = 11) uniform sampler2D lampAtlas;
 #endif
@@ -216,6 +245,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
 #ifdef GLTF_IBL
         ambient = intensity * textureLod(iblMaps[0], environmentDirection(n), 0.0).rgb;
         reflection = intensity * textureLod(iblMaps[1], environmentDirection(r), lod).rgb;
+        reflection = localReflection(world, r, lod, reflection);
 #else
         ambient = intensity * textureLod(iblMaps[0], n, 0.0).rgb;
         reflection = intensity * streetReflection(world, r, lod);

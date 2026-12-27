@@ -1,6 +1,7 @@
 #pragma once
 
 #include "StaticScene.h"
+#include "Engine/Math/Cubemap.h"
 #include <bit>
 #include "InstancedScene.h"
 #include "Render/Vulkan/RenderScene.h"
@@ -210,6 +211,8 @@ namespace Eugenix::Vulkan::Tutorial
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
             surface.program.fragment = environment ? "BistroGltfIBL.frag" : "BistroGltf.frag";
+            if (environment)
+                EX_TRY(updateProbes(app, scene, sun, *environment));
             EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t tile)
             {
                 if (isShadow(pass))
@@ -474,7 +477,15 @@ namespace Eugenix::Vulkan::Tutorial
             }
             p.positionStep = vec4(1, 1, 1, environment ? environment->intensity : -1.f);
             if (environment)
-                p.probeFrame = vec4(std::cos(environment->yaw), std::sin(environment->yaw), 0, 0);
+            {
+                p.probeFrame = vec4(std::cos(environment->yaw), std::sin(environment->yaw), float(environment->mode), 0);
+                if (environment->mode != ProbeMode::Global)
+                    for (size_t i = 0; i < p.probes.size(); ++i)
+                    {
+                        const auto& box = environment->probes[i];
+                        p.probes[i] = {vec4(box.origin, box.fade), vec4(box.lower, 0), vec4(box.upper, 0)};
+                    }
+            }
             p.specularAA = 1.f;
 
             app.select(mesh);
@@ -533,10 +544,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             app.bindings = {.cube = lightingMap};
             if (environment)
-            {
-                app.bindings.cube = environment->brdf;
-                app.bindings.table = {environment->diffuse, environment->specular, environment->source, environment->source};
-            }
+                bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
@@ -565,6 +573,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> cameraDepth{{"BistroGltfDepth.vert", "BistroGltfBindlessShadow.frag"}};
 
 #include "SceneIndirect.inl"
+#include "SceneProbes.inl"
 
         Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
                                       bool depthOnly)

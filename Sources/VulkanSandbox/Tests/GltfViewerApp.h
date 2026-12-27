@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Tutorials/GltfScene.h"
+#include "Tutorials/ProbeRoom.h"
 #include <glm/gtc/packing.hpp>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -8,10 +9,13 @@ namespace Eugenix::Vulkan::Tutorial
     class GltfViewerApp final : public RasterLesson
     {
       public:
+        using ProbeMode = SceneRenderer::ProbeMode;
+
         struct Options
         {
             fs::path file, panorama;
-            bool ibl{}, hideSky{};
+            bool ibl{}, hideSky{}, probeRoom{};
+            std::optional<ProbeMode> probes;
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
@@ -34,7 +38,9 @@ namespace Eugenix::Vulkan::Tutorial
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
-            _ibl = options.ibl;
+            _room = options.probeRoom;
+            _ibl = options.ibl || _room || options.probes.has_value();
+            _environment.mode = options.probes.value_or(_room ? ProbeMode::Corrected : ProbeMode::Global);
             _showSky = !options.hideSky;
             _panorama = options.panorama;
             _environment.intensity = options.intensity;
@@ -107,8 +113,18 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Asset, "Empty glTF scene bounds");
 
             const auto fit = 2.f / length(bounds->box.extents);
-            const auto root = translate(scale(mat4(1), vec3(fit)), -bounds->box.center);
+            auto root = translate(scale(mat4(1), vec3(fit)), -bounds->box.center);
             _extents = bounds->box.extents * fit;
+            if (_room)
+            {
+                EX_TRY(addProbeRoom(*scene, root, _extents.y));
+                root = mat4(1.f);
+                _extents = {1.55f, 1.05f, 1.1f};
+                _environment.probes = {{
+                    {{-.61f, .05f, .52f}, {-1.5f, -.96f, -1.05f}, {.42f, 1.f, 1.2f}, .48f},
+                    {{ .61f, .05f, .52f}, {-.42f, -.96f, -1.05f}, {1.5f, 1.f, 1.2f}, .48f}
+                }};
+            }
             _camera = initialCamera();
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root));
@@ -128,6 +144,12 @@ namespace Eugenix::Vulkan::Tutorial
             _objectCount = _scene.objects.size();
             for (size_t i = 0; i < _treeSize; ++i)
                 _edits.push_back({_scene.graph[i].local});
+            if (_room)
+            {
+                _selected = 1; // Imported subject, independent of the static room.
+                _edits[_selected].dynamicCaster = true;
+                _scene.setDynamicCaster(_selected, true);
+            }
             EX_TRY(layoutGrid());
             _images = scene->images.size();
             std::printf("glTF scene | %zu nodes | %zu meshes | %zu instances | %zu materials | %zu images\n",
@@ -149,6 +171,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
                 _environment.ready = false;
+            _environment.invalidateProbes();
             _scene.invalidateShadowMap();
         }
 
@@ -167,6 +190,13 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF irradiance", _environment.diffuse);
                 list.add("glTF GGX prefilter", _environment.specular);
                 list.add("glTF BRDF lookup", _environment.brdf);
+            }
+            if (_environment.capture)
+            {
+                list.add("glTF local reflection 0", _environment.probes[0].filtered);
+                list.add("glTF local reflection 1", _environment.probes[1].filtered);
+                list.add("glTF probe capture", _environment.capture);
+                list.add("glTF probe shadow", _environment.shadow);
             }
             if (_scene.occlusion.pyramid)
             {
@@ -242,6 +272,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
                             _environment.panorama ? "HDR" : "studio", ++_bakes, _environment.intensity,
                             _yaw, _environment.specular->levels);
+            if (_ibl && _environment.mode != ProbeMode::Global && _environment.refreshed)
+                std::printf("glTF probes | %s | refreshed %u | captures %u/%u\n",
+                            _environment.mode == ProbeMode::Corrected ? "corrected" : "local",
+                            _environment.refreshed, _environment.probes[0].captures, _environment.probes[1].captures);
             const auto& stats = _scene.stats;
             if (_csm)
             {
@@ -374,8 +408,9 @@ namespace Eugenix::Vulkan::Tutorial
             const auto rotation = mat4_cast(quat(radians(edit.rotation)));
             const auto offset = translate(mat4(1), edit.translation);
             // The synthetic root rotates the fitted scene around its center, not the file origin.
-            const auto local = root ? scale(offset * rotation, edit.scaling) * edit.rest
-                                    : scale(offset * edit.rest * rotation, edit.scaling);
+            const bool fitted = root || (_room && id % _treeSize == 1);
+            const auto local = fitted ? scale(offset * rotation, edit.scaling) * edit.rest
+                                      : scale(offset * edit.rest * rotation, edit.scaling);
             graph.setLocal(id, placement * local);
             graph.setVisible(id, edit.visible && (!root || id == 0 || _grid));
         }
@@ -460,13 +495,13 @@ namespace Eugenix::Vulkan::Tutorial
             bool changed = ImGui::Checkbox("Visible", &edit.visible);
             ImGui::SameLine();
             ImGui::Checkbox("Spin Y", &_spin);
-            if (_scene.cacheShadows && _scene.splitShadows)
+            if ((_scene.cacheShadows && _scene.splitShadows) || (_ibl && _environment.mode != ProbeMode::Global))
             {
                 ImGui::SameLine();
                 if (ImGui::Checkbox("Dynamic caster", &edit.dynamicCaster))
                     _scene.setDynamicCaster(_selected, _spin || edit.dynamicCaster);
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Include descendants. Spin Y marks this subtree automatically while active.");
+                    ImGui::SetTooltip("Exclude this subtree from static probe captures. Spin Y does this automatically.");
             }
             changed |= ImGui::DragFloat3("Offset", value_ptr(edit.translation), .01f);
             changed |= ImGui::DragFloat3("Rotation", value_ptr(edit.rotation), .5f);
@@ -476,11 +511,39 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _spin = false;
                 edit = Edit{edit.rest};
-                _scene.setDynamicCaster(_selected, false);
+                edit.dynamicCaster = _room && _selected % _treeSize == 1;
+                _scene.setDynamicCaster(_selected, edit.dynamicCaster);
                 changed = true;
             }
             if (changed)
                 apply(_selected);
+        }
+
+        void probeControls()
+        {
+            int mode = int(_environment.mode);
+            if (ImGui::Combo("Reflections", &mode, "Global\0Local\0Box projected\0"))
+                _environment.mode = ProbeMode(mode);
+            if (_environment.mode == ProbeMode::Global)
+                return;
+
+            ImGui::TextDisabled("Probe captures   %u / %u", _environment.probes[0].captures,
+                                _environment.probes[1].captures);
+            if (ImGui::TreeNode("Probe settings"))
+            {
+                ImGui::Combo("Probe", &_probeIndex, "Left\0Right\0");
+                auto& box = _environment.probes[_probeIndex];
+                ImGui::DragFloat3("Origin", value_ptr(box.origin), .01f);
+                box.origin = clamp(box.origin, box.lower + .01f, box.upper - .01f);
+                ImGui::DragFloat3("Box min", value_ptr(box.lower), .01f);
+                ImGui::DragFloat3("Box max", value_ptr(box.upper), .01f);
+                box.lower = min(box.lower, box.origin - .01f);
+                box.upper = max(box.upper, box.origin + .01f);
+                ImGui::SliderFloat("Edge fade", &box.fade, .01f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::Button("Recapture both"))
+                    _environment.invalidateProbes();
+                ImGui::TreePop();
+            }
         }
 
         Result<> drawGui() override
@@ -624,7 +687,7 @@ namespace Eugenix::Vulkan::Tutorial
                 changed = ImGui::Checkbox("3 x 3 grid", &_grid);
                 ImGui::SameLine();
                 ImGui::Text("F9 Instancing %s", _stats.queue.autoInstance ? "on" : "off");
-                if (!changed && ImGui::CollapsingHeader("Scene graph", ImGuiTreeNodeFlags_DefaultOpen))
+                if (!changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
                 ImGui::BeginDisabled(!_canIBL);
@@ -635,6 +698,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("IBL intensity", &_environment.intensity, .01f, 4.f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                    probeControls();
                     ImGui::Checkbox("Environment sky", &_showSky);
                     if (_showSky)
                         ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -658,6 +722,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera initialCamera() const
         {
+            if (_room && !_grid && width() >= height())
+                return {{-.47f, .15f, 2.67f}, {0, 1, 0}, -80.f, -4.f, 2.f, .12f};
+
             // Fit the near side of the bounding box, including tall objects and portrait windows.
             const float aspect = float(width()) / height();
             const auto halfHeight = std::max(_extents.y, _extents.x / aspect);
@@ -678,7 +745,8 @@ namespace Eugenix::Vulkan::Tutorial
         float _lodPixels{}, _shadowTexels{};
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
-        bool _ibl{}, _showSky{}, _canIBL{};
+        bool _ibl{}, _showSky{}, _canIBL{}, _room{};
+        int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;
         uint32_t _bakes{};
         mat4 _skyRay{1};
