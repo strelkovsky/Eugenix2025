@@ -94,10 +94,10 @@ namespace Eugenix::Vulkan::Tutorial
             shadow.program.fragment = "BistroShadow.frag";
             surface.program.vertex = "Bistro.vert";
             surface.program.fragment = "BistroProbe.frag";
-            return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, bool depthOnly)
+            return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass)
             {
-                return depthOnly ? drawShadows(app, scene.view(), p, p.lightVP)
-                                 : draw(app, scene.view(), view, shadowMap, stats);
+                return pass == ScenePass::Shadow ? drawShadows(app, scene.view(), p, p.lightVP)
+                                                 : draw(app, scene.view(), view, shadowMap, stats);
             });
         }
 
@@ -116,6 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            scene.gpu.maxStorageRange = props.limits.maxStorageBufferRange;
             scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
             scene.gpuCulling = true;
@@ -133,7 +134,10 @@ namespace Eugenix::Vulkan::Tutorial
         {
             stats = {};
             EX_TRY(scene.update());
-            const auto bytes = 2 * scene.objects.size() * sizeof(InstancedScene::Transform);
+            prepareCulling(app, scene);
+            const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
+                                                       : 2 * scene.objects.size();
+            const auto bytes = capacity * sizeof(InstancedScene::Transform);
             if (!bytes)
                 return fail(ErrorKind::InvalidState, "No scene instances");
             if (!scene.stream || scene.stream->size() < bytes)
@@ -146,23 +150,24 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.ordered.reserve(2 * scene.objects.size());
             }
 
-            EX_TRY(cullInstances(app, scene, view, sun));
+            if (scene.stats.indirect)
+                EX_TRY(cullInstances(app, scene, view, sun));
             stats.triangles = stats.visibleTriangles = scene.stats.triangles;
             shadow.program.vertex = "BistroGltfShadow.vert";
             shadow.program.fragment = "BistroGltfShadow.frag";
             surface.program.vertex = "BistroGltf.vert";
             surface.program.fragment = "BistroGltf.frag";
-            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, bool depthOnly)
+            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass)
             {
-                if (depthOnly)
+                if (pass == ScenePass::Shadow)
                     shadow.params = p;
-                return drawInstances(app, scene, view, shadowMap, stats, depthOnly);
-            }));
+                return drawInstances(app, scene, view, shadowMap, stats, pass);
+            }, scene.stats.temporal ? &scene : nullptr));
 
-            // GPU writes the first two slices. CPU-sorted transparent objects occupy the disjoint tail.
+            // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
             {
-                const auto offset = scene.stats.indirect ? 2 * scene.gpu.nodes.size() : 0;
+                const auto offset = scene.stats.indirect ? scene.streamTail() : 0;
                 const auto stride = sizeof(InstancedScene::Transform);
                 EX_TRY(scene.stream->write(scene.ordered.data(), scene.ordered.size() * stride, offset * stride));
             }
@@ -298,8 +303,10 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        enum class ScenePass { Shadow, Early, Camera };
+
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
-                               const Sun& sun, Texture* shadowMap, auto record)
+                               const Sun& sun, Texture* shadowMap, auto record, InstancedScene* temporal = nullptr)
         {
             Params p{};
             p.vp = view.stableVP;
@@ -313,18 +320,34 @@ namespace Eugenix::Vulkan::Tutorial
             app.select(mesh);
             app.bindings = {};
             app.begin({}, shadowMap);
-            auto casters = record(p, true);
+            auto casters = record(p, ScenePass::Shadow);
             app.end();
             if (!casters)
                 return casters;
             app.sample(shadowMap);
 
             app.bindings = {.cube = shadowMap};
-            app.start();
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
-            auto rendered = record(p, false);
+            if (temporal)
+            {
+                auto* depth = temporal->occlusion.depth;
+                app.begin({app.color}, depth);
+                auto early = record(p, ScenePass::Early);
+                app.end();
+                if (!early)
+                    return early;
+
+                EX_TRY(cullLate(app, *temporal));
+                app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
+                            VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+                app.begin({app.color}, depth, true);
+            }
+            else
+                app.start();
+            auto rendered = record(p, ScenePass::Camera);
             app.end();
             return rendered;
         }
@@ -354,8 +377,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
         Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
-                               Texture* shadowMap, SceneDrawStats& stats, bool depthOnly)
+                               Texture* shadowMap, SceneDrawStats& stats, ScenePass stage)
         {
+            const bool depthOnly = stage == ScenePass::Shadow;
             auto& pass = depthOnly ? shadow : surface;
             app.use(pass);
             app.bindings.instances = scene.stream;
@@ -364,13 +388,13 @@ namespace Eugenix::Vulkan::Tutorial
             const bool indirect = scene.stats.indirect;
             if (indirect)
             {
-                EX_TRY(drawIndirect(app, scene, shadowMap, stats, depthOnly));
-                if (depthOnly || scene.gpu.transparent.empty())
+                EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage));
+                if (stage != ScenePass::Camera || scene.gpu.transparent.empty())
                     return {};
             }
 
             const auto& objects = indirect ? scene.gpu.transparent : scene.objects;
-            const auto offset = indirect ? uint32_t(2 * scene.gpu.nodes.size()) : 0u;
+            const auto offset = indirect ? scene.streamTail() : 0u;
             const auto frustum = depthOnly ? Render::QueueFrustum(pass.params.lightVP, Math::Frustum::NearZO, true)
                                            : Render::QueueFrustum(view.stableVP, Math::Frustum::NearNO,
                                                                   queueStats.frustumCulling, &app._queueDebug);

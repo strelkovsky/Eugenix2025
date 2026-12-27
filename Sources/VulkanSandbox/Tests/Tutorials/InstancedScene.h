@@ -45,6 +45,8 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t commands{}, triangles{};
             uint32_t cameraCommands{}, shadowCommands{};
             uint32_t depthInstances{}, occluded{};
+            uint32_t early{}, late{}, lateCommands{};
+            bool temporal{}, seeded{};
             bool indirect{}, feedback{}, bindless{}, hiZ{};
         } stats;
 
@@ -58,10 +60,11 @@ namespace Eugenix::Vulkan::Tutorial
         void resetOcclusionTargets()
         {
             occlusion = {};
+            gpu.historyValid = false;
             gpu.completed = {};
         }
 
-        bool gpuCulling{}, bindless{}, hiZ{};
+        bool gpuCulling{}, bindless{}, hiZ{}, temporalHiZ{};
         bool supportsHiZ() const { return gpu.depthPyramid && supportsBindless(); }
         bool supportsBindless() const { return gpu.materialTable != nullptr; }
         bool supportsGpuCulling() const { return gpu.maxGroups != 0; }
@@ -71,6 +74,8 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         friend class SceneRenderer;
+
+        uint32_t streamTail() const { return (stats.temporal ? 4u : 2u) * uint32_t(gpu.nodes.size()); }
 
         struct alignas(16) Batch
         {
@@ -86,13 +91,17 @@ namespace Eugenix::Vulkan::Tutorial
         {
             struct Slot
             {
-                bool ready{}, culling{}, bindless{}, hiZ{};
+                bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
                 uint32_t active{};
             };
 
             size_t objectCount{};
             Render::RenderQueueRuns submitted, ordered;
             uint32_t maxGroups{}, maxDraws{};
+            VkDeviceSize maxStorageRange{};
+            Buffer* history{}; // Persistent across frame slots, accessed only on the graphics queue.
+            bool historyValid{};
+            DynamicUniformSlice constants{};
             Buffer* groups{};
             Buffer* input{};
             Buffer* commands{};
@@ -107,7 +116,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
         } gpu;
 
-        // Separate slices in the current frame buffer for the two different visibility lists.
+        // Shadow and camera lists, plus late list and original candidates in temporal mode.
+        // CPU-sorted transparent instances always follow the GPU slices.
         Buffer* stream{};
         std::vector<Transform> transforms;
         std::vector<uint64_t> revisions;

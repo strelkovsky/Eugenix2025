@@ -10,14 +10,15 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
-            bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{};
+            bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
 
         GltfViewerApp(const char* title, int frames) : GltfViewerApp(title, frames, Options{}) {}
 
         GltfViewerApp(const char* title, int frames, const Options& options)
             : RasterLesson(title, frames), _grid(options.grid), _spin(options.spin),
-              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless), _requestHiZ(options.hiZ),
+              _cpuCulling(options.cpuCulling), _noBindless(options.noBindless), _requestHiZ(options.hiZ || options.temporalHiZ),
+              _requestTemporal(options.temporalHiZ),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -65,6 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
+            _scene.temporalHiZ = _requestTemporal;
             _scene.hiZ = _requestHiZ && _scene.supportsHiZ();
             if (_cpuCulling)
                 _scene.gpuCulling = false;
@@ -92,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_scene.occlusion.pyramid)
             {
-                list.add("glTF depth prepass", _scene.occlusion.depth);
+                list.add(_scene.stats.temporal ? "glTF camera depth" : "glTF depth prepass", _scene.occlusion.depth);
                 list.add("glTF Hi-Z pyramid", _scene.occlusion.pyramid);
             }
         }
@@ -120,7 +122,13 @@ namespace Eugenix::Vulkan::Tutorial
             clearColor(0, 0, 0, 0);
             EX_TRY(_renderer.forward(*this, _scene, view, {sun, light}, _shadow, _draws));
             const auto& stats = _scene.stats;
-            if (!_reported && (!stats.indirect || stats.feedback))
+            if (stats.temporal && stats.feedback && stats.late && !_reportedLate)
+            {
+                std::printf("glTF disocclusion | early %u | late %u | commands %u\n",
+                            stats.early, stats.late, stats.lateCommands);
+                _reportedLate = true;
+            }
+            if (!_reported && (!stats.indirect || (stats.feedback && !stats.seeded)))
             {
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
@@ -131,6 +139,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF Hi-Z | supported %d | enabled %d | occluded %u/%u | levels %u\n",
                             int(_scene.supportsHiZ()), int(stats.hiZ), stats.occluded, stats.depthInstances,
                             stats.hiZ ? _scene.occlusion.pyramid->levels : 0u);
+                if (stats.temporal)
+                    std::printf("glTF temporal | early %u | late %u | late commands %u\n",
+                                stats.early, stats.late, stats.lateCommands);
                 std::printf("glTF draws | camera %u/%u | shadow %u/%u\n",
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
@@ -293,17 +304,27 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::SameLine();
                 ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.bindless || !_scene.supportsHiZ());
                 ImGui::Checkbox("Hi-Z", &_scene.hiZ);
+                ImGui::SameLine();
+                ImGui::BeginDisabled(!_scene.hiZ);
+                ImGui::Checkbox("Temporal", &_scene.temporalHiZ);
+                ImGui::EndDisabled();
                 ImGui::EndDisabled();
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Extra depth pass and mip reduction. Compare GPU time with Hi-Z off.");
-                if (stats.hiZ && stats.feedback)
+                    ImGui::SetTooltip("Draw previous survivors first, then recover newly visible objects using current depth.");
+                if (stats.temporal && stats.feedback)
+                    ImGui::Text("Early %u   late %u   skipped %u/%u", stats.early, stats.late,
+                                stats.occluded, stats.depthInstances);
+                else if (stats.hiZ && stats.feedback)
                     ImGui::Text("Hi-Z   occluded %u/%u   depth draws 1", stats.occluded, stats.depthInstances);
                 else if (_scene.hiZ && !stats.hiZ)
                     ImGui::TextDisabled("Hi-Z needs bindless and frustum culling");
                 if (stats.bindless)
                 {
                     ImGui::Text("Indirect Count   %u maps", textureTable.size);
-                    if (stats.feedback)
+                    if (stats.temporal && stats.feedback)
+                        ImGui::Text("Commands   early %u   late %u   shadow %u", stats.cameraCommands,
+                                    stats.lateCommands, stats.shadowCommands);
+                    else if (stats.feedback)
                         ImGui::Text("Commands   camera %u/%u   shadow %u/%u", stats.cameraCommands, stats.commands,
                                     stats.shadowCommands, stats.commands);
                 }
@@ -345,7 +366,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {{0, 0, std::max(4.65f, distance)}, {0, 1, 0}, -90.f, 0.f, 2.f, .12f};
         }
 
-        bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _reported{};
+        bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

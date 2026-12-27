@@ -6,10 +6,20 @@ layout(local_size_x = 64) in;
 #include "BistroGltfCommands.glsl"
 #include "BistroGltfTransform.glsl"
 
-layout(std430, binding = 1) readonly buffer Source { Transform candidates[]; };
 layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
-layout(std430, binding = 3) writeonly buffer OutputStream { Transform visible[]; };
 layout(std430, binding = 4) writeonly buffer Indirect { Command commands[]; };
+
+#ifdef TEMPORAL
+// Four disjoint slices: shadow, early, late, CPU input. History is indexed before compaction.
+layout(std430, binding = 1) buffer Stream { Transform instances[]; };
+layout(std430, binding = 3) buffer Visibility { uint history[]; };
+#ifdef LATE
+#include "BistroGltfHiZ.glsl"
+#endif
+#else
+layout(std430, binding = 1) readonly buffer Source { Transform candidates[]; };
+layout(std430, binding = 3) writeonly buffer OutputStream { Transform visible[]; };
+#endif
 
 bool intersects(Batch batch, Transform t, uint view)
 {
@@ -31,7 +41,12 @@ bool intersects(Batch batch, Transform t, uint view)
 void main()
 {
     uint group = gl_WorkGroupID.x;
+#ifdef LATE
+    const uint view = 2;
+    uint frustumCount = 0;
+#else
     uint view = gl_WorkGroupID.y;
+#endif
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];
     uint first = view * config.x + batch.range.x;
@@ -39,16 +54,46 @@ void main()
     for (uint base = 0; base < batch.range.y; base += 64)
     {
         uint index = batch.range.x + base + lane;
-        bool keep = base + lane < batch.range.y && intersects(batch, candidates[index], view);
+        bool valid = base + lane < batch.range.y;
+        Transform t;
+        if (valid)
+#ifdef TEMPORAL
+            t = instances[3 * config.x + index];
+#else
+            t = candidates[index];
+#endif
+        bool keep = valid && intersects(batch, t, min(view, 1u));
+#ifdef LATE
+        compactIndex(keep, frustumCount);
+        if (valid)
+        {
+            // Retest early objects too, so newly covered objects leave next frame's early list.
+            bool early = resetHistory || history[index] != 0;
+            bool nextVisible = keep && !occluded(batch, t);
+            history[index] = nextVisible ? 1u : 0u;
+            keep = nextVisible && !early;
+        }
+#elif defined(TEMPORAL)
+        if (view == 1 && keep && !resetHistory)
+            keep = history[index] != 0;
+#endif
         uint target = first + compactIndex(keep, count);
         if (keep)
         {
-            Transform t = candidates[index];
             t.materialIndex = batch.materialIndex;
+#ifdef TEMPORAL
+            instances[target] = t;
+#else
             visible[target] = t;
+#endif
         }
     }
 
+#ifdef LATE
+    // The last slice records the pre-occlusion population for delayed CPU statistics only.
+    if (lane == 0)
+        commands[3 * config.y + group] = Command(0, frustumCount, 0, 0, 0);
+#endif
     // Always replace the whole command, including an empty batch after a camera cut.
     if (lane == 0)
         commands[view * config.y + group] = Command(batch.range.w, count, batch.range.z, 0, first);

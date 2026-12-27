@@ -115,6 +115,9 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         if hiz:
             status = next(line for line in log.splitlines() if "glTF Hi-Z |" in line)
             print(status, flush=True)
+            for line in log.splitlines():
+                if "glTF temporal |" in line or "glTF disocclusion |" in line:
+                    print(line, flush=True)
             if "supported 1" in status:
                 expected += ("glTF Hi-Z | supported 1 | enabled 1", *hiz)
         if process.returncode or any(item not in log for item in (scene, *expected)):
@@ -137,7 +140,12 @@ def check_instancing(exe, path):
     delta = difference(exe, animated, separate, path.parent / "instances.png", 0, 15)
     if delta["changed"]:
         raise RuntimeError(f"Instanced and individual draws differ: {delta}")
-    print("18 instances, 1 draw per pass, animated frames match", flush=True)
+    temporal = render(exe, path, variant="-spin-temporal", commands=1,
+                      options=("--grid", "--spin", "--temporal-hiz", "--frames-in-flight", "2"),
+                      hiz=("glTF temporal | early 18 | late 0",))
+    if difference(exe, temporal, separate, path.parent / "spin-temporal.png", 0, 15)["changed"]:
+        raise RuntimeError("Animated transforms differ after temporal culling")
+    print("18 animated instances match with direct, instanced and temporal rendering", flush=True)
 
 
 def check_culling(exe, folder):
@@ -173,6 +181,10 @@ def check_culling(exe, folder):
                  options=(*args, "--frames-in-flight", "2"))
     if difference(exe, cpu, cut, folder / "cut.png", 0, 15)["changed"]:
         raise RuntimeError("Stale indirect command after a camera cut")
+    temporal = render(exe, path, variant="-temporal-cut", instances=99, commands=1,
+                      options=(*args, "--temporal-hiz", "--frames-in-flight", "2"))
+    if difference(exe, cpu, temporal, folder / "empty-temporal.png", 0, 15)["changed"]:
+        raise RuntimeError("Temporal commands survived a cut to an empty frustum")
 
 
 def check_bindless(exe, folder):
@@ -253,8 +265,34 @@ def check_occlusion(exe, folder):
         delta = difference(exe, baseline, gpu, folder / f"{mode}-diff.png", 0, 15)
         if delta["changed"]:
             raise RuntimeError(f"Hi-Z changed visible pixels ({mode}): {delta}")
+        temporal = render(exe, path, meshes=3, instances=73, commands=3, variant=f"-{mode}-temporal",
+                          options=(*args, "--temporal-hiz", "--frames-in-flight", "2"),
+                          hiz=(f"glTF temporal | early {73 - hidden} | late 0 | late commands 0",
+                               f"occluded {hidden}/73", f"camera 2/{73 - hidden} | shadow 1/73"))
+        delta = difference(exe, baseline, temporal, folder / f"{mode}-temporal-diff.png", 0, 15)
+        if delta["changed"]:
+            raise RuntimeError(f"Temporal Hi-Z changed visible pixels ({mode}): {delta}")
         if mode == "solid":
             initial = gpu
+            fallback = render(exe, path, meshes=3, instances=73, commands=3, variant="-fallback",
+                              options=("--temporal-hiz", "--no-bindless"),
+                              expected=("| enabled 0 | occluded 0/0",))
+            if difference(exe, baseline, fallback, folder / "fallback-diff.png", 0, 15)["changed"]:
+                raise RuntimeError("Temporal Hi-Z fallback changed the image")
+            # Keep the first view for both slots, then move without a cut. Capture while revealing
+            # instances inside the second 64-lane block and a previously empty material batch.
+            pan = folder / "reveal.cam"
+            pan.write_text("EugenixCamera 1 84 4\n0 0 0 4.65 -90 0 0 1\n.066 0 0 4.65 -90 0 0 0\n"
+                           ".14 3 0 3 -135 0 0 0\n1 3 0 3 -135 0 0 0\n")
+            motion = ("--camera-play", pan, "--fps", "60")
+            reference = render(exe, path, meshes=3, instances=73, variant="-pan", options=motion)
+            for slots in ("1", "2"):
+                recovered = render(exe, path, meshes=3, instances=73, commands=3, variant=f"-pan{slots}",
+                                   options=(*motion, "--temporal-hiz", "--frames-in-flight", slots),
+                                   hiz=("glTF disocclusion |",))
+                delta = difference(exe, reference, recovered, folder / f"pan{slots}-diff.png", 0, 15)
+                if delta["changed"]:
+                    raise RuntimeError(f"Missing newly visible geometry with {slots} frame slots: {delta}")
         elif difference(exe, initial, gpu, folder / f"{mode}-motion.png", 0, 15)["changed"] < 1000:
             raise RuntimeError(f"Expected visible change after {mode}")
 
@@ -279,6 +317,10 @@ def check_mixed(exe, folder):
                  options=("--hiz",), multi_draw="camera 2/3 | shadow 1/2")
     if difference(exe, cpu, gpu, folder / "mixed-diff.png", 0, 15)["changed"]:
         raise RuntimeError("Transparent tail or multi-draw differs from CPU")
+    temporal = render(exe, path, variant="-temporal", meshes=3, materials=2, instances=3, commands=2,
+                      options=("--temporal-hiz",), hiz=("camera 3/3 | shadow 1/2",))
+    if difference(exe, cpu, temporal, folder / "mixed-temporal-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("Transparent tail after late rendering differs from CPU")
 
 
 if __name__ == "__main__":

@@ -399,7 +399,7 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--grid" || key == "--spin" || key == "--no-instancing" || key == "--cpu-culling" ||
-            key == "--no-bindless" || key == "--hiz")
+            key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz")
         {
             if (!test || test->key != "84")
             {
@@ -412,6 +412,7 @@ int main(int argc, char** argv)
             TestRunner::viewer.cpuCulling |= key == "--cpu-culling";
             TestRunner::viewer.noBindless |= key == "--no-bindless";
             TestRunner::viewer.hiZ |= key == "--hiz";
+            TestRunner::viewer.temporalHiZ |= key == "--temporal-hiz";
             continue;
         }
         if (key == "--sync" || key == "--sync-pairs")

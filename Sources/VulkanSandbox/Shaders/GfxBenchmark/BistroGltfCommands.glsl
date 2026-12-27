@@ -20,6 +20,12 @@ layout(std140, binding = 0) uniform Cull
     mat4 cameraVP;
 };
 
+layout(push_constant) uniform CullPass
+{
+    layout(offset = 96) ivec4 mode; // Push::mode, x: 0 regular, 1 early, 2 late
+};
+#define resetHistory (mode.y != 0)
+
 // Both passes compact blocks of 64 lanes in source order without subgroup size assumptions.
 shared uint masks[2];
 

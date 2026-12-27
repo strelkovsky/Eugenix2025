@@ -5,15 +5,15 @@
 layout(local_size_x = 64) in;
 layout(std430, binding = 1) readonly buffer Source { Command inputDraws[]; };
 layout(std430, binding = 2) writeonly buffer Compacted { Command draws[]; };
-layout(std430, binding = 3) writeonly buffer Counts { uint counts[2]; };
+layout(std430, binding = 3) writeonly buffer Counts { uint counts[]; };
 
 void main()
 {
-    uint view = gl_WorkGroupID.y;
+    uint view = mode.x == 2 ? 2 : gl_WorkGroupID.y;
     uint lane = gl_LocalInvocationID.x;
     uint first = view * config.y;
-    // With Hi-Z the third slice holds the filtered camera commands. Shadows always use slice zero.
-    uint source = view == 1 && config.z != 0 ? 2 * config.y : first;
+    // Only the full prepass redirects the camera. Temporal passes keep separate early and late lists.
+    uint source = mode.x == 0 && view == 1 && config.z != 0 ? 2 * config.y : first;
     uint count = 0;
     for (uint base = 0; base < config.y; base += 64)
     {
@@ -24,7 +24,7 @@ void main()
             draws[target] = inputDraws[index];
     }
 
-    // Replace both counters on every dispatch, even if a camera cut hides the entire scene.
+    // Replace the counter on every dispatch, even if a camera cut hides the entire scene.
     if (lane == 0)
         counts[view] = count;
 }
