@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file, panorama;
-            bool ibl{}, hideSky{}, probeRoom{};
+            bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             std::optional<ProbeMode> probes;
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
@@ -39,7 +39,9 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
-            _ibl = options.ibl || _room || options.probes.has_value();
+            _ssr = options.ssr || options.ssrView;
+            _reflections.showConfidence = options.ssrView;
+            _ibl = options.ibl || _room || options.probes.has_value() || _ssr;
             _environment.mode = options.probes.value_or(_room ? ProbeMode::Corrected : ProbeMode::Global);
             _showSky = !options.hideSky;
             _panorama = options.panorama;
@@ -84,6 +86,9 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareSample() override
         {
             _canIBL = SceneRenderer::supportsIBL(*this);
+            _canSSR = _canIBL && SceneRenderer::supportsDepthPyramid(*this);
+            if (_ssr && !_canSSR)
+                return fail(ErrorKind::Unsupported, "SSR requires IBL and an R32F depth pyramid");
             if (_ibl && !_canIBL)
                 return fail(ErrorKind::Unsupported, "IBL requires graphics queue compute and filterable RGBA16F storage");
             if (!_panorama.empty())
@@ -162,6 +167,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> resizeSample() override
         {
             _scene.resetOcclusionTargets();
+            _reflections.targets = {};
             _atlas = nullptr;
             return {};
         }
@@ -198,6 +204,16 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF probe capture", _environment.capture);
                 list.add("glTF probe shadow", _environment.shadow);
             }
+            if (_ibl && _ssr && _reflections.targets.resolved)
+            {
+                const auto& t = _reflections.targets;
+                list.add("glTF SSR depth", _scene.stats.temporal ? _scene.occlusion.depth : t.depth);
+                list.add("glTF SSR min depth", t.pyramid);
+                list.add("glTF SSR response", t.response);
+                list.add("glTF SSR normals", t.normals);
+                list.add("glTF SSR specular", t.specular);
+                list.add("glTF SSR resolved", t.resolved);
+            }
             if (_scene.occlusion.pyramid)
             {
                 list.add(_scene.stats.temporal ? "glTF camera depth" : "glTF depth prepass", _scene.occlusion.depth);
@@ -230,7 +246,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _spinning = _selected;
             }
 
-            const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), .02f, 100.f);
+            const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, 100.f);
             const auto camera = _camera.CalculateViewMatrix();
             const SceneView view{.stableVP = projection * camera,
                                  .eye = _camera.getCameraPosition(),
@@ -267,7 +283,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _skyRay = rotate(mat4(1), _environment.yaw, vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             }
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
-                                     _ibl ? &_environment : nullptr));
+                                     _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr));
             if (bake)
                 std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
                             _environment.panorama ? "HDR" : "studio", ++_bakes, _environment.intensity,
@@ -329,6 +345,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
+                if (_ibl && _ssr)
+                    std::printf("glTF SSR | %s | min depth levels %u | distance %.2f | thickness %.3f\n",
+                                _reflections.showConfidence ? "confidence" : "resolve", _reflections.targets.pyramid->levels,
+                                _reflections.maxDistance, _reflections.thickness);
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
                             int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
@@ -699,6 +719,18 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("IBL yaw", &_yaw, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                     probeControls();
+                    ImGui::BeginDisabled(!_canSSR);
+                    ImGui::Checkbox("Screen space reflections", &_ssr);
+                    if (_ssr && ImGui::TreeNode("SSR settings"))
+                    {
+                        ImGui::SliderFloat("Ray distance", &_reflections.maxDistance, .1f, 10.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Thickness", &_reflections.thickness, .002f, .1f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Checkbox("Show confidence", &_reflections.showConfidence);
+                        ImGui::TreePop();
+                    }
+                    ImGui::EndDisabled();
                     ImGui::Checkbox("Environment sky", &_showSky);
                     if (_showSky)
                         ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -745,6 +777,8 @@ namespace Eugenix::Vulkan::Tutorial
         float _lodPixels{}, _shadowTexels{};
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
+        SceneRenderer::ScreenReflections _reflections;
+        bool _ssr{}, _canSSR{};
         bool _ibl{}, _showSky{}, _canIBL{}, _room{};
         int _probeIndex{};
         float _yaw{}, _skyBlur = .22f;

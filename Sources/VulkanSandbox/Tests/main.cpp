@@ -402,7 +402,7 @@ int main(int argc, char** argv)
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
-            key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room")
+            key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view")
         {
             if (!test || test->key != "84")
             {
@@ -412,6 +412,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
             TestRunner::viewer.probeRoom |= key == "--probe-room";
+            TestRunner::viewer.ssr |= key == "--ssr";
+            TestRunner::viewer.ssrView |= key == "--ssr-view";
             TestRunner::viewer.grid |= key == "--grid";
             TestRunner::viewer.spin |= key == "--spin";
             TestRunner::viewer.shadowCache |= key == "--shadow-cache" || key == "--shadow-split";

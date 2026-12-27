@@ -115,6 +115,9 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
         if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
+        if "--ssr" in options or "--ssr-view" in options:
+            view = "confidence" if "--ssr-view" in options else "resolve"
+            expected += (f"glTF SSR | {view} | min depth levels 7",)
         if "--probes" in options:
             mode = options[options.index("--probes") + 1]
             if log.count("glTF probes |") != int(mode != "global"):
@@ -643,10 +646,15 @@ def check_ibl(exe, folder):
     print("Studio and HDR lighting, rotation, intensity, sky and transparent tail passed", flush=True)
 
 
-def check_probes(exe, folder):
-    path = folder / "mixed.gltf"
+def probe_camera(folder):
     camera = folder / "probe.cam"
     camera.write_text("EugenixCamera 1 84 2\n0 -.47 .15 2.67 -80 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    return camera
+
+
+def check_probes(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
 
     def capture(tag, mode, *args, room=True):
         options = ("--probes", mode, "--fps", "60", "--camera-play", camera, *args)
@@ -680,6 +688,40 @@ def check_probes(exe, folder):
     if delta(empty, reference, "fallback"):
         raise RuntimeError("Empty local probes lost the global environment")
     print("Local reflections, box projection, static capture reuse and global fallback passed", flush=True)
+
+
+def check_ssr(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = probe_camera(folder)
+
+    def capture(tag, *args, room=True):
+        options = ("--fps", "60", "--camera-play", camera, "--probes", "corrected", *args)
+        if room:
+            options += ("--probe-room",)
+        return render(exe, path, variant="-ssr-" + tag, options=options, frame=19,
+                      meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"ssr-{name}-diff.png", 0, 15)["changed"]
+
+    probes = capture("fallback")
+    resolved = capture("resolved", "--ssr")
+    confidence = capture("confidence", "--ssr-view")
+    if delta(probes, resolved, "resolve") < 100 or delta(resolved, confidence, "view") < 100:
+        raise RuntimeError("Missing screen reflections or confidence view")
+    for option in ("--cpu-culling", "--no-bindless", "--hiz", "--temporal-hiz"):
+        if delta(resolved, capture(option, "--ssr", option), option):
+            raise RuntimeError(f"Screen reflections differ with {option}")
+
+    # The fixture has only rough surfaces and a BLEND tail. No valid receiver means
+    # bit-identical global coverage and sorted transparency after the compute pass.
+    rough = capture("rough", room=False)
+    if delta(rough, capture("skip", "--ssr", room=False), "skip"):
+        raise RuntimeError("SSR changed a rough material, transparency or the sky")
+    black = capture("no-hits", "--ssr-view", room=False)
+    if delta(black, confidence, "confidence") < 100:
+        raise RuntimeError("No reflective pixels in the SSR confidence view")
+    print("SSR hits, rough fallback, transparent tail and CPU/GPU equivalence passed", flush=True)
 
 
 def check_mixed(exe, folder):
@@ -727,6 +769,7 @@ if __name__ == "__main__":
         check_mixed(exe, folder)
         check_ibl(exe, folder)
         check_probes(exe, folder)
+        check_ssr(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

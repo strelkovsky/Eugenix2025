@@ -21,19 +21,24 @@ layout(location = 0) out vec4 baseRoughness;
 layout(location = 1) out vec4 surfaceNormals;
 layout(location = 2) out vec4 emissionMetal;
 
-void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags, float reliefVisibility)
+void storeNormals(vec3 n, vec3 g)
 {
     // Keep ten bits per component for reflections. Shadow bias only needs six.
     // Even divisors preserve zero exactly on axis-aligned facades and window panes.
     uvec2 shading = uvec2(round(octEncode(n) * 1022.0));
     uvec2 geometric = uvec2(round(octEncode(g) * 62.0));
     uvec2 high = (geometric << 2) | (shading >> 8);
+    surfaceNormals = vec4(shading & 255u, high) / 255.0;
+}
+
+void storeSurface(vec3 base, vec2 rm, vec3 n, vec3 g, vec3 emissive, vec2 flags, float reliefVisibility)
+{
+    storeNormals(n, g);
     // Bistro material classes: 0 ordinary, 1 foliage, 2 glass, 3 shadowed relief.
     // Relief never emits, so its red channel can carry linear sun visibility.
     uint kind = reliefVisibility < 1.0 ? 3u : uint(flags.x) | (uint(flags.y) << 1);
     uint bits = uint(round(rm.y * 63.0)) | (kind << 6);
     baseRoughness = vec4(sqrt(base), rm.x);
-    surfaceNormals = vec4(shading & 255u, high) / 255.0;
     vec3 encoded = kind == 3u ? vec3(reliefVisibility, 0, 0) : sqrt(emissive);
     emissionMetal = vec4(encoded, float(bits) / 255.0);
 }

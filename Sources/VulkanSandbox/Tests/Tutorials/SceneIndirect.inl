@@ -86,38 +86,32 @@ void buildBatches(InstancedScene& scene)
     gpu.ordered = plan.ordered;
 }
 
-Result<> prepareDepthPyramid(RasterLesson& app, InstancedScene& scene)
+// Hi-Z rejects against the farthest surface. SSR walks the nearest depth of the final camera pass.
+static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool reflections)
 {
-    auto& targets = scene.occlusion;
     const auto size = app.extent;
-    if (!targets.pyramid)
-    {
-        EX_ASSIGN(targets.depth, app.texture(size, VK_FORMAT_D32_SFLOAT));
-        const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
-        const auto levels = std::bit_width(std::max(half.width, half.height));
-        targets.pyramid = &app.images.emplace_back();
-        EX_TRY(targets.pyramid->init(app._device, app._deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT,
-                                     1, VK_SAMPLE_COUNT_1_BIT, levels, app.imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
-        targets.pyramid->nearest = true;
-    }
-
+    const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
+    const uint32_t levels = std::bit_width(std::max(half.width, half.height));
+    pyramid = &app.images.emplace_back();
+    EX_TRY(pyramid->init(app._device, app._deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT,
+                         1, VK_SAMPLE_COUNT_1_BIT, reflections ? std::min(7u, levels) : levels,
+                         app.imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
+    pyramid->nearest = true;
     return {};
 }
 
-Result<> buildDepthPyramid(RasterLesson& app, InstancedScene& scene)
+static Result<> buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* pyramid, bool reflections)
 {
-    auto& targets = scene.occlusion;
-    app.sample(targets.depth);
-
-    auto* pyramid = targets.pyramid;
+    app.sample(depth);
     pyramid->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
     for (uint32_t level = 0; level < pyramid->levels; ++level)
     {
-        Inputs reduce{.textures = {level ? pyramid : targets.depth}, .output = pyramid, .outputLevel = level,
+        Inputs reduce{.textures = {level ? pyramid : depth}, .output = pyramid, .outputLevel = level,
                       .inputMip = level ? level - 1 : VK_REMAINING_MIP_LEVELS, .sync = ComputeSync::SampleNextMip};
         const auto width = std::max(1u, pyramid->extent.width >> level);
         const auto height = std::max(1u, pyramid->extent.height >> level);
-        EX_TRY(app.dispatch("BistroReduce.comp", reduce, {}, (width + 7) / 8, (height + 7) / 8));
+        EX_TRY(app.dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp", reduce, {},
+                            (width + 7) / 8, (height + 7) / 8));
     }
     app.sample(pyramid);
 
@@ -151,7 +145,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneVie
     app.end();
     if (!bound)
         return bound;
-    EX_TRY(buildDepthPyramid(app, scene));
+    EX_TRY(buildDepthPyramid(app, scene.occlusion.depth, scene.occlusion.pyramid, false));
 
     // Reuse the command allocation with a disjoint output slice. Publish both prior accesses
     // because set 0 exposes the entire allocation to the shader.
@@ -182,7 +176,7 @@ Result<> cullLate(RasterLesson& app, InstancedScene& scene)
 {
     using Access = PassInspector::Access;
     auto& gpu = scene.gpu;
-    EX_TRY(buildDepthPyramid(app, scene));
+    EX_TRY(buildDepthPyramid(app, scene.occlusion.depth, scene.occlusion.pyramid, false));
 
     // The entire stream and command allocations are bound in both passes. Finish early reads
     // before appending late instances, replacing history and compacting the third command list.
@@ -292,8 +286,11 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         gpu.historyValid = false;
     if (!scene.stats.smoothLod || app._cameraCut)
         gpu.lodValid = false;
-    if (scene.stats.hiZ)
-        EX_TRY(prepareDepthPyramid(app, scene));
+    if (scene.stats.hiZ && !scene.occlusion.pyramid)
+    {
+        EX_ASSIGN(scene.occlusion.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_TRY(allocatePyramid(app, scene.occlusion.pyramid, false));
+    }
     if (temporal && (!gpu.history || gpu.history->size() < candidates * sizeof(uint32_t)))
     {
         EX_ASSIGN(gpu.history, app.storage(candidates * sizeof(uint32_t)));
@@ -589,7 +586,7 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
                       SceneDrawStats& stats, ScenePass stage, uint32_t tile)
 {
     const bool depthOnly = isShadow(stage);
-    const bool late = scene.stats.temporal && stage == ScenePass::Camera;
+    const bool late = scene.stats.temporal && !depthOnly && stage != ScenePass::Early;
     const VkDeviceSize view = depthOnly ? scene.stats.shadowView(tile, stage == ScenePass::StaticShadow)
                                         : late ? 2 : 1;
     auto& gpu = scene.gpu;
@@ -601,6 +598,7 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         auto program = depthOnly ? shadow.program : surface.program;
         program.vertex = depthOnly ? "BistroGltfBindlessShadow.vert" : "BistroGltfBindless.vert";
         program.fragment = depthOnly ? "BistroGltfBindlessShadow.frag" :
+                           surface.program.fragment == "BistroGltfSSR.frag" ? "BistroGltfBindlessSSR.frag" :
                            surface.params.positionStep.w > 0.f ? "BistroGltfBindlessIBL.frag" : "BistroGltfBindless.frag";
         program.usesTextureTable = true;
         auto inputs = app.bindings;

@@ -108,6 +108,27 @@ namespace Eugenix::Vulkan::Tutorial
 
 #include "SceneIBL.inl"
 
+        static bool supportsDepthPyramid(const RasterLesson& app)
+        {
+            VkFormatProperties format{};
+            vkGetPhysicalDeviceFormatProperties(app._physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+                                      VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+            return (format.optimalTilingFeatures & required) == required;
+        }
+
+        struct ScreenReflections
+        {
+            float nearPlane = .02f, maxDistance = 4.f, thickness = .025f;
+            bool showConfidence{};
+
+            // Owned by the resize pool, independent of persistent IBL and probe maps.
+            struct Targets
+            {
+                Texture *depth{}, *pyramid{}, *response{}, *normals{}, *specular{}, *resolved{};
+            } targets;
+        };
+
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1));
 
@@ -153,18 +174,17 @@ namespace Eugenix::Vulkan::Tutorial
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
             scene.gpuCulling = true;
             EX_TRY(prepareBindless(app, scene, props.limits));
-            VkFormatProperties format{};
-            vkGetPhysicalDeviceFormatProperties(app._physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
-            constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
-                                      VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
-            scene.gpu.depthPyramid = (format.optimalTilingFeatures & required) == required;
+            scene.gpu.depthPyramid = supportsDepthPyramid(app);
             return {};
         }
 
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
-                         const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr)
+                         const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
+                         ScreenReflections* ssr = nullptr)
         {
             stats = {};
+            if (ssr && !environment)
+                return fail(ErrorKind::InvalidState, "SSR requires an IBL fallback");
             if (environment)
                 EX_TRY(bakeEnvironment(app, *environment));
             EX_TRY(scene.update());
@@ -218,7 +238,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene, environment));
+            }, &scene, environment, ssr));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -363,7 +383,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        enum class ScenePass { Shadow, StaticShadow, Early, Camera };
+        enum class ScenePass { Shadow, StaticShadow, Early, Camera, Opaque, Transparent };
 
         static bool isShadow(ScenePass pass)
         {
@@ -448,7 +468,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
-                               const Environment* environment = nullptr)
+                               const Environment* environment = nullptr, ScreenReflections* ssr = nullptr)
         {
             Params p{};
             p.vp = view.stableVP;
@@ -542,16 +562,38 @@ namespace Eugenix::Vulkan::Tutorial
                 app.sample(lightingMap);
             }
 
-            app.bindings = {.cube = lightingMap};
-            if (environment)
-                bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
+            const auto bindLighting = [&]
+            {
+                app.bindings = {.cube = lightingMap};
+                if (environment)
+                    bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
+            };
+            bindLighting();
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
-            if (instances && instances->stats.temporal)
+            const bool temporal = instances && instances->stats.temporal;
+            auto* depth = temporal ? instances->occlusion.depth : app.depth;
+            if (ssr)
             {
-                auto* depth = instances->occlusion.depth;
-                app.begin({app.color}, depth);
+                EX_TRY(prepareSSR(app, *ssr, temporal));
+                if (!temporal)
+                    depth = ssr->targets.depth;
+                surface.program.fragment = "BistroGltfSSR.frag";
+            }
+            const auto beginCamera = [&](bool load)
+            {
+                if (ssr)
+                {
+                    const auto& t = ssr->targets;
+                    app.begin({t.response, t.normals, t.specular, app.color}, depth, load);
+                }
+                else
+                    app.begin({app.color}, depth, load);
+            };
+            if (temporal)
+            {
+                beginCamera(false);
                 auto early = record(p, ScenePass::Early, 0);
                 app.end();
                 if (!early)
@@ -561,19 +603,31 @@ namespace Eugenix::Vulkan::Tutorial
                 app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-                app.begin({app.color}, depth, true);
             }
-            else
-                app.start();
-            auto rendered = record(p, ScenePass::Camera, 0);
+            beginCamera(temporal);
+            auto rendered = record(p, ssr ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
-            return rendered;
+            if (!rendered || !ssr)
+                return rendered;
+
+            EX_TRY(resolveSSR(app, *ssr, depth, p));
+            // BLEND has no single depth or normal. Composite the sorted tail over resolved HDR.
+            if (ssr->showConfidence || std::ranges::none_of(instances->materials,
+                                                           [](const auto& m) { return m.transparent(); }))
+                return {};
+            surface.program.fragment = "BistroGltfIBL.frag";
+            bindLighting();
+            app.begin({app.result}, depth, true);
+            auto transparent = record(p, ScenePass::Transparent, 0);
+            app.end();
+            return transparent;
         }
 
         Pass<Params> cameraDepth{{"BistroGltfDepth.vert", "BistroGltfBindlessShadow.frag"}};
 
 #include "SceneIndirect.inl"
 #include "SceneProbes.inl"
+#include "SceneSSR.inl"
 
         Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
                                       bool depthOnly)
@@ -605,7 +659,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& queueStats = app._stats.queue;
             queueStats.supportsInstancing = true;
             const bool indirect = scene.stats.indirect;
-            if (indirect)
+            if (indirect && stage != ScenePass::Transparent)
             {
                 EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage, tile));
                 if (stage != ScenePass::Camera || scene.gpu.transparent.empty())
@@ -625,7 +679,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (depthOnly && scene.stats.split &&
                     bool(scene.dynamicNodes[object.node]) != (stage == ScenePass::Shadow))
                     continue;
-                if (!node.worldVisible || (depthOnly && transparent))
+                if (!node.worldVisible || ((depthOnly || stage == ScenePass::Opaque) && transparent) ||
+                    (stage == ScenePass::Transparent && !transparent))
                     continue;
 
                 const auto& bounds = scene.ranges[object.mesh].bounds;

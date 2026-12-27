@@ -243,7 +243,9 @@ void main()
         discard;
 #endif
 
-#ifdef GBUFFER
+#ifdef GLTF_SSR
+    storeNormals(n, g);
+#elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
