@@ -44,9 +44,19 @@ namespace Eugenix::Vulkan::Tutorial
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
-            uint32_t lodStride{1}, fading{};
+            uint32_t shadowTriangles{}, fading{};
+            float cameraTolerance{}, shadowLimit{};
             bool smoothLod{};
-            std::array<uint32_t, 3> levels{};
+            std::array<uint32_t, 3> levels{}, shadowLevels{};
+
+            uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
+            uint32_t shadowSlices() const { return shadowLimit > 0 ? 3u : 1u; }
+            uint32_t lodStride() const { return std::max(cameraSlices(), shadowSlices()); }
+            uint32_t streamSlices() const
+            {
+                return shadowSlices() + cameraSlices() + (temporal ? cameraSlices() + 1 : 0);
+            }
+
             uint32_t cameraCommands{}, shadowCommands{};
             uint32_t depthInstances{}, occluded{};
             uint32_t early{}, late{}, lateCommands{};
@@ -94,7 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
         {
-            return (1 + stats.lodStride) * (stats.temporal ? 2 : 1) * uint32_t(gpu.nodes.size());
+            return stats.streamSlices() * uint32_t(gpu.nodes.size());
         }
 
         struct alignas(16) Batch
@@ -114,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Slot
             {
                 bool ready{}, culling{}, bindless{}, hiZ{}, temporal{}, seeded{};
-                uint32_t active{}, lodStride{}, fadeBase{};
+                uint32_t active{}, cameraSlices{}, shadowSlices{}, fadeBase{};
             };
 
             size_t objectCount{};

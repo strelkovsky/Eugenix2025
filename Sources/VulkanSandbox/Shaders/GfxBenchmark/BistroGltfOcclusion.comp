@@ -18,8 +18,8 @@ void main()
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group / lodStride()];
     Command draw = commands[config.y + group];
-    // Remove the shadow slice but retain the LOD slice used by the depth prepass.
-    uint first = draw.firstInstance - config.x;
+    // Remove the shadow slices but retain the LOD slice used by the depth prepass.
+    uint first = draw.firstInstance - shadowSlices() * config.x;
     if (fadeBase != 0)
     {
         if (lane == 0)

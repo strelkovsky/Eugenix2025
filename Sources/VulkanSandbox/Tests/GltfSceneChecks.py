@@ -86,7 +86,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None):
+           frame=8, fade=None, shadow_lod=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -117,13 +117,21 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             status = next(line for line in log.splitlines() if "glTF LOD |" in line)
             print(status, flush=True)
             shadow_draws = 1 if "multi-draw 1" in log else 3
-            expected += ("glTF LOD | enabled 1", f"levels {lod} |", f"| shadow {shadow_draws}/{instances}")
+            if "enabled 1 |" not in status or f"| levels {lod} |" not in status:
+                raise RuntimeError(f"Unexpected camera LOD ({variant}): {status}")
+            if not shadow_lod:
+                expected += (f"| shadow {shadow_draws}/{instances}",)
             if fade is not None:
                 expected += ("glTF smooth LOD |",)
                 if fade:
                     expected += ("glTF fade | pairs 2 | visible 72 | targets 0/1/71",)
                 elif "glTF fade |" in log:
                     raise RuntimeError(f"Unexpected LOD transition ({variant}): {log[-1400:]}")
+        if shadow_lod and "GPU supported 1" in log:
+            status = next(line for line in log.splitlines() if "glTF shadow LOD |" in line)
+            print(status, flush=True)
+            if "enabled 1 |" not in status or f"| levels {shadow_lod} |" not in status:
+                raise RuntimeError(f"Unexpected shadow LOD ({variant}): {status}")
         if hiz:
             status = next(line for line in log.splitlines() if "glTF Hi-Z |" in line)
             print(status, flush=True)
@@ -397,6 +405,8 @@ def check_lod_transitions(exe, folder):
         result = capture(mode[2:], smooth, mode, "--frames-in-flight", "2", fade=True)
         match(mid, result, f"fade{mode}")
 
+    match(capture("sun", smooth, "--shadow-lod", fade=True),
+          capture("sun-temporal", smooth, "--shadow-lod", "--temporal-hiz", fade=True), "sun-fade")
     far = capture("discrete")
     # The large patch crosses both thresholds, so allow both 150 ms transitions to finish.
     match(far, capture("done", smooth, frame=28, fade=True), "settled")
@@ -423,6 +433,35 @@ def check_lod_transitions(exe, folder):
     if before + after != total or (total and not min(before, after)):
         raise RuntimeError(f"Non-complementary LOD masks: {before} + {after} != {total}")
     print(f"LOD mask pixels: {before} + {after} = {total}", flush=True)
+
+
+def check_shadow_lod(exe, folder):
+    path = folder / "lod.gltf"
+
+    def shot(tag, texels, levels, *args):
+        return render(exe, path, variant=f"-sun-{tag}", instances=72, commands=3,
+                      options=("--shadow-lod-texels", texels, *args), shadow_lod=levels,
+                      expected=("glTF LOD | enabled 0 | budget 0.000 px | levels 72/0/0 | triangles 36864",))
+
+    reference = render(exe, path, variant="-sun-cpu", instances=72, options=("--cpu-culling", "--shadow-lod"),
+                       expected=("glTF shadow LOD | enabled 0 | budget 1.000 texels | levels 72/0/0 | triangles 36864",))
+    full = shot("fine", ".01", "72/0/0")
+    if difference(exe, reference, full, folder / "sun-full-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("Shadow LOD0 differs from CPU geometry")
+
+    mixed = shot("mixed", "2", "1/1/70")
+    for mode in ("--no-bindless", "--hiz", "--temporal-hiz"):
+        result = shot(mode[2:], "2", "1/1/70", mode, "--frames-in-flight", "2")
+        if difference(exe, mixed, result, folder / f"sun{mode}.png", 0, 15)["changed"]:
+            raise RuntimeError(f"Shadow LOD partition differs with {mode}")
+    shot("coarse", "64", "0/0/72")
+
+    # All casters leave the camera frustum, but the orthographic sun still sees them.
+    camera = folder / "sun.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 9 0 4.65 -90 0 0 1\n1 9 0 4.65 -90 0 0 0\n")
+    render(exe, path, variant="-sun-outside", instances=72, commands=3, lod="0/0/0", shadow_lod="1/1/70",
+           options=("--shadow-lod-texels", "2", "--lod-smooth", "--temporal-hiz", "--camera-play", camera,
+                    "--fps", "60"))
 
 
 def check_mixed(exe, folder):
@@ -464,6 +503,7 @@ if __name__ == "__main__":
         check_occlusion(exe, folder)
         check_lod(exe, folder)
         check_lod_transitions(exe, folder)
+        check_shadow_lod(exe, folder)
         embedded = render(exe, fixture(folder, "flat.glb", embedded=True))
         masked = render(exe, fixture(folder, "masked.gltf", mask=True))
         delta = difference(exe, external, embedded, folder / "delta.png", 0, 15)

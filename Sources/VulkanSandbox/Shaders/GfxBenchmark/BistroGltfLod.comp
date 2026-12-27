@@ -19,7 +19,7 @@ void main()
 {
     Batch batch = batches[gl_WorkGroupID.x];
     // In two-pass mode the source follows the shadow, early and late transform slices.
-    uint first = mode.x == 1 ? (1 + 2 * lodStride()) * config.x : 0;
+    uint first = mode.x == 1 ? sourceOffset() : 0;
     for (uint i = gl_LocalInvocationID.x; i < batch.range.y; i += 64)
     {
         uint index = batch.range.x + i;

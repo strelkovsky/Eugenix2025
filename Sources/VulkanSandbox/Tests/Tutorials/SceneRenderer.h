@@ -67,6 +67,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             vec3 direction;
             mat4 viewProjection; // Vulkan depth [0, 1].
+            float lodTexels{};   // Orthographic shadow map. Zero keeps all casters at LOD0.
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
@@ -134,7 +135,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             stats = {};
             EX_TRY(scene.update());
-            prepareCulling(app, scene, view);
+            prepareCulling(app, scene, view, sun, shadowMap->extent);
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
                                                        : 2 * scene.objects.size();
             const auto bytes = capacity * sizeof(InstancedScene::Transform);
@@ -436,6 +437,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (depthOnly)
                 {
                     scene.stats.shadowCasters += count;
+                    scene.stats.shadowLevels[0] += count;
+                    scene.stats.shadowTriangles += count * (range.count / 3);
                     scene.stats.shadowDraws += count / step;
                 }
                 else

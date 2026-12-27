@@ -54,8 +54,10 @@ void main()
     uint lane = gl_LocalInvocationID.x;
     Batch batch = batches[group];
     uint stride = lodStride();
-    // Shadow uses one transform slice. Early and late each own one slice per LOD.
-    uint first = (view == 0 ? 0u : 1u + (view - 1u) * stride) * config.x + batch.range.x;
+    uint slices = view == 0 ? shadowSlices() : cameraSlices();
+    uint first = batch.range.x;
+    if (view != 0)
+        first += (shadowSlices() + (view - 1) * cameraSlices()) * config.x;
     bool track = fadeBase != 0 && view != 0;
     if (track)
     {
@@ -71,7 +73,7 @@ void main()
         Transform t;
         if (valid)
 #ifdef TEMPORAL
-            t = instances[(1 + 2 * stride) * config.x + index];
+            t = instances[sourceOffset() + index];
 #else
             t = candidates[index];
 #endif
@@ -90,11 +92,13 @@ void main()
         if (view == 1 && keep && !resetHistory)
             keep = history[index] != 0;
 #endif
-        // Both views consume the same per-frame decision. History never follows compacted indices.
+        // The sun has its own texel budget. Only the camera consumes the transition history.
         uint level = 0, old = 0, threshold = 0;
-        if (keep && view != 0 && stride > 1)
+        if (keep && slices > 1 && batch.lodIndices.y != 0)
         {
-            if (track)
+            if (view == 0)
+                old = level = selectLevel(batch, mat3(t.world), shadowLimit, 0, 0.0);
+            else if (track)
             {
                 level = t.materialIndex & 3u;
                 old = (t.materialIndex >> 2) & 3u;
@@ -105,7 +109,7 @@ void main()
             else
                 old = level = selectLod(batch, t, 0, 0.0);
         }
-        uint levels = view == 0 || batch.lodIndices.y == 0 ? 1u : stride;
+        uint levels = batch.lodIndices.y == 0 ? 1u : slices;
         for (uint i = 0; i < levels; ++i)
         {
             bool emitLevel = keep && (level == i || old == i);
@@ -137,7 +141,7 @@ void main()
         for (uint i = 0; i < stride; ++i)
         {
             uvec2 range = i == 0 ? batch.range.zw : i == 1 ? batch.lodIndices.xy : batch.lodIndices.zw;
-            uint start = first + (view == 0 ? 0 : i * config.x);
+            uint start = first + (i < slices ? i * config.x : 0u);
             uint slot = view * config.y + group * stride + i;
             commands[slot] = Command(range.y, counts[i], range.x, 0, start);
             if (track)

@@ -10,7 +10,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct Options
         {
             fs::path file;
-            std::optional<float> lodPixels;
+            std::optional<float> lodPixels, shadowTexels;
             bool smoothLod{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
         };
@@ -22,7 +22,8 @@ namespace Eugenix::Vulkan::Tutorial
               _cpuCulling(options.cpuCulling), _noBindless(options.noBindless),
               _requestHiZ(options.hiZ || options.temporalHiZ), _requestTemporal(options.temporalHiZ),
               _lod(options.lodPixels.value_or(0.f) > 0), _requestSmooth(options.smoothLod),
-              _lodPixels(_lod ? *options.lodPixels : 1.f),
+              _shadowLod(options.shadowTexels.value_or(0.f) > 0),
+              _lodPixels(_lod ? *options.lodPixels : 1.f), _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
@@ -128,7 +129,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
-            EX_TRY(_renderer.forward(*this, _scene, view, {sun, light}, _shadow, _draws));
+            const SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
+            EX_TRY(_renderer.forward(*this, _scene, view, lighting, _shadow, _draws));
             const auto& stats = _scene.stats;
             if (stats.temporal && stats.feedback && stats.late && !_reportedLate)
             {
@@ -158,8 +160,11 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF temporal | early %u | late %u | late commands %u\n",
                                 stats.early, stats.late, stats.lateCommands);
                 std::printf("glTF LOD | enabled %d | budget %.3f px | levels %u/%u/%u | triangles %u\n",
-                            int(stats.lodStride > 1), view.pixelBudget, _draws.levels[0], _draws.levels[1],
+                            int(stats.cameraTolerance > 0), view.pixelBudget, _draws.levels[0], _draws.levels[1],
                             _draws.levels[2], _draws.triangles);
+                std::printf("glTF shadow LOD | enabled %d | budget %.3f texels | levels %u/%u/%u | triangles %u\n",
+                            int(stats.shadowLimit > 0), lighting.lodTexels, stats.shadowLevels[0],
+                            stats.shadowLevels[1], stats.shadowLevels[2], stats.shadowTriangles);
                 if (stats.smoothLod)
                     std::printf("glTF smooth LOD | hysteresis %.0f%% | duration %.0f ms\n",
                                 100.f * _scene.transitions.hysteresis, _scene.transitions.durationMs);
@@ -363,7 +368,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::SliderFloat("Error (px)", &_lodPixels, .01f, 64.f, "%.2f",
                                    ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
                 if (ImGui::IsItemHovered())
-                    ImGui::SetTooltip("Higher pixel budgets allow coarser meshes. Shadows and transparency use LOD0.");
+                    ImGui::SetTooltip("Higher pixel budgets allow coarser camera meshes. Transparent objects keep LOD0.");
                 if (_lod)
                 {
                     auto& transitions = _scene.transitions;
@@ -380,13 +385,28 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
                 ImGui::EndDisabled();
-                if (_lod && stats.lodStride == 1)
+                if (_lod && stats.cameraTolerance == 0)
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                ImGui::BeginDisabled(!_scene.gpuCulling || !_scene.lodIndexCount);
+                ImGui::Checkbox("Shadow LOD", &_shadowLod);
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(130);
+                ImGui::SliderFloat("Error (texels)", &_shadowTexels, .01f, 64.f, "%.2f",
+                                   ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Shadow map tolerance independent of camera position and LOD transitions.");
+                ImGui::EndDisabled();
+                if (_shadowLod && stats.shadowLimit == 0)
+                    ImGui::TextDisabled("Shadow LOD0 fallback");
+                else if (_shadowLod && stats.feedback)
+                    ImGui::Text("Sun   LOD0 %u   LOD1 %u   LOD2 %u", stats.shadowLevels[0],
+                                stats.shadowLevels[1], stats.shadowLevels[2]);
                 ImGui::Text("Camera   draws %u   visible %u", _draws.draws, stats.visible);
                 ImGui::Text("Shadow   draws %u   casters %u", stats.shadowDraws, stats.shadowCasters);
-                ImGui::TextDisabled("%u triangles  /  %zu nodes updated", _draws.triangles, stats.changedNodes);
+                ImGui::TextDisabled("Triangles   camera %u   shadow %u", _draws.triangles, stats.shadowTriangles);
+                ImGui::TextDisabled("%zu nodes updated", stats.changedNodes);
                 changed = ImGui::Checkbox("3 x 3 grid", &_grid);
                 ImGui::SameLine();
                 ImGui::Text("F9 Instancing %s", _stats.queue.autoInstance ? "on" : "off");
@@ -419,8 +439,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
-        bool _lod{}, _requestSmooth{}, _reportedFade{};
-        float _lodPixels{};
+        bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
+        float _lodPixels{}, _shadowTexels{};
         fs::path _file;
         SceneRenderer _renderer;
         InstancedScene _scene;

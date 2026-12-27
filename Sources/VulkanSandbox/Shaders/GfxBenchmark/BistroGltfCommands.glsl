@@ -24,12 +24,14 @@ layout(std140, binding = 0) uniform Cull
     float hysteresis, fadeStep;
     uint fadeBase;   // first extra command slot for transition counts, zero for discrete LOD
     uint resetLod;
+    float shadowLimit; // world-space deviation allowed by the orthographic shadow map
 };
 
-uint lodStride()
-{
-    return eyeLod.w > 0.0 ? 3u : 1u;
-}
+// Both command lists have the same stride. Only enabled views need extra transform slices.
+uint shadowSlices() { return shadowLimit > 0.0 ? 3u : 1u; }
+uint cameraSlices() { return eyeLod.w > 0.0 ? 3u : 1u; }
+uint lodStride() { return max(shadowSlices(), cameraSlices()); }
+uint sourceOffset() { return (shadowSlices() + 2 * cameraSlices()) * config.x; }
 
 layout(push_constant) uniform CullPass
 {

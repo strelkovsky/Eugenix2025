@@ -129,7 +129,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const SceneVie
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
-    const auto bytes = scene.stats.lodStride * gpu.nodes.size() * sizeof(InstancedScene::Transform);
+    const auto bytes = scene.stats.cameraSlices() * gpu.nodes.size() * sizeof(InstancedScene::Transform);
     if (!gpu.filtered || gpu.filtered->size() < bytes)
         EX_ASSIGN(gpu.filtered, app.frameStorage(bytes));
 
@@ -203,7 +203,26 @@ Result<> cullLate(RasterLesson& app, InstancedScene& scene)
     return {};
 }
 
-void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& view)
+// Convert shadow texels to world units once per frame. Perspective lights need a depth-dependent metric.
+static float shadowLodLimit(const Sun& sun, VkExtent2D extent)
+{
+    if (!(sun.lodTexels > 0) || !std::isfinite(sun.lodTexels) || !extent.width || !extent.height)
+        return 0.f;
+
+    const auto rows = transpose(sun.viewProjection);
+    if (vec3(rows[3]) != vec3(0) || !(rows[3].w > 0))
+        return 0.f;
+
+    // Largest singular value of the 2x3 world-to-texel map, including non-square maps.
+    const auto x = vec3(rows[0]) * (.5f * extent.width / rows[3].w);
+    const auto y = vec3(rows[1]) * (.5f * extent.height / rows[3].w);
+    const float xx = dot(x, x), yy = dot(y, y);
+    const float density = std::sqrt(.5f * (xx + yy + std::hypot(xx - yy, 2.f * dot(x, y))));
+    return density > 0 && std::isfinite(density) ? sun.lodTexels / density : 0.f;
+}
+
+void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+                    const Sun& sun, VkExtent2D shadowExtent)
 {
     auto& gpu = scene.gpu;
     const auto& queue = app._stats.queue;
@@ -227,15 +246,27 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     stats.temporal = stats.hiZ && scene.temporalHiZ &&
                      4 * gpu.nodes.size() + gpu.transparent.size() <= capacity;
 
-    // Retain the requested visibility path if the device cannot fit three commands per batch.
-    const auto transforms = (stats.temporal ? 8 : 4) * gpu.nodes.size() + gpu.transparent.size();
-    const float tolerance = view.focalPixels > 0 ? view.pixelBudget / view.focalPixels : 0.f;
-    if (gpu.hasLods && tolerance > 0 && std::isfinite(tolerance) && transforms <= capacity &&
-        (!stats.bindless || groups <= gpu.maxDraws / 3) &&
+    // Camera and shadow share command capacity, but reserve transform slices independently.
+    // Preserve the camera path first if the device cannot fit both sets of LODs.
+    if (gpu.hasLods && (!stats.bindless || groups <= gpu.maxDraws / 3) &&
         (!stats.hiZ || stats.temporal || groups <= gpu.maxGroups / 3))
-        stats.lodStride = 3;
-    stats.commands = groups * stats.lodStride;
-    stats.smoothLod = stats.lodStride > 1 && scene.transitions.enabled;
+    {
+        const auto fits = [&]
+        {
+            return stats.streamSlices() * gpu.nodes.size() + gpu.transparent.size() <= capacity;
+        };
+        if (view.pixelBudget > 0 && view.focalPixels > 0)
+        {
+            stats.cameraTolerance = view.pixelBudget / view.focalPixels;
+            if (!std::isfinite(stats.cameraTolerance) || !fits())
+                stats.cameraTolerance = 0.f;
+        }
+        stats.shadowLimit = shadowLodLimit(sun, shadowExtent);
+        if (!std::isfinite(stats.shadowLimit) || !fits())
+            stats.shadowLimit = 0.f;
+    }
+    stats.commands = groups * stats.lodStride();
+    stats.smoothLod = stats.cameraTolerance > 0 && scene.transitions.enabled;
 }
 
 Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const Sun& sun)
@@ -279,7 +310,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     // Frame storage rotates after submission. This slot's fence has signalled before render().
     auto& slot = gpu.completed[app._frameIndex];
     scene.stats.feedback = slot.ready && slot.bindless == scene.stats.bindless && slot.hiZ == scene.stats.hiZ &&
-                           slot.temporal == temporal && slot.lodStride == scene.stats.lodStride &&
+                           slot.temporal == temporal && slot.cameraSlices == scene.stats.cameraSlices() &&
+                           slot.shadowSlices == scene.stats.shadowSlices() &&
                            slot.fadeBase == fadeBase;
     scene.stats.seeded = scene.stats.feedback && slot.seeded;
     if (!slot.ready)
@@ -321,15 +353,17 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         vec4 eyeLod;
         float hysteresis, fadeStep;
         uint32_t fadeBase, resetLod;
+        float shadowLimit;
     };
-    static_assert(sizeof(Cull) == 304 && offsetof(Cull, hysteresis) == 288);
+    static_assert(sizeof(Cull) == 320 && offsetof(Cull, shadowLimit) == 304);
     const Cull params{Math::Frustum::ExtractPlanes(sun.viewProjection, Math::Frustum::NearZO),
                       queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                            : Math::Frustum::Planes{},
                       {candidates, count, scene.stats.hiZ ? app.extent.width : 0u,
                        scene.stats.hiZ ? app.extent.height : 0u}, view.stableVP,
-                      {view.eye, scene.stats.lodStride > 1 ? view.pixelBudget / view.focalPixels : 0.f},
-                      std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid};
+                      {view.eye, scene.stats.cameraTolerance},
+                      std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid,
+                      scene.stats.shadowLimit};
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
@@ -397,6 +431,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         for (const auto& draw : previous.first(stats.shadowCommands))
         {
             stats.shadowCasters += draw.instanceCount;
+            stats.shadowTriangles += draw.instanceCount * (draw.indexCount / 3);
             app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
         }
         const auto cameraDraw = [&](const VkDrawIndexedIndirectCommand& draw)
@@ -422,11 +457,22 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                 cameraDraw(draw);
             stats.late = stats.visible - stats.early;
         }
-        // Compaction removes the level slot. Inspect uncompressed camera commands after the fence.
-        if (stats.lodStride > 1)
-        {
-            std::span<VkDrawIndexedIndirectCommand> source;
+        // Compaction removes the level slot. Inspect the original commands after the fence.
+        std::span<VkDrawIndexedIndirectCommand> source;
+        if (stats.lodStride() > 1)
             EX_ASSIGN(source, gpu.commands->mapped<VkDrawIndexedIndirectCommand>());
+        if (stats.shadowLimit > 0)
+        {
+            for (uint32_t i = 0; i < count; ++i)
+                stats.shadowLevels[i % stats.lodStride()] += source[i].instanceCount;
+            if (stats.shadowLevels[0] + stats.shadowLevels[1] + stats.shadowLevels[2] != stats.shadowCasters)
+                return fail(ErrorKind::InvalidState, "glTF shadow LOD and caster counts differ");
+        }
+        else
+            stats.shadowLevels[0] = stats.shadowCasters;
+
+        if (stats.cameraTolerance > 0)
+        {
             // The outgoing copy costs triangles but must not count as another visible object.
             const auto outgoing = [&](uint32_t viewIndex, uint32_t i)
             {
@@ -443,7 +489,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                     const auto extra = outgoing(passIndex, i);
                     if (extra > copies)
                         return fail(ErrorKind::InvalidState, "glTF invalid LOD transition count");
-                    stats.levels[i % stats.lodStride] += copies - extra;
+                    stats.levels[i % stats.lodStride()] += copies - extra;
                     fading += extra;
                 }
                 stats.fading += fading;
@@ -493,7 +539,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     else if (!scene.stats.bindless)
         app._stats.draws += 2 * count;
     slot = {true, queue.frustumCulling, scene.stats.bindless, scene.stats.hiZ,
-            temporal, temporal && !gpu.historyValid, active, scene.stats.lodStride, fadeBase};
+            temporal, temporal && !gpu.historyValid, active, scene.stats.cameraSlices(),
+            scene.stats.shadowSlices(), fadeBase};
     return {};
 }
 
@@ -534,10 +581,10 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
     // Material descriptors and push constants are shared by all commands in a run.
     for (uint32_t first = 0; first < count;)
     {
-        const auto material = gpu.batches[first / scene.stats.lodStride].materialIndex;
+        const auto material = gpu.batches[first / scene.stats.lodStride()].materialIndex;
         uint32_t end = first + 1;
         while (end < count && end - first < gpu.maxDraws &&
-               gpu.batches[end / scene.stats.lodStride].materialIndex == material)
+               gpu.batches[end / scene.stats.lodStride()].materialIndex == material)
             ++end;
 
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));
