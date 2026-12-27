@@ -289,8 +289,9 @@ void main()
         // The glTF presentation pass composites the sky using coverage.
         if (settings.z < 0.0)
             result = vec4(vec3(result.a), 1.0);
-        else
+        else if (settings.z == 0.0)
             result.a = texelFetch(sceneColor, pixel, 0).a;
+        // Filtered glTF SSR keeps signed RGB and confidence until the spatial pass.
 #endif
         imageStore(resolved, pixel, result);
     }

@@ -10,12 +10,14 @@ namespace Eugenix::Vulkan::Tutorial
     {
       public:
         using ProbeMode = SceneRenderer::ProbeMode;
+        using SSRFilter = SceneRenderer::ScreenReflections::Filter;
 
         struct Options
         {
             fs::path file, panorama;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             std::optional<ProbeMode> probes;
+            SSRFilter ssrFilter = SSRFilter::None;
             float intensity = 1.f, yaw{};
             std::optional<float> lodPixels, shadowTexels, pcssRadius;
             static constexpr float defaultRadius = .5f;
@@ -39,7 +41,8 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
-            _ssr = options.ssr || options.ssrView;
+            _ssr = options.ssr || options.ssrView || options.ssrFilter != SSRFilter::None;
+            _reflections.filter = options.ssrFilter;
             _reflections.showConfidence = options.ssrView;
             _ibl = options.ibl || _room || options.probes.has_value() || _ssr;
             _environment.mode = options.probes.value_or(_room ? ProbeMode::Corrected : ProbeMode::Global);
@@ -178,6 +181,7 @@ namespace Eugenix::Vulkan::Tutorial
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
                 _environment.ready = false;
             _environment.invalidateProbes();
+            _reflections.resetHistory();
             _scene.invalidateShadowMap();
         }
 
@@ -213,6 +217,10 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF SSR normals", t.normals);
                 list.add("glTF SSR specular", t.specular);
                 list.add("glTF SSR resolved", t.resolved);
+                if (_reflections.filter != SSRFilter::None && t.receiver)
+                    list.add("glTF SSR receiver", t.receiver);
+                if (t.frames)
+                    list.add("glTF SSR history", t.history[(t.frames - 1) & 1]);
             }
             if (_scene.occlusion.pyramid)
             {
@@ -282,8 +290,14 @@ namespace Eugenix::Vulkan::Tutorial
                 _environment.yaw = radians(_yaw);
                 _skyRay = rotate(mat4(1), _environment.yaw, vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             }
+            if (!_ibl || !_ssr || bake)
+                _reflections.resetHistory();
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr));
+            if (_reflections.targets.frames == 1)
+                std::printf("glTF temporal SSR | history reset | camera cut %d\n", int(_cameraCut));
+            if (_reflections.targets.frames == 2)
+                std::printf("glTF temporal SSR | reprojecting\n");
             if (bake)
                 std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
                             _environment.panorama ? "HDR" : "studio", ++_bakes, _environment.intensity,
@@ -346,9 +360,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
                 if (_ibl && _ssr)
+                {
                     std::printf("glTF SSR | %s | min depth levels %u | distance %.2f | thickness %.3f\n",
                                 _reflections.showConfidence ? "confidence" : "resolve", _reflections.targets.pyramid->levels,
                                 _reflections.maxDistance, _reflections.thickness);
+                    std::printf("glTF SSR filter | %s\n", _reflections.filter == SSRFilter::Temporal ? "temporal" :
+                                _reflections.filter == SSRFilter::Spatial ? "spatial" : "off");
+                }
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
                             int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
@@ -727,6 +745,24 @@ namespace Eugenix::Vulkan::Tutorial
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Thickness", &_reflections.thickness, .002f, .1f, "%.3f",
                                            ImGuiSliderFlags_AlwaysClamp);
+                        int filter = int(_reflections.filter);
+                        if (ImGui::Combo("Denoising", &filter, "Off\0Spatial\0Temporal + spatial\0"))
+                        {
+                            _reflections.filter = SSRFilter(filter);
+                            _reflections.resetHistory();
+                        }
+                        if (_reflections.filter != SSRFilter::None)
+                            ImGui::SliderFloat("Spatial strength", &_reflections.spatialStrength, 0.f, 2.f, "%.2f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                        if (_reflections.filter == SSRFilter::Temporal)
+                        {
+                            ImGui::SliderFloat("History weight", &_reflections.historyWeight, 0.f, .95f, "%.2f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                            if (ImGui::Button("Reset SSR history"))
+                                _reflections.resetHistory();
+                            ImGui::SameLine();
+                            ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_reflections.targets.frames));
+                        }
                         ImGui::Checkbox("Show confidence", &_reflections.showConfidence);
                         ImGui::TreePop();
                     }
@@ -741,6 +777,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
                 if (ImGui::Button("Reset camera"))
                 {
+                    _reflections.resetHistory();
                     _camera = initialCamera();
                     _scene.resetHistory();
                 }

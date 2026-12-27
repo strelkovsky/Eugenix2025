@@ -42,6 +42,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct alignas(16) ReflectionProbe
         {
             vec4 center, lower, upper;
+            bool operator==(const ReflectionProbe&) const = default;
         };
 
         struct alignas(16) Params
@@ -122,11 +123,34 @@ namespace Eugenix::Vulkan::Tutorial
             float nearPlane = .02f, maxDistance = 4.f, thickness = .025f;
             bool showConfidence{};
 
+            enum class Filter { None, Spatial, Temporal };
+            Filter filter = Filter::None;
+            float historyWeight = .86f, spatialStrength = 1.f;
+
+            // Projection and camera position change during a continuous flight. Only changes
+            // to the reflected scene, lighting or trace parameters invalidate the whole image.
+            struct HistoryKey
+            {
+                const InstancedScene* scene;
+                uint64_t revision;
+                vec4 sun, probeFrame, trace, shadow;
+                std::array<ReflectionProbe, 2> probes;
+                bool showCascades;
+                bool operator==(const HistoryKey&) const = default;
+            };
+
             // Owned by the resize pool, independent of persistent IBL and probe maps.
             struct Targets
             {
                 Texture *depth{}, *pyramid{}, *response{}, *normals{}, *specular{}, *resolved{};
+                Texture* receiver{};
+                std::array<Texture*, 2> history{};
+                mat4 previousVP{0.f};
+                std::optional<HistoryKey> key;
+                uint64_t frames{};
             } targets;
+
+            void resetHistory() { targets.frames = 0; }
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
@@ -610,6 +634,18 @@ namespace Eugenix::Vulkan::Tutorial
             if (!rendered || !ssr)
                 return rendered;
 
+            if (ssr->filter == ScreenReflections::Filter::Temporal)
+            {
+                const ScreenReflections::HistoryKey key{
+                    instances, instances->staticRevision, p.sun, p.probeFrame,
+                    {ssr->nearPlane, ssr->maxDistance, ssr->thickness, environment->intensity},
+                    p.shadowFilter, p.probes, sun.showCascades};
+                if (app._cameraCut || environment->refreshed || ssr->targets.key != key)
+                    ssr->resetHistory();
+                ssr->targets.key = key;
+            }
+            else
+                ssr->resetHistory();
             EX_TRY(resolveSSR(app, *ssr, depth, p));
             // BLEND has no single depth or normal. Composite the sorted tail over resolved HDR.
             if (ssr->showConfidence || std::ranges::none_of(instances->materials,

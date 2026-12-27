@@ -28,6 +28,9 @@ vec4 filterReflection(ivec2 pixel, vec4 center)
     vec4 neighbors = vec4(0);
 #endif
     float strength = mix(.18, .8, smoothstep(.1, .42, center.w));
+#ifdef GLTF_SSR
+    strength *= settings.x;
+#endif
     for (int y = -1; y <= 1; ++y)
     for (int x = -1; x <= 1; ++x)
     {
@@ -93,6 +96,12 @@ void main()
     vec4 world;
     receiver = receiverAt(pixel, world);
     vec4 correction = filterReflection(pixel, receiver);
-    vec3 color = texelFetch(sceneColor, pixel, 0).rgb;
-    resolved = vec4(max(color + correction.rgb, vec3(0)), correction.a);
+    vec4 scene = texelFetch(sceneColor, pixel, 0);
+#ifdef GLTF_SSR
+    // Sky coverage belongs to the forward pass. Only the diagnostic view replaces it.
+    resolved = settings.y > 0.0 ? vec4(vec3(correction.a), 1.0)
+                                : vec4(max(scene.rgb + correction.rgb, vec3(0)), scene.a);
+#else
+    resolved = vec4(max(scene.rgb + correction.rgb, vec3(0)), correction.a);
+#endif
 }

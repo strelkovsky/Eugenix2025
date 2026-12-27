@@ -7,6 +7,9 @@ layout(std140, binding = 0) uniform Reprojection
 {
     mat4 inverseVP;
     mat4 previousVP;
+#ifdef GLTF_SSR
+    vec4 filterParams; // Maximum history weight.
+#endif
 };
 layout(binding = 7) uniform sampler2D previousReceiver;
 layout(binding = 10) uniform sampler2D previous;
@@ -19,6 +22,12 @@ vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
     vec4 center = receiverAt(pixel, world);
     if (center.x == 0.0)
         return vec4(0);
+
+#ifdef GLTF_SSR
+    // A deterministic miss must reveal the probe immediately, including at a moving silhouette.
+    if (value.a <= 0.0)
+        return vec4(0);
+#endif
 
     // Reproject the static receiver. The previous projection uses [-w,w] clip depth.
     vec4 clip = previousVP * (world * center.x);
@@ -61,6 +70,12 @@ vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
         ivec2 at = pixel + ivec2(x, y);
         if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
             continue;
+#ifdef GLTF_SSR
+        // Do not widen the clipping range with an unrelated surface across an edge.
+        vec4 neighborWorld;
+        if (surfaceWeight(receiverAt(at, neighborWorld), center.x, n, center.w) <= .05)
+            continue;
+#endif
         vec4 tap = texelFetch(reflections, at, 0);
         low = min(low, tap);
         high = max(high, tap);
@@ -77,6 +92,13 @@ vec4 reproject(ivec2 pixel, ivec2 size, vec4 value)
     // A single missed ray is not a disocclusion. Keep more of a validated,
     // reprojected estimate when the reflection changes direction every frame.
     trust = mix(.93, .57, smoothstep(1.0, 22.0, motion)) * smoothstep(.12, .75, weight);
+#endif
+#ifdef GLTF_SSR
+    // Receiver motion alone cannot detect an object moving in a static reflection.
+    // Reject stale highlights even when the previous reflecting plane still matches.
+    float change = length(history.rgb - value.rgb) / (.025 + length(history.rgb) + length(value.rgb));
+    float reactive = max(change, abs(history.a - value.a));
+    trust *= (filterParams.x / .86) * (1.0 - smoothstep(.18, .8, reactive));
 #endif
     return mix(value, clipped, trust);
 }

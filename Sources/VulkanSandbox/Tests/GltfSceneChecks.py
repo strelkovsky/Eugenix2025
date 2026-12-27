@@ -86,7 +86,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -115,7 +115,13 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
         if any(str(arg).startswith("--ibl") for arg in options) and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
-        if "--ssr" in options or "--ssr-view" in options:
+        if any(arg in options for arg in ("--ssr", "--ssr-view", "--ssr-spatial", "--ssr-temporal")):
+            mode = "temporal" if "--ssr-temporal" in options else "spatial" if "--ssr-spatial" in options else "off"
+            expected += (f"glTF SSR filter | {mode}",)
+            if mode == "temporal":
+                if log.count("glTF temporal SSR | history reset") != ssr_cuts:
+                    raise RuntimeError(f"Unexpected SSR history resets ({variant}): {log[-1600:]}")
+                expected += ("glTF temporal SSR | reprojecting",)
             view = "confidence" if "--ssr-view" in options else "resolve"
             expected += (f"glTF SSR | {view} | min depth levels 7",)
         if "--probes" in options:
@@ -694,11 +700,11 @@ def check_ssr(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
 
-    def capture(tag, *args, room=True):
+    def capture(tag, *args, room=True, cuts=1):
         options = ("--fps", "60", "--camera-play", camera, "--probes", "corrected", *args)
         if room:
             options += ("--probe-room",)
-        return render(exe, path, variant="-ssr-" + tag, options=options, frame=19,
+        return render(exe, path, variant="-ssr-" + tag, options=options, frame=19, ssr_cuts=cuts,
                       meshes=4 if room else 3, materials=8 if room else 2, instances=30 if room else 3)
 
     def delta(a, b, name):
@@ -722,6 +728,35 @@ def check_ssr(exe, folder):
     if delta(black, confidence, "confidence") < 100:
         raise RuntimeError("No reflective pixels in the SSR confidence view")
     print("SSR hits, rough fallback, transparent tail and CPU/GPU equivalence passed", flush=True)
+
+    spatial = capture("spatial", "--ssr-spatial")
+    temporal = capture("temporal", "--ssr-temporal")
+    if delta(resolved, spatial, "spatial") < 100 or delta(spatial, temporal, "temporal") < 100:
+        raise RuntimeError("Missing spatial filtering or temporal accumulation on camera motion")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        image = capture("history" + option, "--ssr-temporal", option)
+        diff = difference(exe, temporal, image, folder / f"history{option}-diff.png", 0, 15)
+        # A few one-code-value differences at subpixel edges can survive reprojection
+        # across CPU vs indirect draw order. Keep all GPU comparisons bit-exact.
+        if option == "--cpu-culling" and diff["peak"] <= 1 and diff["changed"] <= 16:
+            continue
+        if diff["changed"]:
+            raise RuntimeError(f"Temporal reflections differ with {option}: {diff}")
+    if delta(rough, capture("history-skip", "--ssr-temporal", room=False), "history-skip"):
+        raise RuntimeError("Filtered SSR changed a rough material, transparency or the sky")
+    moving = ("--ssr-temporal", "--spin", "--temporal-hiz", "--shadow-split")
+    single = capture("single", *moving, "--frames-in-flight", "1")
+    double = capture("double", *moving, "--frames-in-flight", "2")
+    if delta(single, double, "flight"):
+        raise RuntimeError("Reflection history depends on the frame slot")
+
+    # Cut at frame 19. With no valid prior samples the same pose must match spatial-only.
+    camera.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
+                      ".31 .49 .12 2.7 -100 -4 0 1\n1 -.25 .16 2.6 -85 -3 0 0\n")
+    cut = capture("cut", "--ssr-temporal", cuts=2)
+    if delta(cut, capture("fresh", "--ssr-spatial"), "cut"):
+        raise RuntimeError("Reflection history leaked across a camera cut")
+    print("Spatial and temporal SSR, rotating geometry, frame slots and camera cut passed", flush=True)
 
 
 def check_mixed(exe, folder):

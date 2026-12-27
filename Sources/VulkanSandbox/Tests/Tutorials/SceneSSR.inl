@@ -1,8 +1,12 @@
 // Included by SceneRenderer. The depth hierarchy is built after both visibility passes.
-static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool temporal)
+static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool temporalHiZ)
 {
     if (!(ssr.nearPlane > 0 && ssr.maxDistance > 0 && ssr.thickness > 0))
         return fail(ErrorKind::InvalidState, "Expected positive SSR near plane, distance and thickness");
+
+    if (!(ssr.historyWeight >= 0.f && ssr.historyWeight < 1.f && ssr.spatialStrength >= 0.f &&
+          std::isfinite(ssr.spatialStrength)))
+        return fail(ErrorKind::InvalidState, "Expected SSR history weight in [0,1) and nonnegative spatial strength");
 
     auto& t = ssr.targets;
     if (!t.pyramid)
@@ -16,27 +20,86 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
         EX_ASSIGN(t.resolved, app.texture(app.extent));
     }
     // Temporal Hi-Z already renders into a sampleable depth attachment.
-    if (!temporal && !t.depth)
+    if (!temporalHiZ && !t.depth)
         EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+    if (ssr.filter != ScreenReflections::Filter::None && !t.receiver)
+    {
+        EX_ASSIGN(t.receiver, app.texture(app.extent));
+        EX_ASSIGN(t.history[0], app.texture(app.extent));
+    }
+    if (ssr.filter == ScreenReflections::Filter::Temporal && !t.history[1])
+        EX_ASSIGN(t.history[1], app.texture(app.extent));
     return {};
 }
 
-static Result<> resolveSSR(RasterLesson& app, const ScreenReflections& ssr, Texture* depth, Params p)
+static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Texture* trace, Params p)
+{
+    auto& t = ssr.targets;
+    app.sample(trace);
+    auto* filtered = trace;
+    const bool temporal = ssr.filter == ScreenReflections::Filter::Temporal;
+    if (temporal)
+    {
+        // History stores the signed specular correction before spatial filtering.
+        // On a cut bind valid images but invalidate reprojection with a zero matrix.
+        const auto index = t.frames & 1;
+        filtered = t.history[index];
+        auto* previous = t.frames ? t.history[index ^ 1] : trace;
+        auto* receiver = t.frames ? t.receiver : trace;
+        struct Reprojection
+        {
+            mat4 inverseVP, previousVP;
+            vec4 filterParams;
+        };
+        const Reprojection frame{p.inverseVP, t.frames ? t.previousVP : mat4(0.f),
+                                 {ssr.historyWeight, 0.f, 0.f, 0.f}};
+        filtered->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
+        app.bindings = {.textures = {t.response, t.normals, receiver, depth, trace, previous},
+                        .output = filtered, .sync = ComputeSync::ImageTransition};
+        EX_TRY(app.run(RasterLesson::Kernel<Reprojection>{"BistroGltfSSRTemporal.comp", frame},
+                       (app.extent.width + 7) / 8, (app.extent.height + 7) / 8));
+        app.sample(filtered);
+    }
+
+    // Temporal has consumed both the raw trace and the previous receiver. Reuse
+    // their storage for the HDR result and the new depth/normal/roughness tuple.
+    p.settings = {ssr.spatialStrength, float(ssr.showConfidence), 0.f, 0.f};
+    Inputs inputs{.textures = {t.response, t.normals, app.color, depth, filtered}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    app.begin({t.resolved, t.receiver});
+    auto result = app.fullscreen("BistroGltfSSRSpatial.frag", inputs);
+    app.end();
+    if (!result)
+        return result;
+    app.sample(t.receiver);
+    if (temporal)
+    {
+        t.previousVP = p.vp;
+        ++t.frames;
+    }
+    return {};
+}
+
+static Result<> resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Params p)
 {
     const auto& t = ssr.targets;
     EX_TRY(buildDepthPyramid(app, depth, t.pyramid, true));
     app.sampleTogether({t.response, t.normals, t.specular, app.color});
-    t.resolved->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
+    const bool filtered = ssr.filter != ScreenReflections::Filter::None;
+    auto* trace = ssr.filter == ScreenReflections::Filter::Spatial ? t.history[0] : t.resolved;
+    trace->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
 
     // Keep XY in render-target coordinates. Presentation flips Y after compositing.
     mat4 toVulkan(1.f);
     toVulkan[2][2] = toVulkan[3][2] = .5f;
     p.inverseVP = inverse(toVulkan * p.vp);
-    p.settings = {ssr.maxDistance, ssr.nearPlane, ssr.showConfidence ? -1.f : 0.f, ssr.thickness};
+    p.settings = {ssr.maxDistance, ssr.nearPlane, filtered ? 1.f : ssr.showConfidence ? -1.f : 0.f, ssr.thickness};
     app.bindings = {.textures = {t.response, t.normals, t.specular, depth, app.color},
-                    .cube = t.pyramid, .output = t.resolved, .sync = ComputeSync::ImageTransition};
+                    .cube = t.pyramid, .output = trace, .sync = ComputeSync::ImageTransition};
     EX_TRY(app.run(RasterLesson::Kernel<Params>{"BistroGltfSSR.comp", p},
                    (app.extent.width + 7) / 8, (app.extent.height + 7) / 8));
+    if (filtered)
+        EX_TRY(denoiseSSR(app, ssr, depth, trace, p));
     app.result = t.resolved;
     return {};
 }
