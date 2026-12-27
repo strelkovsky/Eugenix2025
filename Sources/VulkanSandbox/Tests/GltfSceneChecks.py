@@ -123,7 +123,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
-        ibl = any(str(arg).startswith("--ibl") or arg in ("--physical-sky", "--sky-no-disc") for arg in options)
+        ibl = any(str(arg).startswith(("--ibl", "--cloud")) or arg in ("--physical-sky", "--sky-no-disc")
+                  for arg in options)
         if ibl and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
         temporal = any(arg in options for arg in ("--ssr-temporal", "--ssr-camera-only", "--motion-view"))
@@ -1028,6 +1029,52 @@ def check_physical_sky(exe, folder):
     print("Physical sky, solar disc direction, lighting and local probes passed", flush=True)
 
 
+def check_clouds(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = folder / "clouds.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 2 0 -90 28 0 1\n1 0 2 0 -90 28 0 0\n")
+
+    def capture(tag, *args, frame=19, visible=True):
+        return render(exe, path, variant="-clouds-" + tag, options=("--fps", "60", *args),
+                      meshes=3, materials=2, instances=3, frame=frame,
+                      expected=("glTF clouds |", "noise builds 1") if visible else ())
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"clouds-{name}-diff.png", 0, 15)["changed"]
+
+    sky = ("--camera-play", camera, "--sky-no-disc")
+    clear = capture("clear", *sky, visible=False)
+    zero = capture("zero", *sky, "--cloud-cover", "0", visible=False)
+    if compare(clear, zero, "clear"):
+        raise RuntimeError("Zero coverage changed the physical sky")
+    frozen = capture("frozen", *sky, "--cloud-speed", "0")
+    if compare(clear, frozen, "visible") < 1000:
+        raise RuntimeError("Missing clouds above the horizon")
+    if compare(frozen, capture("later", *sky, "--cloud-speed", "0", frame=39), "paused"):
+        raise RuntimeError("Clouds moved in still air")
+    if compare(frozen, capture("wind", *sky, "--cloud-speed", "100"), "wind") < 1000:
+        raise RuntimeError("Clouds did not follow the wind")
+
+    # Hide the sky and isolate direct illumination of the actual geometry.
+    lit = ("--ibl-no-sky", "--sun-azimuth", "80", "--sun-elevation", "35")
+    ref = capture("ref", *lit, "--physical-sky", visible=False)
+    cast = capture("cast", *lit, "--cloud-cover", ".84", visible=False)
+    off = capture("off", *lit, "--cloud-no-shadows", visible=False)
+    if compare(ref, cast, "cast") < 100 or compare(ref, off, "off"):
+        raise RuntimeError("Cloud shadows failed to isolate direct light")
+    fog = ("--cloud-cover", ".78", "--volume-view", "visibility", "--volume-no-shadows")
+    shadow = capture("fog", *fog, visible=False)
+    if compare(shadow, capture("fog-off", *fog, "--cloud-no-shadows", visible=False), "fog") < 1000:
+        raise RuntimeError("Cloud shadows did not reach the fog")
+
+    options = ("--clouds", "--taa", "--csm", "--volumetrics", "--probes", "corrected")
+    full = capture("full", *options, "--frames-in-flight", "2")
+    early = capture("early", *options, "--frames-in-flight", "1", "--temporal-hiz")
+    if compare(full, early, "combined"):
+        raise RuntimeError("Moving clouds depend on frame slot or temporal Hi-Z")
+    print("Cloud coverage, motion, surface and volume shadows passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1126,6 +1173,7 @@ if __name__ == "__main__":
         check_contacts(exe, folder)
         check_volume(exe, folder)
         check_physical_sky(exe, folder)
+        check_clouds(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

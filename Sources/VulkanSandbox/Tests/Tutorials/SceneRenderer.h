@@ -227,6 +227,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::array<ReflectionProbe, 2> probes;
                 bool showCascades, motion, jittered;
                 vec4 ao, contacts;
+                vec2 cloudLighting;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -262,6 +263,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ScreenReflections::Filter filter;
                 vec4 ao, contacts, volume;
                 bool volumeShadows;
+                vec2 cloudLighting;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -381,7 +383,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (ssr && !environment)
                 return fail(ErrorKind::InvalidState, "SSR requires an IBL fallback");
             if (environment)
+            {
                 EX_TRY(bakeEnvironment(app, *environment, sun));
+                EX_TRY(renderClouds(app, *environment, view, sun));
+            }
             EX_TRY(scene.update());
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
@@ -706,6 +711,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (environment)
             {
                 p.probeFrame = environment->frame(environment->mode);
+                if (environment->cloudy() && environment->clouds.shadows)
+                    p.clouds = environment->clouds.parameters();
                 if (environment->mode != ProbeMode::Global)
                     for (size_t i = 0; i < p.probes.size(); ++i)
                     {

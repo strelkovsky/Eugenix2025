@@ -1,21 +1,21 @@
 #include "BistroCloudDensity.glsl"
 
-vec3 cloudLayer(vec3 skyLight, vec3 ray, vec3 disc)
+// RGB is in-scattered radiance, A is the remaining transmittance.
+vec4 traceClouds(vec3 origin, vec3 ray)
 {
     if (ray.y <= .025)
-        return skyLight + disc;
+        return vec4(0, 0, 0, 1);
 
     // Integrate along the camera ray, then toward the sun at occupied samples.
     // Offset neighbouring rays to break up horizontal bands at grazing angles.
     // Keep the pattern fixed between frames and in reflection captures.
     float phaseOffset = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
     const int steps = 32;
-    vec3 origin = eye.xyz;
     origin.xz -= clouds.yz;
     float start = max(0.0, (cloudBase - origin.y) / ray.y);
     float end = (cloudBase + cloudDepth - origin.y) / ray.y;
     if (end <= start)
-        return skyLight + disc;
+        return vec4(0, 0, 0, 1);
     float ds = (end - start) / float(steps);
     float mu = clamp(dot(ray, sun.xyz), -1.0, 1.0);
     float phase = .075 + .24 * pow(max(mu, 0.0), 12.0);
@@ -43,6 +43,14 @@ vec3 cloudLayer(vec3 skyLight, vec3 ray, vec3 disc)
         if (transmission < .008)
             break;
     }
+    return vec4(radiance, transmission);
+}
+
+vec3 cloudLayer(vec3 skyLight, vec3 ray, vec3 disc)
+{
+    vec4 layer = traceClouds(eye.xyz, ray);
+    vec3 radiance = layer.rgb;
+    float transmission = layer.a;
     // Aerial perspective softens the transition at the distant horizon.
     float fade = smoothstep(.025, .24, ray.y);
     // The HDR disc is orders of magnitude brighter than diffuse sky. Suppress

@@ -18,5 +18,8 @@ vec3 sunlight(vec3 world, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 
 {
     vec3 sunBRDF = directBRDF(n, v, sun.xyz, nv, alpha2, f0, diffuse);
     float transmission = max(0.0, -dot(n, sun.xyz)) * foliage;
+#ifdef GLTF_MATERIAL
+    world *= gltfCloudScale;
+#endif
     return solarIrradiance() * cloudTransmission(world) * lit * (sunBRDF + transmission * diffuse / pi);
 }

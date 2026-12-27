@@ -2,6 +2,8 @@
 // Distances are in metres, with Y up in Bistro's world space.
 const float cloudBase = 680.0;
 const float cloudDepth = 310.0;
+// The normalized glTF viewer uses a miniature landscape for the weather field.
+const float gltfCloudScale = 64.0;
 
 float cloudHash(vec2 cell)
 {
@@ -35,7 +37,13 @@ float cloudTransmission(vec3 point)
     vec2 entry = point.xz - clouds.yz + slope * (cloudBase - point.y);
     float cover = .5 * (cloudCover(entry + slope * (.18 * cloudDepth)) +
                         cloudCover(entry + slope * (.65 * cloudDepth)));
+#if defined(GLTF_MATERIAL) || defined(GLTF_CLOUD_VOLUME)
+    // Keep the soft two-height projection independent of the scene shadow atlas.
+    float opacity = smoothstep(.34, .67, cover);
+    return exp(-clouds.w * 65.0 * opacity);
+#else
     return mix(1.0, .24, smoothstep(.34, .67, cover));
+#endif
 }
 
 mat3x2 cloudLightBasis()

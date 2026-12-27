@@ -403,6 +403,7 @@ int main(int argc, char** argv)
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--physical-sky" || key == "--sky-no-disc" ||
+            key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
             key == "--volumetrics" || key == "--volume-no-shadows" ||
@@ -415,7 +416,9 @@ int main(int argc, char** argv)
                 std::cerr << "Use " << key << " with sample 84.\n";
                 return 2;
             }
-            TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc";
+            TestRunner::viewer.clouds |= key == "--clouds" || key == "--cloud-no-shadows";
+            TestRunner::viewer.noCloudShadows |= key == "--cloud-no-shadows";
+            TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc" || TestRunner::viewer.clouds;
             TestRunner::viewer.hideSun |= key == "--sky-no-disc";
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
@@ -533,6 +536,28 @@ int main(int argc, char** argv)
             using Mode = decltype(TestRunner::viewer.probes)::value_type;
             TestRunner::viewer.probes = value == "global" ? Mode::Global :
                                         value == "local" ? Mode::Local : Mode::Corrected;
+            continue;
+        }
+        if (key == "--cloud-cover" || key == "--cloud-density" || key == "--cloud-speed")
+        {
+            const float minimum = key == "--cloud-density" ? .001f : 0.f;
+            const float maximum = key == "--cloud-density" ? .08f : key == "--cloud-speed" ? 120.f : 1.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " in [" << minimum << ", " << maximum << "].\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.physicalSky = viewer.clouds = true;
+            if (key == "--cloud-cover")
+                viewer.cloudCover = number;
+            else if (key == "--cloud-speed")
+                viewer.cloudSpeed = number;
+            else
+                viewer.cloudDensity = number;
             continue;
         }
         if (key == "--sun-elevation" || key == "--sun-azimuth")

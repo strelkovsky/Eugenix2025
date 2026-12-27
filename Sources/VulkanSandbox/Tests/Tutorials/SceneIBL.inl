@@ -22,8 +22,31 @@ struct ProbeKey
     bool operator==(const ProbeKey&) const = default;
 };
 
+struct CloudLayer
+{
+    bool enabled{}, shadows = true, visible = true;
+    float coverage = .48f, density = .022f;
+    vec2 offset{}; // Accumulated XZ wind displacement in metres.
+    Texture* noise{}; // Persistent, two adjacent Z slices per texel.
+    Texture* layer{}; // Window-dependent, half resolution.
+    bool noiseReady{};
+    uint32_t builds{};
+
+    vec4 parameters() const { return {coverage, offset, density}; }
+};
+
 struct Environment
 {
+    CloudLayer clouds;
+
+    bool cloudy() const { return physicalSky && clouds.enabled && clouds.coverage > 0.f; }
+
+    // Only discontinuous changes invalidate histories. The wind moves every frame.
+    vec2 cloudLighting() const
+    {
+        return cloudy() && clouds.shadows ? vec2(clouds.coverage, clouds.density) : vec2(0.f);
+    }
+
     // Physical sky overrides the optional panorama. Both disabled selects the studio.
     Texture* panorama{};
     Texture* skyView{};
@@ -115,6 +138,56 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
     }
     app.sample(target);
     app.bindings = {};
+    return {};
+}
+
+static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun)
+{
+    auto& c = env.clouds;
+    if (!env.physicalSky || !c.enabled)
+        return {};
+    if (!(c.coverage >= 0.f && c.coverage <= 1.f && c.density > 0.f && c.density <= .08f &&
+          std::isfinite(c.offset.x) && std::isfinite(c.offset.y)))
+        return fail(ErrorKind::InvalidState, "Invalid physical sky cloud parameters");
+    if (!c.visible || c.coverage == 0.f)
+        return {};
+
+    if (!c.noiseReady)
+    {
+        if (!c.noise)
+        {
+            EX_ASSIGN(c.noise, app.persistentTexture({256, 256}, VK_FORMAT_R8G8B8A8_UNORM));
+            c.noise->repeat = true;
+        }
+        app.begin({c.noise});
+        auto generated = app.fullscreen("BistroCloudNoise.frag");
+        app.end();
+        if (!generated)
+            return generated;
+        app.sample(c.noise);
+        c.noiseReady = true;
+        ++c.builds;
+    }
+
+    if (!c.layer)
+    {
+        const VkExtent2D half{(app.extent.width + 1) / 2, (app.extent.height + 1) / 2};
+        EX_ASSIGN(c.layer, app.texture(half, hdr));
+    }
+    Params p{};
+    p.eye = view.eye;
+    p.inverseVP = inverse(view.stableVP);
+    p.sun = vec4(sun.direction, 0.f);
+    p.probeFrame = env.frame(ProbeMode::Global);
+    p.clouds = c.parameters();
+    Inputs inputs{.textures = {nullptr, c.noise}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    app.begin({c.layer});
+    auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
+    app.end();
+    if (!traced)
+        return traced;
+    app.sample(c.layer);
     return {};
 }
 

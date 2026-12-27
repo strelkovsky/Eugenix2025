@@ -1,5 +1,6 @@
 #version 460
 #include "Bistro.glsl"
+#define GLTF_CLOUD_VOLUME
 #include "BistroLights.glsl"
 #include "BistroFog.glsl"
 
@@ -55,7 +56,7 @@ float sunVisibility(vec3 world)
 // The midpoint density is independent of the substep shadow jitter.
 float march(vec3 ray, float path, int steps)
 {
-    if (material.x == 0.0 || settings.z == 0.0)
+    if ((material.x == 0.0 && clouds.x == 0.0) || settings.z == 0.0)
         return 1.0;
 
     float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + settings.y);
@@ -67,7 +68,8 @@ float march(vec3 ray, float path, int steps)
         float sigma = extinction(eye.y + delta.y * (float(i) + .5));
         float after = transmission * exp(-sigma * stride);
         vec3 point = eye + delta * (float(i) + jitter);
-        sum += (transmission - after) * sunVisibility(point);
+        float lit = material.x != 0.0 ? sunVisibility(point) : 1.0;
+        sum += (transmission - after) * lit * cloudTransmission(point * gltfCloudScale);
         transmission = after;
     }
     return transmission < .99999 ? sum / (1.0 - transmission) : 1.0;

@@ -17,7 +17,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file, panorama;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
-            bool physicalSky{}, hideSun{};
+            bool physicalSky{}, hideSun{}, clouds{}, noCloudShadows{};
+            float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
@@ -81,6 +82,11 @@ namespace Eugenix::Vulkan::Tutorial
             _ibl = options.ibl || _room || options.probes.has_value() || _ssr || options.physicalSky;
             _environment.physicalSky = options.physicalSky;
             _showSun = !options.hideSun;
+            _environment.clouds.enabled = options.clouds;
+            _environment.clouds.shadows = !options.noCloudShadows;
+            _environment.clouds.coverage = options.cloudCover;
+            _environment.clouds.density = options.cloudDensity;
+            _cloudSpeed = options.cloudSpeed;
             _azimuth = options.sunAzimuth.value_or(_azimuth);
             if (options.sunElevation)
                 _elevation = std::tan(radians(*options.sunElevation));
@@ -221,6 +227,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.targets = {};
             _contact.targets = {};
             _volume.targets = {};
+            _environment.clouds.layer = nullptr;
             _atlas = nullptr;
             return {};
         }
@@ -231,6 +238,8 @@ namespace Eugenix::Vulkan::Tutorial
                 changed.contains("BistroGltfSky.comp") || changed.contains("BistroSkyView.frag") ||
                 changed.contains("BistroIBL.comp") || changed.contains("BistroBRDF.comp"))
                 _environment.ready = false;
+            if (changed.contains("BistroCloudNoise.frag"))
+                _environment.clouds.noiseReady = false;
             if (changed.contains("BistroBRDF.comp"))
                 _environment.brdfReady = false;
             _environment.invalidateProbes();
@@ -253,6 +262,10 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (_environment.bakedSky && _environment.skyView)
                     list.add("glTF sky view LUT", _environment.skyView);
+                if (_environment.clouds.noiseReady)
+                    list.add("glTF cloud noise", _environment.clouds.noise);
+                if (_environment.clouds.layer)
+                    list.add("glTF cloud scattering and transmission", _environment.clouds.layer);
                 list.add("glTF environment", _environment.source);
                 list.add("glTF irradiance", _environment.diffuse);
                 list.add("glTF GGX prefilter", _environment.specular);
@@ -345,6 +358,8 @@ namespace Eugenix::Vulkan::Tutorial
         void update(float dt) override
         {
             moveCamera(_camera, dt);
+            if (_ibl && _environment.cloudy())
+                _environment.clouds.offset += normalize(vec2(3.f, -1.f)) * (_cloudSpeed * dt);
             if (_spin)
             {
                 auto& angle = _edits[_selected].rotation.y;
@@ -399,6 +414,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
             const bool bake = _ibl && _environment.needsBake(lighting);
             _environment.yaw = radians(_yaw);
+            _environment.clouds.visible = _showSky && !maskView() && !(_taa && _taaWeights);
+            const auto noiseBuilds = _environment.clouds.builds;
             if (!_ibl || !_ssr || bake)
                 _reflections.resetHistory();
             if (!_gtao || bake)
@@ -411,6 +428,11 @@ namespace Eugenix::Vulkan::Tutorial
                                      _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr));
             if (_ibl && _showSky)
                 _skyRay = rotate(mat4(1), _environment.rotation(), vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
+            const auto& clouds = _environment.clouds;
+            if (clouds.builds != noiseBuilds)
+                std::printf("glTF clouds | cover %.3f | density %.4f | wind %.2f | shadows %d | noise builds %u | layer %ux%u\n",
+                            clouds.coverage, clouds.density, _cloudSpeed, int(clouds.shadows), clouds.builds,
+                            clouds.layer->extent.width, clouds.layer->extent.height);
             if (_ao.targets.frames == 1)
                 std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
             if (_ao.targets.frames == 2)
@@ -576,6 +598,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (_ibl && _showSky)
             {
+                // The shared IBL shader statically uses binding 7 even with the layer disabled.
+                inputs.textures[2] = result;
                 push.model = _skyRay;
                 push.params.y = _environment.intensity;
                 if (_environment.physicalSky)
@@ -583,6 +607,11 @@ namespace Eugenix::Vulkan::Tutorial
                     inputs.cube = _environment.source;
                     push.color = vec4(_environment.skySun, .00465f); // Apparent solar radius, about 0.266 degrees.
                     push.mode.z = int(_showSun);
+                    if (_environment.cloudy() && _environment.clouds.visible)
+                    {
+                        inputs.textures[2] = _environment.clouds.layer;
+                        push.mode.w = 1;
+                    }
                 }
                 else
                 {
@@ -995,6 +1024,18 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_ibl)
                 {
                     ImGui::Checkbox("Physical sky", &_environment.physicalSky);
+                    if (_environment.physicalSky)
+                    {
+                        auto& clouds = _environment.clouds;
+                        ImGui::Checkbox("Dynamic clouds", &clouds.enabled);
+                        if (clouds.enabled)
+                        {
+                            ImGui::SliderFloat("Cloud cover", &clouds.coverage, 0.f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::SliderFloat("Cloud density", &clouds.density, .001f, .08f, "%.4f", ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::SliderFloat("Wind speed", &_cloudSpeed, 0.f, 120.f, "%.1f m/s", ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::Checkbox("Cloud shadows", &clouds.shadows);
+                        }
+                    }
                     const auto source = _environment.physicalSky ? "Rayleigh + Mie" :
                                         _environment.panorama ? "Radiance HDR" : "Studio";
                     ImGui::TextDisabled("%s   bakes %u", source, _bakes);
@@ -1110,7 +1151,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _taaSharpness{};
         bool _ibl{}, _showSky{}, _showSun{}, _canIBL{}, _room{};
         int _probeIndex{};
-        float _yaw{}, _skyBlur = .22f;
+        float _yaw{}, _skyBlur = .22f, _cloudSpeed{};
         uint32_t _bakes{};
         mat4 _skyRay{1};
         SceneRenderer _renderer;

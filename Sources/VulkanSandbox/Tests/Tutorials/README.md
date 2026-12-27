@@ -56,6 +56,8 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --csm --volume-view visibility
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --csm --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 55 --sun-azimuth -103 --ibl-no-sky
+.\Bin\x64\VulkanSandbox.exe 84 --clouds --sun-azimuth 85 --sun-elevation 32
+.\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
 .\Bin\x64\VulkanSandbox.exe 84 --grid --spin --csm --shadow-split --shadow-lod --pcss-radius 1
@@ -649,6 +651,46 @@ GTAO работает и без IBL, SSR и TAA. Для отдельного в�
 | Физическое небо | 3,030 мс | 3,158 мс | 3,781 мс |
 
 Разница медиан составила 0,038 мс (1,3%). В одном из четырёх прогонов с небом медиана достигла 3,232 мс, в остальных трёх она лежала в диапазоне 3,013–3,015 мс. Замер относится к уже подготовленному окружению при фиксированной высоте солнца. Стоимость пересчёта таблицы и фильтрации IBL в него не входит.
+
+**Этап 26 — Dynamic Clouds & Cloud Shadows**
+
+В семпле 84 открой **Image-based lighting → Physical sky → Dynamic clouds** или запусти `84 --clouds`. По умолчанию облака выключены. Для наблюдения за небом используй [GltfClouds.cam](../Benchmark/GltfClouds.cam) без комнаты. Чтобы увидеть движение теней на шлеме, направь солнце со стороны камеры и сравни два запуска на одном кадре.
+
+```powershell
+$scene = '84 --cloud-cover 0.59 --cloud-speed 48 --sun-azimuth 85 --sun-elevation 32 --volume-density 0.009 --csm --pcss --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --frames 960'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene
+.\Bin\x64\VulkanSandbox.exe @scene --cloud-no-shadows
+```
+
+| ImGui | Командная строка | Значение по умолчанию | Действие |
+| --- | --- | ---: | --- |
+| Dynamic clouds | `--clouds` | выкл. | Включает физическое небо и объёмный слой облаков |
+| Cloud cover | `--cloud-cover` | 0,48 | Смещение порога заполнения от 0 до 1. При 0 полностью пропускаются проход облаков и их тени. 0,36 даёт редкие облака, 0,76 — плотную облачность |
+| Cloud density | `--cloud-density` | 0,022 | Коэффициент экстинкции от 0,001 до 0,08 м⁻¹. Чем он выше, тем меньше света проходит через облако |
+| Wind speed | `--cloud-speed` | 16 | Скорость от 0 до 120 м/с в направлении (3, 0, −1). Ноль останавливает движение на текущем месте |
+| Cloud shadows | `--cloud-no-shadows` | вкл. | Отключает тени облаков на поверхностях и в тумане. Облака по-прежнему закрывают солнечный диск |
+
+Любой параметр облаков включает физическое небо с IBL. Сохраняются ограничения на `--ibl-hdr` и `--ibl-yaw` из этапа 25. Ключ `--ibl-no-sky` скрывает небо и пропускает отрисовку облаков, сохраняя их тени. Для проверки освещения тумана запусти `84 --clouds --volume-view visibility --volume-no-shadows`. Так в тумане видны только тени облаков, без затенения от геометрии.
+
+**Как работает проход**
+
+- [SceneIBL.inl](SceneIBL.inl) один раз строит текстуру шума 256×256. В каналах R и G хранятся соседние срезы по Z. Шум переживает изменение размера окна. При перезагрузке шейдера генерации он обновится перед следующим использованием.
+- [BistroGltfClouds.frag](../../Shaders/GfxBenchmark/BistroGltfClouds.frag) использует общий с Bistro [расчёт рассеяния в облаках](../../Shaders/GfxBenchmark/BistroCloudLayer.glsl) на высотах 680–990 м. Шейдер берёт до 32 выборок вдоль луча камеры и ещё три в сторону солнца в занятых точках. Для нормализованной сцены одна мировая единица соответствует 64 м в поле облаков.
+- В RGBA16F сохраняются рассеянный свет и пропускание. При 1440×900 размер слоя равен 720×450. [Проход вывода](../../Shaders/GfxBenchmark/BistroScenePresent.frag) совмещает слой с небом и солнечным диском после TAA, до тональной компрессии. Используется проекция камеры без временного сдвига. В GPU Resource Inspector доступны `glTF cloud noise` и `glTF cloud scattering and transmission`.
+- [Тени](../../Shaders/GfxBenchmark/BistroClouds.glsl) приближённо оценивают пропускание вдоль направления к солнцу по двум высотам в том же движущемся поле. Тени смягчены, их границы могут отличаться от точного силуэта объёмного облака. Тот же расчёт выполняется вдоль луча в [объёмном тумане](../../Shaders/GfxBenchmark/BistroGltfVolume.frag).
+- Ветер меняет смещение поля без перестройки каскадов, IBL и локальных проб. Отражения из сохранённых карт показывают ясное небо. Когда меняются параметры облачных теней, рендерер сбрасывает историю TAA и временного SSR. Непрерывное движение облаков сохраняет историю.
+
+**Замер на RTX 3060**
+
+В Release при 1440×900 сравнили полный GPU-кадр на [GltfClouds.cam](../Benchmark/GltfClouds.cam). Во всех режимах использовали `--physical-sky --sun-azimuth -96 --sun-elevation 20 --spin --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009 --fps 60 --frames-in-flight 2`. Для облаков задали `--cloud-speed 48`. Покрытие 0,48 и плотность 0,022 оставили по умолчанию. Каждый режим запускали четырежды, чередуя прямой и обратный порядок. Из 540 кадров каждого запуска исключили первые 90. Итого по 1800 измерений на режим.
+
+| Режим | Медиана | Среднее | P95 |
+| --- | ---: | ---: | ---: |
+| Ясное небо | 2,092 мс | 2,185 мс | 2,747 мс |
+| Облака без теней | 3,043 мс | 3,103 мс | 3,755 мс |
+| Облака с тенями | 3,771 мс | 3,858 мс | 4,538 мс |
+
+По разнице медиан облачный слой добавил около 0,95 мс, тени на поверхностях и в тумане ещё 0,73 мс. В этом режиме проекция облаков вычисляется и для выборок вдоль луча в тумане. Первоначальная генерация шума и подготовка IBL в замер не входят.
 
 **Как переиспользовать рендерер**
 

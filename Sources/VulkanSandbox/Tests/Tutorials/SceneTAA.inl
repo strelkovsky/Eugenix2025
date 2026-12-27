@@ -13,6 +13,7 @@ static void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedSce
     key.debugCascades = sun.showCascades;
     if (env)
     {
+        key.cloudLighting = env->cloudLighting();
         key.environment = vec4(env->intensity, env->rotation(), float(env->mode), env->physicalSky ? 2.f : 1.f);
         if (env->mode != ProbeMode::Global)
             for (size_t i = 0; i < env->probes.size(); ++i)
