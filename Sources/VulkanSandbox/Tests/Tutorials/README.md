@@ -71,6 +71,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --tsr 67 --anisotropy 4 --mip-bias auto
 .\Bin\x64\VulkanSandbox.exe 84 --pom 0.025
 .\Bin\x64\VulkanSandbox.exe 84 --pom 0.035 --pom-shadows on --sun-elevation 20 --sun-azimuth 145
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --local-lights mixed --sun-azimuth -105 --ibl-intensity 0.32
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -1170,6 +1171,50 @@ $scene = '84 --pom 0.035 --sun-elevation 20 --sun-azimuth 145'.Split(' ')
 `ctest --test-dir Build/Vulkan -C Release -R '^GltfParallax$' --output-on-failure` сравнивает освещение вдоль и поперёк канавок на зеркальных экземплярах с прямоугольной картой глубины. Тест проверяет промежуточную силу, совпадение разных путей отрисовки и самозатенение плитки с локальными отражениями.
 
 В Release на RTX 3060 при 1440×900 при глубине 0,035, высоте солнца 20° и азимуте 145° среднее GPU-время кадра составило 3,040 мс без самозатенения и 3,182 мс с полной силой. Медианы составили 3,265 и 2,893 мс соответственно. Для каждого режима выполнены четыре запуска по 480 кадров после 60 кадров прогрева, без валидации. Разброс между запусками больше разницы средних, поэтому устойчивую стоимость второго луча этот замер не показывает.
+
+**Этап 40 — Локальное освещение (Point Lights & Spotlights)**
+
+В Viewer 84 можно добавить до четырёх источников прямого света. В галерее две боковые лампы дают тёплый и холодный блики на шлеме, а два прожектора сверху освещают модель и постамент. Для сравнения зафиксируй камеру и оставь солнце за задней стеной.
+
+```powershell
+$scene = '84 --probe-room --probes corrected --sun-azimuth -105 --sun-elevation 24 --ibl-intensity 0.32 --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfFocus.cam --fps 60'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene --local-lights off
+.\Bin\x64\VulkanSandbox.exe @scene --local-lights points
+.\Bin\x64\VulkanSandbox.exe @scene --local-lights spots
+.\Bin\x64\VulkanSandbox.exe @scene --local-lights mixed --local-intensity 1
+```
+
+Без параметров локальный свет выключен. `--local-intensity` задаёт общий множитель от 0 до 4, по умолчанию 1. Если передать только множитель, Viewer выберет `mixed`. При нуле прямой вклад всех четырёх источников исчезает. Свечение панелей остаётся свойством материала.
+
+В ImGui открой `Local lights`. Кнопки режимов восстанавливают параметры четырёх источников. В `Light slot` выбери слот 0–3. Для каждого можно менять тип, положение, линейный RGB, интенсивность и дальность. У прожектора `Aim at` задаёт точку прицеливания в мировых координатах. `Inner cone` и `Outer cone` задают половинные углы в градусах. Внутри первого конуса свет полный, между ними плавно гаснет. Если цель совпадает с положением прожектора, он временно выключается.
+
+**Интеграция в сцену**
+
+[InstancedScene.h](InstancedScene.h) хранит источники в `lights` и общий множитель в `lightIntensity`. Параметры можно задавать после `uploadGltf`. Координаты относятся к сцене после масштабирования модели. Свет остаётся на месте при вращении объекта. В режиме сетки все копии используют одни и те же четыре источника.
+
+```cpp
+auto& key = scene.lights[0];
+key.type = InstancedScene::LocalLight::Type::Spot;
+key.position = {-.72f, .91f, .83f};
+key.target = {-.21f, -.15f, .16f};
+key.color = {1.f, .68f, .35f};
+key.intensity = 6.f;
+key.range = 3.1f;
+key.innerDegrees = 12.f;
+key.outerDegrees = 27.f;
+```
+
+При обновлении сцены активные источники занимают по три `vec4` в существующем массиве `Frame.lamps`. Камера и локальные пробы используют одинаковые данные. Формат буфера кадра, набор дескрипторов и число проходов остаются прежними. Изменение света обновляет локальные пробы и сбрасывает истории SSR и TAA/TSR. Кэш солнечных теней и история GTAO сохраняются.
+
+[BistroLighting.glsl](../../Shaders/GfxBenchmark/BistroLighting.glsl) применяет к локальному освещению ту же PBR-функцию, что и к солнцу. Свет ослабевает обратно пропорционально квадрату расстояния и плавно затухает на границе дальности. Вблизи источника знаменатель ограничен значением `0.05²`. Интенсивности относительные. Солнечная карта теней, контактные тени и самозатенение POM влияют только на солнечный вклад.
+
+На этом этапе источники задаются в Viewer или из C++. Импорта `KHR_lights_punctual`, собственных карт теней и объёмного рассеяния для них пока нет. Поэтому за непрозрачной преградой в пределах дальности свет может быть виден.
+
+**Проверка**
+
+`ctest --test-dir Build/Vulkan -C Release -R '^GltfLocalLights$' --output-on-failure` проверяет вклад каждой пары, нулевую и промежуточную интенсивность, CPU-отсечение, обычные дескрипторы, маску контактных теней и совпадение кадров при одном и двух кадрах в работе с локальными пробами и временными отражениями.
+
+На RTX 3060 в Release при 1440×900 с камерой из примера медиана GPU-времени полного кадра составила 3,141 мс для `off` и 3,212 мс для `mixed`. Средние значения составили 3,010 и 3,100 мс. Для каждого режима выполнены четыре запуска по 480 кадров после 60 кадров прогрева, без валидации. Разница меньше разброса между запусками. Эти цифры относятся к статичным источникам с уже захваченными пробами.
 
 **Как переиспользовать рендерер**
 

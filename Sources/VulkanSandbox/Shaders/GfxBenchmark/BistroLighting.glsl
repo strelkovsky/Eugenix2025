@@ -201,6 +201,45 @@ vec3 accentLighting(vec3 world, vec3 n)
     return sum;
 }
 
+#ifdef GLTF_MATERIAL
+// InstancedScene packs enabled lights contiguously. A zero range ends the list.
+vec3 localLighting(vec3 world, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse)
+{
+    vec3 sum = vec3(0);
+    for (int i = 0; i < lamps.length(); i += 3)
+    {
+        vec4 source = lamps[i];
+        if (source.w <= 0.0)
+            break;
+
+        vec3 delta = source.xyz - world;
+        float d2 = dot(delta, delta);
+        float radius2 = source.w * source.w;
+        if (d2 >= radius2 || d2 < 1e-10 || dot(n, delta) <= 0.0)
+            continue;
+
+        vec3 l = delta * inversesqrt(d2);
+        vec4 power = lamps[i + 1];
+        vec4 cone = lamps[i + 2];
+        float angular = 1.0;
+        if (cone.w >= 0.0)
+        {
+            float cosine = dot(-l, cone.xyz);
+            if (cosine <= cone.w)
+                continue;
+            angular = smoothstep(cone.w, max(cone.w + 1e-6, power.w), cosine);
+        }
+
+        // Inverse square with a finite core and a smooth cutoff at the range.
+        float ratio = d2 / radius2;
+        float window = 1.0 - ratio * ratio;
+        vec3 incident = power.rgb * (angular * window * window / max(d2, .0025));
+        sum += incident * directBRDF(n, v, l, nv, alpha2, f0, diffuse);
+    }
+    return sum;
+}
+#endif
+
 vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 rm,
                  vec3 emissive, vec2 flags, float ao)
 {
@@ -221,6 +260,9 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     // Keep only sunlight after shadow mapping. Local lights stay untouched.
     directSun = vec4(direct, 0.0);
 #endif
+#ifdef GLTF_MATERIAL
+    direct += localLighting(world, n, v, nv, alpha * alpha, f0, diffuse);
+#else
     for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;
@@ -235,6 +277,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
 #endif
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
+#endif
 
     if (night() && world.y < 10.0)
         direct += diffuse * accentLighting(world, n) / pi;

@@ -542,6 +542,32 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--local-lights")
+        {
+            using Viewer = Eugenix::Vulkan::Tutorial::GltfViewerApp;
+            const auto& modes = Viewer::lightModes;
+            const auto found = std::find(std::begin(modes), std::end(modes), value);
+            if (!test || test->key != "84" || found == std::end(modes))
+            {
+                std::cerr << "Use 84 --local-lights off, points, spots or mixed.\n";
+                return 2;
+            }
+            TestRunner::viewer.localLights = Viewer::LightPreset(found - std::begin(modes));
+            continue;
+        }
+        if (key == "--local-intensity")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(strength >= 0.f && strength <= 4.f))
+            {
+                std::cerr << "Use 84 --local-intensity in [0, 4].\n";
+                return 2;
+            }
+            TestRunner::viewer.localIntensity = strength;
+            continue;
+        }
         if (key == "--pom")
         {
             float depth{};

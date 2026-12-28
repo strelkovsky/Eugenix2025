@@ -90,7 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<ReflectionProbe, 2> probes;
             vec4 shadowFilter;
             std::array<vec4, 2> cascades;
-            std::array<vec4, 12> lamps;
+            InstancedScene::LightData lamps;
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
@@ -279,6 +279,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec2 cloudLighting;
                 SpecularAA specular;
                 vec2 parallax;
+                InstancedScene::LightData lights;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -320,6 +321,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec2 cloudLighting;
                 SpecularAA specular;
                 vec2 parallax;
+                InstancedScene::LightData lights;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -849,7 +851,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             if (instances)
+            {
+                p.lamps = instances->packedLights;
                 p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
+            }
             const auto bindLighting = [&]
             {
                 app.bindings = {.cube = lightingMap};

@@ -17,6 +17,9 @@ namespace Eugenix::Vulkan::Tutorial
         using VolumeView = SceneRenderer::VolumetricLighting::View;
         using SSRFilter = SceneRenderer::ScreenReflections::Filter;
 
+        enum class LightPreset { Off, Points, Spots, Mixed };
+        static constexpr const char* lightModes[] = {"off", "points", "spots", "mixed"};
+
         struct Options
         {
             fs::path file, panorama, depthMap;
@@ -27,6 +30,8 @@ namespace Eugenix::Vulkan::Tutorial
             float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
+            std::optional<LightPreset> localLights;
+            std::optional<float> localIntensity;
             SpecularAA specularAA = SpecularAA::Filtered;
             unsigned anisotropy = 4;
             std::optional<float> mipBias;
@@ -76,6 +81,8 @@ namespace Eugenix::Vulkan::Tutorial
             _depthMaterial = options.depthMaterial.value_or(0);
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
             _room = options.probeRoom || _tiled;
+            _lightPreset = options.localLights.value_or(options.localIntensity ? LightPreset::Mixed : LightPreset::Off);
+            _lightIntensity = options.localIntensity.value_or(1.f);
             _renderer.parallaxDepth = options.parallaxDepth.value_or(_depthMap.empty() ? 0.f : .025f);
             _renderer.parallaxShadows = options.parallaxShadows.value_or(1.f);
             _renderer.specularAA = options.specularAA;
@@ -251,6 +258,8 @@ namespace Eugenix::Vulkan::Tutorial
             _camera = initialCamera();
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
+            applyLightPreset(_lightPreset);
+            _scene.lightIntensity = _lightIntensity;
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
@@ -493,6 +502,66 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        void applyLightPreset(LightPreset preset)
+        {
+            using Type = InstancedScene::LocalLight::Type;
+            const auto point = preset == LightPreset::Points || preset == LightPreset::Mixed ? Type::Point : Type::Off;
+            const auto spot = preset == LightPreset::Spots || preset == LightPreset::Mixed ? Type::Spot : Type::Off;
+            // Keep the lights fixed in world space while the model rotates.
+            // In the gallery the point lights sit just inside the two softboxes.
+            const float scale = _room ? 1.f : 2.f;
+            const float power = scale * scale;
+            _scene.lights = {{
+                {point, vec3(-1.32f, .12f, .48f) * scale, 2.45f * scale, {1.f, .26f, .065f}, 3.2f * power},
+                {point, vec3(1.32f, .12f, .48f) * scale, 2.45f * scale, {.08f, .48f, 1.f}, 3.8f * power},
+                {spot, vec3(-.72f, .91f, .83f) * scale, 3.1f * scale, {1.f, .68f, .35f}, 6.f * power,
+                 vec3(-.21f, -.15f, .16f) * scale, 12.f, 27.f},
+                {spot, vec3(.87f, .91f, -.32f) * scale, 3.1f * scale, {.27f, .56f, 1.f}, 5.f * power,
+                 vec3(.48f, -.62f, .44f) * scale, 14.f, 30.f}
+            }};
+        }
+
+        void localLightControls()
+        {
+            if (!ImGui::TreeNode("Local lights"))
+                return;
+
+            for (int i = 0; i < IM_ARRAYSIZE(lightModes); ++i)
+            {
+                if (i)
+                    ImGui::SameLine();
+                if (ImGui::Button(lightModes[i]))
+                    applyLightPreset(LightPreset(i));
+            }
+            ImGui::SliderFloat("Local intensity", &_scene.lightIntensity, 0.f, 4.f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderInt("Light slot", &_selectedLight, 0, int(_scene.lights.size()) - 1, "%d",
+                             ImGuiSliderFlags_AlwaysClamp);
+            auto& light = _scene.lights[_selectedLight];
+            using Type = InstancedScene::LocalLight::Type;
+            int type = int(light.type);
+            if (ImGui::Combo("Type", &type, "Off\0Point\0Spot\0"))
+                light.type = Type(type);
+            if (light.type != Type::Off)
+            {
+                ImGui::DragFloat3("Position", value_ptr(light.position), .01f);
+                ImGui::ColorEdit3("Linear RGB", value_ptr(light.color), ImGuiColorEditFlags_Float);
+                ImGui::SliderFloat("Intensity", &light.intensity, 0.f, 40.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::SliderFloat("Range", &light.range, .05f, 12.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                if (light.type == Type::Spot)
+                {
+                    ImGui::DragFloat3("Aim at", value_ptr(light.target), .01f);
+                    if (distance(light.position, light.target) < .0001f)
+                        ImGui::TextDisabled("Move the target away from the light to enable the cone.");
+                    ImGui::SliderFloat("Inner cone", &light.innerDegrees, 0.f, light.outerDegrees - .5f,
+                                       "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Outer cone", &light.outerDegrees, light.innerDegrees + .5f, 89.f,
+                                       "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                }
+            }
+            ImGui::TreePop();
+        }
+
         void filteringControls()
         {
             static constexpr const char* levels[] = {"1x (trilinear)", "2x", "4x", "8x", "16x"};
@@ -723,6 +792,8 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF POM | %s | material %zu | depth %.4f | self-shadow %.3f\n",
                                 _tiled ? "tiles" : "file", _depthMaterial, _renderer.parallaxDepth,
                                 _renderer.parallaxSettings().y);
+                std::printf("glTF local lights | %s | intensity %.3f\n",
+                            lightModes[int(_lightPreset)], _scene.lightIntensity);
                 std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
                 if (_volumetrics && (volumeView() || !maskView()))
                     std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
@@ -1426,6 +1497,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 ImGui::EndDisabled();
+                localLightControls();
                 ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                 float elevation = degrees(std::atan(_elevation));
                 if (ImGui::SliderFloat("Sun elevation", &elevation, 0.f, 89.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
@@ -1590,6 +1662,9 @@ namespace Eugenix::Vulkan::Tutorial
         unsigned _requestedAF{};
         VkExtent2D _filterRaster{};
         SceneRenderer _renderer;
+        LightPreset _lightPreset{};
+        float _lightIntensity{};
+        int _selectedLight{};
         InstancedScene _scene;
         std::vector<Edit> _edits;
         SceneDrawStats _draws;

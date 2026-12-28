@@ -1431,6 +1431,51 @@ def mixed_fixture(folder):
     return path
 
 
+def check_local_lights(exe, folder):
+    path = fixture(folder, "local.gltf")
+
+    def capture(tag, *args, **kwargs):
+        return render(exe, path, variant="-" + tag, options=args, **kwargs)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"local-diff-{name}.png", 0, 15)["changed"]
+
+    off = capture("default", expected=("glTF local lights | off",))
+    zero = capture("zero", "--local-lights", "mixed", "--local-intensity", "0")
+    if changes(off, zero, "disabled"):
+        raise RuntimeError("Zero local intensity changed the scene")
+
+    # The spot preset skips the first two slots. Its lights must be compacted
+    # before the shader encounters the first zero range.
+    points = capture("points", "--local-lights", "points")
+    spots = capture("spots", "--local-lights", "spots")
+    mixed = capture("mixed", "--local-lights", "mixed")
+    if min(changes(off, points, "point"), changes(off, spots, "spot"),
+           changes(points, mixed, "add-spots"), changes(spots, mixed, "add-points")) < 100:
+        raise RuntimeError("Missing point or spot contribution")
+    if changes(mixed, capture("half", "--local-intensity", ".5"), "power") < 100:
+        raise RuntimeError("Local light multiplier had no effect")
+    for option in ("--cpu-culling", "--no-bindless"):
+        direct = capture(option, "--local-lights", "mixed", option)
+        if changes(mixed, direct, option):
+            raise RuntimeError(f"Local lighting changed with {option}")
+
+    # The contact visibility mask depends on depth and the sun, not local lights.
+    view = ("--contact-view", "--probe-room")
+    room = dict(meshes=2, instances=29, materials=7)
+    mask = capture("mask", *view, **room)
+    lit_mask = capture("mask-lit", *view, "--local-lights", "mixed", **room)
+    if changes(mask, lit_mask, "sun"):
+        raise RuntimeError("Local lighting changed the contact shadow mask")
+
+    # Static lights should not invalidate the probes or temporal histories each frame.
+    temporal = ("--probe-room", "--probes", "corrected", "--taa", "--ssr-temporal", "--fps", "60")
+    first = capture("slot1", *temporal, "--local-lights", "mixed", "--frames-in-flight", "1", **room)
+    second = capture("slot2", *temporal, "--local-lights", "mixed", "--frames-in-flight", "2", **room)
+    if changes(first, second, "slots"):
+        raise RuntimeError("Local lights differ between frame slots")
+
+
 def check_parallax(exe, folder):
     path = fixture(folder, "relief.gltf")
     data = json.loads(path.read_text())
@@ -1853,6 +1898,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--local-lights"]:
+            check_local_lights(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--parallax"]:
             check_parallax(exe, folder)
             sys.exit(0)

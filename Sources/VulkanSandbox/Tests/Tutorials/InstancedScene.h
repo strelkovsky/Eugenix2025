@@ -11,6 +11,67 @@ namespace Eugenix::Vulkan::Tutorial
 {
     struct InstancedScene
     {
+        // World-space lights for the forward pass and static reflection probes.
+        struct LocalLight
+        {
+            enum class Type { Off, Point, Spot };
+            Type type{};
+            vec3 position{};
+            float range = 3.f;
+            vec3 color{1.f}; // Linear RGB
+            float intensity = 1.f;
+            vec3 target{};
+            float innerDegrees = 18.f, outerDegrees = 32.f; // Cone half angles
+        };
+
+        // Three vec4s per light fit in Frame.lamps without changing the Bistro ABI.
+        static constexpr size_t maxLights = 4;
+        using LightData = std::array<vec4, 3 * maxLights>;
+        std::array<LocalLight, maxLights> lights{};
+        float lightIntensity = 1.f;
+        LightData packedLights{};
+
+        Result<> packLights()
+        {
+            packedLights = {};
+            if (!(lightIntensity >= 0.f && std::isfinite(lightIntensity)))
+                return fail(ErrorKind::InvalidState, "Invalid local light multiplier");
+
+            size_t offset = 0;
+            for (const auto& light : lights)
+            {
+                if (light.type == LocalLight::Type::Off || lightIntensity == 0.f || light.intensity == 0.f)
+                    continue;
+
+                const auto radiance = light.color * (light.intensity * lightIntensity);
+                if (!(light.range > 0.f && std::isfinite(light.range) && light.intensity > 0.f) ||
+                    any(isnan(light.position)) || any(isinf(light.position)) || any(isnan(radiance)) ||
+                    any(isinf(radiance)) || any(lessThan(radiance, vec3(0))))
+                    return fail(ErrorKind::InvalidState, "Invalid local light");
+
+                vec4 cone(0, 0, 0, -1); // Negative outer cosine selects a point light.
+                float inner = 1.f;
+                if (light.type == LocalLight::Type::Spot)
+                {
+                    if (!(light.innerDegrees >= 0.f && light.innerDegrees < light.outerDegrees &&
+                          light.outerDegrees < 90.f))
+                        return fail(ErrorKind::InvalidState, "Invalid spot light cone");
+                    const auto axis = light.target - light.position;
+                    const float length2 = dot(axis, axis);
+                    if (!std::isfinite(length2))
+                        return fail(ErrorKind::InvalidState, "Invalid spot light target");
+                    if (length2 < 1e-8f)
+                        continue; // An editor drag can take the target through the light.
+                    cone = vec4(axis / std::sqrt(length2), std::cos(radians(light.outerDegrees)));
+                    inner = std::cos(radians(light.innerDegrees));
+                }
+                packedLights[offset++] = vec4(light.position, light.range);
+                packedLights[offset++] = vec4(radiance, inner);
+                packedLights[offset++] = cone;
+            }
+            return {};
+        }
+
         struct Range
         {
             uint32_t first, count;
@@ -231,6 +292,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> update()
         {
+            EX_TRY(packLights());
             stats = {};
             stats.changedNodes = graph.update();
             transforms.resize(graph.size());

@@ -20,6 +20,7 @@ struct ProbeKey
     float intensity, yaw;
     SpecularAA specular;
     vec2 parallax;
+    InstancedScene::LightData lights;
 
     bool operator==(const ProbeKey&) const = default;
 };
