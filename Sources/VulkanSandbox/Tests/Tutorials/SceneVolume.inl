@@ -1,10 +1,12 @@
 // Included by SceneRenderer. Volume visibility uses the final opaque depth
 // and the same (possibly restored) directional atlas as the forward pass.
-static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, bool sharedDepth)
+static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, bool sharedDepth,
+                              const InstancedScene& scene)
 {
     if (!(volume.density >= 0.f && volume.density <= 1.f && volume.range > 0.f && volume.range <= 40.f &&
           volume.falloff >= 0.f && volume.falloff <= 4.f &&
           volume.anisotropy >= -.8f && volume.anisotropy <= .85f &&
+          volume.localStrength >= 0.f && volume.localStrength <= 4.f &&
           volume.shafts() >= 0.f && volume.shafts() <= 2.f))
         return fail(ErrorKind::InvalidState, "Invalid volumetric lighting parameters");
 
@@ -16,6 +18,8 @@ static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, boo
         const VkExtent2D half{(app.color->extent.width + 1) / 2, (app.color->extent.height + 1) / 2};
         EX_ASSIGN(t.visibility, app.texture(half, VK_FORMAT_R16G16_SFLOAT));
     }
+    if (volume.localWeight(scene) > 0.f && !t.local)
+        EX_ASSIGN(t.local, app.texture(t.visibility->extent, hdr));
     return {};
 }
 
@@ -52,7 +56,8 @@ static Result<> prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params
 }
 
 static Result<> resolveVolume(RasterLesson& app, const VolumetricLighting& volume, Texture* depth,
-                              Texture* shadowMap, const TemporalAA* taa, Environment* env, Params p)
+                              Texture* shadowMap, const TemporalAA* taa, Environment* env,
+                              const InstancedScene& scene, Params p)
 {
     const float phase = taa ? float(taa->targets.frames % 8) * .125f : 0.f;
     p.settings = {volume.range, phase, volume.density / .012f, float(volume.view)};
@@ -69,14 +74,35 @@ static Result<> resolveVolume(RasterLesson& app, const VolumetricLighting& volum
         cloudMap = env->clouds.shadow;
     }
     Inputs inputs{.textures = {depth, shadowMap, nullptr, nullptr, cloudMap}};
+    const float strength = volume.localWeight(scene);
+    auto* local = strength > 0.f ? volume.targets.local : nullptr;
+    if (local)
+    {
+        // Scale only this pass's copy of the packed radiance. Keep the
+        // atlas and surface lighting unchanged when adjusting the fog.
+        for (size_t i = 1; i < p.lamps.size(); i += 3)
+            p.lamps[i] *= vec4(strength, strength, strength, 1.f);
+        if (!volume.shadows)
+            p.localShadow.x = 0.f;
+        inputs.localDepth = p.localShadow.x > 0.f ? scene.localShadowAtlas() : shadowMap;
+    }
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({visibility});
-    auto traced = app.fullscreen("BistroGltfVolume.frag", inputs);
+    if (local)
+        app.begin({visibility, local});
+    else
+        app.begin({visibility});
+    auto traced = app.fullscreen(local ? "BistroGltfVolumeLocal.frag" : "BistroGltfVolume.frag", inputs);
     app.end();
     if (!traced)
         return traced;
 
-    app.sample(visibility);
+    if (local)
+    {
+        app.sampleTogether({visibility, local});
+        inputs.textures[3] = local;
+    }
+    else
+        app.sample(visibility);
     inputs.textures[2] = visibility;
     // The destination may be the forward target or the resolved SSR image.
     // Preserve its premultiplied coverage so presentation attenuates the sky too.
@@ -84,7 +110,8 @@ static Result<> resolveVolume(RasterLesson& app, const VolumetricLighting& volum
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
     app.begin({app.result}, nullptr, !volume.debug());
-    auto resolved = app.fullscreen("BistroGltfVolumeResolve.frag", inputs, {},
+    const auto resolve = local ? "BistroGltfVolumeLocalResolve.frag" : "BistroGltfVolumeResolve.frag";
+    auto resolved = app.fullscreen(resolve, inputs, {},
                                    volume.debug() ? Blend::Opaque : Blend::Premultiplied);
     app.end();
     return resolved;

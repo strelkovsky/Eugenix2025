@@ -186,11 +186,18 @@ namespace Eugenix::Vulkan::Tutorial
 
         struct VolumetricLighting
         {
-            enum class View { Scene, Scatter, Transmittance, Visibility };
+            enum class View { Scene, Scatter, Transmittance, Visibility, Local };
             View view = View::Scene;
             float density = .085f, range = 6.f, falloff = .65f, anisotropy = .4f;
             bool shadows = true, godRays{};
             float shaftStrength = 1.f;
+            float localStrength = 1.f;
+
+            float localWeight(const InstancedScene& scene) const
+            {
+                return density > 0.f && scene.packedLights[0].w > 0.f &&
+                       view != View::Transmittance && view != View::Visibility ? localStrength : 0.f;
+            }
 
             float shafts() const { return godRays ? shaftStrength : 0.f; }
 
@@ -202,7 +209,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             struct Targets
             {
-                Texture *depth{}, *visibility{};
+                Texture *depth{}, *visibility{}, *local{};
             } targets;
 
             bool debug() const { return view != View::Scene; }
@@ -318,6 +325,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ScreenReflections::Filter filter;
                 vec4 ao, contacts, volume;
                 bool volumeShadows;
+                float localVolume;
                 float shafts;
                 vec2 cloudLighting;
                 SpecularAA specular;
@@ -906,7 +914,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (volume)
             {
                 const bool sharedDepth = temporal || ssr || ao || contacts;
-                EX_TRY(prepareVolume(app, *volume, sharedDepth));
+                EX_TRY(prepareVolume(app, *volume, sharedDepth, *instances));
                 if (!sharedDepth)
                     depth = volume->targets.depth;
             }
@@ -1050,7 +1058,7 @@ namespace Eugenix::Vulkan::Tutorial
                     return transparent;
             }
             if (volume)
-                EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, environment, p));
+                EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, environment, *instances, p));
             if (taa)
             {
                 // With TSR the same surface sample supplies both lens passes at display resolution.

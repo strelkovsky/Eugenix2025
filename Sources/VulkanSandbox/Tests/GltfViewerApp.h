@@ -424,6 +424,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _volume.targets.visibility)
             {
                 list.add("glTF volume visibility and distance", _volume.targets.visibility);
+                if (_volume.targets.local && _volume.localWeight(_scene) > 0.f)
+                    list.add("glTF local scattering", _volume.targets.local);
                 if (!sharedSSR && !activeAO && !activeContact)
                     list.add("glTF volume depth", _scene.stats.temporal ? _scene.occlusion.depth : _volume.targets.depth);
             }
@@ -816,8 +818,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
                 if (_volumetrics && (volumeView() || !maskView()))
                     std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
-                                "anisotropy %.2f | shadows %d\n", int(_volume.view), _volume.density, _volume.range,
-                                _volume.falloff, _volume.anisotropy, int(_volume.shadows));
+                                "anisotropy %.2f | shadows %d | local %.2f\n", int(_volume.view), _volume.density, _volume.range,
+                                _volume.falloff, _volume.anisotropy, int(_volume.shadows), _volume.localWeight(_scene));
                 if (_contacts && !(_gtao && _ao.show) && !volumeView())
                     std::printf("glTF contact shadows | view %d | length %.3f | thickness %.3f | strength %.3f\n",
                                 int(_contact.show), _contact.length, _contact.thickness, _contact.strength);
@@ -904,7 +906,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _meter.reset();
             if (maskView())
             {
-                push.mode.y = int(!volumeView() || _volume.view != VolumeView::Scatter);
+                const bool radiance = _volume.view == VolumeView::Scatter || _volume.view == VolumeView::Local;
+                push.mode.y = int(!volumeView() || !radiance);
                 return {};
             }
             const auto& taa = _antialiasing.targets;
@@ -1349,6 +1352,10 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Fog range", &_volume.range, .25f, 40.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Height falloff", &_volume.falloff, 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Anisotropy", &_volume.anisotropy, -.8f, .85f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Local scattering", &_volume.localStrength, 0.f, 4.f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    if (_scene.packedLights[0].w <= 0.f)
+                        ImGui::TextDisabled("Enable a preset under Local lights to illuminate the fog");
                     ImGui::Checkbox("Volume shadows", &_volume.shadows);
                     ImGui::Checkbox("God rays", &_volume.godRays);
                     if (_volume.godRays)
@@ -1360,7 +1367,7 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::TextDisabled("Cloud shadow map   512 x 512   builds %u", _environment.clouds.shadowBuilds);
                     }
                     int view = int(_volume.view);
-                    if (ImGui::Combo("Volume view", &view, "Scene\0In-scattering\0Transmittance\0Sun visibility\0"))
+                    if (ImGui::Combo("Volume view", &view, "Scene\0In-scattering\0Transmittance\0Sun visibility\0Local scattering\0"))
                     {
                         _volume.view = VolumeView(view);
                         if (_volume.debug())

@@ -880,26 +880,29 @@ int main(int argc, char** argv)
         if (key == "--volume-view")
         {
             if (!test || test->key != "84" ||
-                (value != "scatter" && value != "transmittance" && value != "visibility"))
+                (value != "scatter" && value != "transmittance" && value != "visibility" && value != "local"))
             {
-                std::cerr << "Use 84 --volume-view scatter, transmittance or visibility.\n";
+                std::cerr << "Use 84 --volume-view scatter, transmittance, visibility or local.\n";
                 return 2;
             }
             auto& viewer = TestRunner::viewer;
             using View = decltype(viewer.volume.view);
             viewer.volumetrics = true;
             viewer.volume.view = value == "scatter" ? View::Scatter :
-                                 value == "transmittance" ? View::Transmittance : View::Visibility;
+                                 value == "transmittance" ? View::Transmittance :
+                                 value == "local" ? View::Local : View::Visibility;
+            if (value == "local" && !viewer.localLights)
+                viewer.localLights = decltype(viewer.localLights)::value_type::Mixed;
             continue;
         }
         if (key == "--volume-density" || key == "--volume-range" ||
-            key == "--volume-falloff" || key == "--volume-anisotropy")
+            key == "--volume-falloff" || key == "--volume-anisotropy" || key == "--volume-local")
         {
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             const float minimum = key == "--volume-range" ? .25f : key == "--volume-anisotropy" ? -.8f : 0.f;
             const float maximum = key == "--volume-range" ? 40.f : key == "--volume-anisotropy" ? .85f :
-                                  key == "--volume-falloff" ? 4.f : 1.f;
+                                  (key == "--volume-falloff" || key == "--volume-local") ? 4.f : 1.f;
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
                 !(number >= minimum && number <= maximum))
             {
@@ -908,7 +911,13 @@ int main(int argc, char** argv)
             }
             auto& viewer = TestRunner::viewer;
             viewer.volumetrics = true;
-            if (key == "--volume-density")
+            if (key == "--volume-local")
+            {
+                viewer.volume.localStrength = number;
+                if (number > 0.f && !viewer.localLights)
+                    viewer.localLights = decltype(viewer.localLights)::value_type::Mixed;
+            }
+            else if (key == "--volume-density")
                 viewer.volume.density = number;
             else if (key == "--volume-range")
                 viewer.volume.range = number;

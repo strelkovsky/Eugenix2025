@@ -168,7 +168,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += (f"glTF SSR | {view} | min depth levels 7",)
         if any(str(arg).startswith("--volume") for arg in options):
             view = options[options.index("--volume-view") + 1] if "--volume-view" in options else "scene"
-            mode = ("scene", "scatter", "transmittance", "visibility").index(view)
+            mode = ("scene", "scatter", "transmittance", "visibility", "local").index(view)
             expected += (f"glTF volumetrics | view {mode}",)
         if any(str(arg).startswith("--contact-") for arg in options):
             expected += (f"glTF contact shadows | view {int('--contact-view' in options)}",)
@@ -1433,6 +1433,56 @@ def mixed_fixture(folder):
     return path
 
 
+def check_local_volume(exe, folder):
+    path = fixture(folder, "local-fog.gltf")
+
+    def capture(tag, *args, expected=()):
+        options = ("--probe-room", "--volume-density", ".16", "--fps", "60", *args)
+        return render(exe, path, meshes=2, instances=29, materials=7, variant="-" + tag,
+                      options=options, expected=expected)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"fog-diff-{name}.png", 0, 15)["changed"]
+
+    view = ("--volume-view", "local")
+    dark = capture("dark", *view, "--volume-local", "0", expected=("| local 0.00",))
+    for mode in ("points", "spots", "mixed"):
+        options = (*view, "--local-lights", mode)
+        lit = capture(mode, *options, expected=("| local 1.00",))
+        clear = capture(mode + "-clear", *options, "--volume-no-shadows")
+        if changes(dark, lit, mode) < 100 or changes(lit, clear, mode + "-shadow") < 100:
+            raise RuntimeError(f"Missing scattering or volume shadows for {mode}")
+        if mode == "mixed":
+            disabled = capture("no-atlas", *options, "--local-shadows", "off")
+            if changes(clear, disabled, "atlas"):
+                raise RuntimeError("Disabling local shadows did not bypass the atlas")
+            for tag, args in (("range", ("--volume-range", ".25")),
+                              ("phase", ("--volume-anisotropy", "-.3")),
+                              ("half", ("--volume-local", ".5"))):
+                if changes(lit, capture(tag, *options, *args), tag) < 100:
+                    raise RuntimeError(f"Local volume ignored {tag}")
+
+    for tag, args in (("disabled", ("--local-lights", "off")),
+                      ("empty", ("--volume-density", "0")),
+                      ("zero", ("--local-intensity", "0"))):
+        if changes(dark, capture(tag, *view, *args), tag):
+            raise RuntimeError(f"Residual local scattering with {args}")
+
+    for channel in ("visibility", "transmittance"):
+        options = ("--volume-view", channel)
+        if changes(capture(channel, *options), capture(channel + "-lit", *options, "--volume-local", "2"), channel):
+            raise RuntimeError(f"Local scattering changed {channel}")
+
+    lights = ("--local-lights", "mixed")
+    if changes(capture("off", *lights, "--volume-local", "0"), capture("on", *lights), "scene") < 100:
+        raise RuntimeError("Missing local contribution to the HDR composite")
+    temporal = (*lights, "--spin", "--taa", "--ssr-temporal", "--csm", "--god-rays")
+    one = capture("single", *temporal, "--frames-in-flight", "1")
+    two = capture("double", *temporal, "--frames-in-flight", "2")
+    if changes(one, two, "slots"):
+        raise RuntimeError("Local volumetrics depend on the frame slot")
+
+
 def check_local_shadows(exe, folder):
     path = fixture(folder, "atlas.gltf")
 
@@ -1953,6 +2003,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--local-volume"]:
+            check_local_volume(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--local-shadows"]:
             check_local_shadows(exe, folder)
             sys.exit(0)

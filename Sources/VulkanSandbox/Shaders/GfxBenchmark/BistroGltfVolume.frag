@@ -53,14 +53,14 @@ float sunVisibility(vec3 world)
     return clamp(lit, 0.0, 1.0);
 }
 
-float pathExtinction(vec3 ray, float path)
+float segmentExtinction(float height, vec3 ray, float path)
 {
     // Split at ground level. Density is constant below Y=0, exponential above.
-    float endHeight = eye.y + ray.y * path;
-    float low = min(eye.y, endHeight);
-    float high = max(eye.y, endHeight);
+    float endHeight = height + ray.y * path;
+    float low = min(height, endHeight);
+    float high = max(height, endHeight);
     if (low >= 0.0)
-        return opticalDepth(ray, path);
+        return path * extinction(low) * meanDensity(material.z * (high - low));
     if (high <= 0.0)
         return path * extinction(0.0);
     float above = high / (high - low);
@@ -127,13 +127,85 @@ float march(vec3 ray, float path, float farPath, int steps)
     return transmission < .99999 ? sum / (1.0 - transmission) : 1.0;
 }
 
+
+#ifdef GLTF_LOCAL_VOLUME
+#include "BistroLocalShadows.glsl"
+layout(binding = 15) uniform sampler2D localDepth;
+#ifdef GLTF_VOLUME_RESOLVE
+layout(binding = 8) uniform sampler2D localMap;
+#else
+layout(location = 1) out vec4 localResult;
+#endif
+
+// Integrate only the part of the view ray inside each light sphere and
+// before the first opaque surface. Uniform angular steps place more samples
+// near the light where the inverse-square term changes fastest.
+vec3 localScattering(vec3 ray, float path, int steps)
+{
+    vec3 sum = vec3(0);
+    float jitter = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + settings.y);
+    for (int i = 0; i < lamps.length(); i += 3)
+    {
+        vec4 source = lamps[i];
+        if (source.w <= 0.0)
+            break;
+
+        vec3 toLight = source.xyz - eye;
+        float center = dot(toLight, ray);
+        vec3 perpendicular = toLight - center * ray;
+        float h2 = dot(perpendicular, perpendicular);
+        float radius2 = source.w * source.w;
+        if (h2 >= radius2)
+            continue;
+        float halfChord = sqrt(radius2 - h2);
+        float first = max(-center, -halfChord);
+        float last = min(path - center, halfChord);
+        if (first >= last)
+            continue;
+
+        // The core radius also bounds the change of variables for rays
+        // through the emitter. offset = h*tan(angle), dt = h*sec²(angle) da.
+        float h = sqrt(max(h2, .0025));
+        float start = atan(first, h);
+        float da = (atan(last, h) - start) / float(steps);
+        for (int k = 0; k < steps; ++k)
+        {
+            float tangent = tan(start + (float(k) + mix(.5, jitter, .5)) * da);
+            float offset = h * tangent;
+            float t = center + offset;
+            vec3 delta = perpendicular - offset * ray;
+            float d2 = dot(delta, delta);
+            if (d2 < 1e-10 || d2 >= radius2)
+                continue;
+            float distanceToLight = sqrt(d2);
+            vec3 l = delta / distanceToLight;
+            vec3 incident;
+            if (!localIrradiance(i, l, d2, radius2, incident))
+                continue;
+            if (localShadow.x > 0.0)
+            {
+                float lit = lampVisibility(localDepth, i / 3, -delta, vec3(0), false);
+                incident *= mix(1.0, lit, localShadow.x);
+            }
+
+            float height = eye.y + ray.y * t;
+            float tau = segmentExtinction(eye.y, ray, t) + segmentExtinction(height, l, distanceToLight);
+            float dt = h * (1.0 + tangent * tangent) * da;
+            sum += incident * (dt * extinction(height) * exp(-tau) * phaseHG(dot(ray, l), material.w));
+        }
+    }
+    return .9 * sum;
+}
+#endif
+
 #ifdef GLTF_VOLUME_RESOLVE
 layout(binding = 7) uniform sampler2D volumeMap;
 
 // Use the actual path length, even when a subpixel foreground object
 // has no representative in the half-resolution buffer.
-float visibility(vec3 ray, float path, float farPath)
+float visibility(vec3 ray, float path, float farPath, out vec3 local)
 {
+    local = vec3(0);
     ivec2 size = textureSize(volumeMap, 0);
     vec2 pos = uv * vec2(size) - .5;
     ivec2 base = ivec2(floor(pos));
@@ -151,8 +223,14 @@ float visibility(vec3 ray, float path, float farPath)
         vec2 w = mix(1.0 - f, f, vec2(x, y));
         float weight = w.x * w.y * exp2(-dz * dz);
         sum += weight * tap.x;
+#ifdef GLTF_LOCAL_VOLUME
+        local += weight * texelFetch(localMap, at, 0).rgb;
+#endif
         weights += weight;
     }
+#ifdef GLTF_LOCAL_VOLUME
+    local = weights > .01 ? local / weights : localScattering(ray, path, 12);
+#endif
     return weights > .01 ? sum / weights : march(ray, path, farPath, 12);
 }
 
@@ -171,8 +249,9 @@ void main()
     float farPath = distantPath(ray, path, z >= 1.0);
 
 #ifdef GLTF_VOLUME_RESOLVE
-    float transmission = exp(-pathExtinction(ray, path) - shaftOpticalDepth(farPath));
-    float lit = visibility(ray, path, farPath);
+    float transmission = exp(-segmentExtinction(eye.y, ray, path) - shaftOpticalDepth(farPath));
+    vec3 local;
+    float lit = visibility(ray, path, farPath, local);
     float mu = dot(ray, sun.xyz);
     float phase = phaseHG(mu, material.w);
     float background = transmission;
@@ -193,18 +272,23 @@ void main()
         }
     }
     vec3 incident = vec3(.055, .074, .1) + solarIrradiance() * (lit * phase);
-    vec3 scatter = .9 * incident * (1.0 - transmission);
+    vec3 scatter = .9 * incident * (1.0 - transmission) + local;
     if (settings.w == 1.0)
         result = vec4(scatter, 1);
     else if (settings.w == 2.0)
         result = vec4(vec3(transmission), 1);
     else if (settings.w == 3.0)
         result = vec4(vec3(lit), 1);
+    else if (settings.w == 4.0)
+        result = vec4(local, 1);
     else
         // Premultiplied blending attenuates HDR and the uncovered sky equally.
         result = vec4(scatter, 1.0 - background);
 #else
     result = vec4(march(ray, path, farPath, shafts.x > 0.0 ? 48 : 32),
                   farPath > 0.0 ? -path : path, 0, 0);
+#ifdef GLTF_LOCAL_VOLUME
+    localResult = vec4(min(localScattering(ray, path, 16), vec3(65504)), 1.0);
+#endif
 #endif
 }

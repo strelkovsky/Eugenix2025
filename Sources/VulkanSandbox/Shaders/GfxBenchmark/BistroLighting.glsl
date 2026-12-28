@@ -72,7 +72,7 @@ float visibility(vec3 world, vec3 n)
 #include "BistroLocalShadows.glsl"
 
 #ifdef GLTF_IBL
-// glTF reserves binding 10 for material AO. Its forward pass has no local shadow atlas.
+// glTF reserves binding 10 for material AO and binding 15 for local shadows.
 layout(binding = 11) uniform sampler2D brdfLut;
 layout(binding = 13) uniform samplerCube iblMaps[4];
 
@@ -221,21 +221,9 @@ vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, v
             continue;
 
         vec3 l = delta * inversesqrt(d2);
-        vec4 power = lamps[i + 1];
-        vec4 cone = lamps[i + 2];
-        float angular = 1.0;
-        if (cone.w >= 0.0)
-        {
-            float cosine = dot(-l, cone.xyz);
-            if (cosine <= cone.w)
-                continue;
-            angular = smoothstep(cone.w, max(cone.w + 1e-6, power.w), cosine);
-        }
-
-        // Inverse square with a finite core and a smooth cutoff at the range.
-        float ratio = d2 / radius2;
-        float window = 1.0 - ratio * ratio;
-        vec3 incident = power.rgb * (angular * window * window / max(d2, .0025));
+        vec3 incident;
+        if (!localIrradiance(i, l, d2, radius2, incident))
+            continue;
         if (localShadow.x > 0.0)
         {
             float lit = lampVisibility(localDepth, i / 3, -delta, g, true);

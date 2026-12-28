@@ -11,6 +11,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
     key.localShadowWeight = scene.localShadowWeight();
     key.volume = volume ? volume->settings() : vec4(0.f);
     key.volumeShadows = volume && volume->shadows;
+    key.localVolume = volume ? volume->localWeight(scene) : 0.f;
     key.shafts = volume ? volume->shafts() : 0.f;
     key.contacts = contacts ? contacts->settings() : vec4(0.f);
     key.ao = ao ? ao->settings() : vec4(0.f);

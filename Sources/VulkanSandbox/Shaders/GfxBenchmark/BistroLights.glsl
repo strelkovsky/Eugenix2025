@@ -33,3 +33,27 @@ float lampAttenuation(int index, float d2)
     float window = max(0.0, 1.0 - d2 / lampRadius2(index));
     return lampPower(index) * window * window / (.4 + d2);
 }
+
+#if defined(GLTF_MATERIAL) || defined(GLTF_LOCAL_VOLUME)
+#define GLTF_LAMP_ATLAS
+// Surface and fog samples share the packed light, cone and finite core.
+bool localIrradiance(int i, vec3 l, float d2, float radius2, out vec3 incident)
+{
+    vec4 power = lamps[i + 1];
+    vec4 cone = lamps[i + 2];
+    float angular = 1.0;
+    if (cone.w >= 0.0)
+    {
+        float cosine = dot(-l, cone.xyz);
+        if (cosine <= cone.w)
+            return false;
+        angular = smoothstep(cone.w, max(cone.w + 1e-6, power.w), cosine);
+    }
+
+    // Inverse square with a finite core and a smooth cutoff at the range.
+    float ratio = d2 / radius2;
+    float window = 1.0 - ratio * ratio;
+    incident = power.rgb * (angular * window * window / max(d2, .0025));
+    return true;
+}
+#endif

@@ -1,6 +1,6 @@
 // Rows are lamps, columns follow Math::Cubemap::Faces. Positive viewport
 // height maps the face's up vector to increasing texture coordinates.
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
 float lampVisibility(sampler2D atlas, int index, vec3 ray, vec3 normal, bool filtered)
 #else
 float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filtered)
@@ -8,7 +8,7 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
 {
     vec3 a = abs(ray);
     float d = max(a.x, max(a.y, a.z));
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
     // Each packed light occupies three vec4s. Spot lights use the first
     // column of their row and a single perspective projection.
     vec2 plane;
@@ -25,7 +25,7 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
 
     vec2 p;
     int face;
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
     if (cone.w >= 0.0)
     {
         vec3 up = abs(cone.y) < .99 ? vec3(0, 1, 0) : vec3(0, 0, 1);
@@ -42,7 +42,7 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
     {
         face = ray.x > 0.0 ? 0 : 1;
         p = vec2(ray.x > 0.0 ? -ray.z : ray.z, -ray.y);
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
         plane = vec2(ray.x > 0.0 ? -normal.z : normal.z, -normal.y);
 #endif
     }
@@ -50,7 +50,7 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
     {
         face = ray.y > 0.0 ? 2 : 3;
         p = vec2(ray.x, ray.y > 0.0 ? ray.z : -ray.z);
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
         plane = vec2(normal.x, ray.y > 0.0 ? normal.z : -normal.z);
 #endif
     }
@@ -58,19 +58,20 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
     {
         face = ray.z > 0.0 ? 4 : 5;
         p = vec2(ray.z > 0.0 ? ray.x : -ray.x, -ray.y);
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
         plane = vec2(ray.z > 0.0 ? normal.x : -normal.x, -normal.y);
 #endif
     }
 
     // Compare projected Z, not radial distance. Apply bias in metres before projection.
-#ifdef GLTF_MATERIAL
+#ifdef GLTF_LAMP_ATLAS
     // Projected depth is affine on the receiver plane. Evaluate it at
     // each texel centre, limiting the slope for grazing vertex normals.
     float distanceToPlane = max(-dot(normal, ray), .05 * d);
     vec2 slope = plane * (2.0 * zNear * radius /
         ((radius - zNear) * distanceToPlane * localShadow.z * localShadow.w));
-    float bias = .001 + .25 * d / localShadow.z;
+    // A volume sample has no receiver plane or self-shadowing.
+    float bias = filtered ? .001 + .25 * d / localShadow.z : 0.0;
 #else
     float bias = .004 + d * (1.0 - nl) * 3.0 / localShadow.z;
 #endif
@@ -78,13 +79,13 @@ float lampVisibility(sampler2D atlas, int index, vec3 ray, float nl, bool filter
     // The two-texel guard band also contains PCF at cube and cone edges.
     vec2 tile = vec2(face, index) + .5 + .5 * localShadow.w * clamp(p / d, -1.0, 1.0);
     ivec2 pixel = ivec2(tile * localShadow.z);
-#ifdef GLTF_MATERIAL
+    if (!filtered)
+        return step(receiver, texelFetch(atlas, pixel, 0).r);
+#ifdef GLTF_LAMP_ATLAS
     receiver += dot(slope, vec2(pixel) + .5 - tile * localShadow.z);
 #else
     const vec2 slope = vec2(0);
 #endif
-    if (!filtered)
-        return step(receiver, texelFetch(atlas, pixel, 0).r);
 
     float lit = 0.0;
     for (int j = -1; j <= 1; ++j)
