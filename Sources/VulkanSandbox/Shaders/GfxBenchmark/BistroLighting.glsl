@@ -330,6 +330,10 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
         response = environmentBRDF(f0, rough, nv);
         reflection = streetRadiance(r, rough);
     }
+#ifdef WATER_OPTICS
+    if ((gltf.flags.y & 128u) != 0u)
+        reflection = waterReflection(r, reflection);
+#endif
     vec3 diffuseLight = (1.0 - response) * diffuse * ambient;
 #ifdef GLTF_MATERIAL
     if (flags.x > 0.0)

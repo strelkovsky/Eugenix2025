@@ -165,6 +165,19 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
     return {};
 }
 
+static Result<> drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise, Texture* target)
+{
+    Inputs inputs{.textures = {nullptr, noise}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    app.begin({target});
+    auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
+    app.end();
+    if (!traced)
+        return traced;
+    app.sample(target);
+    return {};
+}
+
 static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun,
                              bool projectShadows)
 {
@@ -208,15 +221,7 @@ static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneVie
     p.sun = vec4(sun.direction, 0.f);
     p.probeFrame = env.frame(ProbeMode::Global);
     p.clouds = c.parameters();
-    Inputs inputs{.textures = {nullptr, c.noise}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({c.layer});
-    auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
-    app.end();
-    if (!traced)
-        return traced;
-    app.sample(c.layer);
-    return {};
+    return drawCloudLayer(app, p, c.noise, c.layer);
 }
 
 static Result<> bakeSky(RasterLesson& app, Environment& env, float elevationSin)

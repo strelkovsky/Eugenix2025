@@ -624,10 +624,12 @@ int main(int argc, char** argv)
             (thickness ? leaf.thickness : leaf.transmission) = number;
             continue;
         }
-        if (key == "--water-level" || key == "--shore-height" || key == "--water-waves")
+        if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
+            key == "--water-reflections" || key == "--water-refraction")
         {
-            const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 : 2;
-            constexpr float low[] = {-2.f, .01f, 0.f}, high[] = {2.f, .5f, 2.f};
+            const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 :
+                              key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 : 4;
+            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f}, high[] = {2.f, .5f, 2.f, 1.f, 1.f};
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -636,7 +638,12 @@ int main(int argc, char** argv)
                 std::cerr << "Use 84 " << key << " " << low[index] << ".." << high[index] << ".\n";
                 return 2;
             }
-            TestRunner::viewer.enableWater()[index] = number;
+            auto& viewer = TestRunner::viewer;
+            auto& water = viewer.enableWater();
+            if (index < 3)
+                water[index] = number;
+            else
+                viewer.terrain->shading.waterOptics[index - 3] = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")

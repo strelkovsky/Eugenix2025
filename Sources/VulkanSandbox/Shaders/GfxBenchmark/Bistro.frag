@@ -93,6 +93,9 @@ void main()
 #include "BistroGBuffer.glsl"
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
+#ifdef WATER_OPTICS
+vec3 waterReflection(vec3 ray, vec3 environment);
+#endif
 #include "BistroLighting.glsl"
 #ifdef FORWARD_SSR
 layout(location = 3) out vec4 radiance;
@@ -110,6 +113,9 @@ layout(binding = 11) uniform sampler2D lampAtlas;
 #include "BistroWindows.glsl"
 #ifdef GLTF_MATERIAL
 #include "BistroGltfTerrain.glsl"
+#ifdef WATER_OPTICS
+#include "BistroGltfWater.glsl"
+#endif
 #endif
 
 vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
@@ -428,6 +434,10 @@ void main()
 #endif
     radiance = shadeBistro(world, g, v, visibility(world, receiverNormal) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy, materialAO);
+#ifdef WATER_OPTICS
+    if ((gltf.flags.y & 128u) != 0u)
+        refractWater(v, n, radiance.rgb, base.a);
+#endif
 #ifdef GLTF_MATERIAL
     if (settings.w > 0.0 && cascades[0].z > 0.0)
     {

@@ -148,6 +148,7 @@ endif()
 file(READ "${bistro}/Bistro.glsl" bistroHeader)
 file(READ "${bistro}/BistroGltf.glsl" gltfHeader)
 file(READ "${bistro}/BistroGltfTerrain.glsl" terrainHeader)
+file(READ "${bistro}/BistroGltfWater.glsl" waterHeader)
 file(READ "${bistro}/BistroGltfBiomes.glsl" biomeHeader)
 string(PREPEND terrainHeader "${biomeHeader}\n")
 file(READ "${bistro}/BistroGltfTransform.glsl" gltfTransform)
@@ -195,7 +196,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroSSGI.frag BistroSSGIFilter.frag BistroSSGIResolve.frag
                       BistroMotionTiles.frag BistroMotionNeighbors.frag BistroMotionBlur.frag
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
-                      BistroGltfVolume.frag BistroGltfClouds.frag
+                      BistroGltfVolume.frag BistroGltfClouds.frag BistroWaterSnapshot.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
                       BistroCull.comp BistroGather.comp BistroGltfGrass.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
@@ -212,6 +213,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     string(REPLACE "#include \"BistroGltfTransform.glsl\"" "${gltfTransform}" source "${source}")
     string(REPLACE "#include \"BistroGltf.glsl\"" "${gltfHeader}" source "${source}")
     string(REPLACE "#include \"BistroGltfTerrain.glsl\"" "${terrainHeader}" source "${source}")
+    string(REPLACE "#include \"BistroGltfWater.glsl\"" "${waterHeader}" source "${source}")
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")
     string(REPLACE "#include \"BistroAtlas.glsl\"" "${atlasHeader}" source "${source}")
     string(REPLACE "#include \"BistroGBuffer.glsl\"" "${gbufferHeader}" source "${source}")
@@ -500,6 +502,10 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltfBindless.frag" "${gltfIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_IBL" environment "${gltf}")
         compile_stage("BistroGltfIBL.frag" "${environment}")
+        string(REPLACE "#version 460" "#version 460\n#define WATER_OPTICS" water "${gltf}")
+        compile_stage("BistroGltfWater.frag" "${water}")
+        string(REPLACE "#version 460" "#version 460\n#define WATER_OPTICS" water "${environment}")
+        compile_stage("BistroGltfWaterIBL.frag" "${water}")
         string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" environmentIndexed "${environment}")
         compile_stage("BistroGltfBindlessIBL.frag" "${environmentIndexed}")
         foreach(prefix IN ITEMS BistroGltf BistroGltfBindless)

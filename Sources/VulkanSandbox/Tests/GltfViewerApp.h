@@ -526,6 +526,7 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF TSR | %u%% | raster %ux%u | display %ux%u\n", _tsrScale,
                             color->extent.width, color->extent.height, extent.width, extent.height);
             _scene.resetOcclusionTargets();
+            _scene.waterTargets = {};
             _reflections.targets = {};
             _antialiasing.targets = {};
             _ao.targets = {};
@@ -621,6 +622,10 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF cascaded shadow atlas", _atlas);
             if (_scene.combinedShadow())
                 list.add("glTF combined shadow", _scene.combinedShadow());
+            if (_scene.waterTargets.snapshot)
+                list.add("glTF water HDR and linear depth", _scene.waterTargets.snapshot);
+            if (_scene.waterTargets.clouds)
+                list.add("glTF water mirrored clouds", _scene.waterTargets.clouds);
             if (_environment.panorama)
                 list.add("glTF HDR panorama", _environment.panorama);
             if (_environment.ready)
@@ -1587,6 +1592,10 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Water reflections", &shading.waterOptics.x, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Water refraction", &shading.waterOptics.y, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
                     }
                     if (shading.climate.w > 0.f)
                     {

@@ -247,7 +247,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon",
                                                   "--distance-fog", "--forest", "--biomes", "--biome-view",
                                                   "--moisture", "--biome-scale", "--water", "--water-level",
-                                                  "--shore-height", "--water-waves"))
+                                                  "--shore-height", "--water-waves", "--water-reflections",
+                                                  "--water-refraction"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1489,7 +1490,7 @@ def forest_cameras(folder):
     return static, travel
 
 
-def check_water(exe, folder):
+def check_water(exe, folder, optics=False):
     path = fixture(folder, "water.gltf")
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
@@ -1506,6 +1507,32 @@ def check_water(exe, folder):
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if optics:
+        shore = folder / "shore.cam"
+        shore.write_text("EugenixCamera 1 84 2\n0 -.28 .56 1.15 -83 -10 0 1\n2 -.28 .56 1.15 -83 -10 0 0\n")
+        bank = ("--water-level", ".095", "--water-waves", ".38", "--clouds", "--cloud-no-shadows")
+        off = ("--water-reflections", "0", "--water-refraction", "0")
+        both = shot("optics", *bank, view=shore, expected=("reflection 1.00 | refraction 1.00 | clouds 1",))
+        bent = shot("bent", *bank, "--water-reflections", "0", view=shore,
+                    expected=("reflection 0.00 | refraction 1.00 | clouds 0",))
+        mirror = shot("mirror", *bank, "--water-refraction", "0", view=shore)
+        if delta(both, bent, "reflection") < 1000 or delta(both, mirror, "refraction") < 100:
+            raise RuntimeError("Missing reflected geometry or refracted lake bed")
+        dry = ("--terrain-height", "0", "--water-level", "-.5", "--cpu-culling")
+        if delta(shot("empty", *dry), shot("off", *dry, *off), "dry"):
+            raise RuntimeError("Optics changed visible land with water below the entire scene")
+        opts = ("--water-refraction", ".8", "--heightmap", height, "--temporal-hiz", "--taa", "--csm",
+                "--frames-in-flight")
+        one = shot("single", *opts, "1", view=travel, plants=True)
+        two = shot("double", *opts, "2", view=travel, plants=True)
+        if delta(one, two, "rotation"):
+            raise RuntimeError("Water snapshot changed with frames in flight")
+        shot("scaled", "--water", "--tsr", "75", "--gtao", "--ssr", expected=("glTF water optics | snapshot",))
+        for key, value in (("--water-reflections", "nan"), ("--water-refraction", "1.1"),
+                           ("--water-reflections", "-.01")):
+            render(exe, path, "Use 84 " + key, options=(key, value))
+        return
 
     flat = ("--terrain-height", "0", "--lod-pixels", "0")
     dry = shot("dry", *flat, "--water", trees=0, expected=("submerged 0/",))
@@ -2944,8 +2971,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
-        if sys.argv[2:] == ["--water"]:
-            check_water(exe, folder)
+        if sys.argv[2:] in (["--water"], ["--water-optics"]):
+            check_water(exe, folder, optics=sys.argv[2] == "--water-optics")
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:
             check_biomes(exe, folder)

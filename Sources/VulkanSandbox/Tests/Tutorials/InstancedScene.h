@@ -163,6 +163,10 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         HeightField::Shading groundShading, submittedGroundShading;
+        struct WaterTargets
+        {
+            Texture *depth{}, *snapshot{}, *clouds{};
+        } waterTargets;
         std::array<Texture*, 2> groundMaps{};
         float impostorPixels{};
         uint32_t forestTree{};

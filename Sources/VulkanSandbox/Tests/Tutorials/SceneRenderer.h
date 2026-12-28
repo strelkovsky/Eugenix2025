@@ -94,9 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
-            vec4 ground, groundDetail, climate, water; // Extra glTF material parameters after the shared Frame prefix.
+            vec4 ground, groundDetail, climate, water, waterOptics; // Extra glTF material parameters after the shared Frame prefix.
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 832);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 848);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -986,6 +986,7 @@ namespace Eugenix::Vulkan::Tutorial
                 p.climate = instances->groundShading.climate;
                 p.water = instances->groundShading.water;
                 p.water.w = weather.seconds;
+                p.waterOptics = vec4(instances->groundShading.waterOptics, 0.f, 0.f);
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);
@@ -1073,6 +1074,16 @@ namespace Eugenix::Vulkan::Tutorial
                 t.camera = depth;
             }
 
+            const bool waterOptics = instances && p.water.y > 0.f &&
+                                     (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
+            if (waterOptics && depth == app.depth)
+            {
+                auto& sampled = instances->waterTargets.depth;
+                if (!sampled)
+                    EX_ASSIGN(sampled, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
+                depth = sampled;
+            }
+
             // One raster-to-raster velocity and node stream for all temporal consumers.
             MotionStream* stream{};
             Texture* motion{};
@@ -1156,13 +1167,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             beginCamera(temporal);
             const bool rain = instances && weather.rain > 0.f;
-            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain;
+            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics;
             auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
             if (!rendered || !separate)
                 return rendered;
 
-            if (ssr || ao || contacts || gi || volume)
+            if (ssr || ao || contacts || gi || volume || waterOptics)
             {
                 // Vulkan depth is [0,1]. Presentation flips Y after compositing.
                 mat4 toVulkan(1.f);
@@ -1197,8 +1208,19 @@ namespace Eugenix::Vulkan::Tutorial
                 std::ranges::any_of(instances->materials, [](const auto& m) { return m.transparent(); }))
             {
                 surface.program.fragment = environment ? "BistroGltfIBL.frag" : "BistroGltf.frag";
+                if (waterOptics)
+                {
+                    EX_TRY(prepareWaterOptics(app, *instances, depth, environment, p));
+                    surface.program.fragment = environment ? "BistroGltfWaterIBL.frag" : "BistroGltfWater.frag";
+                }
                 surface.params = p;
                 bindLighting();
+                if (waterOptics)
+                {
+                    // Opaque splat and detail maps are unused by transparent objects.
+                    const auto& t = instances->waterTargets;
+                    app.bindings.groundMaps = {t.snapshot, p.waterOptics.z > 0.f ? t.clouds : t.snapshot};
+                }
                 app.begin({app.result}, depth, true);
                 auto transparent = record(p, ScenePass::Transparent, 0);
                 app.end();
@@ -1228,6 +1250,7 @@ namespace Eugenix::Vulkan::Tutorial
 
 #include "SceneIndirect.inl"
 #include "SceneRain.inl"
+#include "SceneWater.inl"
 #include "SceneLocalShadows.inl"
 #include "SceneProbes.inl"
 #include "SceneSSR.inl"
