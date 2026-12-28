@@ -18,7 +18,9 @@ struct Command
 layout(std140, binding = 0) uniform Cull
 {
     vec4 planes[24]; // Three orthographic tiles (ZO), camera (NO).
-    uvec4 config;    // candidates, command capacity per view, Hi-Z viewport width and height (zero when disabled)
+    // XY: candidates and commands per view. ZW: Hi-Z dimensions or, for
+    // planar reflections, unculled source offset and grass prepass flag.
+    uvec4 config;
     mat4 cameraVP;
     vec4 eyeLod;     // world-space eye, pixel budget / focal length in pixels
     float hysteresis, fadeStep;

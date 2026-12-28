@@ -791,7 +791,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        enum class ScenePass { Shadow, StaticShadow, Early, Camera, Opaque, Transparent };
+        enum class ScenePass { Shadow, StaticShadow, Early, Camera, Opaque, Transparent, Reflection };
 
         static bool isShadow(ScenePass pass)
         {
@@ -1078,6 +1078,23 @@ namespace Eugenix::Vulkan::Tutorial
                                      (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
             const bool planarWater = waterOptics && instances->groundShading.planarWater && p.waterOptics.x > 0.f;
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
+            // Build mirror commands before the opaque camera pass. They need
+            // neither the camera depth nor the resolved HDR image.
+            const bool debugView = (gi && gi->show) || (ao && ao->show) || (contacts && contacts->show) ||
+                                   (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)));
+            if (instances)
+            {
+                auto& targets = instances->waterTargets;
+                targets.gpu = planarWater && !debugView && (!volume || !volume->debug()) &&
+                              instances->stats.indirect && instances->groundShading.gpuWater;
+                if (targets.gpu)
+                    EX_TRY(cullMirror(app, *instances, p));
+                else
+                {
+                    instances->mirror.completed = {};
+                    targets.feedback = false;
+                }
+            }
             if (waterSnapshot && depth == app.depth)
             {
                 auto& sampled = instances->waterTargets.depth;
@@ -1199,9 +1216,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 surface.program.vertex = "BistroGltf.vert";
             }
-            if ((gi && gi->show) || (ao && ao->show) || (contacts && contacts->show))
-                return {};
-            if (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)))
+            if (debugView)
                 return {};
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite

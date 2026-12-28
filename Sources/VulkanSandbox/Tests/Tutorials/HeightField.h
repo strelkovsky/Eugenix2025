@@ -24,6 +24,8 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 climate{0.f, .5f, 1.f, 0.f}; // Seed, moisture, region size, mode (off, shaded, map).
             vec4 water{-.08f, 0.f, 1.f, 0.f}; // Level, shore height (zero disables), waves, reserved.
             bool planarWater = true;
+            bool gpuWater = true;
+            float reflectionPixels = 2.f;
             vec2 waterOptics{1.f, 1.f}; // Reflection and refraction weights.
             vec4 details() const { return {detailStrength, detailFrequency, detailDistance, distanceFog}; }
             vec4 parameters() const { return {float(mode), frequency, sharpness, strength}; }

@@ -414,7 +414,7 @@ int main(int argc, char** argv)
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" || key == "--forest" ||
-            key == "--biomes" || key == "--biome-view" || key == "--water" ||
+            key == "--biomes" || key == "--biome-view" || key == "--water" || key == "--water-reflection-cpu" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -469,8 +469,12 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
-            if (key == "--water")
+            if (key == "--water" || key == "--water-reflection-cpu")
+            {
                 TestRunner::viewer.enableWater();
+                if (key == "--water-reflection-cpu")
+                    TestRunner::viewer.terrain->shading.gpuWater = false;
+            }
             if (key == "--forest" || key == "--biomes" || key == "--biome-view")
                 TestRunner::viewer.enableForest(key != "--forest", key == "--biome-view");
             if (key == "--impostors")
@@ -637,11 +641,12 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
-            key == "--water-reflections" || key == "--water-refraction")
+            key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels")
         {
             const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 :
-                              key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 : 4;
-            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f}, high[] = {2.f, .5f, 2.f, 1.f, 1.f};
+                              key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 :
+                              key == "--water-refraction" ? 4 : 5;
+            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f}, high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f};
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -654,8 +659,10 @@ int main(int argc, char** argv)
             auto& water = viewer.enableWater();
             if (index < 3)
                 water[index] = number;
-            else
+            else if (index < 5)
                 viewer.terrain->shading.waterOptics[index - 3] = number;
+            else
+                viewer.terrain->shading.reflectionPixels = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")

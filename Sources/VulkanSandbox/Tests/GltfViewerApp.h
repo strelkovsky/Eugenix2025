@@ -1599,9 +1599,20 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Checkbox("Planar water reflections", &shading.planarWater);
                         const auto& targets = _scene.waterTargets;
-                        if (shading.planarWater && shading.waterOptics.x > 0.f && targets.planar)
-                            ImGui::Text("Mirror %ux%u   Draws %u", targets.planar->extent.width,
-                                        targets.planar->extent.height, targets.draws);
+                        if (shading.planarWater && shading.waterOptics.x > 0.f)
+                        {
+                            ImGui::Checkbox("GPU planar reflections", &shading.gpuWater);
+                            if (shading.gpuWater)
+                                ImGui::SliderFloat("Reflection LOD pixels", &shading.reflectionPixels, 0.f, 64.f,
+                                                   "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            if (targets.planar)
+                                ImGui::Text("Mirror %ux%u   %s   Draws %u", targets.planar->extent.width,
+                                            targets.planar->extent.height, targets.gpu ? "GPU" : "CPU", targets.draws);
+                            if (targets.gpu && targets.feedback)
+                                ImGui::Text("Mirror LOD %u / %u / %u   Triangles %llu", targets.levels[0],
+                                            targets.levels[1], targets.levels[2],
+                                            static_cast<unsigned long long>(targets.triangles));
+                        }
                         ImGui::SliderFloat("Water reflections", &shading.waterOptics.x, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Water refraction", &shading.waterOptics.y, 0.f, 1.f, "%.2f",

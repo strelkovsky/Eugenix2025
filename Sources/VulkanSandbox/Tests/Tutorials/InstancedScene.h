@@ -167,6 +167,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             Texture *depth{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{};
             uint32_t draws{};
+            bool gpu{}, feedback{}, reported{};
+            std::array<uint32_t, 3> levels{};
+            uint64_t triangles{};
         } waterTargets;
         Buffer* waterStream{};
         std::array<Texture*, 2> groundMaps{};
@@ -485,6 +488,19 @@ namespace Eugenix::Vulkan::Tutorial
             std::vector<Object> transparent;
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
         } gpu;
+
+        struct MirrorIndirect
+        {
+            struct Slot
+            {
+                uint32_t count{}, stride{};
+                float pixels{};
+            };
+            Buffer *input{}, *visible{}, *commands{}, *compacted{}, *counts{};
+            DynamicUniformSlice constants{};
+            uint32_t stride{}, count{};
+            std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
+        } mirror;
 
         // Shadow and camera lists, plus late lists and original candidates in temporal mode.
         // CPU-sorted transparent instances always follow the GPU slices.

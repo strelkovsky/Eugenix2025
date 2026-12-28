@@ -1,0 +1,29 @@
+#version 460
+
+// Copy unculled batches before scattering grass. The main view may have
+// morphed the terrain and encoded a transition in its source transforms.
+layout(local_size_x = 64) in;
+
+#include "BistroGltfCommands.glsl"
+#include "BistroGltfTransform.glsl"
+#include "BistroGltfLod.glsl"
+
+layout(std430, binding = 1) readonly buffer Source { Transform candidates[]; };
+layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
+layout(std430, binding = 3) writeonly buffer Mirror { Transform outputInstances[]; };
+
+void main()
+{
+    Batch batch = batches[gl_WorkGroupID.x];
+    for (uint j = gl_LocalInvocationID.x; j < batch.range.y; j += 64)
+    {
+        uint index = batch.range.x + j;
+        Transform t = candidates[config.z + index];
+        if (batch.lodErrors.z != 0.0)
+        {
+            t.bend = vec4(0);
+            t.materialIndex = eyeLod.w > 0.0 && t.normalY.w == 0.0 ? selectLod(batch, t, 0, 0.0) : 0u;
+        }
+        outputInstances[index] = t;
+    }
+}

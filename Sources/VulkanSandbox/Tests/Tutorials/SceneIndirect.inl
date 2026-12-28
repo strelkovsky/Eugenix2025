@@ -220,10 +220,9 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
     return app.dispatch("BistroGltfOcclusion.comp", filter, {}, count);
 }
 
-Result<> compactCommands(RasterLesson& app, InstancedScene& scene, const Push& pass, uint32_t views)
+Result<> compactCommands(RasterLesson& app, const auto& gpu, const Push& pass, uint32_t views)
 {
     using Access = PassInspector::Access;
-    auto& gpu = scene.gpu;
     const Inputs compact{.vertices = gpu.commands, .instances = gpu.compacted, .extra = gpu.counts,
                          .constants = gpu.constants,
                          .storageAccess = {Access::Input, Access::Target, Access::Target},
@@ -251,7 +250,7 @@ Result<> cullLate(RasterLesson& app, InstancedScene& scene)
                       .storageAccess = {Access::ReadWrite, Access::Input, Access::ReadWrite, Access::Target},
                       .sync = ComputeSync::IndirectInstances};
     EX_TRY(app.dispatch("BistroGltfLate.comp", late, pass, uint32_t(gpu.batches.size())));
-    EX_TRY(compactCommands(app, scene, pass, 1));
+    EX_TRY(compactCommands(app, scene.gpu, pass, 1));
     gpu.historyValid = true;
     return {};
 }
@@ -329,6 +328,62 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     }
     stats.commands = groups * stats.lodStride();
     stats.smoothLod = stats.cameraTolerance > 0 && scene.transitions.enabled;
+}
+
+struct alignas(16) Cull
+{
+    std::array<Math::Frustum::Planes, 3> shadows;
+    Math::Frustum::Planes camera;
+    glm::uvec4 config;
+    mat4 cameraVP;
+    vec4 eyeLod;
+    float hysteresis, fadeStep;
+    uint32_t fadeBase, resetLod;
+    vec4 limits; // XYZ world-space tolerances, W number of shadow tiles.
+    std::array<glm::uvec4, 7> jobs; // Camera and up to three dynamic/static pairs.
+    float impostorRatio{};
+    uint32_t forestTree{};
+};
+static_assert(sizeof(Cull) == 640 && offsetof(Cull, limits) == 496);
+
+template<class Root>
+Result<> scatterGrass(RasterLesson& app, InstancedScene& scene, Buffer* sourceTransforms,
+                      uint32_t sourceBase, Root rootFor)
+{
+    using Access = PassInspector::Access;
+    auto& gpu = scene.gpu;
+    const auto& grass = scene.grass;
+    auto scatterOffset = sourceBase + uint32_t(gpu.candidates.size());
+    for (auto node : scene.grassNodes)
+    {
+        const auto root = rootFor(node);
+        Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
+                       .storageAccess = {grass.terrain ? Access::ReadWrite : Access::Target, Access::Input},
+                       .sync = ComputeSync::Global};
+        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
+        Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
+                  .params = {grass.cellSize(), grass.height, 0},
+                  .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
+        if (grass.terrain)
+        {
+            const auto parent = scene.graph[node].parent;
+            const auto it = std::ranges::find(gpu.groundNodes, parent.value_or(SIZE_MAX));
+            if (it == gpu.groundNodes.end())
+                return fail(ErrorKind::InvalidState, "Terrain grass has no ground node");
+            const auto page = uint32_t(it - gpu.groundNodes.begin());
+            const bool streamed = !scene.pages.empty();
+            if (streamed)
+                scatter.instances = scene.pages[page].planes;
+            const glm::uvec4 layout{sourceBase + (streamed ? page * HeightField::chunkCount : page),
+                                    streamed ? 1u : uint32_t(gpu.groundNodes.size()),
+                                    HeightField::chunkSide, HeightField::finePlanes};
+            args.model[0] = std::bit_cast<vec4>(layout);
+        }
+        const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";
+        EX_TRY(app.dispatch(shader, scatter, args, (grass.count() + 63) / 64));
+        scatterOffset += grass.count();
+    }
+    return {};
 }
 
 Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const mat4& rasterVP)
@@ -422,21 +477,6 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     }
     const float duration = scene.transitions.durationMs * .001f;
     const float step = duration > 0 ? std::clamp(app.delta / duration, 0.f, 1.f) : 1.f;
-    struct alignas(16) Cull
-    {
-        std::array<Math::Frustum::Planes, 3> shadows;
-        Math::Frustum::Planes camera;
-        glm::uvec4 config;
-        mat4 cameraVP;
-        vec4 eyeLod;
-        float hysteresis, fadeStep;
-        uint32_t fadeBase, resetLod;
-        vec4 limits; // XYZ world-space tolerances, W number of shadow tiles.
-        std::array<glm::uvec4, 7> jobs; // Camera and up to three dynamic/static pairs.
-        float impostorRatio{};
-        uint32_t forestTree{};
-    };
-    static_assert(sizeof(Cull) == 640 && offsetof(Cull, limits) == 496);
     Cull params{{}, queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                          : Math::Frustum::Planes{},
                 {candidates, count, state.hiZ ? app.color->extent.width : 0u, state.hiZ ? app.color->extent.height : 0u},
@@ -481,36 +521,10 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         EX_TRY(selectLevels(0, preselected));
 
     const auto sourceBase = temporal ? scene.streamTail() - candidates : 0u;
-    auto scatterOffset = sourceBase + uint32_t(gpu.candidates.size());
-    for (auto node : scene.grassNodes)
+    EX_TRY(scatterGrass(app, scene, sourceTransforms, sourceBase, [&](size_t node)
     {
-        const auto root = candidate(node, grass.mesh, grass.material, grass.count());
-        Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
-                       .storageAccess = {grass.terrain ? Access::ReadWrite : Access::Target, Access::Input},
-                       .sync = ComputeSync::Global};
-        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
-        Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
-                  .params = {grass.cellSize(), grass.height, 0},
-                  .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
-        if (grass.terrain)
-        {
-            const auto parent = scene.graph[node].parent;
-            const auto it = std::ranges::find(gpu.groundNodes, parent.value_or(SIZE_MAX));
-            if (it == gpu.groundNodes.end())
-                return fail(ErrorKind::InvalidState, "Terrain grass has no ground node");
-            const auto page = uint32_t(it - gpu.groundNodes.begin());
-            const bool streamed = !scene.pages.empty();
-            if (streamed)
-                scatter.instances = scene.pages[page].planes;
-            const glm::uvec4 layout{sourceBase + (streamed ? page * HeightField::chunkCount : page),
-                                    streamed ? 1u : uint32_t(gpu.groundNodes.size()),
-                                    HeightField::chunkSide, HeightField::finePlanes};
-            args.model[0] = std::bit_cast<vec4>(layout);
-        }
-        const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";
-        EX_TRY(app.dispatch(shader, scatter, args, (grass.count() + 63) / 64));
-        scatterOffset += grass.count();
-    }
+        return candidate(node, grass.mesh, grass.material, grass.count());
+    }));
     if (state.smoothLod)
     {
         if (groups > preselected)
@@ -538,7 +552,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         if (!gpu.counts || gpu.counts->size() < views * sizeof(uint32_t))
             EX_ASSIGN(gpu.counts, app.frameStorage(views * sizeof(uint32_t)));
 
-        EX_TRY(compactCommands(app, scene, pass, viewsToCull));
+        EX_TRY(compactCommands(app, scene.gpu, pass, viewsToCull));
     }
 
     // Queue runs describe the cached submission plan, including commands with zero instances.
@@ -711,11 +725,13 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
                       SceneDrawStats& stats, ScenePass stage, uint32_t tile)
 {
     const bool depthOnly = isShadow(stage);
+    const bool reflected = stage == ScenePass::Reflection;
+    const auto& mirror = scene.mirror;
     const bool late = scene.stats.temporal && !depthOnly && stage != ScenePass::Early;
     const VkDeviceSize view = depthOnly ? scene.stats.shadowView(tile, stage == ScenePass::StaticShadow)
-                                        : late ? 2 : 1;
+                                        : reflected ? 0 : late ? 2 : 1;
     auto& gpu = scene.gpu;
-    const auto count = scene.stats.commands;
+    const auto count = reflected ? mirror.count : scene.stats.commands;
     const auto stride = sizeof(VkDrawIndexedIndirectCommand);
     if (scene.stats.bindless)
     {
@@ -731,14 +747,16 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
         program.usesTextureTable = true;
         auto inputs = app.bindings;
         inputs.vertices = gpu.materialTable;
-        if (scene.stats.hiZ && !scene.stats.temporal && !depthOnly)
+        if (!reflected && scene.stats.hiZ && !scene.stats.temporal && !depthOnly)
             inputs.instances = gpu.filtered;
         if (!depthOnly)
             inputs.textures[4] = shadowMap;
         EX_TRY(app.bindDraw(program, inputs));
 
-        app.issueIndirectCount(app.cmd, gpu.compacted->handle(), view * count * stride,
-                               gpu.counts->handle(), view * sizeof(uint32_t), count, uint32_t(stride));
+        auto* compacted = reflected ? mirror.compacted : gpu.compacted;
+        auto* counts = reflected ? mirror.counts : gpu.counts;
+        app.issueIndirectCount(app.cmd, compacted->handle(), view * count * stride,
+                               counts->handle(), view * sizeof(uint32_t), count, uint32_t(stride));
         ++app._stats.drawCalls;
         if (depthOnly)
             ++scene.stats.shadowDraws;
@@ -750,7 +768,7 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
     // Material descriptors and push constants are shared by all commands in a run.
     const auto materialAt = [&](uint32_t slot)
     {
-        const auto slices = scene.stats.lodStride();
+        const auto slices = reflected ? mirror.stride : scene.stats.lodStride();
         const auto& batch = gpu.batches[slot / slices];
         if (!depthOnly && slot % slices == 2 && batch.lodErrors.w < 0.f)
             return uint32_t(-batch.lodErrors.w) - 1;
@@ -766,7 +784,8 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
 
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));
         const auto offset = (view * count + first) * stride;
-        app.issueIndirect(app.cmd, gpu.commands->handle(), offset, end - first, uint32_t(stride));
+        auto* commands = reflected ? mirror.commands : gpu.commands;
+        app.issueIndirect(app.cmd, commands->handle(), offset, end - first, uint32_t(stride));
         ++app._stats.drawCalls;
         if (depthOnly)
             ++scene.stats.shadowDraws;

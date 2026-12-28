@@ -88,7 +88,8 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
+           reflection_counts=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -239,6 +240,19 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
+        if reflection_counts is not None and "GPU supported 1" in log:
+            if "glTF culling | GPU indirect" not in log:
+                raise RuntimeError(f"Unexpected fallback to CPU culling ({variant})")
+            match = re.search(r"glTF reflection LOD \| pixels (\S+) \| levels (\d+)/(\d+)/(\d+) "
+                              r"\| triangles (\d+) \| commands (\d+)/(\d+)", log)
+            if not match:
+                raise RuntimeError(f"Missing GPU reflection statistics ({variant}): {log[-1500:]}")
+            budget = float(match[1])
+            fine, mid, low, triangles, active, capacity = map(int, match.groups()[1:])
+            if not (0 < active <= capacity and active <= fine + mid + low and triangles > 0):
+                raise RuntimeError(f"Invalid reflection counts ({variant}): {match.group()}")
+            reflection_counts.append((budget, mid + low, triangles))
+            print(match.group(), flush=True)
         if forest_counts is not None:
             trees = re.search(r"glTF forest \| patches \d+/112 \| trees (\d+)", log)
             if not trees:
@@ -248,7 +262,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--distance-fog", "--forest", "--biomes", "--biome-view",
                                                   "--moisture", "--biome-scale", "--water", "--water-level",
                                                   "--shore-height", "--water-waves", "--water-reflections",
-                                                  "--water-refraction", "--water-reflection-mode"))
+                                                  "--water-refraction", "--water-reflection-mode",
+                                                  "--water-reflection-cpu", "--reflection-lod-pixels"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1495,7 +1510,7 @@ def check_water(exe, folder, mode):
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
-    def shot(name, *args, view=static, plants=False, expected=(), trees=12):
+    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
@@ -1504,6 +1519,7 @@ def check_water(exe, folder, mode):
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=27, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
+                      reflection_counts=counts,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
                                "--bush-count", "12" if plants else "0", *extra, *args))
 
@@ -1528,10 +1544,12 @@ def check_water(exe, folder, mode):
                 shot(tag + "-screen", *smooth, *screen, view=bank, trees=0),
                 shot(tag + "-submerged", "--terrain-height", "0", "--water-level", ".55",
                      "--water-refraction", "0", "--cpu-culling", trees=0),
+                shot(tag + "-submerged-gpu", "--terrain-height", "0", "--water-level", ".55",
+                     "--water-refraction", "0", "--temporal-hiz", trees=0),
             ))
         path.write_text(original)
         changes = [delta(a, b, f"capture-{i}") for i, (a, b) in enumerate(zip(*pairs))]
-        if changes[0] < 100 or changes[1] or changes[2]:
+        if changes[0] < 100 or any(changes[1:]):
             raise RuntimeError(f"Incorrect off-screen or submerged reflection: {changes}")
         print(f"Off-screen emissive geometry changed {changes[0]} planar pixels, screen and submerged unchanged")
         opts = ("--water-reflection-mode", "planar", "--water-level", ".095", "--clouds", "--wind",
@@ -1540,6 +1558,25 @@ def check_water(exe, folder, mode):
         two = shot("planar-two", *opts, "2", view=travel, plants=True)
         if delta(one, two, "planar-rotation"):
             raise RuntimeError("Planar reflection changed with frames in flight")
+        # Keep the main view identical. Only the mirrored camera changes path or pixel budget.
+        counts = []
+        reference = shot("mirror-cpu", "--water-reflection-cpu", "--hiz", expected=("| CPU",))
+        fine = shot("mirror-fine", "--reflection-lod-pixels", "0", "--hiz", counts=counts)
+        # GPU and CPU transform arithmetic can round one colour step apart.
+        if difference(exe, reference, fine, folder / "mirror-error.png", 0, 15)["peak"] > 1:
+            raise RuntimeError("Mirror GPU LOD0 differs from the CPU reference")
+        shot("mirror-lod", "--reflection-lod-pixels", "4", "--hiz", counts=counts)
+        if counts and (len(counts) != 2 or counts[0][:2] != (0, 0) or counts[1][0] != 4 or
+                       not counts[1][1] or counts[1][2] >= counts[0][2]):
+            raise RuntimeError(f"Reflection LOD did not reduce triangles: {counts}")
+        fixed = shot("mirror-fixed", "--no-bindless", "--reflection-lod-pixels", "0", *smooth, view=bank, trees=0)
+        direct = shot("mirror-direct", "--temporal-hiz", "--reflection-lod-pixels", "0", *smooth, view=bank, trees=0)
+        if delta(fixed, direct, "mirror-direct"):
+            raise RuntimeError("Temporal reflection read the wrong source transforms")
+        if delta(pairs[0][0], fixed, "mirror-fixed"):
+            raise RuntimeError("Fixed-material reflection lost offscreen geometry")
+        for value in ("nan", "-1", "65"):
+            render(exe, path, "Use 84 --reflection-lod-pixels", options=("--reflection-lod-pixels", value))
         shot("planar-scaled", "--water", "--tsr", "75", "--gtao", "--ssr", expected=("glTF planar water |",))
         render(exe, path, "Use 84 --water-reflection-mode", options=("--water-reflection-mode", "invalid"))
         return

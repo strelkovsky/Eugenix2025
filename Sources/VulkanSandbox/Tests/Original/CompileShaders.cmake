@@ -199,7 +199,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroGltfVolume.frag BistroGltfClouds.frag BistroWaterSnapshot.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp BistroGltfGrass.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
+                      BistroCull.comp BistroGather.comp BistroGltfGrass.comp BistroGltfCull.comp BistroGltfMirrorInput.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroEnvironment.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp
@@ -399,6 +399,8 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltfTerrainGrass.comp" "${planted}")
     endif()
     if(name STREQUAL "BistroGltfCull.comp")
+        string(REPLACE "#version 460" "#version 460\n#define PLANAR_CULL" mirror "${source}")
+        compile_stage("BistroGltfMirrorCull.comp" "${mirror}")
         string(REPLACE "#version 460" "#version 460\n#define TEMPORAL" gltfEarly "${source}")
         compile_stage("BistroGltfEarly.comp" "${gltfEarly}")
         string(REPLACE "#version 460" "#version 460\n#define LATE" gltfLate "${gltfEarly}")
@@ -504,8 +506,12 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
         compile_stage("BistroGltfIBL.frag" "${environment}")
         string(REPLACE "#version 460" "#version 460\n#define PLANAR_CAPTURE" planar "${gltf}")
         compile_stage("BistroGltfPlanar.frag" "${planar}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" mirrorIndexed "${planar}")
+        compile_stage("BistroGltfBindlessPlanar.frag" "${mirrorIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define PLANAR_CAPTURE" planar "${environment}")
         compile_stage("BistroGltfPlanarIBL.frag" "${planar}")
+        string(REPLACE "#version 460" "#version 460\n#define GLTF_BINDLESS" mirrorIndexed "${planar}")
+        compile_stage("BistroGltfBindlessPlanarIBL.frag" "${mirrorIndexed}")
         string(REPLACE "#version 460" "#version 460\n#define WATER_OPTICS" water "${gltf}")
         compile_stage("BistroGltfWater.frag" "${water}")
         string(REPLACE "#version 460" "#version 460\n#define WATER_OPTICS" water "${environment}")

@@ -29,6 +29,11 @@ bool intersects(Batch batch, Transform t, uint view)
     vec4 center = t.world * batch.center;
     mat3 toLocal = transpose(mat3(t.world));
     vec3 extent = (view == 3u ? cameraExtent(batch) : batch.extents) + windPadding(t);
+#ifdef PLANAR_CULL
+    // No shadow tiles in this pass. limits.y holds the water plane.
+    if (center.y + dot(abs(toLocal[1]), extent) < limits.y)
+        return false;
+#endif
     for (uint i = 0; i < 6; ++i)
     {
         vec4 plane = planes[view * 6 + i];
@@ -64,6 +69,13 @@ void main()
     uint frustumCount = 0;
 #endif
     uint lane = gl_LocalInvocationID.x;
+#ifdef PLANAR_CULL
+    // With no grass prepass, read the unculled source directly (including
+    // the temporal stream's tail). Otherwise use the prepared mirror input.
+    uint inputBase = config.w == 0u ? config.z : 0u;
+#else
+    const uint inputBase = 0u;
+#endif
     Batch batch = batches[group];
     uint stride = lodStride();
     uint slices = view == 0 ? tileSlices() : cameraSlices();
@@ -91,7 +103,7 @@ void main()
 #ifdef TEMPORAL
             Transform terrain = instances[sourceOffset() + batch.range.x + j];
 #else
-            Transform terrain = candidates[batch.range.x + j];
+            Transform terrain = candidates[inputBase + batch.range.x + j];
 #endif
             if (terrain.bend.z == 1.0)
                 atomicOr(morphGrid, 1u);
@@ -109,7 +121,7 @@ void main()
 #ifdef TEMPORAL
             t = instances[sourceOffset() + index];
 #else
-            t = candidates[index];
+            t = candidates[inputBase + index];
 #endif
         bool selected = valid;
         if (valid && view == 0 && mode.w != 0)
@@ -135,6 +147,10 @@ void main()
         {
             if (view == 0)
                 old = level = selectLevel(batch, mat3(t.world), limits[tile], 0, 0.0);
+#ifdef PLANAR_CULL
+            else if (ground && config.w != 0u)
+                old = level = t.materialIndex; // Same surface as the grass scatter.
+#endif
             else if (track)
             {
                 level = t.materialIndex & 3u;

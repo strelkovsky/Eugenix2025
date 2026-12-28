@@ -1,4 +1,11 @@
 // Included by SceneRenderer.
+static constexpr float mirrorScale = .84f;
+
+static VkExtent2D mirrorExtent(VkExtent2D extent)
+{
+    return {(extent.width + 1) / 2, (extent.height + 1) / 2};
+}
+
 static mat4 waterMirror(float level)
 {
     mat4 mirror(1.f);
@@ -7,8 +14,132 @@ static mat4 waterMirror(float level)
     return mirror;
 }
 
-// Use a separate LOD0 list, including moving objects. The main view's Hi-Z,
-// indirect commands and visible instances are invalid for the reflected eye.
+static mat4 mirrorVP(const mat4& vp, float level)
+{
+    // A second reflection in clip X restores winding without changing the
+    // normal matrix or the mirrored-transform flag of individual objects.
+    mat4 projection(1.f);
+    projection[0][0] = -mirrorScale;
+    projection[1][1] = mirrorScale;
+    return projection * vp * waterMirror(level);
+}
+
+// Read the uncompressed commands from the previous use of this frame slot.
+// No GPU wait or count readback is needed to submit the current reflection.
+Result<> mirrorFeedback(RasterLesson& app, InstancedScene& scene, float pixels)
+{
+    auto& targets = scene.waterTargets;
+    auto& mirror = scene.mirror;
+    auto& slot = mirror.completed[app._frameIndex];
+    targets.feedback = slot.count == mirror.count && slot.stride == mirror.stride && slot.pixels == pixels;
+    slot = {mirror.count, mirror.stride, pixels};
+    if (!targets.feedback)
+        return {};
+
+    std::span<VkDrawIndexedIndirectCommand> previous;
+    EX_ASSIGN(previous, mirror.commands->mapped<VkDrawIndexedIndirectCommand>());
+    targets.levels = {};
+    targets.triangles = 0;
+    uint32_t commands = 0;
+    for (uint32_t i = 0; i < mirror.count; ++i)
+    {
+        const auto& draw = previous[i];
+        if (!draw.instanceCount)
+            continue;
+        ++commands;
+        targets.levels[i % mirror.stride] += draw.instanceCount;
+        targets.triangles += uint64_t(draw.indexCount / 3) * draw.instanceCount;
+        app._stats.geometry(draw.indexCount, draw.instanceCount, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+    }
+    if (!targets.reported)
+    {
+        std::printf("glTF reflection LOD | pixels %.2f | levels %u/%u/%u | triangles %llu | commands %u/%u\n",
+                    pixels, targets.levels[0], targets.levels[1], targets.levels[2],
+                    static_cast<unsigned long long>(targets.triangles), commands, mirror.count);
+        targets.reported = true;
+    }
+    return {};
+}
+
+// Reuse the main view's unculled input and material groups, never its
+// visible list, Hi-Z pyramid, transition history or shadow command slots.
+Result<> cullMirror(RasterLesson& app, InstancedScene& scene, const Params& p)
+{
+    using Access = PassInspector::Access;
+    auto& mirror = scene.mirror;
+    const auto& gpu = scene.gpu;
+    const auto groups = uint32_t(gpu.batches.size());
+    const auto candidates = uint32_t(gpu.candidateCount);
+    const auto bytes = candidates * sizeof(InstancedScene::Transform);
+    const auto height = mirrorExtent(app.color->extent).height;
+    const auto vp = mirrorVP(p.vp, p.water.x);
+    vec3 eye = p.eye;
+    eye.y = 2.f * p.water.x - eye.y;
+    const float focal = .5f * float(height) * length(vec3(transpose(vp)[1]));
+    const bool canSelect = gpu.hasLods && focal > 0.f && bytes <= gpu.maxStorageRange / 3 &&
+                           (!scene.stats.bindless || groups <= gpu.maxDraws / 3);
+    const float pixels = canSelect ? scene.groundShading.reflectionPixels : 0.f;
+    mirror.stride = pixels > 0.f ? 3u : 1u;
+    mirror.count = groups * mirror.stride;
+    const auto commandBytes = mirror.count * sizeof(VkDrawIndexedIndirectCommand);
+    if (!mirror.visible || mirror.visible->size() < bytes * mirror.stride)
+        EX_ASSIGN(mirror.visible, app.frameStorage(bytes * mirror.stride));
+    if (!mirror.commands || mirror.commands->size() < commandBytes)
+    {
+        EX_ASSIGN(mirror.commands, app.frameStorage(commandBytes));
+        mirror.completed = {};
+    }
+    EX_TRY(mirrorFeedback(app, scene, pixels));
+
+    Cull params{};
+    params.camera = Math::Frustum::ExtractPlanes(vp, Math::Frustum::NearNO);
+    params.cameraVP = vp;
+    const auto sourceBase = scene.stats.temporal ? scene.streamTail() - candidates : 0u;
+    const bool plant = !scene.grassNodes.empty();
+    params.config = {candidates, mirror.count, sourceBase, uint32_t(plant)};
+    params.eyeLod = {eye, pixels > 0.f ? pixels / focal : 0.f};
+    params.limits = {0.f, p.water.x, 0.f, 0.f};
+    params.jobs[0] = {0, 1, 0, 0}; // Camera frustum, first and only output list.
+    params.impostorRatio = pixels > 0.f ? scene.impostorPixels / focal : 0.f;
+    params.forestTree = scene.forestTree;
+    EX_ASSIGN(mirror.constants, app.writeUniforms(&params, sizeof(params)));
+
+    auto* source = scene.stats.temporal ? scene.stream : gpu.input;
+    if (plant)
+    {
+        if (!mirror.input || mirror.input->size() < bytes)
+            EX_ASSIGN(mirror.input, app.frameStorage(bytes));
+        const Inputs prepare{.vertices = source,
+                             .instances = gpu.groups, .extra = mirror.input, .constants = mirror.constants,
+                             .storageAccess = {Access::Input, Access::Input, Access::Target},
+                             .sync = ComputeSync::Global};
+        EX_TRY(app.dispatch("BistroGltfMirrorInput.comp", prepare, {}, gpu.firstGrassBatch));
+        EX_TRY(scatterGrass(app, scene, mirror.input, 0, [&](size_t node)
+        {
+            auto root = scene.instance(node, scene.grass.mesh, scene.grass.material);
+            if (!scene.graph[node].worldVisible)
+                root.normalY.w = 1.f;
+            return root;
+        }));
+        source = mirror.input;
+    }
+
+    const Inputs cull{.vertices = source, .instances = gpu.groups,
+                      .extra = mirror.visible, .auxiliary = mirror.commands, .constants = mirror.constants,
+                      .storageAccess = {Access::Input, Access::Input, Access::Target, Access::Target},
+                      .sync = ComputeSync::IndirectInstances};
+    EX_TRY(app.dispatch("BistroGltfMirrorCull.comp", cull, {}, groups));
+    if (scene.stats.bindless)
+    {
+        if (!mirror.compacted || mirror.compacted->size() < commandBytes)
+            EX_ASSIGN(mirror.compacted, app.frameStorage(commandBytes));
+        if (!mirror.counts)
+            EX_ASSIGN(mirror.counts, app.frameStorage(sizeof(uint32_t)));
+        EX_TRY(compactCommands(app, mirror, {}, 1));
+    }
+    return {};
+}
+
 Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
                       const Environment* env, Params& p)
 {
@@ -16,47 +147,50 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     const bool created = !targets.planar;
     if (created)
     {
-        const VkExtent2D half{(app.color->extent.width + 1) / 2, (app.color->extent.height + 1) / 2};
+        const auto half = mirrorExtent(app.color->extent);
         EX_ASSIGN(targets.planar, app.texture(half, hdr));
         EX_ASSIGN(targets.planarDepth, app.texture(half, depthFormat));
     }
 
-    // A second reflection in clip X restores winding without changing the
-    // normal matrix or the mirrored-transform flag of individual objects.
-    constexpr float scale = .84f;
-    mat4 projection(1.f);
-    projection[0][0] = -scale;
-    projection[1][1] = scale;
     Params reflected = p;
     reflected.eye.y = 2.f * p.water.x - p.eye.y;
-    reflected.vp = projection * p.vp * waterMirror(p.water.x);
+    reflected.vp = mirrorVP(p.vp, p.water.x);
     reflected.climate.w = std::min(p.climate.w, 1.f);
     reflected.settings.w = 0.f;
     reflected.shafts = materialSampling(0.f, app.materialAnisotropy);
 
     CaptureList list;
-    EX_TRY(prepareCaptureList(app, scene, list, scene.waterStream, false, &reflected));
+    if (!targets.gpu)
+        EX_TRY(prepareCaptureList(app, scene, list, scene.waterStream, false, &reflected));
+    surface.program.blend = Blend::Opaque;
+    surface.program.depthWrite = true;
     surface.program.fragment = env ? "BistroGltfPlanarIBL.frag" : "BistroGltfPlanar.frag";
     surface.params = reflected;
     app.select(scene.mesh);
     app.use(surface);
-    app.bindings.instances = list.stream;
+    app.bindings.instances = targets.gpu ? scene.mirror.visible : list.stream;
 
     const auto background = app.background;
     app.clearColor(0, 0, 0, 0);
     app.begin({targets.planar}, targets.planarDepth);
     app.background = background;
     targets.draws = 0;
-    auto captured = drawCaptureList(app, scene, list, reflected, false, lighting, &targets.draws);
+    SceneDrawStats draws{};
+    auto captured = targets.gpu ? drawIndirect(app, scene, lighting, draws, ScenePass::Reflection, 0)
+                                : drawCaptureList(app, scene, list, reflected, false, lighting, &targets.draws);
+    if (targets.gpu)
+        targets.draws = draws.draws;
     app.end();
     if (!captured)
         return captured;
     app.sample(targets.planar);
-    p.waterOptics.w = scale;
+    p.waterOptics.w = mirrorScale;
     if (created)
-        std::printf("glTF planar water | %ux%u | draws %u | instances %zu | level %.3f\n",
+        std::printf("glTF planar water | %ux%u | draws %u | %s %zu | level %.3f | %s\n",
                     targets.planar->extent.width, targets.planar->extent.height, targets.draws,
-                    list.transforms.size(), p.water.x);
+                    targets.gpu ? "candidates" : "instances",
+                    targets.gpu ? scene.gpu.candidateCount : list.transforms.size(), p.water.x,
+                    !targets.gpu ? "CPU" : scene.stats.bindless ? "GPU count" : "GPU indirect");
     return {};
 }
 
