@@ -168,15 +168,16 @@ namespace Eugenix::Vulkan::Tutorial
         uint64_t dynamicRevision{};
         struct WaterImages
         {
-            Texture *depth{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{};
+            Texture *depth{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
         struct WaterTargets : WaterImages
         {
             uint32_t draws{};
             bool gpu{}, feedback{}, reported{};
-            enum class Action { Off, Capture, Reuse, Outside, Occluded };
+            enum class Action { Off, Capture, Reuse, Outside, Occluded, Reproject };
             Action action{};
-            uint32_t captures{}, reused{}, outside{}, occluded{}, age{};
+            uint32_t captures{}, reused{}, outside{}, occluded{}, reprojections{}, age{};
+            Texture* reflection() const { return action == Action::Reproject ? reprojected : planar; }
             bool valid{}, query{}, hidden{};
             std::array<bool, Swapchain::MAX_FRAMES_IN_FLIGHT> pending{};
             std::array<uint32_t, 3> levels{};

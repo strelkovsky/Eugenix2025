@@ -27,6 +27,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool gpuWater = true;
             bool adaptiveWater = true;
             int reflectionInterval = 2;
+            int reflectionReprojection = 1;
             float reflectionPixels = 2.f;
             vec2 waterOptics{1.f, 1.f}; // Reflection and refraction weights.
             vec4 details() const { return {detailStrength, detailFrequency, detailDistance, distanceFog}; }

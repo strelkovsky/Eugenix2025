@@ -1405,6 +1405,12 @@ if(BUILD_TESTING)
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
+            add_test(NAME GltfReflectionReprojection COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --reflection-reprojection)
+            set_tests_properties(GltfReflectionReprojection PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME GltfImpostors COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --impostors)
             set_tests_properties(GltfImpostors PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE

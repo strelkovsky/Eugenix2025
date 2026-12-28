@@ -242,7 +242,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += gpu_expected
         if updates is not None:
             match = re.search(r"glTF reflection updates \| captures (\d+) \| reused (\d+) "
-                              r"\| outside (\d+) \| occluded (\d+)", log)
+                              r"\| outside (\d+) \| occluded (\d+) \| reprojected (\d+)", log)
             if not match:
                 raise RuntimeError(f"Missing mirror counters ({variant}): {log[-1500:]}")
             updates.extend(map(int, match.groups()))
@@ -273,7 +273,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--shore-height", "--water-waves", "--water-reflections",
                                                   "--water-refraction", "--water-reflection-mode",
                                                   "--water-reflection-cpu", "--reflection-lod-pixels",
-                                                  "--water-reflection-updates", "--reflection-interval"))
+                                                  "--water-reflection-updates", "--reflection-interval",
+                                                  "--reflection-reprojection"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1536,6 +1537,52 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
+    if mode == "--reflection-reprojection":
+        pan = folder / "pan.cam"
+        pan.write_text("EugenixCamera 1 84 2\n0 -.51 .69 1.26 -76 -11 0 1\n1.5 -.28 .56 1.15 -83 -10 0 0\n")
+        jump = folder / "jump.cam"
+        jump.write_text("EugenixCamera 1 84 2\n0 -.51 .69 1.26 -76 -11 0 1\n1 4.5 .69 1.26 -76 -11 0 0\n")
+        full = ("--water-reflection-updates", "always")
+
+        def measured(name, *args, view=pan):
+            stats = []
+            image = shot(name, "--water-level", ".095", "--water-waves", "0", "--water-refraction", "0",
+                         *args, view=view, updates=stats)
+            if sum(stats) != 29:
+                raise RuntimeError(f"Missing reprojection decisions ({name}): {stats}")
+            return image, stats
+
+        reference, every = measured("full", *full)
+        baseline, disabled = measured("disabled", "--reflection-reprojection", "0")
+        if every[0] != 29 or disabled != every or delta(reference, baseline, "disabled"):
+            raise RuntimeError("Disabling reprojection did not restore full captures")
+        first, one = measured("one", "--frames-in-flight", "1")
+        second, two = measured("two", "--frames-in-flight", "2")
+        if one != [15, 0, 0, 0, 14] or two != one or delta(first, second, "slot"):
+            raise RuntimeError(f"Mirror scheduling depends on frame slots: {one}, {two}")
+        error = difference(exe, reference, first, folder / "reprojection.png", 0, 15)
+        print(f"Mirror reprojection error: {error}", flush=True)
+        if error["mae"] > 1 or error["rmse"] > 5:
+            raise RuntimeError(f"Excessive reprojection error: {error}")
+        _, cpu = measured("cpu", "--reflection-reprojection", "3", "--water-reflection-cpu")
+        if cpu[0] != 8 or cpu[4] != 21:
+            raise RuntimeError(f"Incorrect maximum reprojection age: {cpu}")
+        _, large = measured("jump", view=jump)
+        if large[4]:
+            raise RuntimeError("Large camera motion reused an old capture")
+        _, cuts = measured("cuts", view=travel)
+        if cuts[4] or cuts[0] < 5:
+            raise RuntimeError("Camera cuts reused an old projection")
+        _, moving = measured("moving", "--spin")
+        if moving[4]:
+            raise RuntimeError("Dynamic geometry reused an old projection")
+        _, scaled = measured("scaled", "--temporal-hiz", "--tsr", "75", "--csm", "--ssr")
+        if not scaled[4]:
+            raise RuntimeError("TSR camera never reprojected its mirror")
+        for value in ("-1", "4", ".5"):
+            render(exe, path, "Use 84 --reflection-reprojection", options=("--reflection-reprojection", value))
+        return
+
     if mode == "--adaptive-reflections":
         sky = folder / "sky.cam"
         sky.write_text("EugenixCamera 1 84 2\n0 0 1 0 -90 63 0 1\n2 0 1 0 -90 63 0 0\n")
@@ -1555,7 +1602,7 @@ def check_water(exe, folder, mode):
         base = ("--water-level", ".095", "--taa", "--temporal-hiz", "--cloud-no-shadows")
         reference, every = measured("every", *base, *full)
         cached, once = measured("cached", *base)
-        if every[0] != 29 or once != [1, 28, 0, 0] or delta(reference, cached, "stable"):
+        if every[0] != 29 or once != [1, 28, 0, 0, 0] or delta(reference, cached, "stable"):
             raise RuntimeError("Caching changed the water image or followed TAA jitter")
         _, cpu = measured("cpu-cache", "--water-reflection-cpu", "--water-level", ".095")
         if cpu[0] != 1 or not cpu[1]:
@@ -1571,7 +1618,7 @@ def check_water(exe, folder, mode):
             if hidden[3] < 24 or hidden[2] or hidden[0] > 4:
                 raise RuntimeError(f"Occluded water continued updating: {hidden}")
         _, wind = measured("animated", "--water-level", ".095", "--wind", "--reflection-interval", "4", plants=True)
-        if wind != [8, 21, 0, 0]:
+        if wind != [8, 21, 0, 0, 0]:
             raise RuntimeError(f"Unexpected animation cadence: {wind}")
         _, spin = measured("dynamic", "--water-level", ".095", "--spin")
         if spin[0] != 29:
@@ -3103,7 +3150,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
-        if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"]):
+        if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
+                           ["--reflection-reprojection"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

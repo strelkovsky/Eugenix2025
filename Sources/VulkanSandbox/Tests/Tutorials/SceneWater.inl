@@ -214,6 +214,79 @@ static bool waterInView(const InstancedScene& scene, const mat4& stableVP, VkExt
     return true;
 }
 
+// A short camera-only change may reuse the last capture. Keep comparing
+// against the real capture, never against a previously warped image.
+static bool canReprojectMirror(const MirrorKey& capture, MirrorKey current)
+{
+    const auto& from = capture.frame;
+    auto& to = current.frame;
+    const float height = std::abs(from.eye.y - from.water.x);
+    if (distance(from.eye, to.eye) > std::min(.06f, .12f * height))
+        return false;
+
+    // Bound pan, tilt and roll to about two degrees. A zoom or aspect
+    // change gets a new capture even when the eye remains stationary.
+    const auto oldRows = transpose(from.vp);
+    const auto newRows = transpose(to.vp);
+    for (int i : {0, 1, 3})
+    {
+        const vec3 a(oldRows[i]), b(newRows[i]);
+        const float scale = length(a);
+        if (!(scale > 0.f && std::abs(length(b) - scale) < .0001f * scale &&
+              distance(a, b) < .035f * scale))
+            return false;
+    }
+
+    to.eye = from.eye;
+    to.vp = from.vp;
+    // Snapping a cascade to a new shadow texel follows the camera. Its
+    // scale, splits and the light projection must still match.
+    for (size_t i = 0; i < to.cascades.size(); ++i)
+    {
+        to.cascades[i].x = from.cascades[i].x;
+        to.cascades[i].y = from.cascades[i].y;
+    }
+    return current == capture;
+}
+
+Result<> reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& stableVP)
+{
+    auto& t = scene.waterTargets;
+    if (!t.reprojected)
+        EX_ASSIGN(t.reprojected, app.texture(t.planar->extent, hdr));
+
+    // The mirror vertex shader maps OpenGL clip Z to Vulkan device depth.
+    // Compose in double precision to keep the near/far cancellation off the GPU.
+    const auto& capture = _mirrorKey->frame;
+    const auto projection = [&](const mat4& vp)
+    {
+        glm::dmat4 remap(1.0);
+        remap[2][2] = remap[3][2] = .5;
+        return remap * glm::dmat4(mirrorVP(vp, capture.water.x));
+    };
+    const auto previous = projection(capture.vp);
+    const auto current = projection(stableVP);
+    const auto fromCurrent = inverse(current);
+    struct alignas(16) History
+    {
+        mat4 toHistory, toCurrent;
+        vec4 waterPlane;
+    };
+    const History history{mat4(previous * fromCurrent), mat4(current * inverse(previous)),
+                          vec4(transpose(fromCurrent) * glm::dvec4(0, 1, 0, -capture.water.x))};
+    Inputs inputs{.textures = {t.planar, t.planarDepth}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&history, sizeof(history)));
+    app.sampleTogether({t.planar, t.planarDepth});
+    app.begin({t.reprojected});
+    auto warped = app.fullscreen("BistroWaterReproject.frag", inputs);
+    app.end();
+    if (!warped)
+        return warped;
+    app.sample(t.reprojected);
+    ++t.reprojections;
+    return {};
+}
+
 Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
                         const Environment* env, bool enabled)
 {
@@ -248,8 +321,10 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
                         parallaxSettings(), t.gpu, scene.stats.bindless};
     const vec4 animation(scene.wind.active() ? p.positionStep.x : 0.f, weather.rain > 0.f ? p.weather.z : 0.f,
                          p.clouds.y, p.clouds.z);
-    const bool reset = !shading.adaptiveWater || !t.valid || !t.planar || app._cameraCut ||
-                       (env && env->refreshed) || _mirrorKey != key;
+    const bool valid = shading.adaptiveWater && t.valid && t.planar && !app._cameraCut &&
+                       !(env && env->refreshed) && _mirrorKey.has_value();
+    const bool reset = !valid || _mirrorKey != key;
+    const bool moved = valid && (_mirrorKey->frame.vp != stableVP || _mirrorKey->frame.eye != p.eye);
     const bool wasHidden = t.hidden;
     if (reset)
     {
@@ -261,14 +336,15 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
 
     const bool animated = animation != _mirrorAnimation;
     const bool due = animated && t.age + 1 >= uint32_t(shading.reflectionInterval);
-    if (!reset && (t.hidden || (!wasHidden && !due)))
+    const bool warp = moved && !due && !wasHidden && t.age < uint32_t(shading.reflectionReprojection) &&
+                      canReprojectMirror(*_mirrorKey, key);
+    if (warp || (!reset && (t.hidden || (!wasHidden && !due))))
     {
-        // Keep the last reflection bound even when the previous query returned
-        // zero. The first newly exposed fragments still see a valid image.
-        t.action = t.hidden ? MirrorAction::Occluded : MirrorAction::Reuse;
+        // A visibility result from another pose must not hide a newly exposed bank.
+        t.action = warp ? MirrorAction::Reproject : t.hidden ? MirrorAction::Occluded : MirrorAction::Reuse;
         if (t.hidden)
             ++t.occluded;
-        else
+        else if (!warp)
             ++t.reused;
         ++t.age;
         auto& slot = scene.mirror.completed[app._frameIndex];
@@ -307,7 +383,7 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     {
         const auto half = mirrorExtent(app.color->extent);
         EX_ASSIGN(targets.planar, app.texture(half, hdr));
-        EX_ASSIGN(targets.planarDepth, app.texture(half, depthFormat));
+        EX_ASSIGN(targets.planarDepth, app.texture(half, VK_FORMAT_D32_SFLOAT));
     }
 
     Params reflected = p;

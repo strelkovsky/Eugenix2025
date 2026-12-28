@@ -1231,6 +1231,8 @@ namespace Eugenix::Vulkan::Tutorial
                             bindLighting();
                             EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP));
                         }
+                        else if (instances->waterTargets.action == MirrorAction::Reproject)
+                            EX_TRY(reprojectMirror(app, *instances, view.stableVP));
                         p.waterOptics.w = mirrorScale;
                     }
                     surface.program.fragment = environment ? "BistroGltfWaterIBL.frag" : "BistroGltfWater.frag";
@@ -1245,7 +1247,7 @@ namespace Eugenix::Vulkan::Tutorial
                         surface.params.inverseVP = view.stableVP;
                     // Opaque splat and detail maps are unused by transparent objects.
                     const auto& t = instances->waterTargets;
-                    auto* source = waterSnapshot ? t.snapshot : t.planar;
+                    auto* source = waterSnapshot ? t.snapshot : t.reflection();
                     app.bindings.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
                 }
                 app.begin({app.result}, depth, true);
@@ -1384,7 +1386,7 @@ namespace Eugenix::Vulkan::Tutorial
 
                 const bool mirror = stage == ScenePass::Transparent && surface.params.waterOptics.w > 0.f &&
                                     (material.factors.flags.y & 128u) != 0u;
-                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, mirror ? scene.waterTargets.planar : nullptr));
+                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, mirror ? scene.waterTargets.reflection() : nullptr));
 
                 const bool query = mirror && scene.waterTargets.query;
                 if (query)

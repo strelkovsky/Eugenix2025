@@ -640,19 +640,24 @@ int main(int argc, char** argv)
             viewer.terrain->shading.adaptiveWater = value == "adaptive";
             continue;
         }
-        if (key == "--reflection-interval")
+        if (key == "--reflection-interval" || key == "--reflection-reprojection")
         {
+            const bool reprojection = key == "--reflection-reprojection";
+            const int low = reprojection ? 0 : 1, high = reprojection ? 3 : 16;
             int interval{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), interval);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
-                interval < 1 || interval > 16)
+                interval < low || interval > high)
             {
-                std::cerr << "Use 84 --reflection-interval 1..16.\n";
+                std::cerr << "Use 84 " << key << " " << low << ".." << high << ".\n";
                 return 2;
             }
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
-            viewer.terrain->shading.reflectionInterval = interval;
+            if (reprojection)
+                viewer.terrain->shading.reflectionReprojection = interval;
+            else
+                viewer.terrain->shading.reflectionInterval = interval;
             continue;
         }
         if (key == "--water-reflection-mode")

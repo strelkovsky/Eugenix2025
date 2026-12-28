@@ -523,8 +523,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (_scene.waterQueries)
             {
                 const auto& t = _scene.waterTargets;
-                std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u\n",
-                            t.captures, t.reused, t.outside, t.occluded);
+                std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u | reprojected %u\n",
+                            t.captures, t.reused, t.outside, t.occluded, t.reprojections);
                 vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
                 _scene.waterQueries = VK_NULL_HANDLE;
             }
@@ -639,6 +639,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 list.add("glTF planar water reflection", _scene.waterTargets.planar);
                 list.add("glTF planar reflection depth", _scene.waterTargets.planarDepth);
+                if (_scene.waterTargets.reprojected)
+                    list.add("glTF reprojected reflection", _scene.waterTargets.reprojected);
             }
             if (_scene.waterTargets.snapshot)
                 list.add("glTF water HDR and linear depth", _scene.waterTargets.snapshot);
@@ -1616,20 +1618,26 @@ namespace Eugenix::Vulkan::Tutorial
                         {
                             ImGui::Checkbox("Adaptive reflection updates", &shading.adaptiveWater);
                             if (shading.adaptiveWater)
+                            {
                                 ImGui::SliderInt("Animated mirror interval", &shading.reflectionInterval, 1, 16,
                                                  "%d frames", ImGuiSliderFlags_AlwaysClamp);
+                                ImGui::SliderInt("Mirror reprojection frames", &shading.reflectionReprojection, 0, 3,
+                                                 "%d", ImGuiSliderFlags_AlwaysClamp);
+                            }
                             ImGui::Checkbox("GPU planar reflections", &shading.gpuWater);
                             if (shading.gpuWater)
                                 ImGui::SliderFloat("Reflection LOD pixels", &shading.reflectionPixels, 0.f, 64.f,
                                                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
                             using Action = InstancedScene::WaterTargets::Action;
                             const char* status = targets.action == Action::Capture ? "Updated" :
+                                                 targets.action == Action::Reproject ? "Reprojected" :
                                                  targets.action == Action::Outside ? "Outside view" :
                                                  targets.action == Action::Occluded ? "Occluded" :
                                                  targets.action == Action::Reuse ? "Cached" : "Off";
                             ImGui::Text("%s   Age %u   Updates %u   Reused %u", status, targets.age,
                                         targets.captures, targets.reused);
-                            ImGui::Text("Outside %u   Occluded %u", targets.outside, targets.occluded);
+                            ImGui::Text("Outside %u   Occluded %u   Reprojected %u", targets.outside,
+                                        targets.occluded, targets.reprojections);
                             if (targets.planar)
                                 ImGui::Text("Mirror %ux%u   %s   Draws %u", targets.planar->extent.width,
                                             targets.planar->extent.height, targets.gpu ? "GPU" : "CPU", targets.draws);
