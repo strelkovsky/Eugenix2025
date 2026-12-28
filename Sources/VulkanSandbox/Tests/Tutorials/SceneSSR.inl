@@ -49,7 +49,7 @@ void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Env
         &scene, scene.staticRevision, p.sun, p.probeFrame,
         {ssr.nearPlane, ssr.maxDistance, ssr.thickness, env.intensity},
         p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered, ao ? ao->settings() : vec4(0.f),
-        contacts ? contacts->settings() : vec4(0.f), env.cloudLighting(), specularAA, parallaxDepth};
+        contacts ? contacts->settings() : vec4(0.f), env.cloudLighting(), specularAA, parallaxSettings()};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;

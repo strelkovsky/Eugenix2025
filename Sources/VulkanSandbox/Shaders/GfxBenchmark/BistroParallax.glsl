@@ -23,7 +23,9 @@ vec2 reliefSize()
 float parallaxVisibility(vec2 hit, float depth, vec3 n, vec3 t, vec3 bit, float area, float thickness, float fade)
 {
     float nl = dot(n, sun.xyz);
-    if (shafts.x == 0.0 || nl <= .02 || depth <= .01)
+    // Bistro passes a toggle. glTF materials also allow intermediate strengths.
+    float strength = shafts.x;
+    if (strength <= 0.0 || nl <= .02 || depth <= .01)
         return 1.0;
 
     vec2 ray = vec2(dot(t, sun.xyz), dot(bit, sun.xyz)) * (thickness * depth / (area * nl));
@@ -46,7 +48,8 @@ float parallaxVisibility(vec2 hit, float depth, vec3 n, vec3 t, vec3 bit, float 
         if (blockage >= 1.0)
             break;
     }
-    return 1.0 - .88 * fade * smoothstep(.02, .08, nl) * smoothstep(.5, 1.5, texels) * blockage;
+    float shadow = .88 * fade * smoothstep(.02, .08, nl) * smoothstep(.5, 1.5, texels) * blockage;
+    return 1.0 - strength * shadow;
 }
 
 // The signed cotangent gradients convert a view ray in metres to UV travel,

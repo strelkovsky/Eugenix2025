@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             fs::path file, panorama, depthMap;
             std::optional<size_t> depthMaterial;
-            std::optional<float> parallaxDepth;
+            std::optional<float> parallaxDepth, parallaxShadows;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             bool physicalSky{}, hideSun{}, clouds{}, noCloudShadows{};
             float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
@@ -77,6 +77,7 @@ namespace Eugenix::Vulkan::Tutorial
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
             _room = options.probeRoom || _tiled;
             _renderer.parallaxDepth = options.parallaxDepth.value_or(_depthMap.empty() ? 0.f : .025f);
+            _renderer.parallaxShadows = options.parallaxShadows.value_or(1.f);
             _renderer.specularAA = options.specularAA;
             _renderer.mipBias = options.mipBias;
             _requestedAF = options.anisotropy;
@@ -719,8 +720,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
                 if (_tiled || !_depthMap.empty())
-                    std::printf("glTF POM | %s | material %zu | depth %.4f\n", _tiled ? "tiles" : "file",
-                                _depthMaterial, _renderer.parallaxDepth);
+                    std::printf("glTF POM | %s | material %zu | depth %.4f | self-shadow %.3f\n",
+                                _tiled ? "tiles" : "file", _depthMaterial, _renderer.parallaxDepth,
+                                _renderer.parallaxSettings().y);
                 std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
                 if (_volumetrics && (volumeView() || !maskView()))
                     std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
@@ -1169,6 +1171,12 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     if (ImGui::IsItemHovered())
                         ImGui::SetTooltip("Material %zu in scene units. Zero keeps normal mapping only.", _depthMaterial);
+                    ImGui::BeginDisabled(_renderer.parallaxDepth <= 0.f);
+                    ImGui::SliderFloat("Parallax self-shadow", &_renderer.parallaxShadows, 0.f, 1.f, "%.2f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Trace towards the sun through the relief. Zero keeps POM without shadows.");
+                    ImGui::EndDisabled();
                 }
                 int specular = int(_renderer.specularAA);
                 if (ImGui::Combo("Specular AA", &specular, specularModes, IM_ARRAYSIZE(specularModes)))

@@ -39,7 +39,22 @@ namespace Eugenix::Vulkan::Tutorial
         enum class SpecularAA { Off, Classic, Filtered };
         SpecularAA specularAA = SpecularAA::Filtered;
         float parallaxDepth{}; // Maximum relief in scene units. Zero retains normal mapping.
+        float parallaxShadows = 1.f;
         std::optional<float> mipBias;
+
+        vec2 parallaxSettings() const
+        {
+            // A disabled relief has no lighting history to invalidate.
+            return parallaxDepth > 0.f ? vec2(parallaxDepth, std::clamp(parallaxShadows, 0.f, 1.f)) : vec2(0.f);
+        }
+
+        // Material passes reuse Frame.shafts. Keep probe and camera shading
+        // in sync without carrying these values into the volumetric pass.
+        vec4 materialSampling(float bias, float anisotropy) const
+        {
+            const auto relief = parallaxSettings();
+            return {relief.y, bias, anisotropy, relief.x};
+        }
 
         float cameraMipBias(VkExtent2D raster, VkExtent2D display) const
         {
@@ -263,7 +278,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec4 ao, contacts;
                 vec2 cloudLighting;
                 SpecularAA specular;
-                float parallaxDepth;
+                vec2 parallax;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -304,7 +319,7 @@ namespace Eugenix::Vulkan::Tutorial
                 float shafts;
                 vec2 cloudLighting;
                 SpecularAA specular;
-                float parallaxDepth;
+                vec2 parallax;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -834,11 +849,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             if (instances)
-            {
-                p.shafts.y = cameraMipBias(app.color->extent, app.extent);
-                p.shafts.z = app.materialAnisotropy;
-                p.shafts.w = parallaxDepth;
-            }
+                p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
             const auto bindLighting = [&]
             {
                 app.bindings = {.cube = lightingMap};

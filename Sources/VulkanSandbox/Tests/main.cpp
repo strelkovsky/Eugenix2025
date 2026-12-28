@@ -555,6 +555,22 @@ int main(int argc, char** argv)
             TestRunner::viewer.parallaxDepth = depth;
             continue;
         }
+        if (key == "--pom-shadows")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (value == "on" || value == "off")
+                strength = value == "on" ? 1.f : 0.f;
+            else if (error != std::errc{} || end != value.data() + value.size() || !(strength >= 0.f && strength <= 1.f))
+            {
+                std::cerr << "Use 84 --pom-shadows off, on or a strength in [0, 1].\n";
+                return 2;
+            }
+            if (!test || test->key != "84")
+                return 2;
+            TestRunner::viewer.parallaxShadows = strength;
+            continue;
+        }
         if (key == "--pom-material")
         {
             size_t index{};
@@ -1125,6 +1141,11 @@ int main(int argc, char** argv)
          TestRunner::viewer.motionView || TestRunner::viewer.ssrView || TestRunner::viewer.csmView))
     {
         std::cerr << "Use --volume-view without other diagnostic views.\n";
+        return 2;
+    }
+    if (TestRunner::viewer.parallaxShadows && !TestRunner::viewer.parallaxDepth && TestRunner::viewer.depthMap.empty())
+    {
+        std::cerr << "--pom-shadows requires --pom or --pom-depth.\n";
         return 2;
     }
     if (TestRunner::viewer.depthMaterial && TestRunner::viewer.depthMap.empty())

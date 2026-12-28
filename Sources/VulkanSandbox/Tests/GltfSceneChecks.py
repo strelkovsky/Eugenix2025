@@ -1481,16 +1481,43 @@ def check_parallax(exe, folder):
     material.update(alphaMode="MASK", alphaCutoff=.6, pbrMetallicRoughness={"baseColorTexture": {"index": 0}})
     path.write_text(json.dumps(data))
     mask = capture("mask")
-    masked = capture("masked", "--pom-depth", "height.png", "--hiz", expected=("depth 0.0250",))
+    masked = capture("masked", "--pom-depth", "height.png", "--hiz", "--pom-shadows", "off",
+                     expected=("depth 0.0250 | self-shadow 0.000",))
     if changes(mask, masked, "coverage"):
         raise RuntimeError("POM changed cutout coverage or disagreed with Hi-Z")
+
+    # The grooves run along V. A light travelling parallel to them cannot
+    # hit the adjacent ridge. Across them, strength must scale the darkening.
+    material["alphaMode"] = "OPAQUE"
+    material["pbrMetallicRoughness"]["metallicFactor"] = 0
+    path.write_text(json.dumps(data))
+    grooves = ("--pom-depth", "height.png", "--pom", ".08", "--sun-elevation", "25")
+    across = (*grooves, "--sun-azimuth", "140")
+    along = (*grooves, "--sun-azimuth", "90")
+    lit = capture("lit", *across, "--pom-shadows", "off")
+    half = capture("half", *across, "--pom-shadows", ".5", expected=("self-shadow 0.500",))
+    shadow = capture("shadow", *across, expected=("self-shadow 1.000",))
+    medium = difference(exe, lit, half, folder / "half-diff.png", 0, 15)
+    full = difference(exe, lit, shadow, folder / "full-diff.png", 0, 15)
+    if full["changed"] < 100 or not 0 < medium["mae"] < full["mae"]:
+        raise RuntimeError(f"Incorrect parallax self-shadow strength: {medium}, {full}")
+    for option in ("--cpu-culling", "--no-bindless"):
+        direct = capture("shadow" + option, *across, "--pom-shadows", "on", option)
+        if changes(shadow, direct, "shadow" + option):
+            raise RuntimeError(f"Parallax self-shadows changed with {option}")
+    parallel = capture("parallel", *along, "--pom-shadows", "0")
+    if changes(parallel, capture("parallel-on", *along, "--pom-shadows", "1"), "parallel"):
+        raise RuntimeError("Parallel light should not shadow the grooves")
 
     # Same normal map and camera at both depths, including local probe captures.
     room = dict(meshes=3, instances=29, materials=7, expected=("glTF POM | tiles | material 2",))
     normal = capture("normal", "--pom", "0", "--probes", "corrected", **room)
-    tiles = capture("tiles", "--pom", ".03", "--probes", "corrected", **room)
+    tiles = capture("tiles", "--pom", ".03", "--probes", "corrected", "--pom-shadows", "off", **room)
     if changes(normal, tiles, "gallery") < 1000:
         raise RuntimeError("Missing parallax relief in the gallery")
+    shaded = capture("shaded", "--pom", ".03", "--probes", "corrected", **room)
+    if changes(tiles, shaded, "self-shadow") < 100:
+        raise RuntimeError("Missing parallax self-shadows in the gallery")
 
 
 def check_filtering(exe, folder):
