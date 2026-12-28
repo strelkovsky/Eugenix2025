@@ -55,15 +55,26 @@ void buildBatches(InstancedScene& scene)
     gpu.candidates.clear();
     gpu.batches.clear();
     gpu.hasLods = false;
+    gpu.groundNodes.clear();
     gpu.transparent.clear();
     scene.resetHistory();
     gpu.objectCount = scene.objects.size();
 
     _queue.Begin({}, scene.objects.size(), Render::QueueSubmission::MultiDraw);
+    uint32_t groundMaterial{};
     for (const auto& object : scene.objects)
     {
         if (object.mesh == scene.grass.mesh)
             continue;
+        if (scene.isGround(object.mesh))
+        {
+            if (object.mesh == scene.groundMesh)
+            {
+                groundMaterial = object.material;
+                gpu.groundNodes.push_back(object.node);
+            }
+            continue;
+        }
         if (scene.materials[object.material].transparent())
             gpu.transparent.push_back(object);
         else
@@ -77,8 +88,23 @@ void buildBatches(InstancedScene& scene)
         gpu.hasLods |= one.count != 0;
         gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, material,
                                {first, count, range.first, range.count},
-                               {one.first, one.count, two.first, two.count}, {one.error, two.error, 0, 0}});
+                               {one.first, one.count, two.first, two.count},
+                               {one.error, two.error, scene.isGround(mesh) ? 1.f : 0.f, 0}});
     };
+
+    // A dense prefix indexed by (chunk, terrain node) lets scatter locate its
+    // parent's LOD even after sorting, grid replication or temporal compaction.
+    if (!gpu.groundNodes.empty())
+    {
+        for (uint32_t i = 0; i < HeightField::chunkCount; ++i)
+        {
+            const auto start = uint32_t(gpu.candidates.size());
+            for (auto node : gpu.groundNodes)
+                gpu.candidates.push_back({node, scene.groundMesh + i, groundMaterial});
+            addBatch(scene.groundMesh + i, groundMaterial, start, uint32_t(gpu.groundNodes.size()));
+        }
+    }
+    gpu.groundBatches = uint32_t(gpu.batches.size());
 
     Render::RenderQueueStats plan;
     for (const auto batch : _queue.Batches(plan))
@@ -205,7 +231,7 @@ Result<> cullLate(RasterLesson& app, InstancedScene& scene)
                     VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT,
                 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                 VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-    const Push pass{.mode = {2, !gpu.historyValid, 0, 0}};
+    const Push pass{.mode = {2, !gpu.historyValid, int(scene.showGroundLod), 0}};
     const Inputs late{.vertices = scene.stream, .instances = gpu.groups, .extra = gpu.history,
                       .auxiliary = gpu.commands, .textures = {scene.occlusion.pyramid}, .constants = gpu.constants,
                       .storageAccess = {Access::ReadWrite, Access::Input, Access::ReadWrite, Access::Target},
@@ -370,7 +396,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         input[i] = candidate(node, mesh, material, 1);
     }
 
-    if (scene.stats.smoothLod)
+    const bool plantLod = scene.grass.terrain && state.cameraTolerance > 0;
+    if (state.smoothLod || plantLod)
     {
         constexpr auto stride = 3 * sizeof(uint32_t); // std430 Transition, two uints and a float.
         if (!gpu.lodHistory || gpu.lodHistory->size() < candidates * stride)
@@ -416,32 +443,54 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     using Access = PassInspector::Access;
     EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
-    const Push pass{.mode = {int(temporal), !gpu.historyValid, 0, int(state.split)}};
+    const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.showGroundLod), int(state.split)}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
     const auto& grass = scene.grass;
-    auto scatterOffset = (temporal ? scene.streamTail() - candidates : 0u) + uint32_t(gpu.candidates.size());
-    for (auto node : scene.grassNodes)
+    const auto selectLevels = [&](uint32_t first, uint32_t size) -> Result<>
     {
-        const auto root = candidate(node, grass.mesh, grass.material, grass.count());
-        Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
-                       .storageAccess = {Access::Target, Access::Input}, .sync = ComputeSync::Global};
-        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
-        const Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
-                        .params = {grass.cellSize(), grass.height, 0},
-                        .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
-        const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";
-        EX_TRY(app.dispatch(shader, scatter, args, (grass.count() + 63) / 64));
-        scatterOffset += grass.count();
-    }
-    if (scene.stats.smoothLod)
-    {
-        // Update each candidate exactly once, including when both temporal passes consume the stream.
-        // Global sync also covers subsequent writes to the disjoint output slices of the same SSBO.
         const Inputs lod{.vertices = sourceTransforms, .instances = gpu.groups, .extra = gpu.lodHistory,
                          .constants = gpu.constants,
                          .storageAccess = {Access::ReadWrite, Access::Input, Access::ReadWrite},
                          .sync = ComputeSync::Global};
-        EX_TRY(app.dispatch("BistroGltfLod.comp", lod, pass, groups));
+        auto selection = pass;
+        selection.mode.z = int(first);
+        return app.dispatch("BistroGltfLod.comp", lod, selection, size);
+    };
+    // Update the ground once, before any tuft reads its parent's level.
+    const auto preselected = plantLod ? gpu.groundBatches : 0u;
+    if (preselected)
+        EX_TRY(selectLevels(0, preselected));
+
+    const auto sourceBase = temporal ? scene.streamTail() - candidates : 0u;
+    auto scatterOffset = sourceBase + uint32_t(gpu.candidates.size());
+    for (auto node : scene.grassNodes)
+    {
+        const auto root = candidate(node, grass.mesh, grass.material, grass.count());
+        Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
+                       .storageAccess = {grass.terrain ? Access::ReadWrite : Access::Target, Access::Input},
+                       .sync = ComputeSync::Global};
+        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
+        Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
+                  .params = {grass.cellSize(), grass.height, 0},
+                  .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
+        if (grass.terrain)
+        {
+            const auto parent = scene.graph[node].parent;
+            const auto it = std::ranges::find(gpu.groundNodes, parent.value_or(SIZE_MAX));
+            if (it == gpu.groundNodes.end())
+                return fail(ErrorKind::InvalidState, "Terrain grass has no ground node");
+            const glm::uvec4 layout{sourceBase + uint32_t(it - gpu.groundNodes.begin()),
+                                    uint32_t(gpu.groundNodes.size()), HeightField::chunkSide, HeightField::finePlanes};
+            args.model[0] = std::bit_cast<vec4>(layout);
+        }
+        const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";
+        EX_TRY(app.dispatch(shader, scatter, args, (grass.count() + 63) / 64));
+        scatterOffset += grass.count();
+    }
+    if (state.smoothLod)
+    {
+        if (groups > preselected)
+            EX_TRY(selectLevels(preselected, groups - preselected));
         gpu.lodValid = true;
     }
     const Inputs bindings{.vertices = sourceTransforms, .instances = gpu.groups,
@@ -546,7 +595,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                 cameraDraw(draw);
             stats.late = stats.visible - stats.early;
         }
-        if (stats.cameraTolerance > 0 || !scene.grassNodes.empty())
+        if (stats.cameraTolerance > 0 || gpu.groundBatches || !scene.grassNodes.empty())
         {
             // The outgoing copy costs triangles but must not count as another visible object.
             const auto outgoing = [&](uint32_t viewIndex, uint32_t i)
@@ -565,6 +614,11 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                     if (extra > copies)
                         return fail(ErrorKind::InvalidState, "glTF invalid LOD transition count");
                     stats.levels[i % stats.lodStride()] += copies - extra;
+                    if (i / stats.lodStride() < gpu.groundBatches)
+                    {
+                        stats.groundLevels[i % stats.lodStride()] += copies;
+                        stats.groundTriangles += copies * (source[passIndex * count + i].indexCount / 3);
+                    }
                     if (i / stats.lodStride() >= gpu.firstGrassBatch)
                         stats.grassLevels[i % stats.lodStride()] += copies - extra;
                     fading += extra;

@@ -239,6 +239,16 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
+        if "--terrain" in options or "--heightmap" in options:
+            match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+)", log)
+            if not match:
+                raise RuntimeError(f"Missing terrain statistics ({variant})")
+            fine, mid, low, triangles = map(int, match.groups())
+            limit = 576 if "--grid" in options else 64
+            if fine + mid + low > limit or triangles != fine*512 + mid*288 + low*112:
+                raise RuntimeError(f"Inconsistent terrain counts ({variant}): {match.group()}")
+            if variant == "-mixed" and "GPU supported 1" in log and not (mid and (fine or low)):
+                raise RuntimeError(f"Expected mixed terrain detail: {match.group()}")
         if lod and "GPU supported 1" in log:
             status = next(line for line in log.splitlines() if "glTF LOD |" in line)
             print(status, flush=True)
@@ -1465,16 +1475,35 @@ def check_terrain(exe, folder):
     ramp = image("red ramp", 3, 2, [0, 128, 255] * 2)
     saddle = image("saddle", 2, 2, [255, 0, 0, 255])
 
-    def shot(name, *args, source=ramp, grass=True, expected=()):
+    def shot(name, *args, source=ramp, grass=True, expected=(), gpu_expected=(), view=camera):
         ground = ("--heightmap", source) if source else ("--terrain",)
         plants = ("--grass-density", "9") if grass else ()
         kind = "heightmap" if source else "hills"
-        return render(exe, path, meshes=2 + grass, instances=3 + grass, frame=18, variant="-" + name,
-                      options=(*ground, *plants, "--camera-play", camera, "--fps", "60", *args),
+        return render(exe, path, meshes=65 + grass, instances=66 + grass, materials=2 + grass,
+                      frame=18, variant="-" + name, gpu_expected=gpu_expected,
+                      options=(*ground, *plants, "--camera-play", view, "--fps", "60", *args),
                       expected=(f"glTF terrain | {kind} | 129x129 | triangles 32768", *expected))
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"terrain-diff-{name}.png", 0, 15)
+
+    # All chunks fit inside the frustum. The full rim is unchanged even on the coarsest level.
+    overview = folder / "overview.cam"
+    overview.write_text("EugenixCamera 1 84 2\n0 0 4 5 -90 -38 0 1\n2 0 4 5 -90 -38 0 0\n")
+    full = ("glTF chunks | 8x8 | LOD 64/0/0 | triangles 32768",)
+    coarse = ("glTF chunks | 8x8 | LOD 0/0/64 | triangles 7168",)
+    flat = ("--terrain-height", "0")
+    fine = shot("plane", *flat, source=None, grass=False, view=overview, expected=full)
+    low = shot("reduced", *flat, "--lod-pixels", "3", source=None, grass=False, view=overview,
+               gpu_expected=coarse)
+    if delta(fine, low, "flat")["mae"] > .05:
+        raise RuntimeError("Simplifying a flat field changed its shading or coverage")
+    shot("far", "--lod-pixels", "64", source=None, grass=False, view=overview, gpu_expected=coarse)
+    shot("mixed", "--terrain-lod-view", "--lod-pixels", "1", source=None, grass=False, view=overview)
+    overlay = shot("overlay", *flat, "--terrain-lod-view", "--hiz", "--lod-smooth", source=None,
+                   grass=False, view=overview, gpu_expected=coarse)
+    if delta(low, overlay, "overlay")["changed"] < 1000:
+        raise RuntimeError("Missing terrain LOD overlay")
 
     ground = shot("ground", grass=False)
     rejected = shot("steep", "--grass-slope", "10", expected=("height 1.00 | LOD 0/0/0",))

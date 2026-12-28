@@ -127,6 +127,9 @@ void main()
                 uint offset = staticPass ? batch.range.y - 1u - rank : rank;
                 uint target = first + i * config.x + offset;
                 t.materialIndex = batch.materialIndex;
+                // Values 128..130 are camera-only terrain diagnostics, outside the fade bits.
+                if (view != 0 && mode.z != 0 && batch.lodErrors.z != 0.0)
+                    t.normalY.w = float(128u + i);
                 // Sign fixes which side of the mask a level owns, even when the fade reverses.
                 // Bit 6 marks the outgoing copy for the optional Hi-Z statistics pass.
                 if (old != level)

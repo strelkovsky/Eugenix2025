@@ -35,7 +35,7 @@ void main()
         if (keep)
         {
             visible[target] = candidates[index];
-            if (fadeBase != 0 && abs(candidates[index].normalY.w) >= 64.0)
+            if (fadeBase != 0 && (uint(abs(candidates[index].normalY.w)) & 64u) != 0u)
                 atomicAdd(outgoing, 1u);
         }
     }

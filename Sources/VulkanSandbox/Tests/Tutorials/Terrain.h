@@ -8,8 +8,10 @@ namespace Eugenix::Vulkan::Tutorial
     {
         fs::path file;
         float height = 1.f;
+        bool showLod{};
         uint32_t mesh = UINT32_MAX;
         size_t material{};
+        std::vector<HeightField::Chunk> chunks;
         std::shared_ptr<HeightField> field;
 
         // A winding trail between two ridges. Imported maps supply the entire surface.
@@ -67,7 +69,6 @@ namespace Eugenix::Vulkan::Tutorial
             field = std::make_shared<HeightField>();
             field->planes.reserve(2 * n * n);
             data.vertices.reserve((n + 1) * (n + 1));
-            data.indices.reserve(6 * n * n);
             for (uint32_t z = 0; z <= n; ++z)
                 for (uint32_t x = 0; x <= n; ++x)
                 {
@@ -80,7 +81,6 @@ namespace Eugenix::Vulkan::Tutorial
             // Same diagonal as Sandbox::Heightmap. The two planes meet on b--c.
             const auto triangle = [&](uint32_t a, uint32_t b, uint32_t c)
             {
-                data.indices.insert(data.indices.end(), {a, b, c});
                 const auto p = data.vertices[a].position;
                 const auto q = data.vertices[b].position;
                 const auto r = data.vertices[c].position;
@@ -124,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             constexpr int size = 512;
             std::vector<float> bumps(size * size);
-            SceneRenderer::Ground maps{mesh, material};
+            SceneRenderer::Ground maps{mesh, material, chunks};
             maps.albedo = Imaging::GenerateRgba8<size>([&](int x, int y)
             {
                 const auto p = ((vec2(x, y) + .5f) * (2.f / size) - 1.f) * HeightField::extent;
@@ -173,12 +173,40 @@ namespace Eugenix::Vulkan::Tutorial
             const auto surface = scene.nodes.size();
             mesh = uint32_t(scene.meshes.size());
             material = scene.materials.size();
-            scene.meshes.push_back(std::move(ground));
+            // Normals and UVs have already been computed on the continuous grid.
+            // Copy complete border vertices and keep every chunk on the same transform.
+            constexpr auto side = HeightField::chunkSide, pitch = HeightField::cells + 1;
+            field->planes.resize(HeightField::finePlanes * 5 / 2);
+            chunks.clear();
+            chunks.reserve(HeightField::chunkCount);
+            for (uint32_t z = 0; z < HeightField::cells; z += side)
+                for (uint32_t x = 0; x < HeightField::cells; x += side)
+                {
+                    scene.instances.push_back({surface, scene.meshes.size(), material});
+                    auto& part = scene.meshes.emplace_back();
+                    part.vertices.reserve((side + 1) * (side + 1));
+                    part.indices.reserve(6 * side * side);
+                    for (uint32_t j = 0; j <= side; ++j)
+                    {
+                        const auto row = ground.vertices.begin() + (z + j) * pitch + x;
+                        part.vertices.insert(part.vertices.end(), row, row + side + 1);
+                        if (j == side)
+                            break;
+                        for (uint32_t i = 0; i < side; ++i)
+                        {
+                            const auto a = j * (side + 1) + i, b = a + side + 1;
+                            part.indices.insert(part.indices.end(), {a, b, a + 1, b + 1, a + 1, b});
+                        }
+                    }
+                    auto& lods = chunks.emplace_back();
+                    lods[0] = field->simplify(part, x, z, 2);
+                    lods[1] = field->simplify(part, x, z, 4);
+                    lods[1].error = std::max(lods[0].error, lods[1].error);
+                }
             auto& soil = scene.materials.emplace_back();
             soil.metallic = 0.f;
             soil.baseColor.repeat = soil.normal.repeat = false;
             scene.nodes.push_back({"Terrain", std::nullopt, mat4(1), mat4(1)});
-            scene.instances.push_back({surface, mesh, material});
 
             if (grass)
             {

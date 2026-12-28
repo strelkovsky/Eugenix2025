@@ -31,7 +31,7 @@ layout(set = 1, binding = 0) uniform sampler2D gltfTextures[512];
 
 bool rejectGltfSurface(float alpha)
 {
-    if (lodMask != 0)
+    if (lodMask != 0 && lodMask < 128)
     {
         // Fixed 8x8 Bayer ranks. Both passes use the same rank for the two complementary LOD masks.
         uvec2 p = uvec2(gl_FragCoord.xy);

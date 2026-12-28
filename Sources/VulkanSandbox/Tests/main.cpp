@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--terrain" || key == "--grass" || key == "--foliage" || key == "--wind" ||
+            key == "--terrain" || key == "--terrain-lod-view" || key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -446,8 +446,18 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
-            if (key == "--terrain" && !TestRunner::viewer.terrain)
-                TestRunner::viewer.terrain.emplace();
+            if (key == "--terrain" || key == "--terrain-lod-view")
+            {
+                auto& viewer = TestRunner::viewer;
+                if (!viewer.terrain)
+                    viewer.terrain.emplace();
+                if (key == "--terrain-lod-view")
+                {
+                    viewer.terrain->showLod = true;
+                    if (!viewer.lodPixels)
+                        viewer.lodPixels = 2.f;
+                }
+            }
             if (key == "--grass" && !TestRunner::viewer.grass)
                 TestRunner::viewer.grass.emplace();
             TestRunner::viewer.foliage |= key == "--foliage";

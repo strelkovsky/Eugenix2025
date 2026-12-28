@@ -313,7 +313,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _extents = {HeightField::extent, 1.5f, HeightField::extent};
                 std::printf("glTF terrain | %s | %ux%u | triangles %zu | height %.3f | slope %.1f\n",
                             _terrain->file.empty() ? "hills" : "heightmap", HeightField::cells + 1,
-                            HeightField::cells + 1, _terrain->field->planes.size(), _terrain->height,
+                            HeightField::cells + 1, size_t(HeightField::finePlanes), _terrain->height,
                             _grass ? _grass->maxSlope : 0.f);
             }
             if (_panels.foliage && _initialWind.material < 0)
@@ -330,6 +330,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ground = _terrain->surface();
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr,
                                         _grass ? &*_grass : nullptr, ground ? &*ground : nullptr));
+            _scene.showGroundLod = _terrain && _terrain->showLod;
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
                 EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
@@ -983,6 +984,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
+                if (_terrain)
+                {
+                    const auto& levels = stats.groundLevels;
+                    std::printf("glTF chunks | %ux%u | LOD %u/%u/%u | triangles %u\n",
+                                HeightField::across, HeightField::across, levels[0], levels[1], levels[2],
+                                stats.groundTriangles);
+                }
                 if (_grass)
                 {
                     const auto& g = _scene.grass;
@@ -1387,6 +1395,15 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Text("%zu materials  /  %zu images  /  %u vertices", _scene.materials.size(),
                             _images, _scene.vertexCount);
                 const auto& stats = _scene.stats;
+                if (_terrain)
+                {
+                    const auto& levels = stats.groundLevels;
+                    ImGui::Text("Ground LOD %u / %u / %u   %u triangles", levels[0], levels[1], levels[2],
+                                stats.groundTriangles);
+                    ImGui::Checkbox("Terrain LOD view", &_scene.showGroundLod);
+                    if (_scene.showGroundLod)
+                        ImGui::TextDisabled("Green 0   Amber 1   Blue 2");
+                }
                 ImGui::BeginDisabled(!_scene.supportsGpuCulling());
                 ImGui::Checkbox("GPU culling", &_scene.gpuCulling);
                 ImGui::EndDisabled();

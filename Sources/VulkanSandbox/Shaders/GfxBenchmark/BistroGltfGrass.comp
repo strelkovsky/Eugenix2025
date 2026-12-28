@@ -4,7 +4,7 @@
 // Expand one patch straight into the normal culling input (or its temporal tail).
 layout(local_size_x = 64) in;
 layout(std140, binding = 0) uniform Patch { Transform root; };
-layout(std430, binding = 1) writeonly buffer Stream { Transform candidates[]; };
+layout(std430, binding = 1) buffer Stream { Transform candidates[]; };
 #ifdef TERRAIN
 // One plane per rendered triangle. W holds the probability of vegetation cover.
 layout(std430, binding = 2) readonly buffer Ground { vec4 planes[]; };
@@ -12,11 +12,39 @@ layout(std430, binding = 2) readonly buffer Ground { vec4 planes[]; };
 layout(push_constant) uniform Grass
 {
 #ifdef TERRAIN
+    // Ground candidate base for this patch, patch stride, chunk side and LOD0 plane count.
+    layout(offset = 0) uvec4 chunks;
     layout(offset = 64) vec4 terrain; // Half extent, cells per unit, cells per side, squared slope limit.
 #endif
     layout(offset = 80) vec4 dimensions; // Cell width, cell depth, blade height multiplier.
     ivec4 mode; // First output, columns, rows, seed.
 };
+
+#ifdef TERRAIN
+// Coarse cells are fans. Project the ray from the centre through the root onto
+// a side, then select that side's unit segment (shared along chunk borders).
+float groundHeight(vec2 p, uvec2 tile, float fineHeight)
+{
+    uint n = uint(terrain.z);
+    uint chunk = (tile.y / chunks.z) * (n / chunks.z) + tile.x / chunks.z;
+    uint level = candidates[chunks.x + chunk * chunks.y].materialIndex & 3u;
+    if (level == 0u)
+        return fineHeight;
+
+    uint step = 1u << level;
+    uvec2 cell = tile / step;
+    vec2 d = p - (vec2(cell) + .5) * float(step);
+    bool vertical = abs(d.x) > abs(d.y);
+    uint side = vertical ? (d.x < 0 ? 0u : 1u) : (d.y < 0 ? 2u : 3u);
+    float radius = max(abs(d.x), abs(d.y));
+    float along = radius == 0.0 ? 0.0 : (vertical ? d.y : d.x) / radius;
+    uint segment = min(uint((along + 1.0) * .5 * float(step)), step - 1u);
+    uint base = chunks.w + (level == 2u ? chunks.w : 0u);
+    uint index = ((cell.y * (n / step) + cell.x) * 4u + side) * step + segment;
+    vec4 plane = planes[base + index];
+    return plane.x + dot(d / terrain.y, plane.yz);
+}
+#endif
 
 // Integer random stream shared with the CPU capture and direct draw fallback.
 uint scatter(uint x)
@@ -66,7 +94,8 @@ void main()
 
     precise vec2 delta = (f - float(upper)) / terrain.y;
     precise float ground = plane.x + delta.x * plane.y + delta.y * plane.z;
-    elevation = ground;
+    // Cover, slope acceptance and blade orientation remain at full resolution.
+    elevation = groundHeight(p, tile, ground);
     // Shear the foot of the tuft onto the triangle while keeping growth vertical.
     up = vec3(-plane.y, 1, -plane.z);
     vec3 baseX = vec3(x.x, dot(x.xz, plane.yz), x.z);

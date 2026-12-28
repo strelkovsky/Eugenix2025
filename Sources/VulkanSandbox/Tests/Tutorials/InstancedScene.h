@@ -159,6 +159,13 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        bool showGroundLod{};
+        uint32_t groundMesh = UINT32_MAX;
+        bool isGround(uint32_t index) const
+        {
+            return index >= groundMesh && index - groundMesh < HeightField::chunkCount;
+        }
+
         GrassPatch grass;
         std::vector<size_t> grassNodes;
 
@@ -251,7 +258,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
-            std::array<uint32_t, 3> levels{}, shadowLevels{}, grassLevels{};
+            std::array<uint32_t, 3> levels{}, shadowLevels{}, grassLevels{}, groundLevels{};
+            uint32_t groundTriangles{};
 
             uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
             uint32_t shadowSlices() const { return shadowLimit > 0 ? 3u : 1u; }
@@ -362,6 +370,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool dynamicDirty{};
         Wind submittedWind{};
         GrassPatch submittedGrass{};
+        bool submittedGroundLod{};
         vec2 windVector{};
         std::vector<uint8_t> foliageNodes;
 
@@ -419,7 +428,8 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* counts{};
             // Regular instances are uploaded. Compute fills the remaining slots.
             size_t candidateCount{};
-            uint32_t firstGrassBatch{};
+            uint32_t groundBatches{}, firstGrassBatch{};
+            std::vector<size_t> groundNodes;
             std::vector<Object> candidates;
             std::vector<Batch> batches;
             std::vector<Object> transparent;

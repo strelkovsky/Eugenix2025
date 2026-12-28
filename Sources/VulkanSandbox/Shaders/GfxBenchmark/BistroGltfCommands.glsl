@@ -37,7 +37,8 @@ uint sourceOffset() { return (shadowSlices() + 2 * cameraSlices()) * config.x; }
 
 layout(push_constant) uniform CullPass
 {
-    // x: regular / early / late, w: split static and dynamic casters.
+    // x: regular / early / late, z: terrain overlay (LOD pass: first batch),
+    // w: split static and dynamic casters.
     layout(offset = 96) ivec4 mode;
 };
 #define resetHistory (mode.y != 0)

@@ -128,6 +128,13 @@ namespace Eugenix::Vulkan::Tutorial
         InstancedScene scene;
         if (grass)
             scene.grass = *grass;
+        if (ground)
+        {
+            if (ground->chunks.size() != HeightField::chunkCount ||
+                size_t(ground->mesh) + ground->chunks.size() > source.meshes.size())
+                return fail(ErrorKind::Asset, "Invalid terrain chunk range");
+            scene.groundMesh = ground->mesh;
+        }
         scene.materials = std::move(materials);
         if (!scene.graph.add("Scene", std::nullopt, root))
             return fail(ErrorKind::Asset, "Could not create glTF root");
@@ -167,10 +174,23 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             // All levels share the original vertices. Preserve LOD0 for shadows, transparency and CPU draws.
-            // Keep the triangle planes used for planting valid at every camera and shadow distance.
-            if (ground && scene.ranges.size() - 1 == ground->mesh)
-                continue;
             auto& lods = scene.ranges.back().lods;
+            const auto id = uint32_t(scene.ranges.size() - 1);
+            if (scene.isGround(id))
+            {
+                const auto& chunk = ground->chunks[id - ground->mesh];
+                for (size_t i = 0; i < lods.size(); ++i)
+                {
+                    const auto& level = chunk[i];
+                    if (level.indices.size() > UINT32_MAX - data.indices.size())
+                        return fail(ErrorKind::Asset, "Terrain LOD index overflow");
+                    lods[i] = {uint32_t(data.indices.size()), uint32_t(level.indices.size()), level.error};
+                    scene.lodIndexCount += lods[i].count;
+                    for (auto index : level.indices)
+                        data.indices.push_back(base + index);
+                }
+                continue;
+            }
             if (scene.ranges.size() - 1 == scene.grass.mesh)
             {
                 if (mesh.vertices.size() != GrassPatch::vertices * GrassPatch::blades ||

@@ -416,6 +416,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             uint32_t mesh;
             size_t material;
+            std::span<const HeightField::Chunk> chunks;
             Imaging::ImageData albedo, normal;
         };
 
@@ -551,9 +552,9 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(renderClouds(app, *environment, view, sun, project));
             }
             EX_TRY(scene.update());
-            if (scene.grass != scene.submittedGrass ||
+            if (scene.showGroundLod != scene.submittedGroundLod || scene.grass != scene.submittedGrass ||
                 (!scene.wind.sameField(scene.submittedWind) && (scene.wind.active() || scene.submittedWind.active())))
-                app._cameraCut = true; // Discontinuous change of the vertex deformation field.
+                app._cameraCut = true; // Discontinuous change of shading or geometry.
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
             {
@@ -648,6 +649,7 @@ namespace Eugenix::Vulkan::Tutorial
             scene.dynamicDirty = false;
             scene.submittedWind = scene.wind;
             scene.submittedGrass = scene.grass;
+            scene.submittedGroundLod = scene.showGroundLod;
             return {};
         }
 
@@ -1308,6 +1310,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto count = uint32_t(scene.ordered.size()) - start;
                 if (!count)
                     continue; // Entire patch rejected by slope or cover.
+                if (!depthOnly && scene.showGroundLod && scene.isGround(first.mesh))
+                    for (uint32_t i = 0; i < count; ++i)
+                        scene.ordered[start + i].normalY.w = 128.f; // Direct rendering uses LOD0.
 
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));
 
@@ -1326,6 +1331,11 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                 {
+                    if (scene.isGround(first.mesh))
+                    {
+                        scene.stats.groundLevels[0] += count;
+                        scene.stats.groundTriangles += count * (range.count / 3);
+                    }
                     if (first.mesh == scene.grass.mesh)
                         scene.stats.grassLevels[0] += count;
                     scene.stats.visible += count;
