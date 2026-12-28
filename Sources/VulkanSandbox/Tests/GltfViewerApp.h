@@ -53,6 +53,8 @@ namespace Eugenix::Vulkan::Tutorial
             bool contacts{}, contactView{};
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
+            bool rain{}, wet{}, openRoof{};
+            std::optional<float> wetness, rainfall;
             bool ssgi{}, ssgiSpatial{}, ssgiView{};
             std::optional<float> gtaoRadius, gtaoStrength, gtaoHistory;
             std::optional<float> ssgiRadius, ssgiStrength, ssgiHistory;
@@ -84,7 +86,11 @@ namespace Eugenix::Vulkan::Tutorial
             _depthMap = options.depthMap;
             _depthMaterial = options.depthMaterial.value_or(0);
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
-            _room = options.probeRoom || _tiled || options.linkPanels;
+            _openRoof = options.openRoof;
+            _room = options.probeRoom || _tiled || options.linkPanels || _openRoof;
+            auto& weather = _renderer.weather;
+            weather.rain = options.rainfall.value_or(options.rain ? 1.f : 0.f);
+            weather.wetness = options.wetness.value_or(options.wet || weather.rain > 0.f ? 1.f : 0.f);
             _linkPanels = options.linkPanels;
             _initialEmission = options.emission;
             const bool local = options.localIntensity.has_value() || options.localShadows.has_value();
@@ -258,7 +264,7 @@ namespace Eugenix::Vulkan::Tutorial
             _extents = bounds->box.extents * fit;
             if (_room)
             {
-                EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled));
+                EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled, _openRoof));
                 if (_tiled)
                 {
                     _depthMaterial = _panels.floor;
@@ -405,7 +411,10 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF metered exposure", _meter.slots[_frameIndex].buffer);
             }
             list.add(_scene.stats.split ? "glTF static shadow" : "glTF sun shadow", _shadow);
-            if (_scene.localShadowAtlas() && _scene.localShadowWeight() > 0.f)
+            if (_scene.localShadowAtlas() && _renderer.weather.active())
+                list.add(_scene.localShadowWeight() > 0.f ? "glTF local shadows and rain shelter" : "glTF rain shelter",
+                         _scene.localShadowAtlas());
+            else if (_scene.localShadowAtlas() && _scene.localShadowWeight() > 0.f)
                 list.add("glTF local shadow atlas", _scene.localShadowAtlas());
             if (_atlas)
                 list.add("glTF cascaded shadow atlas", _atlas);
@@ -537,6 +546,8 @@ namespace Eugenix::Vulkan::Tutorial
         void update(float dt) override
         {
             moveCamera(_camera, dt);
+            if (_renderer.weather.rain > 0.f)
+                _renderer.weather.seconds += dt;
             if (_ibl && _environment.cloudy())
                 _environment.clouds.offset += normalize(vec2(3.f, -1.f)) * (_cloudSpeed * dt);
             if (_spin)
@@ -829,6 +840,13 @@ namespace Eugenix::Vulkan::Tutorial
                             _environment.mode == ProbeMode::Corrected ? "corrected" : "local",
                             _environment.refreshed, _environment.probes[0].captures, _environment.probes[1].captures);
             const auto& stats = _scene.stats;
+            if (_renderer.weather.active() && _localHit != stats.localReused)
+            {
+                const auto& w = _renderer.weather;
+                const auto size = _scene.localShadowAtlas()->extent;
+                std::printf("glTF weather | wetness %.3f | rain %.3f | drops %u | atlas %ux%u | cached %d\n",
+                            w.wetness, w.rain, w.rain > 0.f ? w.drops : 0u, size.width, size.height, int(stats.localReused));
+            }
             if (_localHit != stats.localReused && (_scene.localShadowAtlas() || _scene.packedLights[0].w > 0.f))
             {
                 std::printf("glTF local shadows | strength %.3f | faces %u | draws %u | cached %d | builds %u\n",
@@ -1436,6 +1454,26 @@ namespace Eugenix::Vulkan::Tutorial
                                         (ao && _ao.temporal) || (gi && _gi.temporal);
                     return SceneRenderer::cameraAttachments(ssr, ao, contacts, motion, gi) <= _attachmentLimit;
                 };
+                if (ImGui::TreeNode("Rain and wet surfaces"))
+                {
+                    auto& w = _renderer.weather;
+                    if (ImGui::Button("Dry"))
+                        w.wetness = w.rain = 0.f;
+                    ImGui::SameLine();
+                    if (ImGui::Button("Wet"))
+                    {
+                        w.wetness = 1.f;
+                        w.rain = 0.f;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Rain"))
+                        w.wetness = w.rain = 1.f;
+                    ImGui::SliderFloat("Wetness", &w.wetness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("Rain intensity", &w.rain, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    if (_room && !_openRoof)
+                        ImGui::TextDisabled("The ceiling shelters the floor. Try --open-roof.");
+                    ImGui::TreePop();
+                }
                 ImGui::Checkbox("Volumetric lighting", &_volumetrics);
                 if (_volumetrics && ImGui::TreeNode("Volume settings"))
                 {
@@ -1778,7 +1816,7 @@ namespace Eugenix::Vulkan::Tutorial
         float _lodPixels{}, _shadowTexels{};
         fs::path _file, _panorama, _depthMap;
         size_t _depthMaterial{};
-        bool _tiled{};
+        bool _tiled{}, _openRoof{};
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
         SceneRenderer::MotionBlur _blur;

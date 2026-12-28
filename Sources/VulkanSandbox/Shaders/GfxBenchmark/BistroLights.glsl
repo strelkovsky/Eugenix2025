@@ -34,7 +34,7 @@ float lampAttenuation(int index, float d2)
     return lampPower(index) * window * window / (.4 + d2);
 }
 
-#if defined(GLTF_MATERIAL) || defined(GLTF_LOCAL_VOLUME)
+#if defined(GLTF_MATERIAL) || defined(GLTF_LOCAL_VOLUME) || defined(GLTF_RAIN)
 #define GLTF_LAMP_ATLAS
 // Surface and fog samples share the packed light, cone and finite core.
 bool localIrradiance(int i, vec3 l, float d2, float radius2, out vec3 incident)

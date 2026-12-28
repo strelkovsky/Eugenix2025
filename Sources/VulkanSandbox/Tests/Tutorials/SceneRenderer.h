@@ -100,6 +100,15 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
 
+        struct Weather
+        {
+            static constexpr uint32_t drops = 10000;
+            float wetness{}, rain{}, seconds{};
+
+            bool active() const { return wetness > 0.f || rain > 0.f; }
+            vec2 settings() const { return {wetness, rain}; }
+        } weather;
+
         struct Sun
         {
             vec3 direction;
@@ -289,6 +298,7 @@ namespace Eugenix::Vulkan::Tutorial
                 InstancedScene::LightData lights;
                 float localShadowWeight;
                 vec4 emission, gi;
+                vec2 weather;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -334,12 +344,13 @@ namespace Eugenix::Vulkan::Tutorial
                 InstancedScene::LightData lights;
                 float localShadowWeight;
                 vec4 emission;
+                vec2 weather;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
             {
                 std::array<Texture*, 2> color{}, depth{};
-                Texture *motion{}, *displayMotion{};
+                Texture *motion{}, *displayMotion{}, *rainColor{};
                 bool reconstruct{};
                 VkExtent2D previousRaster{};
                 unsigned transitionFrames{};
@@ -438,6 +449,9 @@ namespace Eugenix::Vulkan::Tutorial
                          DepthOfField* dof = nullptr, MotionBlur* blur = nullptr, GlobalIllumination* gi = nullptr)
         {
             stats = {};
+            if (!(weather.wetness >= 0.f && weather.wetness <= 1.f && weather.rain >= 0.f &&
+                  weather.rain <= 1.f && std::isfinite(weather.seconds)))
+                return fail(ErrorKind::InvalidState, "Invalid wetness, rainfall or weather time");
             if (gi && ((!gi->show && gi->strength == 0.f) || (ao && ao->show) ||
                        (contacts && contacts->show) || (volume && volume->debug())))
             {
@@ -910,6 +924,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             if (instances)
             {
+                applyWeather(p, false);
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF has no Bistro foliage pass.
                 p.localShadow = localShadowParams(*instances);
@@ -919,7 +934,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 app.bindings = {.cube = lightingMap};
                 if (instances)
-                    app.bindings.localDepth = p.localShadow.x > 0.f ? instances->localShadowAtlas() : lightingMap;
+                    app.bindings.localDepth = (weather.active() || p.localShadow.x > 0.f) ?
+                                              instances->localShadowAtlas() : lightingMap;
                 if (environment)
                     bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
             };
@@ -1075,9 +1091,11 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
             beginCamera(temporal);
-            auto rendered = record(p, (ssr || taa || ao || contacts || gi || volume || blur) ? ScenePass::Opaque : ScenePass::Camera, 0);
+            const bool rain = instances && weather.rain > 0.f;
+            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain;
+            auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
-            if (!rendered || (!ssr && !taa && !ao && !contacts && !gi && !volume && !blur))
+            if (!rendered || !separate)
                 return rendered;
 
             if (ssr || ao || contacts || gi || volume)
@@ -1134,12 +1152,18 @@ namespace Eugenix::Vulkan::Tutorial
                 if (blur && upscale)
                     blur->targets.source = taa->targets.displayMotion;
             }
+            if (rain && !(volume && volume->debug()) && !sun.showCascades)
+            {
+                p.vp = view.stableVP;
+                EX_TRY(drawRain(app, depth, instances->localShadowAtlas(), taa, motion, p));
+            }
             return {};
         }
 
         Pass<Params> cameraDepth{{"BistroGltfDepth.vert", "BistroGltfBindlessShadow.frag"}};
 
 #include "SceneIndirect.inl"
+#include "SceneRain.inl"
 #include "SceneLocalShadows.inl"
 #include "SceneProbes.inl"
 #include "SceneSSR.inl"

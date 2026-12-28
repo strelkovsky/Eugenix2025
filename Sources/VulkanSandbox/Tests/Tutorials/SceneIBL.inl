@@ -23,6 +23,7 @@ struct ProbeKey
     InstancedScene::LightData lights;
     float localShadowWeight;
     vec4 emission;
+    float wetness;
 
     bool operator==(const ProbeKey&) const = default;
 };

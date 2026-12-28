@@ -412,6 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
+            key == "--rain" || key == "--wet" || key == "--open-roof" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
@@ -442,6 +443,9 @@ int main(int argc, char** argv)
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
             TestRunner::viewer.probeRoom |= key == "--probe-room";
+            TestRunner::viewer.openRoof |= key == "--open-roof";
+            TestRunner::viewer.wet |= key == "--wet";
+            TestRunner::viewer.rain |= key == "--rain";
             TestRunner::viewer.ssr |= key == "--ssr";
             TestRunner::viewer.ssrView |= key == "--ssr-view";
             using SSRFilter = decltype(TestRunner::viewer.ssrFilter);
@@ -1001,6 +1005,20 @@ int main(int argc, char** argv)
                 viewer.gtaoStrength = number;
             else
                 viewer.gtaoHistory = number;
+            continue;
+        }
+        if (key == "--rain-intensity" || key == "--wetness")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= 0.f && number <= 1.f))
+            {
+                std::cerr << "Use 84 " << key << " 0..1.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            (key == "--wetness" ? viewer.wetness : viewer.rainfall) = number;
             continue;
         }
         if (key == "--ssgi-radius" || key == "--ssgi-strength" || key == "--ssgi-history")

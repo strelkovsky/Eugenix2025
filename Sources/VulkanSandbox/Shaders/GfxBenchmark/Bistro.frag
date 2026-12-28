@@ -105,9 +105,7 @@ layout(location = 0) out vec4 radiance;
 layout(binding = 11) uniform sampler2D lampAtlas;
 #endif
 #include "BistroRain.glsl"
-#ifndef GLTF_IBL
 #include "BistroWet.glsl"
-#endif
 #include "BistroParallax.glsl"
 #include "BistroWindows.glsl"
 
@@ -284,6 +282,20 @@ void main()
 #ifdef GLTF_MATERIAL
     base.rgb *= gltf.baseColor.rgb;
     packedRM *= gltf.surface.xy;
+    vec3 emissive;
+    float materialAO;
+    if (thickness > 0.0)
+    {
+        float bias = exp2(mipBias);
+        emissive = textureGrad(emission, st, dxUV * bias, dyUV * bias).rgb;
+        materialAO = textureGrad(occlusion, st, dxUV, dyUV).r;
+    }
+    else
+    {
+        emissive = texture(emission, uv, mipBias).rgb;
+        materialAO = texture(occlusion, uv).r;
+    }
+    emissive *= gltf.emissionCutoff.rgb;
 #endif
     vec2 rm = mix(vec2(.72, 0), packedRM, float(flags.w > 0.0));
     if (usePBR())
@@ -292,7 +304,11 @@ void main()
             rm.x *= flags.w;
 
         float amplitude = 1.0;
-#ifndef GLTF_IBL
+#ifdef GLTF_MATERIAL
+        // An emissive decal may share its material with a wettable surface.
+        if (weather.x > 0.0 && gltf.flags.z == 0u && !any(greaterThan(emissive, vec3(.001))))
+            amplitude = wetSurface(world, g, rm.y < .8, base.rgb, n, rm.x);
+#else
         if (weather.x > 0.0 && flags.x == 0.0 && flags.y == 0.0 && flags.z == 0.0)
             amplitude = wetSurface(world, g, pavement, base.rgb, n, rm.x);
 #endif
@@ -309,20 +325,6 @@ void main()
         }
     }
 #ifdef GLTF_MATERIAL
-    vec3 emissive;
-    float materialAO;
-    if (thickness > 0.0)
-    {
-        float bias = exp2(mipBias);
-        emissive = textureGrad(emission, st, dxUV * bias, dyUV * bias).rgb;
-        materialAO = textureGrad(occlusion, st, dxUV, dyUV).r;
-    }
-    else
-    {
-        emissive = texture(emission, uv, mipBias).rgb;
-        materialAO = texture(occlusion, uv).r;
-    }
-    emissive *= gltf.emissionCutoff.rgb;
     // The glTF pass reuses Frame.wind for the linear RGB multiplier and
     // target material (-1 applies to all). Bindless flags.w holds the AO map.
 #ifdef GLTF_BINDLESS

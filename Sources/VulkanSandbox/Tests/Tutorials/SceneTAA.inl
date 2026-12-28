@@ -4,6 +4,7 @@ TemporalAA::Key lightingKey(const InstancedScene& scene, const Sun& sun, const E
                             const VolumetricLighting* volume, const GlobalIllumination* gi) const
 {
     TemporalAA::Key key{&scene, scene.staticRevision, scene.graph.size(), vec4(sun.direction, sun.angularRadius)};
+    key.weather = weather.settings();
     key.specular = specularAA;
     key.parallax = parallaxSettings();
     key.lights = scene.packedLights;

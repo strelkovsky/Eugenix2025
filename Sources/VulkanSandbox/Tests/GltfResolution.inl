@@ -6,6 +6,7 @@ struct RasterTargets
     InstancedScene::OcclusionTargets occlusion;
     SceneRenderer::ScreenReflections::Targets reflections;
     SceneRenderer::AmbientOcclusion::Targets ao;
+    SceneRenderer::GlobalIllumination::Targets gi;
     SceneRenderer::ContactShadows::Targets contacts;
     SceneRenderer::VolumetricLighting::Targets volume;
 
@@ -18,6 +19,7 @@ struct RasterTargets
         std::swap(occlusion, app._scene.occlusion);
         std::swap(reflections, app._reflections.targets);
         std::swap(ao, app._ao.targets);
+        std::swap(gi, app._gi.targets);
         std::swap(contacts, app._contact.targets);
         std::swap(volume, app._volume.targets);
     }
@@ -91,6 +93,7 @@ Result<> selectResolution()
         _scene.resetHistory();
         _reflections.resetHistory();
         _ao.resetHistory();
+        _gi.resetHistory();
         std::printf("glTF DRS | scale %u%% | raster %ux%u | %s | history %llu\n",
                     Resolution::scales[next], color->extent.width, color->extent.height,
                     cached ? "reuse" : "allocate", static_cast<unsigned long long>(_antialiasing.targets.frames));

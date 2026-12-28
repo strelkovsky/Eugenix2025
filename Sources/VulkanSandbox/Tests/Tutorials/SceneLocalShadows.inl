@@ -88,7 +88,9 @@ static vec4 localShadowParams(const InstancedScene& scene)
 // has positive height, matching the UV axes in BistroLocalShadows.glsl.
 Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const CaptureList* probe = nullptr)
 {
-    if (scene.localShadowWeight() <= 0.f)
+    const bool lamps = scene.localShadowWeight() > 0.f;
+    const bool shelter = weather.active();
+    if (!lamps && !shelter)
         return {};
 
     auto& cache = scene.localMaps;
@@ -97,14 +99,16 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
     // Colour, intensity, inner cone and filter strength don't affect depth.
     decltype(cache.projections) projections{};
     uint32_t faces = 0;
-    for (size_t i = 0; i < scene.maxLights && lights[3 * i].w > 0.f; ++i)
+    for (size_t i = 0; lamps && i < scene.maxLights && lights[3 * i].w > 0.f; ++i)
     {
         projections[2 * i] = lights[3 * i];
         projections[2 * i + 1] = lights[3 * i + 2];
         if (lights[3 * i].w > localNear)
             faces += lights[3 * i + 2].w < 0.f ? 6 : 1;
     }
-    const bool hit = cache.ready && cache.staticOnly == staticOnly && cache.projections == projections &&
+    auto& target = cache.targets[lamps ? (shelter ? 2 : 0) : 1];
+    const bool hit = cache.ready && cache.atlas == target && cache.staticOnly == staticOnly &&
+                     cache.projections == projections &&
                      cache.objects == scene.objects.size();
     if (!probe)
     {
@@ -114,11 +118,16 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
     if (hit)
         return {};
 
-    if (!cache.atlas)
+    // Lamp PCF addresses tiles in texels. Append the shelter projection
+    // below those rows without changing any local light coordinates.
+    const uint32_t rows = lamps ? uint32_t(InstancedScene::maxLights) * localTile : 0;
+    if (!target)
     {
-        constexpr VkExtent2D extent{6 * localTile, uint32_t(InstancedScene::maxLights) * localTile};
-        EX_ASSIGN(cache.atlas, app.persistentTexture(extent, VK_FORMAT_D32_SFLOAT));
+        const VkExtent2D extent{lamps ? 6 * localTile : shelterTile, rows + (shelter ? shelterTile : 0)};
+        EX_ASSIGN(target, app.persistentTexture(extent, VK_FORMAT_D32_SFLOAT));
     }
+    cache.atlas = target;
+    cache.ready = false;
 
     // Reuse the probe's static list while capturing. Use separate backing
     // storage for the camera, so adding dynamic casters cannot overwrite it.
@@ -130,7 +139,19 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
     app.bindings = {.instances = list.stream};
     app.begin({}, cache.atlas);
     Result<> result{};
-    for (uint32_t i = 0; result && i < scene.maxLights; ++i)
+    if (shelter)
+    {
+        const VkRect2D rect{{0, int32_t(rows)}, {shelterTile, shelterTile}};
+        const VkViewport viewport{0, float(rows), float(shelterTile), float(shelterTile), 0, 1};
+        vkCmdSetViewport(app.cmd, 0, 1, &viewport);
+        vkCmdSetScissor(app.cmd, 0, 1, &rect);
+        Params p{};
+        p.lightVP = rainProjection();
+        shadow.params = p;
+        app.use(shadow);
+        result = drawCaptureList(app, scene, list, p, true, nullptr);
+    }
+    for (uint32_t i = 0; lamps && result && i < scene.maxLights; ++i)
     {
         const auto source = lights[3 * i];
         if (source.w <= localNear)

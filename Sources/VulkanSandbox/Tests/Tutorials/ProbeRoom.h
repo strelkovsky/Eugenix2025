@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
         int amber{}, blue{};
     };
 
-    inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight, bool tiled)
+    inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight, bool tiled, bool openRoof = false)
     {
         auto box = Geometry::CreateBox();
         if (!box)
@@ -104,7 +104,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
         else
             block("Floor", {0, -.99f, 0}, {3.04f, .06f, 2.3f}, floor);
-        block("Ceiling", {0, 1.03f, 0}, {3.04f, .06f, 2.3f}, graphite);
+        if (!openRoof)
+            block("Ceiling", {0, 1.03f, 0}, {3.04f, .06f, 2.3f}, graphite);
         block("Back", {0, .02f, -1.08f}, {3.04f, 2, .06f}, graphite);
         const float top = -std::min(.86f, .55f * halfHeight);
         block("Plinth", {0, (top - 1.02f) * .5f, 0}, {1.14f, top + .90f, 1.06f}, graphite);

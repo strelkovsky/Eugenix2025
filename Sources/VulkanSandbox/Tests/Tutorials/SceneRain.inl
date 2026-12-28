@@ -1,0 +1,78 @@
+// The same sheared projection is used for surface exposure and falling drops.
+// Normalized viewer coordinates cover a 12-unit square around the subject.
+static constexpr uint32_t shelterTile = 1024;
+
+static mat4 rainProjection()
+{
+    mat4 vp(0.f);
+    vp[0][0] = vp[2][1] = 1.f / 6.f;
+    vp[1][0] = .115f / 6.f;
+    vp[1][1] = -.04f / 6.f;
+    vp[1][2] = -1.f / 12.f;
+    vp[3][2] = .5f;
+    vp[3][3] = 1.f;
+    return vp;
+}
+
+void applyWeather(Params& p, bool capture) const
+{
+    if (!weather.active())
+        return;
+
+    p.rainVP = rainProjection();
+    // Cache the wet film in probes, never the transient ripple phase.
+    p.weather = {weather.wetness, 0.f, capture ? 0.f : weather.seconds, float(shelterTile)};
+    p.settings.z = capture ? 0.f : weather.rain;
+}
+
+Pass<Params> streaks{{"BistroRain.vert", "BistroGltfRain.frag"}};
+
+Result<> drawRain(RasterLesson& app, Texture* depth, Texture* atlas, TemporalAA* taa, Texture* motion, Params p)
+{
+    const auto size = app.result->extent;
+    p.settings = {float(size.width), float(size.height), .22f, float(taa != nullptr)};
+    p.weather.y = weather.rain;
+    streaks.program.blend = Blend::Add;
+    streaks.program.depthWrite = false;
+    streaks.params = p;
+
+    if (taa)
+    {
+        // Never feed transient streaks back into the next frame. Recycle the
+        // opaque target at native resolution, otherwise use a display-size copy.
+        auto* source = app.result;
+        auto* target = app.color;
+        if (size.width != target->extent.width || size.height != target->extent.height)
+        {
+            if (!taa->targets.rainColor)
+                EX_ASSIGN(taa->targets.rainColor, app.texture(size));
+            target = taa->targets.rainColor;
+        }
+        source->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        target->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageCopy copy{};
+        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.extent = {size.width, size.height, 1};
+        ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyRead, .image = source->handle()});
+        ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyWrite, .image = target->handle()});
+        vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, 1, &copy);
+        app.sample(source);
+        app.result = target;
+        streaks.params.material = vec4(taa->targets.jitter, 0, 0);
+    }
+    else
+    {
+        constexpr auto tests = VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT;
+        constexpr auto stages = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | tests;
+        constexpr auto writes = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+        app.barrier(stages, writes, stages,
+                    writes | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+    }
+    app.begin({app.result}, taa ? nullptr : depth, true);
+    app.bindings = {.textures = {atlas, taa ? motion : atlas}};
+    app.boundMesh = nullptr;
+    app.use(streaks);
+    auto drawn = app.vertices(6, Weather::drops);
+    app.end();
+    return drawn;
+}

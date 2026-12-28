@@ -32,18 +32,29 @@ vec2 rippleSlope(vec2 p, float time)
 float wetSurface(vec3 point, vec3 g, bool pavement, inout vec3 base, inout vec3 n, inout float roughness)
 {
     float wet = weather.x * smoothstep(.04, .85, g.y);
+#ifdef GLTF_MATERIAL
+    if (wet <= 0.0 || rainExposure(localDepth, point) == 0.0)
+        return 1.0;
+    // The viewer fits objects to a unit radius. Keep its explicit sky and cloud
+    // controls independent of rain, using settings.z for ripple intensity.
+    const float scale = 3.5;
+    float rainfall = settings.z;
+#else
     if (wet <= 0.0 || rainExposure(lampAtlas, point) == 0.0)
         return 1.0;
+    const float scale = 1.0;
+    float rainfall = weather.y;
+#endif
 
     float pool = 0.0;
     vec2 slope = vec2(0);
     if (pavement && g.y > .9)
     {
-        vec2 p = point.xz;
+        vec2 p = point.xz * scale;
         float basin = .62 * wetNoise(p * .61) + .28 * wetNoise(p * 2.3) + .10 * wetNoise(p * 9.0);
         pool = smoothstep(.43, .995, wet) * smoothstep(.46, .57, basin) * smoothstep(.9, .99, g.y);
 #ifndef CAPTURE_STREET
-        float rain = weather.y * pool * (1.0 - smoothstep(5.0, 15.0, distance(eye.xyz, point)));
+        float rain = rainfall * pool * (1.0 - smoothstep(5.0, 15.0, distance(eye.xyz, point) * scale));
         if (rain > 0.0)
         {
             slope = rippleSlope(p * 1.6, weather.z) + rippleSlope(p.yx * 2.1 + .37, weather.z).yx;

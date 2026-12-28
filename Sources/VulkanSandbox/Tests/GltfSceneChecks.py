@@ -1447,6 +1447,47 @@ def mixed_fixture(folder):
     return path
 
 
+def check_rain(exe, folder):
+    path = fixture(folder, "weather.gltf")
+    camera = folder / "terrace.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 -.88 -.39 1.58 -73 -17 0 1\n2 -.88 -.39 1.58 -73 -17 0 0\n")
+
+    def capture(tag, *args, roof=False, frame=16, expected=()):
+        options = ("--probe-room" if roof else "--open-roof", "--night", "--camera-play", camera,
+                   "--fps", "60", *args)
+        return render(exe, path, variant="-" + tag, options=options, frame=frame, meshes=2,
+                      materials=7, instances=29 if roof else 28, expected=expected)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"rain-diff-{name}.png", 0, 15)["changed"]
+
+    sky = ("--probes", "global")
+    dry = capture("dry", *sky)
+    if changes(dry, capture("zero", *sky, "--rain", "--wetness", "0", "--rain-intensity", "0"), "disabled"):
+        raise RuntimeError("Zero weather settings changed dry shading")
+    wet = capture("wet", *sky, "--wet", expected=("wetness 1.000 | rain 0.000 | drops 0", "atlas 1024x1024 | cached 1"))
+    exposed = changes(dry, wet, "film")
+    sheltered = changes(capture("roof", *sky, roof=True), capture("covered", *sky, "--wet", roof=True), "roof")
+    if exposed < 1000 or sheltered >= exposed * .4:
+        raise RuntimeError(f"Unexpected wet coverage under roof {sheltered}, outside {exposed}")
+    if changes(wet, capture("direct", *sky, "--wet", "--no-bindless"), "direct"):
+        raise RuntimeError("Wet shading changed with the material binding path")
+
+    drops = (*sky, "--rain-intensity", ".7", "--wetness", "0")
+    rain = capture("drops", *drops, expected=("wetness 0.000 | rain 0.700 | drops 10000",))
+    if changes(dry, rain, "drops") < 100 or changes(rain, capture("later", *drops, frame=24), "animation") < 100:
+        raise RuntimeError("Missing or stationary rain streaks")
+    combo = ("--rain", "--probes", "corrected", "--local-lights", "mixed", "--spin", "--local-shadows", "1",
+             "--ssgi", "--taa", "--volume-density", ".08", "--frames-in-flight")
+    atlas = ("atlas 3072x3072 | cached 0",)
+    one = capture("one", *combo, "1", expected=atlas)
+    two = capture("two", *combo, "2", expected=atlas)
+    if changes(one, two, "slots"):
+        raise RuntimeError("Rain or shelter depends on the frame slot")
+    render(exe, path, "Use 84 --rain-intensity", options=("--rain-intensity", "nan"))
+    render(exe, path, "Use 84 --wetness", options=("--wetness", "1.1"))
+
+
 def check_ssgi(exe, folder):
     path = fixture(folder, "bounce.gltf")
     camera = Path(__file__).resolve().parent / "Benchmark" / "GltfLocalVolume.cam"
@@ -2011,11 +2052,12 @@ def check_drs(exe, folder):
     path = mixed_fixture(folder)
     camera = Path(__file__).parent / "Benchmark" / "GltfExposure.cam"
     levels = (100, 85, 75, 67)
-    for slots, fps in ((1, 30), (2, 360)):
+    for slots, fps, effect in ((1, 30, "GTAO"), (2, 360, "GTAO"), (2, 360, "SSGI")):
+        options = ("--rain", "--ssgi") if effect == "SSGI" else ("--gtao",)
         # Hardware speeds vary. Verify the decisions against the submitted frames
         # rather than requiring a particular GPU to exceed the budget.
         process = subprocess.run(
-            [exe, "84", "--scene", path.name, "--probe-room", "--spin", "--gtao", "--temporal-hiz",
+            [exe, "84", "--scene", path.name, "--probe-room", "--spin", *options, "--temporal-hiz",
              "--dof", "--motion-blur", "--camera-play", camera, "--fps", "60", "--no-ui", "--frames", "124",
              "--frames-in-flight", str(slots), "--drs", str(fps), "--drs-trace"],
             cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
@@ -2060,9 +2102,9 @@ def check_drs(exe, folder):
             if int(trace[index - slots][3]) != level:
                 raise RuntimeError("DRS history does not match the submission timeline")
             visited.add(level)
-        if log.count("glTF temporal GTAO | history reset") != len(switches) + 1:
+        if log.count(f"glTF temporal {effect} | history reset") != len(switches) + 1:
             raise RuntimeError("Incorrect raster history invalidation")
-        print(f"DRS {fps} FPS | slots {slots} | first 120 frames {counts} | switches {len(switches)}", flush=True)
+        print(f"DRS {fps} FPS | {effect} | slots {slots} | first 120 frames {counts} | switches {len(switches)}", flush=True)
 
 
 def check_tsr(exe, folder):
@@ -2140,6 +2182,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--rain"]:
+            check_rain(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--ssgi"]:
             check_ssgi(exe, folder)
             sys.exit(0)

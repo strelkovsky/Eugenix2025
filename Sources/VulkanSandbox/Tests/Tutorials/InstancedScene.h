@@ -261,6 +261,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         struct LocalMaps
         {
+            // Allocate only the combinations selected in this scene. The active
+            // atlas is shared by the opaque receiver, local fog and rain.
+            std::array<Texture*, 3> targets{};
             Texture* atlas{};
             Buffer* stream{};
             std::array<vec4, 2 * maxLights> projections{};
