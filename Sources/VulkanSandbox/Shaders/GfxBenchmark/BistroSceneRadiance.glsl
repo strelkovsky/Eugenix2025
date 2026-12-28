@@ -31,9 +31,8 @@ vec3 sceneRadiance(vec4 scene, vec2 st, vec2 uv)
         vec3 sun = display.tint.xyz;
         float radius = display.tint.w;
         float distanceToSun = length(normalize(ray) - sun);
-#ifdef GLTF_METER
-        // No screen derivatives in compute. Estimate the disc footprint at
-        // the display pixel scale, independently of the histogram grid.
+#if defined(GLTF_METER) || defined(GLTF_BLUR)
+        // Compute and divergent shutter samples cannot rely on screen derivatives.
         vec2 pixel = 2.0 / vec2(textureSize(hdr, 0));
         vec3 dx = ray + display.model[0].xyz * pixel.x;
         vec3 dy = ray + display.model[1].xyz * pixel.y;

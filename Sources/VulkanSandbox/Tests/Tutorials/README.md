@@ -63,6 +63,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects --grade cinema
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --taa --auto-exposure --grade cinema --dof
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --taa --motion-blur
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -873,6 +874,37 @@ $lens = '--dof-pupil 74 --dof-radius 18 --bokeh-boost 1.2'.Split(' ')
 5. **Show CoC** пропускает сборку боке, автоэкспозицию, bloom и цветокоррекцию. Диагностика других проходов имеет приоритет над глубиной резкости.
 
 **Ограничения.** Это экранное приближение. На границах сильно размытого объекта возможны ореолы, особенно рядом с ярким фоном. Прозрачные поверхности используют глубину непрозрачной геометрии за ними. Масштаб импортированных моделей нормализуется, поэтому единицы фокуса могут отличаться от метров в исходном glTF.
+
+**Этап 32 — Motion Blur & Velocity Tile Optimization**
+
+В семпле 84 включи **Motion blur**. В секции **Shutter** доступны пресеты `short` (90°), `cinema` (180°) и `long` (360°). Для первого сравнения оставь камеру неподвижной и включи вращение модели. При длинной выдержке на шлеме хорошо видно размытие, а вертикальные светильники на стене остаются резкими.
+
+```powershell
+$scene = '84 --probe-room --spin --taa --ssr-temporal --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfFocus.cam --fps 15 --frames 30 --no-ui --shot-frame 26'.Split(' ')
+$shutter = '--shutter-angle 360 --blur-radius 16 --blur-pairs 12'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene --screenshot sharp.png
+.\Bin\x64\VulkanSandbox.exe @scene @shutter --screenshot blurred.png
+.\Bin\x64\VulkanSandbox.exe @scene @shutter --blur-view neighbors --screenshot neighbors.png
+```
+
+| Параметр | Действие |
+| --- | --- |
+| `--motion-blur` | Включает эффект с настройками по умолчанию. Каждый из следующих ключей также включает его |
+| `--shutter-angle` | От 0 до 360°, по умолчанию 180°. В обычном режиме при 0° все три прохода пропускаются |
+| `--blur-radius` | Ограничивает половину длины шлейфа с каждой стороны, от 1 до 16 пикселей, по умолчанию 12 |
+| `--blur-pairs` | Максимум пар выборок вдоль каждого направления, от 2 до 12, по умолчанию 8 |
+| `--blur-view` | `scene` показывает результат, `velocity` — вектор для каждого пикселя, `tiles` — максимум 8×8, `neighbors` — максимум с учётом соседей 4×4 |
+
+В диагностике яркость отражает длину шлейфа относительно заданного радиуса, цвет — направление. Можно последовательно переключить три карты и проследить, как шлейф выходит за границу силуэта. Замер экспозиции, глубина резкости, bloom и цветокоррекция на эти карты не влияют. Если одновременно включён просмотр CoC, он имеет приоритет. Ключ `--motion-view` по-прежнему относится к SSR.
+
+**Как строится размытие**
+
+1. [SceneRenderer](SceneRenderer.h) записывает скорость при отрисовке непрозрачной геометрии. TAA, временные SSR, GTAO и Motion Blur используют один буфер скоростей и предыдущие трансформации узлов. Если остальные эффекты выключены, [SceneMotionBlur.inl](SceneMotionBlur.inl) хранит собственную историю. Первый кадр, смена ракурса с флагом cut и пересоздание целей сбрасывают шлейф.
+2. [BistroShutter.glsl](../../Shaders/GfxBenchmark/BistroShutter.glsl) компенсирует разницу смещений TAA и переводит смещение UV в пиксели. Для неба учитывается только вращение камеры. Половина шлейфа равна `смещение за кадр × угол / 720` с ограничением по радиусу. Для воспроизводимого сравнения фиксируй `--fps`.
+3. [TileMax](../../Shaders/GfxBenchmark/BistroMotionTiles.frag) сохраняет самый длинный вектор и глубину в каждом блоке 8×8. [NeighborMax](../../Shaders/GfxBenchmark/BistroMotionNeighbors.frag) для каждого блока 4×4 проверяет соседство 5×5 тайлов и отбрасывает векторы, которые по размаху не достигают блока. Радиус 16 покрывается двумя соседними тайлами в каждую сторону. Размеры обеих карт округляются вверх.
+4. [Финальный проход](../../Shaders/GfxBenchmark/BistroMotionBlur.frag) работает в линейном HDR после TAA, замера экспозиции и DOF, до bloom и тональной компрессии. Если даже соседний шлейф короче половины пикселя, остаётся исходный цвет. Для остальных пикселей число выборок зависит от длины вектора. Проверка глубины помогает отделить движущийся передний план от фона.
+
+**Ограничения.** Это экранная аппроксимация по двум положениям объекта. При пересечении разных движений тайл хранит одно доминирующее направление. Скрытые поверхности восстановить нельзя. Прозрачные материалы BLEND, отражения и анимация облаков не записывают собственные векторы. При высокой частоте кадров для небольших смещений эффект едва заметен. На неподвижной сцене остаётся стоимость построения карт и полноэкранного прохода.
 
 **Как переиспользовать рендерер**
 

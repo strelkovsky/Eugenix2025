@@ -24,6 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             SceneRenderer::Exposure::Settings exposure;
+            SceneRenderer::MotionBlur::Settings blur;
             SceneRenderer::Bloom::Settings bloom;
             Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
@@ -60,6 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _room = options.probeRoom;
             _meter.settings = options.exposure;
+            _blur.settings = options.blur;
             _bloom.settings = options.bloom;
             _dof.settings = options.dof;
             _grade = options.grade;
@@ -244,6 +246,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.targets = {};
             _contact.targets = {};
             _volume.targets = {};
+            _blur.targets = {};
             _bloom.targets = {};
             _dof.targets = {};
             _environment.clouds.layer = nullptr;
@@ -270,6 +273,7 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.resetHistory();
             _antialiasing.resetHistory();
             _ao.resetHistory();
+            _blur.resetHistory();
             _scene.invalidateShadowMap();
         }
 
@@ -280,6 +284,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         void sampleResources(ResourceCatalog& list) override
         {
+            const auto& motion = _blur.targets;
+            if (motion.source)
+                list.add("glTF shutter velocity", motion.source);
+            if (motion.resolved)
+            {
+                list.add("glTF velocity TileMax", motion.tiles);
+                list.add("glTF velocity NeighborMax", motion.neighbors);
+                list.add("glTF motion blur", motion.resolved);
+            }
             const auto& focus = _dof.targets;
             if (focus.resolved)
             {
@@ -487,11 +500,14 @@ namespace Eugenix::Vulkan::Tutorial
                 _ao.resetHistory();
             if (!_taa || bake)
                 _antialiasing.resetHistory();
+            auto* blur = sceneView() && !focusView() && _blur.settings.active() ? &_blur : nullptr;
+            if (!blur || bake)
+                _blur.resetHistory();
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
                                      _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr,
                                      _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr,
-                                     sceneView() && _dof.active() ? &_dof : nullptr));
+                                     sceneView() && !blurView() && _dof.active() ? &_dof : nullptr, blur));
             if (_ibl && _showSky)
                 _skyRay = rotate(mat4(1), _environment.rotation(), vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             const auto& clouds = _environment.clouds;
@@ -663,6 +679,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool focusView() const { return _dof.settings.enabled && _dof.settings.visualize; }
 
+        bool blurView() const { return _blur.settings.diagnostic() && !focusView(); }
+
         Result<> prepareDisplay(float focalPixels)
         {
             auto& push = _displayPush;
@@ -670,7 +688,7 @@ namespace Eugenix::Vulkan::Tutorial
             push = {};
             push.params.x = _exposure;
             inputs = {.textures = {result}};
-            const bool automatic = _meter.settings.automatic && sceneView() && !focusView();
+            const bool automatic = _meter.settings.automatic && sceneView() && !focusView() && !blurView();
             if (_cameraCut || (!automatic && _meter.valid))
                 _meter.reset();
             if (maskView())
@@ -719,7 +737,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!sceneView())
                 return {};
 
-            if (_dof.active())
+            if (_dof.active() && !blurView())
             {
                 if (!_dof.targets.resolved)
                     std::printf("glTF DOF | focus %.3f | pupil %.1f | radius %.1f | hex %d | CoC %d\n",
@@ -727,6 +745,16 @@ namespace Eugenix::Vulkan::Tutorial
                                 int(_dof.settings.hexagonal), int(focusView()));
                 EX_TRY(SceneRenderer::resolveFocus(*this, _dof, inputs, push, focalPixels, _reflections.nearPlane, cameraFar));
                 if (focusView())
+                {
+                    push.mode.y = 1;
+                    return {};
+                }
+            }
+
+            if (_blur.settings.active())
+            {
+                EX_TRY(SceneRenderer::resolveMotionBlur(*this, _blur, inputs, push));
+                if (blurView())
                 {
                     push.mode.y = 1;
                     return {};
@@ -1079,7 +1107,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::Separator();
                 const auto fits = [&](bool ssr, bool ao, bool contacts, bool forceMotion = false)
                 {
-                    const bool motion = forceMotion || _taa || (ssr && _reflections.usesMotion()) ||
+                    const bool motion = forceMotion || _blur.settings.shutter.enabled || _taa || (ssr && _reflections.usesMotion()) ||
                                         (ao && _ao.temporal);
                     return SceneRenderer::cameraAttachments(ssr, ao, contacts, motion) <= _attachmentLimit;
                 };
@@ -1259,7 +1287,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (meter.automatic)
                 {
-                    if (!sceneView() || focusView())
+                    if (!sceneView() || focusView() || blurView())
                         ImGui::TextDisabled("Meter paused in diagnostic views");
                     else if (_meter.reading)
                     {
@@ -1297,12 +1325,24 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     ImGui::TreePop();
                 }
+                auto& blur = _blur.settings;
+                ImGui::BeginDisabled(!blur.shutter.enabled && !fits(_ssr, _gtao, _contacts, true));
+                blur.shutter.controls("Motion blur");
+                ImGui::EndDisabled();
+                if (blur.shutter.enabled)
+                {
+                    int mode = int(blur.view);
+                    if (ImGui::Combo("Blur view", &mode, "Scene\0Velocity\0TileMax 8x8\0NeighborMax 4x4\0"))
+                        blur.view = SceneRenderer::MotionBlur::View(mode);
+                    if (!sceneView() || focusView())
+                        ImGui::TextDisabled("Motion blur paused in diagnostic view");
+                }
                 auto& bloom = _bloom.settings;
                 ImGui::Checkbox("HDR bloom", &bloom.enabled);
                 if (bloom.enabled && ImGui::TreeNode("Bloom settings"))
                 {
                     constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
-                    if (!sceneView() || focusView())
+                    if (!sceneView() || focusView() || blurView())
                         ImGui::TextDisabled("Bloom paused in diagnostic views");
                     ImGui::SliderFloat("Bloom strength", &bloom.strength, 0.f, .5f, "%.3f", clamp);
                     ImGui::SliderFloat("Threshold", &bloom.threshold, 0.f, 8.f, "%.2f", clamp);
@@ -1320,7 +1360,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::BeginDisabled(!_canGrade);
                 _grade.controls("Color grading");
                 ImGui::EndDisabled();
-                if (_grade.enabled && (!sceneView() || focusView() || (bloom.enabled && bloom.preview)))
+                if (_grade.enabled && (!sceneView() || focusView() || blurView() || (bloom.enabled && bloom.preview)))
                     ImGui::TextDisabled("Color grading paused in diagnostic views");
                 if (ImGui::Button("Reset camera"))
                 {
@@ -1363,6 +1403,7 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama;
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
+        SceneRenderer::MotionBlur _blur;
         SceneRenderer::Bloom _bloom;
         SceneRenderer::DepthOfField _dof;
         Bistro::ColorGrading _grade;

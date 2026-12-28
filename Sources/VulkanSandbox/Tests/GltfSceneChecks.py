@@ -1295,6 +1295,56 @@ def check_focus(exe, folder):
     print("Depth of field, aperture shape, metering, CoC and independent depth passed", flush=True)
 
 
+def check_motion_blur(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = Path(__file__).parent / "Benchmark" / "GltfFocus.cam"
+
+    def capture(tag, *args, track=camera, meter=None, expected=()):
+        options = ("--fps", "24", "--camera-play", track, "--probe-room", *args)
+        return render(exe, path, variant="-blur-" + tag, options=options, expected=expected,
+                      meshes=4, materials=8, instances=30, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"blur-{name}.png", 0, 15)["changed"]
+
+    opts = ("--spin", "--taa", "--lens-effects", "--exposure-trace", "--grade", "cinema", "--dof")
+    shutter = ("--shutter-angle", "360", "--blur-radius", "16", "--blur-pairs", "12")
+    before, after = [], []
+    base = capture("off", *opts, meter=before)
+    if changes(base, capture("zero", *opts, "--shutter-angle", "0"), "zero"):
+        raise RuntimeError("Zero shutter did not bypass motion blur")
+    blurred = capture("on", *opts, *shutter, meter=after,
+                      expected=("glTF motion blur | angle 360.0 | radius 16.0 | pairs 12",))
+    if not before or before != after or changes(base, blurred, "moving") < 1000:
+        raise RuntimeError("Missing object motion blur or changed exposure")
+    single = capture("single", *opts, *shutter, "--frames-in-flight", "1", "--temporal-hiz")
+    if changes(blurred, single, "single") > 16:
+        raise RuntimeError("Velocity depends on frame slot or temporal Hi-Z")
+
+    paused = []
+    velocity = capture("velocity", *opts, *shutter, "--blur-view", "velocity", meter=paused)
+    raw = capture("raw", "--spin", "--taa", *shutter, "--blur-view", "velocity")
+    if paused or changes(velocity, raw, "diagnostic"):
+        raise RuntimeError("Camera effects changed the velocity diagnostic")
+    tiles = capture("tiles", "--spin", "--blur-view", "tiles")
+    neighbors = capture("neighbors", "--spin", "--blur-view", "neighbors")
+    if changes(tiles, neighbors, "expansion") < 100:
+        raise RuntimeError("Missing velocity tile expansion")
+
+    # A cut on each sampled frame must suppress motion, even while the model rotates.
+    cuts = folder / "shutter.cam"
+    cuts.write_text("EugenixCamera 1 84 14\n" + "".join(
+        f"{i / 24:.6f} -.54 .13 2.12 {-76 + i} -4 0 1\n" for i in range(14)))
+    cut = capture("cut", "--spin", "--blur-view", "velocity", track=cuts)
+    static = capture("static", "--taa", "--blur-view", "velocity")
+    zero = capture("black", "--shutter-angle", "0", "--blur-view", "velocity")
+    if changes(cut, zero, "cut") or changes(static, zero, "jitter"):
+        raise RuntimeError("Camera cut or TAA jitter produced a false velocity")
+    if changes(capture("still", "--spin"), capture("simple", "--spin", "--motion-blur"), "simple") < 1000:
+        raise RuntimeError("Missing motion blur without temporal effects")
+    print("Motion blur, velocity tiles, camera cuts, jitter and frame slots passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1399,6 +1449,7 @@ if __name__ == "__main__":
         check_bloom(exe, folder)
         check_grading(exe, folder)
         check_focus(exe, folder)
+        check_motion_blur(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

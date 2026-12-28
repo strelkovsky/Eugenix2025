@@ -405,7 +405,7 @@ int main(int argc, char** argv)
             key == "--physical-sky" || key == "--sky-no-disc" ||
             key == "--auto-exposure" || key == "--exposure-trace" ||
             key == "--bloom" || key == "--lens-effects" || key == "--bloom-view" ||
-            key == "--dof" || key == "--dof-view" || key == "--bokeh-hex" ||
+            key == "--dof" || key == "--dof-view" || key == "--bokeh-hex" || key == "--motion-blur" ||
             key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
@@ -422,6 +422,7 @@ int main(int argc, char** argv)
             TestRunner::viewer.exposure.automatic |= key == "--auto-exposure" || key == "--exposure-trace";
             TestRunner::viewer.traceExposure |= key == "--exposure-trace";
             auto& dof = TestRunner::viewer.dof;
+            TestRunner::viewer.blur.shutter.enabled |= key == "--motion-blur";
             dof.enabled |= key == "--dof" || key == "--dof-view" || key == "--bokeh-hex";
             dof.visualize |= key == "--dof-view";
             dof.hexagonal |= key == "--bokeh-hex";
@@ -602,6 +603,54 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--blur-view")
+        {
+            auto& blur = TestRunner::viewer.blur;
+            using View = decltype(blur.view);
+            if (!test || test->key != "84" ||
+                (value != "scene" && value != "velocity" && value != "tiles" && value != "neighbors"))
+            {
+                std::cerr << "Use 84 --blur-view scene|velocity|tiles|neighbors.\n";
+                return 2;
+            }
+            blur.shutter.enabled = true;
+            blur.view = value == "tiles" ? View::Tiles : value == "neighbors" ? View::Neighbors :
+                        value == "velocity" ? View::Velocity : View::Scene;
+            continue;
+        }
+        if (key == "--blur-pairs")
+        {
+            int pairs{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), pairs);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                pairs < 2 || pairs > 12)
+            {
+                std::cerr << "Use 84 --blur-pairs in [2, 12].\n";
+                return 2;
+            }
+            auto& shutter = TestRunner::viewer.blur.shutter;
+            shutter.enabled = true;
+            shutter.pairs = pairs;
+            continue;
+        }
+        if (key == "--shutter-angle" || key == "--blur-radius")
+        {
+            const bool angle = key == "--shutter-angle";
+            const float minimum = angle ? 0.f : 1.f;
+            const float maximum = angle ? 360.f : 16.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " in [" << minimum << ", " << maximum << "].\n";
+                return 2;
+            }
+            auto& shutter = TestRunner::viewer.blur.shutter;
+            shutter.enabled = true;
+            (angle ? shutter.angle : shutter.radius) = number;
             continue;
         }
         if (key == "--focus-distance" || key == "--dof-pupil" || key == "--dof-radius" || key == "--bokeh-boost")

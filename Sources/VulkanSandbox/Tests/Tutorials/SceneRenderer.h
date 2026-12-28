@@ -3,6 +3,7 @@
 #include "StaticScene.h"
 #include "../GfxBenchmark/ColorGrading.h"
 #include "../GfxBenchmark/DepthOfField.h"
+#include "../GfxBenchmark/MotionBlur.h"
 #include "TemporalJitter.h"
 #include "Engine/Math/Cubemap.h"
 #include <bit>
@@ -295,6 +296,8 @@ namespace Eugenix::Vulkan::Tutorial
             void resetHistory() { targets.frames = 0; }
         };
 
+#include "SceneMotionBlur.inl"
+
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1));
 
@@ -348,7 +351,7 @@ namespace Eugenix::Vulkan::Tutorial
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
                          ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr, AmbientOcclusion* ao = nullptr,
                          ContactShadows* contacts = nullptr, VolumetricLighting* volume = nullptr,
-                         DepthOfField* dof = nullptr)
+                         DepthOfField* dof = nullptr, MotionBlur* blur = nullptr)
         {
             stats = {};
             if (volume && volume->debug())
@@ -392,7 +395,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (contacts)
             {
-                const bool velocity = taa || (ssr && ssr->usesMotion()) || (ao && ao->temporal);
+                const bool velocity = blur || taa || (ssr && ssr->usesMotion()) || (ao && ao->temporal);
                 const auto count = cameraAttachments(ssr != nullptr, ao != nullptr, true, velocity);
                 if (count > 4 && !supportsAttachments(app, count))
                     return fail(ErrorKind::Unsupported, "Insufficient color attachments for contact shadows");
@@ -465,7 +468,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume, dof));
+            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume, dof, blur));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -698,7 +701,8 @@ namespace Eugenix::Vulkan::Tutorial
                                Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
                                TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
                                AmbientOcclusion* ao = nullptr, ContactShadows* contacts = nullptr,
-                               VolumetricLighting* volume = nullptr, DepthOfField* dof = nullptr)
+                               VolumetricLighting* volume = nullptr, DepthOfField* dof = nullptr,
+                               MotionBlur* blur = nullptr)
         {
             Params p{};
             p.vp = rasterVP ? *rasterVP : view.stableVP;
@@ -811,13 +815,13 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareSSR(app, *ssr, temporal));
                 if (!temporal)
                     depth = ssr->targets.depth;
-                if (ssr->usesMotion() && !taa && !ssr->targets.motion && !supportsAttachments(app, 5))
+                if ((ssr->usesMotion() || blur) && !taa && !supportsAttachments(app, 5))
                     return fail(ErrorKind::Unsupported, "Motion vectors require five color attachments");
                 prepareSSRHistory(app, *instances, *environment, *ssr, p, sun.showCascades, taa != nullptr, ao, contacts);
                 surface.program.fragment = "BistroGltfSSR.frag";
             }
 
-            const bool velocity = taa || (ssr && ssr->usesMotion()) || (ao && ao->temporal);
+            const bool velocity = blur || taa || (ssr && ssr->usesMotion()) || (ao && ao->temporal);
             if (ao)
             {
                 if (ssr && !supportsAttachments(app, velocity ? 6 : 5))
@@ -862,8 +866,10 @@ namespace Eugenix::Vulkan::Tutorial
             Texture* motion{};
             if (velocity)
             {
-                stream = ssr ? &ssr->transforms : taa ? &taa->transforms : &ao->transforms;
-                auto& target = ssr ? ssr->targets.motion : taa ? taa->targets.motion : ao->targets.motion;
+                stream = ssr ? &ssr->transforms : taa ? &taa->transforms :
+                         ao && ao->temporal ? &ao->transforms : &blur->transforms;
+                auto& target = ssr ? ssr->targets.motion : taa ? taa->targets.motion :
+                               ao && ao->temporal ? ao->targets.motion : blur->targets.motion;
                 EX_TRY(prepareMotion(app, *instances, *stream, target));
                 motion = target;
                 surface.program.vertex = "BistroGltfMotion.vert";
@@ -871,7 +877,14 @@ namespace Eugenix::Vulkan::Tutorial
                                            environment ? "BistroGltfVelocityIBL.frag" : "BistroGltfVelocity.frag";
                 const auto previous = [](const auto& t) { return t.frames ? t.previousVP : mat4(0.f); };
                 surface.params.inverseVP = taa ? previous(taa->targets) :
-                    ssr && ssr->usesMotion() ? previous(ssr->targets) : previous(ao->targets);
+                    ssr && ssr->usesMotion() ? previous(ssr->targets) :
+                    ao && ao->temporal ? previous(ao->targets) : blur->targets.previousVP;
+                if (blur)
+                {
+                    blur->targets.source = motion;
+                    const bool valid = !app._cameraCut && surface.params.inverseVP != mat4(0.f);
+                    blur->advance(view, *instances, *stream, p.vp, taa ? taa->targets.jitter : vec2(0.f), valid);
+                }
                 app.bindings.extra = stream->previousTransforms;
             }
             if (ao || contacts)
@@ -923,9 +936,9 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
             beginCamera(temporal);
-            auto rendered = record(p, (ssr || taa || ao || contacts || volume) ? ScenePass::Opaque : ScenePass::Camera, 0);
+            auto rendered = record(p, (ssr || taa || ao || contacts || volume || blur) ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
-            if (!rendered || (!ssr && !taa && !ao && !contacts && !volume))
+            if (!rendered || (!ssr && !taa && !ao && !contacts && !volume && !blur))
                 return rendered;
 
             if (ssr || ao || contacts || volume)

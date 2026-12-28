@@ -48,9 +48,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return angle == angles[preset] ? names[preset] : "custom";
         }
 
-        bool controls()
+        bool controls(const char* label = "Motion blur (,)")
         {
-            const bool toggled = ImGui::Checkbox("Motion blur (,)", &enabled);
+            const bool toggled = ImGui::Checkbox(label, &enabled);
             if (!enabled || !ImGui::TreeNode("Shutter"))
                 return toggled;
 
