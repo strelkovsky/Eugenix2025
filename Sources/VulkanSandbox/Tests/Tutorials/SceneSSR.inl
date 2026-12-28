@@ -52,7 +52,7 @@ void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Env
         p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered, ao ? ao->settings() : vec4(0.f),
         contacts ? contacts->settings() : vec4(0.f), env.cloudLighting(), specularAA, parallaxSettings(), scene.packedLights,
         scene.localShadowWeight(), scene.emission.parameters(), gi ? gi->settings() : vec4(0.f),
-        weather.settings()};
+        weather.settings(), leaves.settings()};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;

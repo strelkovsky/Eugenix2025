@@ -55,7 +55,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
             bool rain{}, wet{}, openRoof{}, foliage{}, wind{};
-            int windMaterial = -1;
+            int windMaterial = -1, foliageMaterial = -1;
+            SceneRenderer::LeafLighting leaves;
             float windStrength = 1.f, windSpeed = 1.f, windAzimuth = -20.f;
             std::optional<float> wetness, rainfall;
             bool ssgi{}, ssgiSpatial{}, ssgiView{};
@@ -90,9 +91,12 @@ namespace Eugenix::Vulkan::Tutorial
             _depthMaterial = options.depthMaterial.value_or(0);
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
             _openRoof = options.openRoof;
-            _plants = options.foliage || (options.wind && options.windMaterial < 0);
+            _foliageMaterial = options.foliageMaterial;
+            _renderer.leaves = options.leaves;
+            const int windMaterial = options.windMaterial >= 0 ? options.windMaterial : _foliageMaterial;
+            _plants = options.foliage || (options.wind && windMaterial < 0);
             _room = options.probeRoom || _tiled || options.linkPanels || _openRoof || _plants;
-            _initialWind = {options.windMaterial, options.wind ? options.windStrength : 0.f, options.windAzimuth};
+            _initialWind = {windMaterial, options.wind ? options.windStrength : 0.f, options.windAzimuth};
             _windSpeed = options.windSpeed;
             auto& weather = _renderer.weather;
             weather.rain = options.rainfall.value_or(options.rain ? 1.f : 0.f);
@@ -269,6 +273,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto fit = 2.f / length(bounds->box.extents);
             auto root = translate(scale(mat4(1), vec3(fit)), -bounds->box.center);
             _extents = bounds->box.extents * fit;
+            if (_foliageMaterial >= 0 && size_t(_foliageMaterial) >= scene->materials.size())
+                return fail(ErrorKind::Asset, "Invalid glTF foliage material index");
             if (_initialWind.material >= 0 && size_t(_initialWind.material) >= scene->materials.size())
                 return fail(ErrorKind::Asset, "Invalid glTF wind material index");
             if (_room)
@@ -295,14 +301,22 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
             _scene.emission = _initialEmission;
+            if (_foliageMaterial >= 0)
+                EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
             if (_panels.foliage)
             {
+                EX_TRY(_scene.markFoliage(*_panels.foliage));
+                _scene.materials[*_panels.foliage].factors.flags.y |= 4u;
                 const auto leaf = leafAlbedo();
                 auto& map = _scene.materials[*_panels.foliage].albedo;
                 EX_ASSIGN(map, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
                                       leaf.pixels.data(), leaf.pixels.size(), true));
                 map->repeat = false;
             }
+            if (_panels.foliage || _foliageMaterial >= 0)
+                std::printf("glTF foliage | imported %d | gallery %d | transmission %.3f | thickness %.3f\n",
+                            _foliageMaterial, int(_panels.foliage.has_value()), _renderer.leaves.transmission,
+                            _renderer.leaves.thickness);
             _scene.wind = _initialWind;
             if (_initialWind.material >= 0)
                 std::printf("glTF wind | material %d | strength %.3f | speed %.3f | azimuth %.1f\n",
@@ -1487,13 +1501,28 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::TreeNode("Wind and foliage"))
                 {
                     auto& wind = _scene.wind;
-                    ImGui::SliderInt("Foliage material", &wind.material, -1, int(_scene.materials.size()) - 1,
+                    ImGui::SliderInt("Wind material", &wind.material, -1, int(_scene.materials.size()) - 1,
                                      "%d", ImGuiSliderFlags_AlwaysClamp);
                     if (wind.material < 0)
                         ImGui::TextDisabled("Select a material or start 84 --wind for the gallery plants.");
                     ImGui::SliderFloat("Wind strength", &wind.strength, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind speed", &_windSpeed, 0.f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind azimuth", &wind.azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                    if (_panels.foliage || _foliageMaterial >= 0)
+                    {
+                        ImGui::Separator();
+                        if (_panels.foliage)
+                            ImGui::TextDisabled("Gallery leaves   %zu", *_panels.foliage);
+                        if (_foliageMaterial >= 0)
+                            ImGui::TextDisabled("Imported leaves   %d", _foliageMaterial);
+                        auto& leaf = _renderer.leaves;
+                        ImGui::SliderFloat("Leaf transmission", &leaf.transmission, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Optical thickness", &leaf.thickness, .1f, 4.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    else
+                        ImGui::TextDisabled("Use --foliage or --foliage-material N for two-sided lighting.");
                     ImGui::TreePop();
                 }
                 if (ImGui::TreeNode("Rain and wet surfaces"))
@@ -1868,6 +1897,7 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path _file, _panorama, _depthMap;
         size_t _depthMaterial{};
         bool _tiled{}, _openRoof{}, _plants{};
+        int _foliageMaterial = -1;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};
         SceneRenderer::Environment _environment;

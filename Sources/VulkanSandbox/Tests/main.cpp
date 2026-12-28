@@ -570,17 +570,39 @@ int main(int argc, char** argv)
             TestRunner::viewer.emission.strength = strength;
             continue;
         }
-        if (key == "--wind-material")
+        if (key == "--leaf-transmission" || key == "--leaf-thickness")
+        {
+            const bool thickness = key == "--leaf-thickness";
+            const float lo = thickness ? .1f : 0.f;
+            const float hi = thickness ? 4.f : 1.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= lo && number <= hi))
+            {
+                std::cerr << "Use 84 " << key << " " << lo << ".." << hi << ".\n";
+                return 2;
+            }
+            auto& leaf = TestRunner::viewer.leaves;
+            (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--wind-material" || key == "--foliage-material")
         {
             int index{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), index);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() || index < 0)
             {
-                std::cerr << "Use 84 --wind-material index.\n";
+                std::cerr << "Use 84 " << key << " index.\n";
                 return 2;
             }
-            TestRunner::viewer.windMaterial = index;
-            TestRunner::viewer.wind = true;
+            if (key == "--foliage-material")
+                TestRunner::viewer.foliageMaterial = index;
+            else
+            {
+                TestRunner::viewer.windMaterial = index;
+                TestRunner::viewer.wind = true;
+            }
             continue;
         }
         if (key == "--wind-strength" || key == "--wind-speed" || key == "--wind-azimuth")

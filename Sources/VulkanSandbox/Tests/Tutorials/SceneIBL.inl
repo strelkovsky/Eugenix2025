@@ -24,6 +24,7 @@ struct ProbeKey
     float localShadowWeight;
     vec4 emission;
     float wetness;
+    vec2 leaves;
 
     bool operator==(const ProbeKey&) const = default;
 };

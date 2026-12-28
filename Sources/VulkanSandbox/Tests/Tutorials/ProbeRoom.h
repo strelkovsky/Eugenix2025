@@ -56,7 +56,11 @@ namespace Eugenix::Vulkan::Tutorial
             auto color = mix(vec3(.085f, .19f, .11f), vec3(.32f, .58f, .23f), v);
             color *= 1.f + .055f * grain + .09f * veins;
             color += vec3(.24f, .18f, .07f) * (rib + .6f * rim);
-            return Imaging::Opaque(color);
+            // The opaque demo material can use alpha for optical thickness.
+            // The central vein and base absorb more light than the thin edges.
+            auto rgba = Imaging::Opaque(color);
+            rgba[3] = Imaging::Unorm8(.17f + .3f * (1.f - v) + .58f * rib + .04f * veins - .09f * rim);
+            return rgba;
         });
     }
 

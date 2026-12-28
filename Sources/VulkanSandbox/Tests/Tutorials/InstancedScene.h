@@ -146,6 +146,19 @@ namespace Eugenix::Vulkan::Tutorial
             }
         } wind;
 
+        // Call before configureIndirect() snapshots the material table. The same
+        // sidedness is used by forward shading, camera depth and all shadow views.
+        Result<> markFoliage(size_t index)
+        {
+            if (index >= materials.size())
+                return fail(ErrorKind::Asset, "Invalid glTF foliage material index");
+            auto& m = materials[index];
+            m.foliage = true;
+            m.doubleSided = true;
+            m.factors.flags.x = 1;
+            return {};
+        }
+
         // A node may contain both the pot and the leaves. Only deform the selected primitive.
         Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
         {

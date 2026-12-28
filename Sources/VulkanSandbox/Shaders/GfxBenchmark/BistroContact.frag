@@ -98,7 +98,8 @@ void main()
         return;
     uvec2 high = uvec2(round(texelFetch(surfaceNormals, pixel, 0).zw * 255.0));
     vec4 world = inverseVP * vec4(uv * 2.0 - 1.0, z, 1.0);
-    float contact = contactVisibility(world.xyz / world.w, geometricNormal(high), 1.0 / world.w);
+    vec3 receiver = geometricNormal(high);
+    float contact = contactVisibility(world.xyz / world.w, light.a > .5 ? -receiver : receiver, 1.0 / world.w);
     // Signed additive correction over the opaque HDR target preserves coverage.
     radiance = show ? vec4(vec3(contact), 1.0) : vec4((contact - 1.0) * light.rgb, 0.0);
 #else

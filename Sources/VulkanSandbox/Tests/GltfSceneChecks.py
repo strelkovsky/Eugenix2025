@@ -1447,6 +1447,65 @@ def mixed_fixture(folder):
     return path
 
 
+def check_foliage(exe, folder):
+    path = fixture(folder, "leaves.gltf")
+    rear = folder / "reverse.cam"
+    rear.write_text("EugenixCamera 1 84 2\n0 0 0 -4 90 0 0 1\n2 0 0 -4 90 0 0 0\n")
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"leaf-diff-{name}.png", 0, 15)
+
+    def view(tag, *args, source=path):
+        return render(exe, source, variant="-" + tag, options=("--fps", "60", *args))
+
+    # Look at the back of a single-sided triangle and its mirrored instance.
+    reverse = ("--camera-play", rear)
+    leaf = ("--foliage-material", "0")
+    off = ("--leaf-transmission", "0")
+    hidden = view("hidden", *reverse)
+    visible = view("visible", *reverse, *leaf, *off)
+    delta = compare(hidden, visible, "sides")
+    if delta["changed"] < 1000 or not delta["bounds"][0] < delta["width"] // 2 < delta["bounds"][2]:
+        raise RuntimeError(f"Missing back faces on the mirrored pair: {delta}")
+    masked = fixture(folder, "cutout.gltf", mask=True)
+    if compare(hidden, view("mask", *reverse, *leaf, source=masked), "mask")["changed"]:
+        raise RuntimeError("Transmission filled a transparent cutout")
+
+    sun = (*reverse, *leaf, "--physical-sky", "--sun-elevation", "24", "--ibl-intensity", ".01", "--sun-azimuth")
+    plain = view("plain", *sun, "90", *off)
+    lit = view("lit", *sun, "90")
+    back = compare(plain, lit, "sun")["mae"]
+    thick = compare(plain, view("thick", *sun, "90", "--leaf-thickness", "4"), "thickness")["mae"]
+    front = compare(view("front", *sun, "-90"), view("flat", *sun, "-90", *off), "front")["mae"]
+    if not back > max(2 * thick, 2 * front, .1):
+        raise RuntimeError(f"Expected directional transmission, got {back}, thick {thick}, front {front}")
+    for tag, flag in (("cpu", "--cpu-culling"), ("bound", "--no-bindless"), ("depth", "--hiz")):
+        if compare(lit, view(tag, *sun, "90", flag), tag)["changed"]:
+            raise RuntimeError(f"Foliage shading differs in {tag}")
+
+    camera = Path(__file__).resolve().parent / "Benchmark" / "GltfLocalVolume.cam"
+
+    def plants(tag, *args):
+        return render(exe, path, variant="-" + tag, meshes=3, materials=9, instances=56, frame=16,
+                      options=("--open-roof", "--foliage", "--camera-play", camera, "--fps", "60", *args),
+                      expected=("glTF foliage | imported -1 | gallery 1",))
+
+    night = ("--night", "--ibl-intensity", ".01", "--local-lights")
+    def response(mode):
+        return compare(plants(mode, *night, mode), plants(mode + "-off", *night, mode, *off), mode)["mae"]
+
+    if response("mixed") <= response("off"):
+        raise RuntimeError("Local lights did not illuminate the back of the leaves")
+    combo = ("--wind", "--shadow-split", "--csm", "--pcss", "--local-lights", "mixed", "--gtao",
+             "--contact-shadows", "--probes", "corrected", "--ssr-temporal", "--taa", "--frames-in-flight")
+    one = plants("one", *combo, "1")
+    if one and compare(one, plants("two", *combo, "2"), "slots")["changed"]:
+        raise RuntimeError("Foliage lighting depends on frame slot")
+    render(exe, path, "Invalid glTF foliage material", options=("--foliage-material", "99"))
+    for option, value in (("transmission", "nan"), ("transmission", "1.1"), ("thickness", "0")):
+        render(exe, path, "Use 84 --leaf-" + option, options=("--leaf-" + option, value))
+
+
 def check_wind(exe, folder):
     path = fixture(folder, "wind.gltf")
     camera = folder / "foliage.cam"
@@ -2290,6 +2349,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--foliage"]:
+            check_foliage(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--wind"]:
             check_wind(exe, folder)
             sys.exit(0)

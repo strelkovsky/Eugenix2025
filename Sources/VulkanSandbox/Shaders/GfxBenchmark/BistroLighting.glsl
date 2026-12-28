@@ -204,10 +204,30 @@ vec3 accentLighting(vec3 world, vec3 n)
 #ifdef GLTF_MATERIAL
 layout(binding = 15) uniform sampler2D localDepth;
 
+// Thin-sheet approximation. Tint the transmitted light with the linear albedo,
+// attenuate it by optical thickness and leave room for diffuse reflection.
+vec3 leafTransmission(vec3 base, float metal, float thickness)
+{
+    vec3 pigment = sqrt(clamp(base, 0.0, 1.0));
+    vec3 absorption = vec3(.82, .46, 1.1) + .55 * (1.0 - pigment);
+    vec3 tint = min(pigment, max(vec3(0), .96 - base));
+    return settings.y * (1.0 - metal) * tint * exp(-absorption * thickness);
+}
+
+vec3 leafBacklight(vec3 transmitted, vec3 n, vec3 v, vec3 l)
+{
+    // Concentrate the broad diffuse lobe towards the light behind the leaf.
+    float forward = max(0.0, -dot(v, l));
+    float phase = .65 + 1.4 * pow(forward, 6.0);
+    return transmitted * (max(0.0, -dot(n, l)) * phase / pi);
+}
+
 // InstancedScene packs enabled lights contiguously. A zero range ends the list.
-vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse)
+vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse,
+                   vec3 transmitted)
 {
     vec3 sum = vec3(0);
+    bool thin = any(greaterThan(transmitted, vec3(0)));
     for (int i = 0; i < lamps.length(); i += 3)
     {
         vec4 source = lamps[i];
@@ -217,7 +237,7 @@ vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, v
         vec3 delta = source.xyz - world;
         float d2 = dot(delta, delta);
         float radius2 = source.w * source.w;
-        if (d2 >= radius2 || d2 < 1e-10 || dot(n, delta) <= 0.0)
+        if (d2 >= radius2 || d2 < 1e-10 || (!thin && dot(n, delta) <= 0.0))
             continue;
 
         vec3 l = delta * inversesqrt(d2);
@@ -226,10 +246,14 @@ vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, v
             continue;
         if (localShadow.x > 0.0)
         {
-            float lit = lampVisibility(localDepth, i / 3, -delta, g, true);
+            vec3 receiver = thin && dot(g, l) < 0.0 ? -g : g;
+            float lit = lampVisibility(localDepth, i / 3, -delta, receiver, true);
             incident *= mix(1.0, lit, localShadow.x);
         }
-        sum += incident * directBRDF(n, v, l, nv, alpha2, f0, diffuse);
+        vec3 response = directBRDF(n, v, l, nv, alpha2, f0, diffuse);
+        if (thin)
+            response += leafBacklight(transmitted, n, v, l);
+        sum += incident * response;
     }
     return sum;
 }
@@ -250,14 +274,17 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     // With contact shadows the scene depth is ready only after rasterization.
     // Carry raster visibility to the sun pass and shade all other lights here.
     bool delaySun = sun.w < 0.0;
-    vec3 direct = delaySun ? vec3(0) : sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
-#ifdef GLTF_CONTACT
-    // Keep only sunlight after shadow mapping. Local lights stay untouched.
-    directSun = vec4(direct, 0.0);
-#endif
 #ifdef GLTF_MATERIAL
-    direct += localLighting(world, g, n, v, nv, alpha * alpha, f0, diffuse);
+    vec3 transmitted = flags.x > 0.0 ? leafTransmission(base, rm.y, flags.x) : vec3(0);
+    vec3 backlight = leafBacklight(transmitted, n, v, sun.xyz);
+    vec3 direct = sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, backlight, lit);
+#ifdef GLTF_CONTACT
+    // Trace contact shadows from the illuminated side without flipping the stored normals.
+    directSun = vec4(direct, float(flags.x > 0.0 && dot(g, sun.xyz) < 0.0));
+#endif
+    direct += localLighting(world, g, n, v, nv, alpha * alpha, f0, diffuse, transmitted);
 #else
+    vec3 direct = delaySun ? vec3(0) : sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, flags.x, lit);
     for (int i = 0; i < lampCount(); ++i)
     {
         vec3 delta = lamps[i].xyz - world;
@@ -303,7 +330,19 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
         response = environmentBRDF(f0, rough, nv);
         reflection = streetRadiance(r, rough);
     }
-    vec3 indirect = (1.0 - response) * diffuse * ambient + response * reflection;
+    vec3 diffuseLight = (1.0 - response) * diffuse * ambient;
+#ifdef GLTF_MATERIAL
+    if (flags.x > 0.0)
+    {
+        vec3 rear = diffuseSky(-n);
+#ifdef GLTF_IBL
+        if (positionStep.w > 0.0)
+            rear = positionStep.w * textureLod(iblMaps[0], environmentDirection(-n), 0.0).rgb;
+#endif
+        diffuseLight += transmitted * rear;
+    }
+#endif
+    vec3 indirect = diffuseLight + response * reflection;
 #ifdef GLTF_MATERIAL
 #ifdef GLTF_SSR
     // Reuse the forward MRT layout. Keep the actual specular term including
@@ -314,7 +353,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
 #ifdef GLTF_GTAO
     // Keep material occlusion in this term. The screen-space pass subtracts
     // only its obscured fraction, preserving direct light, emission and specular.
-    diffuseIndirect = vec4((1.0 - response) * diffuse * ambient * ao, 0.0);
+    diffuseIndirect = vec4(diffuseLight * ao, 0.0);
 #endif
     indirect *= ao;
     return vec4(direct + indirect + emissive, 1.0);

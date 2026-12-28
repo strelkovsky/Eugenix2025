@@ -365,7 +365,20 @@ void main()
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
-    radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
+    vec3 receiverNormal = g;
+#ifdef GLTF_MATERIAL
+    // Convert the foliage flag to optical thickness only after decoding the material.
+    // Only the opaque gallery leaves store thickness in alpha. Imported MASK/BLEND
+    // materials keep the original coverage test and use the uniform thickness.
+    if (flags.x > 0.0)
+    {
+        float profile = (gltf.flags.y & 4u) != 0u ? mix(.45, 2.4, base.a) : 1.0;
+        flags.x = settings.y > 0.0 ? positionStep.z * profile : 0.0;
+        if (flags.x > 0.0 && dot(g, sun.xyz) < 0.0)
+            receiverNormal = -g;
+    }
+#endif
+    radiance = shadeBistro(world, g, v, visibility(world, receiverNormal) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy, materialAO);
 #ifdef GLTF_MATERIAL
     if (settings.w > 0.0 && cascades[0].z > 0.0)

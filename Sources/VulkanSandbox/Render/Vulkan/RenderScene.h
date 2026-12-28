@@ -13,7 +13,7 @@ namespace Eugenix::Vulkan
         glm::vec4 baseColor{1.f};
         glm::vec4 emissionCutoff{}; // Linear emissive RGB, alpha cutoff (-1 for opaque).
         glm::vec4 surface{1.f}; // Roughness, metallic, normal scale, AO strength.
-        glm::uvec4 flags{0u}; // X: double sided, Y: normal (bit 0), relief (bit 1), Z: alpha blend.
+        glm::uvec4 flags{0u}; // X: double sided, Y bits: normal, relief, opaque leaf thickness. Z: alpha blend.
     };
     static_assert(sizeof(MaterialFactors) == 64);
 

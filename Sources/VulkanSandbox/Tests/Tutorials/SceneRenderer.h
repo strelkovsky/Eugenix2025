@@ -109,6 +109,24 @@ namespace Eugenix::Vulkan::Tutorial
             vec2 settings() const { return {wetness, rain}; }
         } weather;
 
+        struct LeafLighting
+        {
+            float transmission = .65f;
+            float thickness = 1.f; // Relative optical thickness of the leaf blade.
+
+            vec2 settings() const
+            {
+                return transmission > 0.f ? vec2(transmission, thickness) : vec2(0.f);
+            }
+
+            void apply(Params& p) const
+            {
+                // glTF positions are unpacked. XY still contain the two wind times, W is IBL.
+                p.positionStep.z = thickness;
+                p.settings.y = transmission;
+            }
+        } leaves;
+
         struct Sun
         {
             vec3 direction;
@@ -298,7 +316,7 @@ namespace Eugenix::Vulkan::Tutorial
                 InstancedScene::LightData lights;
                 float localShadowWeight;
                 vec4 emission, gi;
-                vec2 weather;
+                vec2 weather, leaves;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -344,7 +362,7 @@ namespace Eugenix::Vulkan::Tutorial
                 InstancedScene::LightData lights;
                 float localShadowWeight;
                 vec4 emission;
-                vec2 weather;
+                vec2 weather, leaves;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -450,6 +468,9 @@ namespace Eugenix::Vulkan::Tutorial
                          DepthOfField* dof = nullptr, MotionBlur* blur = nullptr, GlobalIllumination* gi = nullptr)
         {
             stats = {};
+            if (!(leaves.transmission >= 0.f && leaves.transmission <= 1.f &&
+                  leaves.thickness >= .1f && leaves.thickness <= 4.f))
+                return fail(ErrorKind::InvalidState, "Invalid leaf transmission or optical thickness");
             if (!(weather.wetness >= 0.f && weather.wetness <= 1.f && weather.rain >= 0.f &&
                   weather.rain <= 1.f && std::isfinite(weather.seconds)))
                 return fail(ErrorKind::InvalidState, "Invalid wetness, rainfall or weather time");
@@ -930,6 +951,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (instances)
             {
                 applyWeather(p, false);
+                leaves.apply(p);
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);
