@@ -36,7 +36,8 @@ namespace Eugenix::Vulkan::Tutorial
     // can provide both linear metallic/roughness and occlusion data.
     inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
                                              const Assets::Gltf::Scene& source, const mat4& root,
-                                             const Relief* relief, const GrassPatch* grass)
+                                             const Relief* relief, const GrassPatch* grass,
+                                             const Ground* ground)
     {
         if (relief && relief->material >= source.materials.size())
             return fail(ErrorKind::Asset, "Invalid glTF relief override");
@@ -102,6 +103,11 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* detail = relief && materials.size() == relief->material ? relief : nullptr;
             const auto* normal = detail && !detail->normal.pixels.empty() ? &detail->normal : nullptr;
             const auto* color = detail && !detail->albedo.pixels.empty() ? &detail->albedo : nullptr;
+            if (ground && materials.size() == ground->material)
+            {
+                color = &ground->albedo;
+                normal = &ground->normal;
+            }
             auto& target = materials.emplace_back();
             EX_ASSIGN(target.albedo, texture(m.baseColor, Encoding::SRGB, color));
             EX_ASSIGN(target.normal, texture(m.normal, Encoding::Normal, normal));
@@ -161,6 +167,9 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             // All levels share the original vertices. Preserve LOD0 for shadows, transparency and CPU draws.
+            // Keep the triangle planes used for planting valid at every camera and shadow distance.
+            if (ground && scene.ranges.size() - 1 == ground->mesh)
+                continue;
             auto& lods = scene.ranges.back().lods;
             if (scene.ranges.size() - 1 == scene.grass.mesh)
             {

@@ -412,9 +412,16 @@ namespace Eugenix::Vulkan::Tutorial
             Imaging::ImageData properties, albedo, normal;
         };
 
+        struct Ground
+        {
+            uint32_t mesh;
+            size_t material;
+            Imaging::ImageData albedo, normal;
+        };
+
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1), const Relief* relief = nullptr,
-                            const GrassPatch* grass = nullptr);
+                            const GrassPatch* grass = nullptr, const Ground* ground = nullptr);
 
         Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
                         std::vector<SceneMaterial> materials)
@@ -456,6 +463,13 @@ namespace Eugenix::Vulkan::Tutorial
             scene.gpu.maxStorageRange = props.limits.maxStorageBufferRange;
             scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
+            if (const auto& terrain = scene.grass.terrain)
+            {
+                const auto bytes = terrain->planes.size() * sizeof(vec4);
+                if (bytes > scene.gpu.maxStorageRange)
+                    return {};
+                EX_ASSIGN(scene.gpu.terrainPlanes, app.storage(bytes, terrain->planes.data()));
+            }
             scene.gpuCulling = true;
             EX_TRY(prepareBindless(app, scene, props.limits));
             scene.gpu.depthPyramid = supportsDepthPyramid(app);
@@ -1266,6 +1280,11 @@ namespace Eugenix::Vulkan::Tutorial
                     // CPU fallback culls the entire patch. Cover every random scale and rotation.
                     bounds = {vec3(0, .24f, 0), vec3(.5f * scene.grass.width + .12f, .25f,
                                                        .5f * scene.grass.depth + .12f)};
+                    if (scene.grass.terrain)
+                    {
+                        // +/-1 elevation, plus the vertical reach of a sheared blade.
+                        bounds.extents.y += 1.f + .12f * std::sqrt(scene.grass.slopeLimit());
+                    }
                     root.bend *= 1.3f * scene.grass.height;
                 }
                 bounds = scene.padded(bounds, root);
@@ -1287,6 +1306,8 @@ namespace Eugenix::Vulkan::Tutorial
                 for (const auto& item : batch)
                     scene.appendInstances(scene.ordered, item.dataIndex, item.mesh, item.material);
                 const auto count = uint32_t(scene.ordered.size()) - start;
+                if (!count)
+                    continue; // Entire patch rejected by slope or cover.
 
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));
 

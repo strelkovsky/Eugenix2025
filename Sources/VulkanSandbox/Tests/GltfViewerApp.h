@@ -2,7 +2,7 @@
 
 #include "GfxBenchmark/DynamicResolution.h"
 #include "Tutorials/GltfScene.h"
-#include "Tutorials/ProbeRoom.h"
+#include "Tutorials/Terrain.h"
 #include <glm/gtc/packing.hpp>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -56,6 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool gtao{}, gtaoSpatial{}, gtaoView{};
             bool rain{}, wet{}, openRoof{}, foliage{}, wind{};
             std::optional<GrassPatch> grass;
+            std::optional<Terrain> terrain;
             int windMaterial = -1, foliageMaterial = -1;
             SceneRenderer::LeafLighting leaves;
             float windStrength = 1.f, windSpeed = 1.f, windAzimuth = -20.f;
@@ -85,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
               _pcss(options.pcssRadius.has_value()), _pcssRadius(options.pcssRadius.value_or(Options::defaultRadius)),
               _lodPixels(_lod ? *options.lodPixels : 1.f),
               _shadowTexels(_shadowLod ? *options.shadowTexels : 1.f),
-              _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
+              _file(options.file.empty() && !options.terrain ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
             _depthMap = options.depthMap;
@@ -96,8 +97,11 @@ namespace Eugenix::Vulkan::Tutorial
             _renderer.leaves = options.leaves;
             const int windMaterial = options.windMaterial >= 0 ? options.windMaterial : _foliageMaterial;
             _grass = options.grass;
+            _terrain = options.terrain;
+            if (_terrain && !_grass && options.wind && windMaterial < 0 && !options.foliage)
+                _grass.emplace();
             _plants = options.foliage || (options.wind && windMaterial < 0 && !_grass);
-            _room = options.probeRoom || _tiled || options.linkPanels || _openRoof || _plants || _grass;
+            _room = options.probeRoom || _tiled || options.linkPanels || (!_terrain && (_openRoof || _plants || _grass));
             _initialWind = {windMaterial, options.wind ? options.windStrength : 0.f, options.windAzimuth};
             _windSpeed = options.windSpeed;
             auto& weather = _renderer.weather;
@@ -158,7 +162,7 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.showConfidence = options.ssrView;
             _reflections.motionVectors = !options.cameraOnly;
             _reflections.showMotion = options.motionView;
-            _environment.physicalSky = options.physicalSky || options.night;
+            _environment.physicalSky = options.physicalSky || options.night || (_terrain && options.panorama.empty());
             _ibl = options.ibl || _room || options.probes.has_value() || _ssr || _environment.physicalSky;
             _environment.night = options.night;
             _showSun = !options.hideSun;
@@ -246,7 +250,11 @@ namespace Eugenix::Vulkan::Tutorial
                 _environment.panorama->panorama = true;
             }
 
-            auto scene = Assets::Gltf::Load(_file);
+            if (_terrain && _room)
+                return fail(ErrorKind::InvalidState, "Terrain cannot be combined with the gallery or its tiled floor");
+            std::expected<Assets::Gltf::Scene, std::string> scene;
+            if (!_file.empty())
+                scene = Assets::Gltf::Load(_file);
             if (!scene)
                 return fail(ErrorKind::Asset, _file.string() + ": " + scene.error());
 
@@ -269,12 +277,15 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!bounds)
                     return fail(ErrorKind::Asset, "Invalid glTF scene bounds");
             }
-            if (!bounds || !(length(bounds->box.extents) > 0.f))
-                return fail(ErrorKind::Asset, "Empty glTF scene bounds");
-
-            const auto fit = 2.f / length(bounds->box.extents);
-            auto root = translate(scale(mat4(1), vec3(fit)), -bounds->box.center);
-            _extents = bounds->box.extents * fit;
+            mat4 root(1.f);
+            if (!_file.empty())
+            {
+                if (!bounds || !(length(bounds->box.extents) > 0.f))
+                    return fail(ErrorKind::Asset, "Empty glTF scene bounds");
+                const auto fit = 2.f / length(bounds->box.extents);
+                root = translate(scale(mat4(1), vec3(fit)), -bounds->box.center);
+                _extents = bounds->box.extents * fit;
+            }
             if (_foliageMaterial >= 0 && size_t(_foliageMaterial) >= scene->materials.size())
                 return fail(ErrorKind::Asset, "Invalid glTF foliage material index");
             if (_initialWind.material >= 0 && size_t(_initialWind.material) >= scene->materials.size())
@@ -283,10 +294,6 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled, _openRoof, _plants,
                                                 _grass ? &*_grass : nullptr));
-                if (_panels.foliage && _initialWind.material < 0)
-                    _initialWind.material = int(*_panels.foliage);
-                if (_grass && _initialWind.material < 0)
-                    _initialWind.material = int(_grass->material);
                 if (_tiled)
                 {
                     _depthMaterial = _panels.floor;
@@ -299,13 +306,30 @@ namespace Eugenix::Vulkan::Tutorial
                     {{ .61f, .05f, .52f}, {-.42f, -.96f, -1.05f}, {1.5f, 1.f, 1.2f}, .48f}
                 }};
             }
+            else if (_terrain)
+            {
+                EX_TRY(_terrain->populate(*scene, root, _extents.y, _grass ? &*_grass : nullptr, _plants, _panels));
+                root = mat4(1.f);
+                _extents = {HeightField::extent, 1.5f, HeightField::extent};
+                std::printf("glTF terrain | %s | %ux%u | triangles %zu | height %.3f | slope %.1f\n",
+                            _terrain->file.empty() ? "hills" : "heightmap", HeightField::cells + 1,
+                            HeightField::cells + 1, _terrain->field->planes.size(), _terrain->height,
+                            _grass ? _grass->maxSlope : 0.f);
+            }
+            if (_panels.foliage && _initialWind.material < 0)
+                _initialWind.material = int(*_panels.foliage);
+            if (_grass && _initialWind.material < 0)
+                _initialWind.material = int(_grass->material);
             // The UI can inspect the selected slot before the first scene update.
             if (_initialEmission.material >= 0 && size_t(_initialEmission.material) >= scene->materials.size())
                 return fail(ErrorKind::Asset, "Invalid glTF emissive material index");
             _camera = initialCamera();
 
+            std::optional<SceneRenderer::Ground> ground;
+            if (_terrain)
+                ground = _terrain->surface();
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr,
-                                        _grass ? &*_grass : nullptr));
+                                        _grass ? &*_grass : nullptr, ground ? &*ground : nullptr));
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
                 EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
@@ -350,9 +374,9 @@ namespace Eugenix::Vulkan::Tutorial
             _objectCount = _scene.objects.size();
             for (size_t i = 0; i < _treeSize; ++i)
                 _edits.push_back({_scene.graph[i].local});
-            if (_room)
+            if (_room || (_terrain && !_file.empty()))
             {
-                _selected = 1; // Imported subject, independent of the static room.
+                _selected = 1; // Imported subject, independent of the static environment.
                 _edits[_selected].dynamicCaster = true;
                 _scene.setDynamicCaster(_selected, true);
             }
@@ -794,7 +818,8 @@ namespace Eugenix::Vulkan::Tutorial
                                  .focalPixels = focalScale * color->extent.height,
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
             const auto sun = sunDirection();
-            const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
+            const float radius = _terrain ? 3.4f : 2.2f;
+            const auto light = glm::orthoRH(-radius, radius, -radius, radius, .1f, 10.f) *
                                lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
             SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
@@ -813,7 +838,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 const vec3 forward(-camera[0].z, -camera[1].z, -camera[2].z);
                 lighting.fitCascades(view.eye, forward, std::tan(radians(verticalFov * .5f)),
-                                     float(width()) / height(), 4.4f, _atlas->extent.height, cascadeEnds);
+                                     float(width()) / height(), 2.f * radius, _atlas->extent.height, cascadeEnds);
                 lighting.showCascades = _csmView;
             }
             const bool bake = _ibl && _environment.needsBake(lighting);
@@ -1207,7 +1232,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto rotation = mat4_cast(quat(radians(edit.rotation)));
             const auto offset = translate(mat4(1), edit.translation);
             // The synthetic root rotates the fitted scene around its center, not the file origin.
-            const bool fitted = root || (_room && id % _treeSize == 1);
+            const bool fitted = root || ((_room || (_terrain && !_file.empty())) && id % _treeSize == 1);
             const auto local = fitted ? scale(offset * rotation, edit.scaling) * edit.rest
                                       : scale(offset * edit.rest * rotation, edit.scaling);
             graph.setLocal(id, placement * local);
@@ -1310,7 +1335,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _spin = false;
                 edit = Edit{edit.rest};
-                edit.dynamicCaster = _room && _selected % _treeSize == 1;
+                edit.dynamicCaster = (_room || (_terrain && !_file.empty())) && _selected % _treeSize == 1;
                 _scene.setDynamicCaster(_selected, edit.dynamicCaster);
                 changed = true;
             }
@@ -1351,7 +1376,11 @@ namespace Eugenix::Vulkan::Tutorial
             bool changed = false;
             if (ImGui::Begin("glTF Viewer", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
             {
-                ImGui::TextUnformatted(_file.filename().string().c_str());
+                if (_terrain)
+                    ImGui::Text("Terrain %u x %u   %s", HeightField::cells + 1, HeightField::cells + 1,
+                                _terrain->file.empty() ? "Hills" : _terrain->file.filename().string().c_str());
+                if (!_file.empty())
+                    ImGui::TextUnformatted(_file.filename().string().c_str());
                 const size_t copies = _grid ? 9 : 1;
                 ImGui::Text("%zu nodes  /  %zu meshes  /  %zu instances", copies * _treeSize,
                             _scene.ranges.size(), copies * _objectCount);
@@ -1525,6 +1554,12 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("%s grass   %u x %u per patch   LOD %u / %u / %u",
                                     stats.indirect ? "GPU" : "CPU", g.columns, g.rows, levels[0], levels[1], levels[2]);
                         ImGui::SliderFloat("Blade height", &g.height, .25f, 2.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+                        if (g.terrain)
+                        {
+                            ImGui::TextDisabled("Grid before slope and ground cover filtering");
+                            ImGui::SliderFloat("Max grass slope", &g.maxSlope, 0.f, 80.f, "%.1f deg",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                        }
                         int seed = int(g.seed);
                         if (ImGui::SliderInt("Grass seed", &seed, 0, 65535, "%d", ImGuiSliderFlags_AlwaysClamp))
                             g.seed = uint32_t(seed);
@@ -1542,7 +1577,7 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Separator();
                         if (_panels.foliage)
-                            ImGui::TextDisabled("Gallery leaves   %zu", *_panels.foliage);
+                            ImGui::TextDisabled("Procedural leaves   %zu", *_panels.foliage);
                         if (_foliageMaterial >= 0)
                             ImGui::TextDisabled("Imported leaves   %d", _foliageMaterial);
                         auto& leaf = _renderer.leaves;
@@ -1901,6 +1936,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera initialCamera() const
         {
+            if (_terrain && !_grid)
+                return {{.16f, .74f * _terrain->height + .25f, 2.52f}, {0, 1, 0}, -94.f, -22.f, 2.f, .12f};
             if (_grass && !_grid && width() >= height())
                 return {{0, -.44f, 2.38f}, {0, 1, 0}, -90.f, -12.f, 2.f, .12f};
             if (_tiled && !_grid && width() >= height())
@@ -1931,6 +1968,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _tiled{}, _openRoof{}, _plants{};
         int _foliageMaterial = -1;
         std::optional<GrassPatch> _grass;
+        std::optional<Terrain> _terrain;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};
         SceneRenderer::Environment _environment;

@@ -5,8 +5,15 @@
 layout(local_size_x = 64) in;
 layout(std140, binding = 0) uniform Patch { Transform root; };
 layout(std430, binding = 1) writeonly buffer Stream { Transform candidates[]; };
+#ifdef TERRAIN
+// One plane per rendered triangle. W holds the probability of vegetation cover.
+layout(std430, binding = 2) readonly buffer Ground { vec4 planes[]; };
+#endif
 layout(push_constant) uniform Grass
 {
+#ifdef TERRAIN
+    layout(offset = 64) vec4 terrain; // Half extent, cells per unit, cells per side, squared slope limit.
+#endif
     layout(offset = 80) vec4 dimensions; // Cell width, cell depth, blade height multiplier.
     ivec4 mode; // First output, columns, rows, seed.
 };
@@ -43,13 +50,37 @@ void main()
     vec3 z = vec3(-axis.y, 0, axis.x);
 
     Transform t = root;
+    float elevation = 0.0;
+    vec3 up = vec3(0, 1, 0);
+#ifdef TERRAIN
+    // Same diagonal as the index buffer. On the second triangle the anchor
+    // is its opposite corner. Bilinear filtering would float above a saddle.
+    precise vec2 p = (offset + terrain.x) * terrain.y;
+    uvec2 tile = min(uvec2(p), uvec2(uint(terrain.z) - 1u));
+    vec2 f = p - vec2(tile);
+    uint upper = uint(f.x + f.y > 1.0);
+    vec4 plane = planes[2u * (tile.y * uint(terrain.z) + tile.x) + upper];
+    float chance = float(scatter(bits ^ 0xa53c91edu) >> 8) * (1.0 / 16777216.0);
+    if (dot(plane.yz, plane.yz) > terrain.w || chance >= plane.w)
+        t.normalY.w = 1.0; // Hidden candidates retain their stable history slots.
+
+    precise vec2 delta = (f - float(upper)) / terrain.y;
+    precise float ground = plane.x + delta.x * plane.y + delta.y * plane.z;
+    elevation = ground;
+    // Shear the foot of the tuft onto the triangle while keeping growth vertical.
+    up = vec3(-plane.y, 1, -plane.z);
+    vec3 baseX = vec3(x.x, dot(x.xz, plane.yz), x.z);
+    vec3 baseZ = vec3(z.x, dot(z.xz, plane.yz), z.z);
+#else
+    vec3 baseX = x, baseZ = z;
+#endif
     mat3 normal = mat3(root.normalX.xyz, root.normalY.xyz, root.normalZ);
-    t.world[0] = root.world * vec4(x * width, 0);
+    t.world[0] = root.world * vec4(baseX * width, 0);
     t.world[1] = root.world[1] * height;
-    t.world[2] = root.world * vec4(z * width, 0);
-    t.world[3] = root.world * vec4(offset.x, 0, offset.y, 1);
+    t.world[2] = root.world * vec4(baseZ * width, 0);
+    t.world[3] = root.world * vec4(offset.x, elevation, offset.y, 1);
     t.normalX.xyz = normal * (x / width);
-    t.normalY.xyz = normal[1] / height;
+    t.normalY.xyz = (normal * up) / height;
     t.normalZ = normal * (z / width);
     t.bend.xy *= height;
     candidates[uint(mode.x) + index] = t;

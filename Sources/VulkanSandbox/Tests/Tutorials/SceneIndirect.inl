@@ -423,11 +423,14 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     for (auto node : scene.grassNodes)
     {
         const auto root = candidate(node, grass.mesh, grass.material, grass.count());
-        Inputs scatter{.vertices = sourceTransforms, .storageAccess = {Access::Target}, .sync = ComputeSync::Global};
+        Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
+                       .storageAccess = {Access::Target, Access::Input}, .sync = ComputeSync::Global};
         EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
-        const Push args{.params = {grass.cellSize(), grass.height, 0},
+        const Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
+                        .params = {grass.cellSize(), grass.height, 0},
                         .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
-        EX_TRY(app.dispatch("BistroGltfGrass.comp", scatter, args, (grass.count() + 63) / 64));
+        const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";
+        EX_TRY(app.dispatch(shader, scatter, args, (grass.count() + 63) / 64));
         scatterOffset += grass.count();
     }
     if (scene.stats.smoothLod)

@@ -412,6 +412,7 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* input{};
             Buffer* commands{};
             Buffer* materialTable{};
+            Buffer* terrainPlanes{};
             bool depthPyramid{}, hasLods{};
             Buffer* filtered{};
             Buffer* compacted{};
@@ -450,7 +451,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (grass.mesh != UINT32_MAX)
             {
                 if (grass.mesh >= ranges.size() || grass.material >= materials.size() ||
-                    grass.rows < 4 || grass.rows > 32 || grass.columns < 1 || grass.columns > 160 ||
+                    grass.rows < 4 || grass.rows > (grass.terrain ? 128u : 32u) ||
+                    grass.columns < 1 || grass.columns > 160 || !(grass.maxSlope >= 0.f && grass.maxSlope <= 80.f) ||
                     !(grass.height >= .25f && grass.height <= 2.f))
                     return fail(ErrorKind::InvalidState, "Invalid grass patch");
                 for (const auto& object : objects)

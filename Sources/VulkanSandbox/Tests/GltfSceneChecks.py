@@ -1449,6 +1449,60 @@ def mixed_fixture(folder):
     return path
 
 
+def check_terrain(exe, folder):
+    path = fixture(folder, "terrain.gltf")
+    camera = folder / "hills.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 .1 1.15 3 -92 -20 0 1\n2 .1 1.15 3 -92 -20 0 0\n")
+
+    def image(name, w, h, pixels):
+        target = folder / (name + ".png")
+        rows = b"".join(b"\0" + bytes(pixels[j*w:(j+1)*w]) for j in range(h))
+        target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 0, 0, 0, 0))
+                           + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+        return target
+
+    # A non-square linear ramp. Both halves have a slope close to 14 degrees.
+    ramp = image("red ramp", 3, 2, [0, 128, 255] * 2)
+    saddle = image("saddle", 2, 2, [255, 0, 0, 255])
+
+    def shot(name, *args, source=ramp, grass=True, expected=()):
+        ground = ("--heightmap", source) if source else ("--terrain",)
+        plants = ("--grass-density", "9") if grass else ()
+        kind = "heightmap" if source else "hills"
+        return render(exe, path, meshes=2 + grass, instances=3 + grass, frame=18, variant="-" + name,
+                      options=(*ground, *plants, "--camera-play", camera, "--fps", "60", *args),
+                      expected=(f"glTF terrain | {kind} | 129x129 | triangles 32768", *expected))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"terrain-diff-{name}.png", 0, 15)
+
+    ground = shot("ground", grass=False)
+    rejected = shot("steep", "--grass-slope", "10", expected=("height 1.00 | LOD 0/0/0",))
+    if delta(ground, rejected, "slope")["changed"]:
+        raise RuntimeError("Grass remained on steep terrain")
+    planted = shot("ramp", "--grass-slope", "20")
+    if delta(ground, planted, "plant")["changed"] < 1000:
+        raise RuntimeError("No visible grass on allowed terrain")
+    if delta(ground, shot("flat", "--terrain-height", "0", grass=False), "height")["changed"] < 1000:
+        raise RuntimeError("Heightmap did not displace terrain")
+    for tag, source in (("ramp", ramp), ("saddle", saddle), ("hills", None)):
+        wind = ("--wind-strength", "1.25", "--grass-slope", "40")
+        gpu = shot(tag + "-gpu", *wind, source=source)
+        cpu = shot(tag + "-cpu", *wind, "--cpu-culling", source=source)
+        diff = delta(gpu, cpu, tag)
+        if diff["mae"] > .01 or diff["percent"] > .05:
+            raise RuntimeError(f"Different CPU/GPU terrain placement on {tag}: {diff}")
+    combo = ("--wind", "--temporal-hiz", "--lod-pixels", "2", "--lod-smooth", "--csm", "--shadow-split",
+             "--local-lights", "mixed", "--taa", "--frames-in-flight")
+    if delta(shot("one", *combo, "1"), shot("two", *combo, "2"), "slots")["changed"]:
+        raise RuntimeError("Terrain depends on frame slot")
+    render(exe, path, "Terrain heightmap must be at least 2x2",
+           options=("--heightmap", image("narrow", 1, 2, [255, 0])))
+    render(exe, path, "Cannot decode image", options=("--heightmap", folder / "missing.png"))
+    for flag, value in (("--terrain-height", "nan"), ("--terrain-height", "3"), ("--grass-slope", "-1")):
+        render(exe, path, "Use 84 " + flag, options=(flag, value))
+
+
 def check_grass(exe, folder):
     path = fixture(folder, "grass.gltf")
     camera = folder / "grass.cam"
@@ -2395,6 +2449,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--terrain"]:
+            check_terrain(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--grass"]:
             check_grass(exe, folder)
             sys.exit(0)

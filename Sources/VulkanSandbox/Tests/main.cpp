@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--grass" || key == "--foliage" || key == "--wind" ||
+            key == "--terrain" || key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -446,6 +446,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
+            if (key == "--terrain" && !TestRunner::viewer.terrain)
+                TestRunner::viewer.terrain.emplace();
             if (key == "--grass" && !TestRunner::viewer.grass)
                 TestRunner::viewer.grass.emplace();
             TestRunner::viewer.foliage |= key == "--foliage";
@@ -587,6 +589,30 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--terrain-height" || key == "--grass-slope")
+        {
+            const float limit = key == "--terrain-height" ? 2.f : 80.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= 0.f && number <= limit))
+            {
+                std::cerr << "Use 84 " << key << " 0.." << limit << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            if (!viewer.terrain)
+                viewer.terrain.emplace();
+            if (key == "--terrain-height")
+                viewer.terrain->height = number;
+            else
+            {
+                if (!viewer.grass)
+                    viewer.grass.emplace();
+                viewer.grass->maxSlope = number;
+            }
             continue;
         }
         if (key == "--grass-density" || key == "--grass-seed" || key == "--grass-height")
@@ -1223,7 +1249,7 @@ int main(int argc, char** argv)
             TestRunner::resource.name = value;
             continue;
         }
-        if (key == "--scene" || key == "--ibl-hdr" || key == "--pom-depth" ||
+        if (key == "--scene" || key == "--heightmap" || key == "--ibl-hdr" || key == "--pom-depth" ||
             key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
@@ -1232,7 +1258,19 @@ int main(int argc, char** argv)
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--ibl-hdr")
+            if (key == "--heightmap")
+            {
+                auto& terrain = TestRunner::viewer.terrain;
+                if (!test || test->key != "84" || (terrain && !terrain->file.empty()))
+                {
+                    std::cerr << "Use 84 --heightmap file.png.\n";
+                    return 2;
+                }
+                if (!terrain)
+                    terrain.emplace();
+                terrain->file = path;
+            }
+            else if (key == "--ibl-hdr")
             {
                 if (!test || test->key != "84" || !TestRunner::viewer.panorama.empty())
                 {

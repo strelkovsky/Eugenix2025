@@ -1,6 +1,7 @@
 #pragma once
 
-#include "RasterLesson.h"
+#include "HeightField.h"
+#include <memory>
 #include "Engine/Imaging/NormalMap.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -11,6 +12,15 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t mesh = UINT32_MAX, material{};
         uint32_t rows = 18, columns = 90, seed = 17;
         float width = 2.76f, depth = .46f, height = 1.f;
+
+        std::shared_ptr<const HeightField> terrain;
+        float maxSlope = 35.f;
+
+        float slopeLimit() const
+        {
+            const float gradient = std::tan(radians(maxSlope));
+            return gradient * gradient;
+        }
 
         uint32_t count() const { return columns * rows; }
         vec2 cellSize() const { return {width / columns, depth / rows}; }
@@ -81,22 +91,27 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         // Match BistroGltfGrass.comp for direct draws, probe captures and local shadows.
+        static uint32_t scatter(uint32_t bits)
+        {
+            bits ^= bits >> 16;
+            bits *= 0x7feb352du;
+            bits ^= bits >> 15;
+            bits *= 0x846ca68bu;
+            return bits ^ (bits >> 16);
+        }
+
         template<class Transform>
         void append(std::vector<Transform>& list, const Transform& root) const
         {
             const mat3 normal(vec3(root.normalX), vec3(root.normalY), root.normalZ);
             constexpr float q = .70710678f;
             const vec2 axes[] = {{1,0}, {q,q}, {0,1}, {-q,q}, {-1,0}, {-q,-q}, {0,-1}, {q,-q}};
+            const float limit = slopeLimit();
             // The gallery opens towards +Z. Draw near rows first, keeping the seed per cell.
             for (uint32_t i = 0; i < count(); ++i)
             {
                 const uint32_t id = count() - 1 - i;
-                uint32_t bits = id + seed * 65537u;
-                bits ^= bits >> 16;
-                bits *= 0x7feb352du;
-                bits ^= bits >> 15;
-                bits *= 0x846ca68bu;
-                bits ^= bits >> 16;
+                const auto bits = scatter(id + seed * 65537u);
                 const vec2 jitter = (vec2(bits & 255u, (bits >> 8) & 255u) + .5f) / 256.f;
                 const vec2 cell(id % columns, id / columns);
                 const auto offset = (cell + jitter - .5f * vec2(columns, rows)) * cellSize();
@@ -105,13 +120,28 @@ namespace Eugenix::Vulkan::Tutorial
                 const float h = (.625f + float(bits >> 24) * (10.f / 4096.f)) * height;
                 const vec3 x(axis.x, 0, axis.y), z(-axis.y, 0, axis.x);
 
+                float elevation = 0.f;
+                vec3 up(0, 1, 0), baseX = x, baseZ = z;
+                if (terrain)
+                {
+                    const auto plane = terrain->sample(offset);
+                    const float chance = float(scatter(bits ^ 0xa53c91edu) >> 8) * (1.f / 16777216.f);
+                    if (plane.y * plane.y + plane.z * plane.z > limit || chance >= plane.w)
+                        continue;
+
+                    elevation = plane.x;
+                    baseX.y = x.x * plane.y + x.z * plane.z;
+                    baseZ.y = z.x * plane.y + z.z * plane.z;
+                    up = {-plane.y, 1, -plane.z};
+                }
+
                 auto& t = list.emplace_back(root);
-                t.world[0] = root.world * vec4(x * w, 0);
+                t.world[0] = root.world * vec4(baseX * w, 0);
                 t.world[1] *= h;
-                t.world[2] = root.world * vec4(z * w, 0);
-                t.world[3] = root.world * vec4(offset.x, 0, offset.y, 1);
+                t.world[2] = root.world * vec4(baseZ * w, 0);
+                t.world[3] = root.world * vec4(offset.x, elevation, offset.y, 1);
                 t.normalX = vec4(normal * (x / w), root.normalX.w);
-                t.normalY = vec4(normal[1] / h, root.normalY.w);
+                t.normalY = vec4((normal * up) / h, root.normalY.w);
                 t.normalZ = normal * (z / w);
                 t.bend.x *= h;
                 t.bend.y *= h;
