@@ -88,7 +88,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=()):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -237,6 +237,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                         raise RuntimeError(f"Stale shadow commands in frame slot ({variant}): {draws}")
                 if "builds 2 |" in log:
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
+        if "GPU supported 1" in log:
+            expected += gpu_expected
         if lod and "GPU supported 1" in log:
             status = next(line for line in log.splitlines() if "glTF LOD |" in line)
             print(status, flush=True)
@@ -1447,6 +1449,50 @@ def mixed_fixture(folder):
     return path
 
 
+def check_grass(exe, folder):
+    path = fixture(folder, "grass.gltf")
+    camera = folder / "grass.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 -.36 4 -90 -9 0 1\n2 0 -.36 4 -90 -9 0 0\n")
+
+    def capture(tag, *args, frame=18, expected=(), gpu_expected=()):
+        options = ("--open-roof", "--grass-density", "11", "--camera-play", camera, "--fps", "60", *args)
+        return render(exe, path, variant="-" + tag, options=options, frame=frame, meshes=3,
+                      materials=9, instances=30, gpu_expected=gpu_expected,
+                      expected=("patches 1 | tufts 605/patch", *expected))
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"grass-diff-{name}.png", 0, 15)["changed"]
+
+    # 605 is intentionally not divisible by either the scatter or the cull group size.
+    still = capture("still", expected=("seed 17 | height 1.00 | LOD 605/0/0",))
+    for tag, flag in (("cpu", "--cpu-culling"), ("bound", "--no-bindless"), ("depth", "--hiz"),
+                      ("temporal", "--temporal-hiz")):
+        # Direct and indirect paths may round depth differently on intersecting blades.
+        if changes(still, capture(tag, flag), tag) > (32 if tag == "cpu" else 0):
+            raise RuntimeError(f"Grass scatter differs in {tag}")
+    for budget, levels in (("2", "0/605/0"), ("16", "0/0/605")):
+        capture("lod" + budget, "--lod-pixels", budget,
+                gpu_expected=("glTF grass | GPU", "height 1.00 | LOD " + levels))
+    for tag, value in (("seed", "0"), ("height", ".35")):
+        if changes(still, capture(tag, "--grass-" + tag, value), tag) < 1000:
+            raise RuntimeError(f"Grass ignores {tag}")
+    wind = ("--wind-strength", "1.6", "--wind-azimuth", "15")
+    moving = capture("moving", *wind)
+    if changes(moving, capture("later", *wind, frame=49), "time") < 1000:
+        raise RuntimeError("Wind did not animate the grass")
+    if changes(moving, capture("direct", *wind, "--cpu-culling"), "direct") > 32:
+        raise RuntimeError("Grass bending differs between direct and indirect draws")
+    motion = capture("motion", "--motion-view", *wind)
+    if motion and changes(motion, capture("static", "--motion-view"), "velocity") < 100:
+        raise RuntimeError("Missing grass velocities")
+    combo = (*wind, "--shadow-split", "--csm", "--local-lights", "mixed", "--taa", "--temporal-hiz",
+             "--lod-pixels", "2", "--lod-smooth", "--shadow-lod", "--frames-in-flight")
+    if changes(capture("one", *combo, "1"), capture("two", *combo, "2"), "slots"):
+        raise RuntimeError("Grass depends on frame slot")
+    for option, value in (("density", "3"), ("density", "33"), ("seed", "-1"), ("height", "nan")):
+        render(exe, path, "Use 84 --grass-density", options=("--grass-" + option, value))
+
+
 def check_foliage(exe, folder):
     path = fixture(folder, "leaves.gltf")
     rear = folder / "reverse.cam"
@@ -2349,6 +2395,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--grass"]:
+            check_grass(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--foliage"]:
             check_foliage(exe, folder)
             sys.exit(0)

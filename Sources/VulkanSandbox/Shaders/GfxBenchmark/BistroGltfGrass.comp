@@ -1,0 +1,56 @@
+#version 460
+#include "BistroGltfTransform.glsl"
+
+// Expand one patch straight into the normal culling input (or its temporal tail).
+layout(local_size_x = 64) in;
+layout(std140, binding = 0) uniform Patch { Transform root; };
+layout(std430, binding = 1) writeonly buffer Stream { Transform candidates[]; };
+layout(push_constant) uniform Grass
+{
+    layout(offset = 80) vec4 dimensions; // Cell width, cell depth, blade height multiplier.
+    ivec4 mode; // First output, columns, rows, seed.
+};
+
+// Integer random stream shared with the CPU capture and direct draw fallback.
+uint scatter(uint x)
+{
+    x ^= x >> 16;
+    x *= 0x7feb352du;
+    x ^= x >> 15;
+    x *= 0x846ca68bu;
+    return x ^ (x >> 16);
+}
+
+void main()
+{
+    uint index = gl_GlobalInvocationID.x;
+    uvec2 grid = uvec2(mode.yz);
+    if (index >= grid.x * grid.y)
+        return;
+
+    // Stable front-to-back order from the open (+Z) side of the gallery.
+    uint id = grid.x * grid.y - 1u - index;
+    uint bits = scatter(id + uint(mode.w) * 65537u);
+    uvec2 cell = uvec2(id % grid.x, id / grid.x);
+    vec2 jitter = (vec2(bits & 255u, (bits >> 8) & 255u) + .5) / 256.0;
+    precise vec2 offset = (vec2(cell) + jitter - .5 * vec2(grid)) * dimensions.xy;
+    const vec2 axes[8] = vec2[](vec2(1,0), vec2(.70710678,.70710678), vec2(0,1), vec2(-.70710678,.70710678),
+                               vec2(-1,0), vec2(-.70710678,-.70710678), vec2(0,-1), vec2(.70710678,-.70710678));
+    vec2 axis = axes[(bits >> 16) & 7u];
+    float width = .75 + float((bits >> 19) & 31u) / 64.0;
+    precise float height = (.625 + float(bits >> 24) * (10.0 / 4096.0)) * dimensions.z;
+    vec3 x = vec3(axis.x, 0, axis.y);
+    vec3 z = vec3(-axis.y, 0, axis.x);
+
+    Transform t = root;
+    mat3 normal = mat3(root.normalX.xyz, root.normalY.xyz, root.normalZ);
+    t.world[0] = root.world * vec4(x * width, 0);
+    t.world[1] = root.world[1] * height;
+    t.world[2] = root.world * vec4(z * width, 0);
+    t.world[3] = root.world * vec4(offset.x, 0, offset.y, 1);
+    t.normalX.xyz = normal * (x / width);
+    t.normalY.xyz = normal[1] / height;
+    t.normalZ = normal * (z / width);
+    t.bend.xy *= height;
+    candidates[uint(mode.x) + index] = t;
+}

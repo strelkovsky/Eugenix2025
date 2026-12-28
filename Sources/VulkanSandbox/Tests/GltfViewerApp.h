@@ -55,6 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
             bool rain{}, wet{}, openRoof{}, foliage{}, wind{};
+            std::optional<GrassPatch> grass;
             int windMaterial = -1, foliageMaterial = -1;
             SceneRenderer::LeafLighting leaves;
             float windStrength = 1.f, windSpeed = 1.f, windAzimuth = -20.f;
@@ -94,8 +95,9 @@ namespace Eugenix::Vulkan::Tutorial
             _foliageMaterial = options.foliageMaterial;
             _renderer.leaves = options.leaves;
             const int windMaterial = options.windMaterial >= 0 ? options.windMaterial : _foliageMaterial;
-            _plants = options.foliage || (options.wind && windMaterial < 0);
-            _room = options.probeRoom || _tiled || options.linkPanels || _openRoof || _plants;
+            _grass = options.grass;
+            _plants = options.foliage || (options.wind && windMaterial < 0 && !_grass);
+            _room = options.probeRoom || _tiled || options.linkPanels || _openRoof || _plants || _grass;
             _initialWind = {windMaterial, options.wind ? options.windStrength : 0.f, options.windAzimuth};
             _windSpeed = options.windSpeed;
             auto& weather = _renderer.weather;
@@ -279,9 +281,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Asset, "Invalid glTF wind material index");
             if (_room)
             {
-                EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled, _openRoof, _plants));
+                EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled, _openRoof, _plants,
+                                                _grass ? &*_grass : nullptr));
                 if (_panels.foliage && _initialWind.material < 0)
                     _initialWind.material = int(*_panels.foliage);
+                if (_grass && _initialWind.material < 0)
+                    _initialWind.material = int(_grass->material);
                 if (_tiled)
                 {
                     _depthMaterial = _panels.floor;
@@ -299,21 +304,26 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Asset, "Invalid glTF emissive material index");
             _camera = initialCamera();
 
-            EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
+            EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr,
+                                        _grass ? &*_grass : nullptr));
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
                 EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
-            if (_panels.foliage)
+            const auto setLeaves = [&](size_t index, const Imaging::ImageData& leaf) -> Result<>
             {
-                EX_TRY(_scene.markFoliage(*_panels.foliage));
-                _scene.materials[*_panels.foliage].factors.flags.y |= 4u;
-                const auto leaf = leafAlbedo();
-                auto& map = _scene.materials[*_panels.foliage].albedo;
-                EX_ASSIGN(map, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
-                                      leaf.pixels.data(), leaf.pixels.size(), true));
-                map->repeat = false;
-            }
-            if (_panels.foliage || _foliageMaterial >= 0)
+                EX_TRY(_scene.markFoliage(index));
+                auto& material = _scene.materials[index];
+                material.factors.flags.y |= 4u;
+                EX_ASSIGN(material.albedo, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
+                                                  leaf.pixels.data(), leaf.pixels.size(), true));
+                material.albedo->repeat = false;
+                return {};
+            };
+            if (_panels.foliage)
+                EX_TRY(setLeaves(*_panels.foliage, leafAlbedo()));
+            if (_grass)
+                EX_TRY(setLeaves(_grass->material, GrassPatch::albedo()));
+            if (_grass || _panels.foliage || _foliageMaterial >= 0)
                 std::printf("glTF foliage | imported %d | gallery %d | transmission %.3f | thickness %.3f\n",
                             _foliageMaterial, int(_panels.foliage.has_value()), _renderer.leaves.transmission,
                             _renderer.leaves.thickness);
@@ -948,6 +958,14 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
+                if (_grass)
+                {
+                    const auto& g = _scene.grass;
+                    const auto& levels = stats.grassLevels;
+                    std::printf("glTF grass | %s | patches %zu | tufts %u/patch | seed %u | height %.2f | LOD %u/%u/%u\n",
+                                stats.indirect ? "GPU" : "CPU", _scene.grassNodes.size(), g.count(), g.seed, g.height,
+                                levels[0], levels[1], levels[2]);
+                }
                 if (_tiled || !_depthMap.empty())
                     std::printf("glTF POM | %s | material %zu | depth %.4f | self-shadow %.3f\n",
                                 _tiled ? "tiles" : "file", _depthMaterial, _renderer.parallaxDepth,
@@ -1500,6 +1518,18 @@ namespace Eugenix::Vulkan::Tutorial
                 };
                 if (ImGui::TreeNode("Wind and foliage"))
                 {
+                    if (_grass)
+                    {
+                        auto& g = _scene.grass;
+                        const auto& levels = stats.grassLevels;
+                        ImGui::Text("%s grass   %u x %u per patch   LOD %u / %u / %u",
+                                    stats.indirect ? "GPU" : "CPU", g.columns, g.rows, levels[0], levels[1], levels[2]);
+                        ImGui::SliderFloat("Blade height", &g.height, .25f, 2.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
+                        int seed = int(g.seed);
+                        if (ImGui::SliderInt("Grass seed", &seed, 0, 65535, "%d", ImGuiSliderFlags_AlwaysClamp))
+                            g.seed = uint32_t(seed);
+                        ImGui::TextDisabled("Grass follows the active wind field.");
+                    }
                     auto& wind = _scene.wind;
                     ImGui::SliderInt("Wind material", &wind.material, -1, int(_scene.materials.size()) - 1,
                                      "%d", ImGuiSliderFlags_AlwaysClamp);
@@ -1508,7 +1538,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Wind strength", &wind.strength, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind speed", &_windSpeed, 0.f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind azimuth", &wind.azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
-                    if (_panels.foliage || _foliageMaterial >= 0)
+                    if (_grass || _panels.foliage || _foliageMaterial >= 0)
                     {
                         ImGui::Separator();
                         if (_panels.foliage)
@@ -1871,6 +1901,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera initialCamera() const
         {
+            if (_grass && !_grid && width() >= height())
+                return {{0, -.44f, 2.38f}, {0, 1, 0}, -90.f, -12.f, 2.f, .12f};
             if (_tiled && !_grid && width() >= height())
                 return {{-.88f, -.39f, 1.58f}, {0, 1, 0}, -73.f, -17.f, 2.f, .12f};
             if (_room && !_grid && width() >= height())
@@ -1898,6 +1930,7 @@ namespace Eugenix::Vulkan::Tutorial
         size_t _depthMaterial{};
         bool _tiled{}, _openRoof{}, _plants{};
         int _foliageMaterial = -1;
+        std::optional<GrassPatch> _grass;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};
         SceneRenderer::Environment _environment;

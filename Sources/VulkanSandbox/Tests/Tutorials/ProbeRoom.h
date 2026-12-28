@@ -111,7 +111,8 @@ namespace Eugenix::Vulkan::Tutorial
     };
 
     inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
-                                             bool tiled, bool openRoof = false, bool plants = false)
+                                             bool tiled, bool openRoof = false, bool plants = false,
+                                             GrassPatch* grass = nullptr)
     {
         auto box = Geometry::CreateBox();
         if (!box)
@@ -211,6 +212,19 @@ namespace Eugenix::Vulkan::Tutorial
                     scene.instances.push_back({scene.nodes.size(), leaves, *foliage});
                     scene.nodes.push_back({"Foliage", std::nullopt, m, m});
                 }
+        }
+        if (grass)
+        {
+            grass->width = plants ? 1.28f : 2.76f;
+            grass->columns = (plants ? 3 : 5) * grass->rows;
+            grass->mesh = uint32_t(scene.meshes.size());
+            grass->material = uint32_t(material(vec3(1.f), vec3(0), 0.f, .72f));
+            scene.meshes.push_back(GrassPatch::tuft());
+            const auto soil = material({.033f, .022f, .009f}, vec3(0), 0.f, .95f);
+            block("Turf", {0, -.952f, .864f}, {grass->width + .02f, .016f, grass->depth + .02f}, soil);
+            const auto root = translate(mat4(1), vec3(0, -.945f, .864f));
+            scene.instances.push_back({scene.nodes.size(), grass->mesh, grass->material});
+            scene.nodes.push_back({"Grass", std::nullopt, root, root});
         }
         return RoomMaterials{floor, int(amber), int(blue), foliage};
     }

@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--foliage" || key == "--wind" ||
+            key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -446,6 +446,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
+            if (key == "--grass" && !TestRunner::viewer.grass)
+                TestRunner::viewer.grass.emplace();
             TestRunner::viewer.foliage |= key == "--foliage";
             TestRunner::viewer.wind |= key == "--wind";
             TestRunner::viewer.rain |= key == "--rain";
@@ -585,6 +587,25 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--grass-density" || key == "--grass-seed" || key == "--grass-height")
+        {
+            auto& grass = TestRunner::viewer.grass;
+            if (!grass)
+                grass.emplace();
+            const auto parse = [&](auto& number, auto lo, auto hi)
+            {
+                const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+                return test && test->key == "84" && error == std::errc{} && end == value.data() + value.size() &&
+                       number >= lo && number <= hi;
+            };
+            if (key == "--grass-density" ? !parse(grass->rows, 4u, 32u) :
+                key == "--grass-seed" ? !parse(grass->seed, 0u, 65535u) : !parse(grass->height, .25f, 2.f))
+            {
+                std::cerr << "Use 84 --grass-density 4..32 --grass-seed 0..65535 --grass-height 0.25..2.\n";
+                return 2;
+            }
             continue;
         }
         if (key == "--wind-material" || key == "--foliage-material")

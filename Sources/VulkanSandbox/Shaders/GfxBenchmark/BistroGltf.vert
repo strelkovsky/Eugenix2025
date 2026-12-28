@@ -40,10 +40,15 @@ void main()
     Transform t = transforms[gl_InstanceIndex];
     precise vec4 p = t.world * vec4(position, 1.0);
     // glTF uses unpacked positions. positionStep.xy carries the two submitted wind times.
-    float height = clamp((position.y - t.bend.z) * t.bend.w, 0.0, 1.0);
+    bool grass = t.bend.w < 0.0;
+    bool bending = any(notEqual(t.bend.xy, vec2(0)));
+    float height = clamp((position.y - t.bend.z) * abs(t.bend.w), 0.0, 1.0);
+#ifdef GLTF_MOTION
+    precise vec4 rest = p;
+#endif
     vec3 field = vec3(0);
     vec3 displacement = vec3(0);
-    if (t.bend.w > 0.0)
+    if (bending)
     {
         field = vec3(normalize(t.bend.xy), length(t.bend.xy));
         displacement = windDisplacement(p.xyz, vec4(field, positionStep.x), 1.0);
@@ -61,10 +66,10 @@ void main()
 #ifndef CAMERA_DEPTH
     world = p.xyz;
     geometric = normalize(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * normal);
-    if (t.bend.w > 0.0)
+    if (bending)
     {
         // Inverse transpose of the height-dependent bend, treating the local gust as constant.
-        vec3 gradient = t.normalY.xyz * (2.0 * height * t.bend.w);
+        vec3 gradient = t.normalY.xyz * (2.0 * height * abs(t.bend.w));
         float scale = max(0.1, 1.0 + dot(gradient, displacement));
         geometric = normalize(geometric - gradient * (dot(geometric, displacement) / scale));
     }
@@ -72,13 +77,17 @@ void main()
     gl_Position = vp * p;
 #ifdef GLTF_MOTION
     uint node = uint(abs(t.normalX.w)) - 1u;
-    precise vec4 old = previousWorld[node] * vec4(position, 1.0);
-    if (t.bend.w > 0.0 && old.w != 0.0)
+    // Grass shares one previous * inverse(current) matrix per patch. Applying
+    // it to the undeformed world point keeps each generated root stationary.
+    mat4 previous = previousWorld[node];
+    precise vec4 old = previous * (grass ? rest : vec4(position, 1.0));
+    if (bending && old.w != 0.0)
         old.xyz += windDisplacement(old.xyz, vec4(field, positionStep.y), 1.0) * (height * height);
     // In the forward motion variant the inverseVP slot holds the previous VP.
     previousClip = inverseVP * old;
     currentXYW = gl_Position.xyw;
-    movingNode = previousWorld[node] != t.world || (t.bend.w > 0.0 && positionStep.x != positionStep.y) ? 1u : 0u;
+    bool moved = grass ? previous != mat4(1) : previous != t.world;
+    movingNode = moved || (bending && positionStep.x != positionStep.y) ? 1u : 0u;
 #endif
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 #endif

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RasterLesson.h"
+#include "Grass.h"
 #include <bit>
 #include <optional>
 #include "Render/Vulkan/RenderScene.h"
@@ -159,11 +159,28 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        GrassPatch grass;
+        std::vector<size_t> grassNodes;
+
+        size_t instanceCount() const
+        {
+            return objects.size() - grassNodes.size() + grassNodes.size() * grass.count();
+        }
+
+        void appendInstances(std::vector<Transform>& list, size_t node, uint32_t meshIndex, uint32_t material) const
+        {
+            const auto root = instance(node, meshIndex, material);
+            if (meshIndex == grass.mesh)
+                grass.append(list, root);
+            else
+                list.push_back(root);
+        }
+
         // A node may contain both the pot and the leaves. Only deform the selected primitive.
         Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
         {
             auto t = transforms[node];
-            if (wind.active() && material == uint32_t(wind.material))
+            if (wind.active() && (material == uint32_t(wind.material) || meshIndex == grass.mesh))
             {
                 const auto& box = ranges[meshIndex].bounds;
                 const float height = 2.f * box.extents.y;
@@ -173,13 +190,16 @@ namespace Eugenix::Vulkan::Tutorial
                     t.bend = vec4(windVector * scale, box.center.y - box.extents.y, 1.f / height);
                 }
             }
+            // A negative reciprocal tags patch-relative motion, even on a still day.
+            if (meshIndex == grass.mesh)
+                t.bend.w = -.5f / ranges[meshIndex].bounds.extents.y;
             return t;
         }
 
         // Match windPadding() in BistroGltfTransform.glsl for the CPU queue and local shadows.
         static Math::BoundingBox padded(Math::BoundingBox box, const Transform& t)
         {
-            if (t.bend.w > 0.f)
+            if (t.bend.w != 0.f)
                 box.extents += .13f * length(vec2(t.bend)) *
                     vec3(length(vec3(t.normalX)), length(vec3(t.normalY)), length(t.normalZ));
             return box;
@@ -231,7 +251,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
-            std::array<uint32_t, 3> levels{}, shadowLevels{};
+            std::array<uint32_t, 3> levels{}, shadowLevels{}, grassLevels{};
 
             uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
             uint32_t shadowSlices() const { return shadowLimit > 0 ? 3u : 1u; }
@@ -341,6 +361,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<uint8_t> dynamicRoots, dynamicNodes;
         bool dynamicDirty{};
         Wind submittedWind{};
+        GrassPatch submittedGrass{};
         vec2 windVector{};
         std::vector<uint8_t> foliageNodes;
 
@@ -354,7 +375,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
         {
-            return stats.streamSlices() * uint32_t(gpu.candidates.size());
+            return stats.streamSlices() * uint32_t(gpu.candidateCount);
         }
 
         struct alignas(16) Batch
@@ -395,6 +416,9 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* filtered{};
             Buffer* compacted{};
             Buffer* counts{};
+            // Regular instances are uploaded. Compute fills the remaining slots.
+            size_t candidateCount{};
+            uint32_t firstGrassBatch{};
             std::vector<Object> candidates;
             std::vector<Batch> batches;
             std::vector<Object> transparent;
@@ -422,13 +446,27 @@ namespace Eugenix::Vulkan::Tutorial
                   std::isfinite(wind.seconds)))
                 return fail(ErrorKind::InvalidState, "Invalid foliage material or wind parameters");
 
+            grassNodes.clear();
+            if (grass.mesh != UINT32_MAX)
+            {
+                if (grass.mesh >= ranges.size() || grass.material >= materials.size() ||
+                    grass.rows < 4 || grass.rows > 32 || grass.columns < 1 || grass.columns > 160 ||
+                    !(grass.height >= .25f && grass.height <= 2.f))
+                    return fail(ErrorKind::InvalidState, "Invalid grass patch");
+                for (const auto& object : objects)
+                    if (object.mesh == grass.mesh)
+                        grassNodes.push_back(object.node);
+                if (grass != submittedGrass)
+                    invalidateBatches();
+            }
+
             if (wind.active())
             {
                 const float angle = radians(wind.azimuth);
                 windVector = wind.strength * vec2(std::cos(angle), std::sin(angle));
                 foliageNodes.assign(graph.size(), 0);
                 for (const auto& object : objects)
-                    if (object.material == uint32_t(wind.material))
+                    if (object.material == uint32_t(wind.material) || object.mesh == grass.mesh)
                         foliageNodes[object.node] = 1;
             }
             // A wind tick only dirties dynamic depth. The graph and static probe key stay stable.
@@ -503,10 +541,11 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     if (materials[object.material].transparent())
                         continue;
+                    const auto count = object.mesh == grass.mesh ? grass.count() : 1u;
                     if (dynamicNodes[object.node])
-                        ++stats.dynamicCasters;
+                        stats.dynamicCasters += count;
                     else
-                        ++stats.staticCasters;
+                        stats.staticCasters += count;
                 }
                 stats.split = stats.staticCasters && stats.dynamicCasters;
                 if (!stats.split && dynamicDirty)

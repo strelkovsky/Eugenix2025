@@ -413,7 +413,8 @@ namespace Eugenix::Vulkan::Tutorial
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
-                            const mat4& root = mat4(1), const Relief* relief = nullptr);
+                            const mat4& root = mat4(1), const Relief* relief = nullptr,
+                            const GrassPatch* grass = nullptr);
 
         Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
                         std::vector<SceneMaterial> materials)
@@ -536,7 +537,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(renderClouds(app, *environment, view, sun, project));
             }
             EX_TRY(scene.update());
-            if (!scene.wind.sameField(scene.submittedWind) && (scene.wind.active() || scene.submittedWind.active()))
+            if (scene.grass != scene.submittedGrass ||
+                (!scene.wind.sameField(scene.submittedWind) && (scene.wind.active() || scene.submittedWind.active())))
                 app._cameraCut = true; // Discontinuous change of the vertex deformation field.
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
@@ -559,7 +561,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto* lightingMap = state.split ? scene.combinedShadow() : shadowMap;
 
             const auto capacity = scene.stats.indirect ? scene.streamTail() + scene.gpu.transparent.size()
-                                                       : (1 + state.tileCount) * scene.objects.size();
+                                                       : (1 + state.tileCount) * scene.instanceCount();
             const auto bytes = capacity * sizeof(InstancedScene::Transform);
             if (!bytes)
                 return fail(ErrorKind::InvalidState, "No scene instances");
@@ -570,7 +572,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (bytes > props.limits.maxStorageBufferRange)
                     return fail(ErrorKind::Unsupported, "Instance stream exceeds maxStorageBufferRange");
                 EX_ASSIGN(scene.stream, app.frameStorage(bytes));
-                scene.ordered.reserve((1 + state.tileCount) * scene.objects.size());
+                scene.ordered.reserve(scene.stats.indirect ? scene.gpu.transparent.size()
+                                                            : (1 + state.tileCount) * scene.instanceCount());
             }
 
             // Keep frustum planes, LOD, probes and shadows on the stable camera.
@@ -630,6 +633,7 @@ namespace Eugenix::Vulkan::Tutorial
                     scene.cachedShadow[i] = shadowKey(scene, shadowMap, i);
             scene.dynamicDirty = false;
             scene.submittedWind = scene.wind;
+            scene.submittedGrass = scene.grass;
             return {};
         }
 
@@ -1255,8 +1259,16 @@ namespace Eugenix::Vulkan::Tutorial
                     (stage == ScenePass::Transparent && !transparent))
                     continue;
 
-                const auto bounds = scene.padded(scene.ranges[object.mesh].bounds,
-                                                 scene.instance(object.node, object.mesh, object.material));
+                auto root = scene.instance(object.node, object.mesh, object.material);
+                auto bounds = scene.ranges[object.mesh].bounds;
+                if (object.mesh == scene.grass.mesh)
+                {
+                    // CPU fallback culls the entire patch. Cover every random scale and rotation.
+                    bounds = {vec3(0, .24f, 0), vec3(.5f * scene.grass.width + .12f, .25f,
+                                                       .5f * scene.grass.depth + .12f)};
+                    root.bend *= 1.3f * scene.grass.height;
+                }
+                bounds = scene.padded(bounds, root);
                 const auto center = vec3(node.world * vec4(bounds.center, 1));
                 _queue.SubmitBounded({.layer = transparent ? Render::RenderLayer::Transparent
                                                            : Render::RenderLayer::Opaque,
@@ -1273,7 +1285,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& material = scene.materials[first.material];
                 const auto start = uint32_t(scene.ordered.size());
                 for (const auto& item : batch)
-                    scene.ordered.push_back(scene.instance(item.dataIndex, item.mesh, item.material));
+                    scene.appendInstances(scene.ordered, item.dataIndex, item.mesh, item.material);
                 const auto count = uint32_t(scene.ordered.size()) - start;
 
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));
@@ -1293,6 +1305,8 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                 {
+                    if (first.mesh == scene.grass.mesh)
+                        scene.stats.grassLevels[0] += count;
                     scene.stats.visible += count;
                     stats.levels[0] += count;
                     stats.draws += count / step;

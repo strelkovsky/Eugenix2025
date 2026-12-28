@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial
     // can provide both linear metallic/roughness and occlusion data.
     inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
                                              const Assets::Gltf::Scene& source, const mat4& root,
-                                             const Relief* relief)
+                                             const Relief* relief, const GrassPatch* grass)
     {
         if (relief && relief->material >= source.materials.size())
             return fail(ErrorKind::Asset, "Invalid glTF relief override");
@@ -120,6 +120,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         InstancedScene scene;
+        if (grass)
+            scene.grass = *grass;
         scene.materials = std::move(materials);
         if (!scene.graph.add("Scene", std::nullopt, root))
             return fail(ErrorKind::Asset, "Could not create glTF root");
@@ -160,6 +162,21 @@ namespace Eugenix::Vulkan::Tutorial
 
             // All levels share the original vertices. Preserve LOD0 for shadows, transparency and CPU draws.
             auto& lods = scene.ranges.back().lods;
+            if (scene.ranges.size() - 1 == scene.grass.mesh)
+            {
+                if (mesh.vertices.size() != GrassPatch::vertices * GrassPatch::blades ||
+                    mesh.indices.size() > UINT32_MAX - data.indices.size())
+                    return fail(ErrorKind::Asset, "Invalid grass geometry");
+                for (uint32_t i = 0; i < 2; ++i)
+                {
+                    const auto first = uint32_t(data.indices.size());
+                    GrassPatch::indices(data.indices, base, 2u << i);
+                    const auto count = uint32_t(data.indices.size()) - first;
+                    lods[i] = {first, count, i ? .014f : .0035f};
+                    scene.lodIndexCount += count;
+                }
+                continue;
+            }
             bool overflow = false;
             const auto generated = Geometry::GenerateLods(
                 std::span(mesh.vertices), mesh.indices, true,

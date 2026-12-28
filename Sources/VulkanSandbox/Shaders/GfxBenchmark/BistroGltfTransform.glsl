@@ -4,7 +4,7 @@ struct Transform
     vec4 normalX, normalY;
     vec3 normalZ;
     uint materialIndex;
-    vec4 bend; // Wind XZ scaled by amplitude, local root Y, reciprocal height (zero for rigid objects).
+    vec4 bend; // Wind XZ scaled by amplitude, local root Y, reciprocal height (negative for scattered grass).
 };
 
 // Project a world-space displacement ball onto each local axis, even under shear.

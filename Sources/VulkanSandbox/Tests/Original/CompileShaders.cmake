@@ -195,7 +195,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroGltfVolume.frag BistroGltfClouds.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
-                      BistroCull.comp BistroGather.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
+                      BistroCull.comp BistroGather.comp BistroGltfGrass.comp BistroGltfCull.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
                       BistroIBL.comp BistroBRDF.comp BistroEnvironment.comp BistroSSR.comp BistroSSRTemporal.comp BistroSSRSpatial.frag
                       BistroReduce.comp BistroSpd.comp BistroLighting.comp BistroRay.comp BistroRayPositions.comp
                       BistroShadowTemporal.comp BistroShadowSpatial.comp BistroShadowFill.comp

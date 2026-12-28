@@ -62,11 +62,23 @@ void buildBatches(InstancedScene& scene)
     _queue.Begin({}, scene.objects.size(), Render::QueueSubmission::MultiDraw);
     for (const auto& object : scene.objects)
     {
+        if (object.mesh == scene.grass.mesh)
+            continue;
         if (scene.materials[object.material].transparent())
             gpu.transparent.push_back(object);
         else
             _queue.Submit({.material = object.material, .mesh = object.mesh, .dataIndex = uint32_t(object.node)});
     }
+
+    const auto addBatch = [&](uint32_t mesh, uint32_t material, uint32_t first, uint32_t count)
+    {
+        const auto& range = scene.ranges[mesh];
+        const auto& [one, two] = range.lods;
+        gpu.hasLods |= one.count != 0;
+        gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, material,
+                               {first, count, range.first, range.count},
+                               {one.first, one.count, two.first, two.count}, {one.error, two.error, 0, 0}});
+    };
 
     Render::RenderQueueStats plan;
     for (const auto batch : _queue.Batches(plan))
@@ -74,14 +86,20 @@ void buildBatches(InstancedScene& scene)
         const auto first = uint32_t(gpu.candidates.size());
         for (const auto& item : batch)
             gpu.candidates.push_back({item.dataIndex, item.mesh, item.material});
-
-        const auto& range = scene.ranges[batch.front().mesh];
-        const auto& [one, two] = range.lods;
-        gpu.hasLods |= one.count != 0;
-        gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, batch.front().material,
-                               {first, uint32_t(gpu.candidates.size()) - first, range.first, range.count},
-                               {one.first, one.count, two.first, two.count}, {one.error, two.error, 0, 0}});
+        addBatch(batch.front().mesh, batch.front().material, first, uint32_t(gpu.candidates.size()) - first);
     }
+
+    // Each cull workgroup handles two waves of 64 candidates, including a partial tail.
+    gpu.candidateCount = gpu.candidates.size();
+    gpu.firstGrassBatch = uint32_t(gpu.batches.size());
+    const auto& grass = scene.grass;
+    for (size_t patch = 0; patch < scene.grassNodes.size(); ++patch)
+        for (uint32_t i = 0; i < grass.count(); i += 128)
+        {
+            const auto count = std::min(128u, grass.count() - i);
+            addBatch(grass.mesh, grass.material, uint32_t(gpu.candidateCount), count);
+            gpu.candidateCount += count;
+        }
     gpu.submitted = plan.submitted;
     gpu.ordered = plan.ordered;
 }
@@ -123,7 +141,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
-    const auto bytes = scene.stats.cameraSlices() * gpu.candidates.size() * sizeof(InstancedScene::Transform);
+    const auto bytes = scene.stats.cameraSlices() * gpu.candidateCount * sizeof(InstancedScene::Transform);
     if (!gpu.filtered || gpu.filtered->size() < bytes)
         EX_ASSIGN(gpu.filtered, app.frameStorage(bytes));
 
@@ -238,14 +256,14 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     const auto groups = uint32_t(gpu.batches.size());
     stats.bindless = scene.bindless && scene.supportsBindless() && groups <= gpu.maxDraws;
     stats.hiZ = stats.bindless && scene.hiZ && scene.supportsHiZ() && queue.frustumCulling;
-    if ((stats.tileCount + 1) * gpu.candidates.size() + gpu.transparent.size() > capacity)
+    if ((stats.tileCount + 1) * gpu.candidateCount + gpu.transparent.size() > capacity)
     {
         stats.indirect = stats.bindless = stats.hiZ = false;
         scene.resetHistory();
         return;
     }
     stats.temporal = stats.hiZ && scene.temporalHiZ &&
-                     (stats.tileCount + 3) * gpu.candidates.size() + gpu.transparent.size() <= capacity;
+                     (stats.tileCount + 3) * gpu.candidateCount + gpu.transparent.size() <= capacity;
 
     // Camera and shadow share command capacity, but reserve transform slices independently.
     // Preserve the camera path first if the device cannot fit both sets of LODs.
@@ -254,7 +272,7 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     {
         const auto fits = [&]
         {
-            return stats.streamSlices() * gpu.candidates.size() + gpu.transparent.size() <= capacity;
+            return stats.streamSlices() * gpu.candidateCount + gpu.transparent.size() <= capacity;
         };
         if (view.pixelBudget > 0 && view.focalPixels > 0)
         {
@@ -281,7 +299,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     auto& queue = app._stats.queue;
     const auto count = scene.stats.commands;
     const auto groups = uint32_t(gpu.batches.size());
-    const auto candidates = uint32_t(gpu.candidates.size());
+    const auto candidates = uint32_t(gpu.candidateCount);
     const bool temporal = scene.stats.temporal;
     if (!temporal || app._cameraCut)
         gpu.historyValid = false;
@@ -334,19 +352,22 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     if (temporal)
         input = input.subspan(scene.streamTail() - candidates, candidates);
     uint32_t active = 0;
-    for (uint32_t i = 0; i < candidates; ++i)
+    const auto candidate = [&](size_t node, uint32_t mesh, uint32_t material, uint32_t size) -> Transform
+    {
+        if (!scene.graph[node].worldVisible)
+            return {mat4(1), vec4(0), vec4(0, 0, 0, 1), vec3(0)};
+
+        auto t = scene.instance(node, mesh, material);
+        // Preserve the dynamic bit across scatter and camera LOD selection.
+        if (staticView && scene.dynamicNodes[node])
+            t.materialIndex = 0x80000000u;
+        active += size;
+        return t;
+    };
+    for (size_t i = 0; i < gpu.candidates.size(); ++i)
     {
         const auto& [node, mesh, material] = gpu.candidates[i];
-        if (scene.graph[node].worldVisible)
-        {
-            input[i] = scene.instance(node, mesh, material);
-            // Material is assigned by the batch after culling. Preserve bit 31 across camera LOD selection.
-            if (staticView && scene.dynamicNodes[node])
-                input[i].materialIndex = 0x80000000u;
-            ++active;
-        }
-        else
-            input[i] = {mat4(1), vec4(0), vec4(0, 0, 0, 1), vec3(0)};
+        input[i] = candidate(node, mesh, material, 1);
     }
 
     if (scene.stats.smoothLod)
@@ -397,6 +418,18 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
     const Push pass{.mode = {int(temporal), !gpu.historyValid, 0, int(state.split)}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
+    const auto& grass = scene.grass;
+    auto scatterOffset = (temporal ? scene.streamTail() - candidates : 0u) + uint32_t(gpu.candidates.size());
+    for (auto node : scene.grassNodes)
+    {
+        const auto root = candidate(node, grass.mesh, grass.material, grass.count());
+        Inputs scatter{.vertices = sourceTransforms, .storageAccess = {Access::Target}, .sync = ComputeSync::Global};
+        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
+        const Push args{.params = {grass.cellSize(), grass.height, 0},
+                        .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
+        EX_TRY(app.dispatch("BistroGltfGrass.comp", scatter, args, (grass.count() + 63) / 64));
+        scatterOffset += grass.count();
+    }
     if (scene.stats.smoothLod)
     {
         // Update each candidate exactly once, including when both temporal passes consume the stream.
@@ -510,7 +543,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                 cameraDraw(draw);
             stats.late = stats.visible - stats.early;
         }
-        if (stats.cameraTolerance > 0)
+        if (stats.cameraTolerance > 0 || !scene.grassNodes.empty())
         {
             // The outgoing copy costs triangles but must not count as another visible object.
             const auto outgoing = [&](uint32_t viewIndex, uint32_t i)
@@ -529,6 +562,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                     if (extra > copies)
                         return fail(ErrorKind::InvalidState, "glTF invalid LOD transition count");
                     stats.levels[i % stats.lodStride()] += copies - extra;
+                    if (i / stats.lodStride() >= gpu.firstGrassBatch)
+                        stats.grassLevels[i % stats.lodStride()] += copies - extra;
                     fading += extra;
                 }
                 stats.fading += fading;

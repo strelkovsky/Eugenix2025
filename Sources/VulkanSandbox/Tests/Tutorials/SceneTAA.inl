@@ -74,6 +74,15 @@ static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, Mo
             EX_ASSIGN(stream.previousTransforms, app.frameStorage(bytes));
         stream.previousWorld.resize(count, mat4(0.f));
     }
+    // One delta per patch instead of a previous matrix for every generated tuft.
+    for (auto node : scene.grassNodes)
+    {
+        const auto& current = scene.graph[node];
+        if (!current.worldVisible)
+            continue;
+        auto& old = stream.previousWorld[node];
+        old = old == current.world ? mat4(1.f) : old * inverse(current.world);
+    }
     return stream.previousTransforms->write(stream.previousWorld.data(), count * sizeof(mat4));
 }
 

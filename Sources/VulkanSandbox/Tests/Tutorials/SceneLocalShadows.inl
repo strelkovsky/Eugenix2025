@@ -31,7 +31,7 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
     {
         const auto start = uint32_t(transforms.size());
         for (const auto& item : group)
-            transforms.push_back(scene.instance(item.dataIndex, item.mesh, item.material));
+            scene.appendInstances(transforms, item.dataIndex, item.mesh, item.material);
         batches.push_back({group.front().mesh, group.front().material, start, uint32_t(transforms.size()) - start});
     }
     if (!transforms.empty())
