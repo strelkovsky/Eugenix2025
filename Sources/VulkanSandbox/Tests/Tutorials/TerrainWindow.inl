@@ -104,6 +104,8 @@ struct TerrainWindow
         return {};
     }
 
+#include "TerrainForest.inl"
+
     bool stitched() const
     {
         constexpr auto n = HeightField::cells;
@@ -177,7 +179,7 @@ struct TerrainWindow
         });
         if (terrain.grove)
         {
-            const auto variation = GrassPatch::scatter(uint32_t(cell.x) * 65537u + uint32_t(cell.y) + terrain.streamSeed);
+            const auto variation = terrain.pageSeed(cell);
             terrain.scatterGrove(variation, [&](const Grove::Species&, bool tree, const mat4& model)
             {
                 (tree ? page.trees : page.bushes).push_back(model);
@@ -315,9 +317,11 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
                     TerrainHorizon::outer, 4 * TerrainHorizon::segments, w.horizon.size(),
                     w.horizonIndices.size() / 3, terrain.shading.distanceFog);
     }
-    auto coverage = std::move(terrain.splat.pixels);
+    if (terrain.forest)
+        w.prepareForest(terrain.grove->trees.limit);
     w.generator = terrain;
-    w.generator.splat.pixels = std::move(coverage);
+    if (!terrain.forest)
+        std::vector<uint8_t>().swap(terrain.splat.pixels);
     w.subject = !_file.empty();
     w.morphIndices = _scene.ranges[terrain.mesh].morphIndices;
     w.worker = std::jthread([&w] { w.run(); });
@@ -347,6 +351,19 @@ Result<> installPage(size_t slot, glm::ivec2 cell)
     }
     if (terrain.grove)
     {
+        if (terrain.forest)
+        {
+            // Validate sparse placement against the full grid on promotion.
+            auto& cache = w.cachedPatch(cell);
+            if (cache.cell == cell)
+            {
+                if (cache.trees != page.trees)
+                    return fail(ErrorKind::InvalidState, "Forest placement changed during promotion");
+                ++w.forestMatched;
+            }
+            cache.cell = cell;
+            cache.trees = page.trees;
+        }
         auto node = terrain.plantNodes[slot] + 1;
         const auto place = [&](const std::vector<mat4>& plants, uint32_t limit)
         {
@@ -380,6 +397,7 @@ Result<> streamTerrain(vec3 eye)
     w.schedule(position - vec2(w.center));
     w.replaced = w.uploads = w.trees = w.bushes = 0;
     w.bytes = 0;
+    w.forestBuilt = w.forestMatched = 0;
     _scene.mesh.streams[0] = w.streams[_frameIndex];
     for (int z = -1; z <= 1; ++z)
         for (int x = -1; x <= 1; ++x)
@@ -415,6 +433,8 @@ Result<> streamTerrain(vec3 eye)
             return fail(ErrorKind::InvalidState, "Streamed terrain edge mismatch");
         if (_terrain->horizon)
             EX_TRY(w.updateHorizon(*_terrain, _scene));
+        if (_terrain->forest)
+            EX_TRY(w.updateForest(*_terrain, _scene));
         // Retired slots have unrelated bounds, transforms and occlusion history.
         _scene.invalidateBatches();
         _scene.resetHistory();
@@ -431,6 +451,14 @@ Result<> streamTerrain(vec3 eye)
         EX_TRY(_scene.mesh.streams[0]->write(w.horizon.data(), bytes, base * sizeof(TerrainWindow::Vertex)));
         w.bytes += bytes;
         w.horizonDirty[_frameIndex] = false;
+    }
+    if (w.forestDirty[_frameIndex])
+    {
+        const auto base = _scene.firstPageVertex + w.pages.size() * _scene.pageVertices + w.horizon.size();
+        const auto bytes = w.forestVertices.size() * sizeof(TerrainWindow::Vertex);
+        EX_TRY(_scene.mesh.streams[0]->write(w.forestVertices.data(), bytes, base * sizeof(TerrainWindow::Vertex)));
+        w.bytes += bytes;
+        w.forestDirty[_frameIndex] = false;
     }
     return {};
 }

@@ -50,7 +50,37 @@ void main()
     bool impostor = (t.materialIndex & 0x80000000u) != 0u;
     uint tile = (t.materialIndex >> 24) & 15u;
     vec3 facing = vec3(0);
-    if (impostor)
+    // A forest batch has one transform per patch. Each quad stores its
+    // centre, two signed half extents and the original tree's yaw.
+    bool forest = t.bend.w == 0.0 && t.bend.z == 2.0;
+    vec2 corner = coordinates;
+    int coverage = 0;
+    if (forest)
+    {
+        vec2 extent = unpackHalf2x16(floatBitsToUint(coordinates.x));
+        corner = step(vec2(0), extent);
+        float c = cos(coordinates.y), s = sin(coordinates.y);
+        mat3 rotation = mat3(vec3(c, 0, -s), vec3(0, 1, 0), vec3(s, 0, c));
+        vec3 direction = eye - (t.world * vec4(position, 1)).xyz;
+#if defined(SHADOW_PASS) && !defined(CAMERA_DEPTH)
+        // Orthographic light direction. Shadow caches are independent of the camera.
+        direction = -vec3(lightVP[0].z, lightVP[1].z, lightVP[2].z);
+#else
+        // At the nearest possible outer edge all trees have faded out.
+        float fade = smoothstep(15.0, 19.9, length(direction.xz));
+        int rank = int(round(64.0 * (1.0 - fade)));
+        if (rank == 0)
+            extent = vec2(0);
+        else if (rank < 64)
+            coverage = rank;
+#endif
+        vec3 scale = max(vec3(abs(extent.x), abs(extent.y), abs(extent.x)), vec3(.0001));
+        tile = groveTile((transpose(rotation) * direction) / scale);
+        mat3 basis = groveFrame(tile);
+        local += rotation * (scale * (basis * vec3(sign(extent), 0)));
+        facing = rotation * (basis[2] / scale);
+    }
+    else if (impostor)
     {
         mat3 basis = groveFrame(tile);
         local = vec3(0, position.z, 0) + basis * vec3(position.xy, 0);
@@ -78,21 +108,21 @@ void main()
         displacement = windDisplacement(p.xyz, vec4(field, positionStep.x), 1.0);
         p.xyz += displacement * (height * height);
     }
-    lodMask = int(t.normalY.w);
+    lodMask = forest ? coverage : int(t.normalY.w);
     mirrored = t.normalX.w < 0.0 ? 1u : 0u;
 #ifdef GLTF_BINDLESS
     materialIndex = impostor ? (t.materialIndex & 0x00ffffffu) : t.materialIndex;
 #endif
     // Morph vertices repurpose UV for heights. The terrain spans [-2, 2] in XZ.
     uv = morph ? position.xz * .25 + .5 : coordinates;
-    if (impostor)
-        uv = (coordinates + vec2(tile % 4u, tile / 4u)) * .25;
+    if (impostor || forest)
+        uv = (corner + vec2(tile % 4u, tile / 4u)) * .25;
 #if defined(SHADOW_PASS) && !defined(CAMERA_DEPTH)
     gl_Position = lightVP * p;
 #else
 #ifndef CAMERA_DEPTH
     world = p.xyz;
-    vec3 n = impostor ? facing : normal;
+    vec3 n = impostor || forest ? facing : normal;
     if (morph)
         n = mat3(terrainNormal(normal.x), terrainNormal(normal.y), terrainNormal(normal.z)) *
             terrainWeights(t.bend.x);

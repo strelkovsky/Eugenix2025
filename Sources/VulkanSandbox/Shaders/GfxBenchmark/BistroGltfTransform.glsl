@@ -34,3 +34,20 @@ mat3 groveFrame(uint index)
     vec3 right = index >= 14u ? vec3(1, 0, 0) : vec3(cos(angle), 0, -sin(angle));
     return mat3(right, cross(front, right), front);
 }
+
+// Shared by individually culled trees and the batched distant forest.
+uint groveTile(vec3 local)
+{
+    uint best = 0;
+    float score = -1.0;
+    for (uint i = 0; i < 16; ++i)
+    {
+        float facing = dot(local, groveFrame(i)[2]);
+        if (facing > score)
+        {
+            score = facing;
+            best = i;
+        }
+    }
+    return best;
+}

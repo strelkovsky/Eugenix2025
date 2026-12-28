@@ -114,6 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t first, count;
             Math::BoundingBox bounds;
             Geometry::MeshLods lods{};
+            bool forest{};
             uint32_t impostorMaterial = UINT32_MAX;
             uint32_t morphIndices{}; // Common refinement immediately after LOD2.
         };
@@ -164,6 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
         HeightField::Shading groundShading, submittedGroundShading;
         std::array<Texture*, 2> groundMaps{};
         float impostorPixels{};
+        uint32_t forestTree{};
         bool showGroundLod{};
         struct GroundPage
         {
@@ -213,6 +215,11 @@ namespace Eugenix::Vulkan::Tutorial
         Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
         {
             auto t = transforms[node];
+            if (ranges[meshIndex].forest)
+            {
+                t.bend = vec4(0, 0, 2, 0); // Batched canopy vertices, no per-tree graph transforms.
+                return t;
+            }
             if (wind.active() && !isGround(meshIndex) && bends(material, meshIndex))
             {
                 const auto& box = ranges[meshIndex].bounds;

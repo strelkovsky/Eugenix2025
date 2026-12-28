@@ -11,6 +11,11 @@ namespace Eugenix::Vulkan::Tutorial
         Imaging::ImageData splat, detail;
         float height = 1.f;
         bool showLod{}, clearing{}, streaming{}, horizon{};
+        bool forest{};
+        static constexpr int forestRadius = 5, forestSide = forestRadius * 2 + 1;
+        static constexpr int forestPatches = forestSide * forestSide - 9;
+        uint32_t forestMesh = UINT32_MAX;
+        size_t forestNode{};
         size_t horizonNode{};
         uint32_t horizonMesh = UINT32_MAX;
         uint32_t streamSeed = 17;
@@ -411,15 +416,35 @@ namespace Eugenix::Vulkan::Tutorial
             maps.splat = splat.pixels.empty() ? nullptr : &splat;
             maps.detail = &detail;
             maps.horizonMesh = horizonMesh;
+            maps.forestMesh = forestMesh;
+            maps.forestCount = forest ? forestPatches : 0;
             maps.pageCount = streaming ? uint32_t(pageNodes.size()) : 1u;
             if (grove)
                 maps.grove = &*grove;
             return maps;
         }
 
+        uint32_t pageSeed(glm::ivec2 cell) const
+        {
+            return GrassPatch::scatter(uint32_t(cell.x) * 65537u + uint32_t(cell.y) + streamSeed);
+        }
+
+        // Tree sites lie exactly on LOD2 vertices. Reconstruct the lower
+        // triangle used by HeightField::sample without building a 129x129 grid.
+        vec3 forestGround(glm::ivec2 cell, vec2 p) const
+        {
+            const vec2 origin = vec2(cell) * (2.f * HeightField::extent);
+            const auto h = [&](vec2 q) { return streamHeight(origin + q, q, sourceHeight.get()); };
+            constexpr float step = 1.f / HeightField::scale;
+            const auto y = h(p);
+            return {y, (h(p + vec2(step, 0)) - y) * HeightField::scale,
+                       (h(p + vec2(0, step)) - y) * HeightField::scale};
+        }
+
         // The coarsest grid keeps every fourth vertex at its original elevation,
         // even during morphing. Randomise the visit order, never the root position.
-        template<class Place> void scatterGrove(uint32_t variation, Place place)
+        template<class Place> void scatterGrove(uint32_t variation, Place place,
+                                                std::optional<glm::ivec2> distant = std::nullopt)
         {
             constexpr uint32_t side = HeightField::cells / 4 - 1;
             std::array<uint32_t, side * side> sites;
@@ -441,7 +466,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (species.planted == species.limit)
                         break;
                     const vec2 p = vec2(1 + id % side, 1 + id / side) * (4.f / HeightField::scale) - HeightField::extent;
-                    const auto ground = field->sample(p);
+                    const vec3 ground = distant ? forestGround(*distant, p) : vec3(field->sample(p));
                     const auto key = seed + id + (tree ? 1721u : 3911u);
                     const float slope = ground.y * ground.y + ground.z * ground.z;
                     if (slope > (tree ? .49f : .81f) || planting(p) <= Grove::random01(key))
@@ -465,7 +490,8 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             };
             plant(grove->trees, true);
-            plant(grove->bushes, false);
+            if (!distant)
+                plant(grove->bushes, false);
         }
 
         void plantGrove(Assets::Gltf::Scene& scene, size_t parent)
@@ -588,6 +614,28 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.instances.push_back({horizonNode, horizonMesh, material});
                 scene.nodes.push_back({"Terrain horizon", std::nullopt, mat4(1), mat4(1)});
                 scene.meshes.push_back(TerrainHorizon::topology());
+            }
+
+            if (forest)
+            {
+                // Reserve one immutable index range per distant patch. The
+                // tree atlas material is assigned after the viewer bakes it.
+                forestMesh = uint32_t(scene.meshes.size());
+                forestNode = scene.nodes.size();
+                Geometry::MeshData patch;
+                for (uint32_t j = 0; j < grove->trees.limit; ++j)
+                {
+                    const uint32_t k = j * 4;
+                    for (int i = 0; i < 4; ++i)
+                        patch.vertices.push_back({{float(i % 2), float(i / 2), 0}, vec3(0, 0, 1), {}, {}});
+                    patch.indices.insert(patch.indices.end(), {k, k + 1, k + 2, k + 2, k + 1, k + 3});
+                }
+                for (int i = 0; i < forestPatches; ++i)
+                {
+                    scene.instances.push_back({scene.nodes.size(), scene.meshes.size(), material});
+                    scene.nodes.push_back({"Forest patch", std::nullopt, mat4(1), mat4(1)});
+                    scene.meshes.push_back(patch);
+                }
             }
 
             if (grass)

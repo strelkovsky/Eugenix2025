@@ -111,6 +111,11 @@ namespace Eugenix::Vulkan::Tutorial
             _grass = options.grass;
             _terrain = options.terrain;
             const bool grove = _terrain && _terrain->grove;
+            if (_terrain && _terrain->forest)
+            {
+                _terrain->forest = grove && _terrain->grove->trees.limit != 0;
+                _requestSmooth |= _terrain->forest;
+            }
             if ((grove || (_terrain && _terrain->streaming)) && !options.lodPixels)
             {
                 _lod = true;
@@ -427,6 +432,14 @@ namespace Eugenix::Vulkan::Tutorial
                 };
                 EX_TRY(loadPlant(grove.trees, true));
                 EX_TRY(loadPlant(grove.bushes, false));
+                if (_terrain->forest)
+                {
+                    _scene.forestTree = grove.trees.material + 1;
+                    const auto atlas = _scene.ranges[grove.trees.mesh].impostorMaterial;
+                    for (auto& object : _scene.objects)
+                        if (_scene.ranges[object.mesh].forest)
+                            object.material = atlas;
+                }
             }
             if (_grass || _panels.foliage || _foliageMaterial >= 0 || (_terrain && _terrain->grove))
                 std::printf("glTF foliage | imported %d | gallery %d | transmission %.3f | thickness %.3f\n",
@@ -1525,6 +1538,9 @@ namespace Eugenix::Vulkan::Tutorial
                                     w.center.x, w.center.y, w.pages.size(), w.loaded, w.prefetched);
                         ImGui::Text("New %u   Retained %zu   Upload %u pages (%.2f MiB)",
                                     w.replaced, w.pages.size() - w.replaced, w.uploads, w.bytes / 1048576.0);
+                        if (_terrain->forest)
+                            ImGui::Text("Forest   %u trees   %u / %d patches   %u rebuilt",
+                                        w.forestTrees, w.forestVisible, Terrain::forestPatches, w.forestBuilt);
                         if (_terrain->horizon)
                         {
                             ImGui::Text("Horizon   %.0f units   %zu triangles", TerrainHorizon::outer, w.horizonIndices.size() / 3);

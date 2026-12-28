@@ -239,7 +239,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
-        streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon", "--distance-fog"))
+        streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon", "--distance-fog", "--forest"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1469,6 +1469,47 @@ def terrain_image(folder, name, w, h, pixels):
     target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, color, 0, 0, 0))
                        + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
     return target
+
+
+def check_forest(exe, folder):
+    path = fixture(folder, "forest.gltf")
+    static, travel = folder / "overview.cam", folder / "forest.cam"
+    start = "0 2.7 0 -90 -13 0"
+    static.write_text(f"EugenixCamera 1 84 2\n0 {start} 1\n2 {start} 0\n")
+    travel.write_text(f"EugenixCamera 1 84 6\n0 {start} 1\n.08 4 3 0 -90 -15 0 1\n"
+                      ".16 8 3 -4 -90 -15 0 1\n.24 -36 6 24 -90 -15 0 1\n"
+                      f".32 {start} 1\n2 {start} 0\n")
+    bare = terrain_image(folder, "bare", 2, 2, [0, 0, 255] * 4)
+    height = terrain_image(folder, "ridge", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
+
+    def shot(name, *args, view=static, forest=True, expected=(), trees=12):
+        patches = 112 if forest and trees else 0
+        setting = ("--forest",) if forest else ("--terrain-horizon", "--impostors")
+        return render(exe, path, meshes=578 + int(trees > 0) + patches, instances=579 + trees * 9 + patches,
+                      materials=2 + 2 * int(trees > 0), frame=27, variant="-" + name,
+                      ssr_cuts=5 if view == travel else 1, expected=expected,
+                      options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
+                               "--bush-count", "0", *setting, *args))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"forest-diff-{name}.png", 0, 15)["changed"]
+
+    flat = ("--terrain-height", "0", "--lod-pixels", "0")
+    count = "glTF forest | patches 112/112 | trees 1344 | rebuilt 112 | matched 0"
+    ref = shot("flat", *flat, expected=(count,))
+    if delta(ref, shot("near", *flat, forest=False), "visible") < 1000:
+        raise RuntimeError("The distant forest did not affect the rendered terrain")
+    back = shot("return", *flat, view=travel, expected=(count, "rebuilt 11 | matched 3", "rebuilt 21 | matched 5"))
+    if delta(ref, back, "return"):
+        raise RuntimeError("Different forest after returning to the same viewpoint")
+    shot("bare", "--splatmap", bare, expected=("glTF forest | patches 0/112 | trees 0",))
+    shot("cpu", *flat, "--cpu-culling", expected=(count,))
+    shot("disabled", "--terrain-height", "0", trees=0)
+    opts = ("--heightmap", height, "--wind", "--temporal-hiz", "--taa", "--csm", "--frames-in-flight")
+    one = shot("one", *opts, "1", view=travel)
+    two = shot("two", *opts, "2", view=travel)
+    if delta(one, two, "rotation"):
+        raise RuntimeError("Forest changed with frames in flight")
 
 
 def check_terrain_horizon(exe, folder):
@@ -2803,6 +2844,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--forest"]:
+            check_forest(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--terrain-horizon"]:
             check_terrain_horizon(exe, folder)
             sys.exit(0)

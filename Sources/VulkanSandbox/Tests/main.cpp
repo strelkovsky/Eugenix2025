@@ -413,7 +413,7 @@ int main(int argc, char** argv)
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
-            key == "--grove" || key == "--impostors" ||
+            key == "--grove" || key == "--impostors" || key == "--forest" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -448,13 +448,15 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
-            if (key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon")
+            if (key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" ||
+                key == "--terrain-horizon" || key == "--forest")
             {
                 auto& viewer = TestRunner::viewer;
                 if (!viewer.terrain)
                     viewer.terrain.emplace();
                 auto& terrain = *viewer.terrain;
-                if (key == "--terrain-horizon" && !terrain.horizon)
+                terrain.forest |= key == "--forest";
+                if ((key == "--terrain-horizon" || terrain.forest) && !terrain.horizon)
                 {
                     terrain.horizon = true;
                     terrain.shading.distanceFog = .06f;
@@ -467,7 +469,7 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
-            if (key == "--impostors")
+            if (key == "--impostors" || key == "--forest")
             {
                 auto& grove = TestRunner::viewer.enableGrove();
                 if (grove.impostorPixels == 0.f)

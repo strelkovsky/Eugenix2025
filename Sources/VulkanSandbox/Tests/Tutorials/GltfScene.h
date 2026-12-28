@@ -213,6 +213,11 @@ namespace Eugenix::Vulkan::Tutorial
             // full-resolution inner edge. Generic simplification breaks it.
             if (ground && id == ground->horizonMesh)
                 continue;
+            if (ground && id >= ground->forestMesh && id - ground->forestMesh < ground->forestCount)
+            {
+                scene.ranges.back().forest = true;
+                continue;
+            }
             if (scene.isGround(id) || plant)
             {
                 const auto& chunk = plant ? plant->levels : ground->chunks[(id - ground->mesh) % HeightField::chunkCount];

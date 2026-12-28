@@ -21,6 +21,11 @@ uint selectLod(Batch batch, Transform t, uint previous, float band)
     if (batch.lodIndices.y == 0)
         return 0;
 
+    // A detailed page never retires closer than four units. Finish the
+    // usual complementary mesh/atlas fade before handing trees to a patch.
+    if (forestTree != 0u && batch.materialIndex + 1u == forestTree && batch.lodErrors.w < 0.0 &&
+        distance(eyeLod.xz, t.world[3].xz) >= (previous == 2u ? 3.2 : 3.6))
+        return 2u;
     mat3 m = mat3(t.world);
     vec3 extents = mat3(abs(m[0]), abs(m[1]), abs(m[2])) * (batch.extents + windPadding(t));
     vec3 delta = abs(eyeLod.xyz - (t.world * batch.center).xyz) - extents;

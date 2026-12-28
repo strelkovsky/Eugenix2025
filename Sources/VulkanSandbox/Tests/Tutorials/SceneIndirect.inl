@@ -176,7 +176,7 @@ static Result<> buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* py
 }
 
 // Camera-only depth. The material table and alpha test are identical to the shadow pass.
-Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rasterVP,
+Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rasterVP, vec3 eye,
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
@@ -189,6 +189,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
     app.select(scene.mesh);
     app.begin({}, scene.occlusion.depth);
     cameraDepth.params.vp = rasterVP;
+    cameraDepth.params.eye = eye;
     cameraDepth.params.positionStep = scene.windTimes();
     cameraDepth.program.usesTextureTable = true;
     app.use(cameraDepth);
@@ -433,6 +434,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         vec4 limits; // XYZ world-space tolerances, W number of shadow tiles.
         std::array<glm::uvec4, 7> jobs; // Camera and up to three dynamic/static pairs.
         float impostorRatio{};
+        uint32_t forestTree{};
     };
     static_assert(sizeof(Cull) == 640 && offsetof(Cull, limits) == 496);
     Cull params{{}, queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
@@ -444,6 +446,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     params.limits.w = float(state.tileCount);
     if (view.focalPixels > 0.f)
         params.impostorRatio = scene.impostorPixels / view.focalPixels;
+    params.forestTree = scene.forestTree;
     params.jobs[0] = {1, 1, 0, 0};
     uint32_t viewsToCull = 1;
     for (uint32_t i = 0; i < state.tileCount; ++i)
@@ -526,7 +529,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     if (scene.stats.bindless)
     {
         if (scene.stats.hiZ && !temporal)
-            EX_TRY(filterOccluded(app, scene, rasterVP, gpu.constants));
+            EX_TRY(filterOccluded(app, scene, rasterVP, view.eye, gpu.constants));
 
         const auto views = state.split || state.tileCount > 1 ? slices : temporal ? 3u : 2u;
         const auto bytes = views * count * sizeof(VkDrawIndexedIndirectCommand);

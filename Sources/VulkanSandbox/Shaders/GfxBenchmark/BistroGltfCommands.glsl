@@ -27,6 +27,7 @@ layout(std140, binding = 0) uniform Cull
     vec4 limits;  // XYZ shadow LOD limits, W tile count.
     uvec4 jobs[7]; // Command list, logical view, tile, static pass.
     float impostorRatio; // Maximum projected size divided by the camera focal length.
+    uint forestTree; // One-based near tree material, zero without a forest.
 };
 
 // An oblique projection of the canopy can extend beyond its rest AABB.
