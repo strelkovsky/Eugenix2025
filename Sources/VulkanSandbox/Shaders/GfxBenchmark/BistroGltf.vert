@@ -35,14 +35,28 @@ layout(location = 1) out vec3 geometric;
 layout(location = 2) out vec2 uv;
 #endif
 
+vec3 terrainNormal(float encoded)
+{
+    uvec3 rgb = (uvec3(uint(encoded)) >> uvec3(0, 8, 16)) & 255u;
+    return (vec3(rgb) - 127.0) / 127.0;
+}
+
 void main()
 {
     Transform t = transforms[gl_InstanceIndex];
-    precise vec4 p = t.world * vec4(position, 1.0);
+    bool morph = t.bend.w == 0.0 && t.bend.z == 1.0;
+    vec3 local = position;
+    vec3 heights = vec3(position.y, coordinates);
+    // Every border vertex has identical stored heights. Pass its original Y
+    // through bit for bit, even when adjacent chunks have unrelated phases.
+    bool displace = morph && any(notEqual(heights, heights.xxx));
+    if (displace)
+        local.y = dot(heights, terrainWeights(t.bend.x));
+    precise vec4 p = t.world * vec4(local, 1.0);
     // glTF uses unpacked positions. positionStep.xy carries the two submitted wind times.
     bool grass = t.bend.w < 0.0;
-    bool bending = any(notEqual(t.bend.xy, vec2(0)));
-    float height = clamp((position.y - t.bend.z) * abs(t.bend.w), 0.0, 1.0);
+    bool bending = !morph && any(notEqual(t.bend.xy, vec2(0)));
+    float height = clamp((position.y - (grass ? 0.0 : t.bend.z)) * abs(t.bend.w), 0.0, 1.0);
 #ifdef GLTF_MOTION
     precise vec4 rest = p;
 #endif
@@ -59,13 +73,19 @@ void main()
 #ifdef GLTF_BINDLESS
     materialIndex = t.materialIndex;
 #endif
-    uv = coordinates;
+    // Morph vertices repurpose UV for heights. The terrain spans [-2, 2] in XZ.
+    uv = morph ? position.xz * .25 + .5 : coordinates;
 #if defined(SHADOW_PASS) && !defined(CAMERA_DEPTH)
     gl_Position = lightVP * p;
 #else
 #ifndef CAMERA_DEPTH
     world = p.xyz;
-    geometric = normalize(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * normal);
+    vec3 n = normal;
+    if (morph)
+        n = mat3(terrainNormal(normal.x), terrainNormal(normal.y), terrainNormal(normal.z)) *
+            terrainWeights(t.bend.x);
+    vec3 transformed = mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * n;
+    geometric = morph ? transformed : normalize(transformed);
     if (bending)
     {
         // Inverse transpose of the height-dependent bend, treating the local gust as constant.
@@ -80,13 +100,18 @@ void main()
     // Grass shares one previous * inverse(current) matrix per patch. Applying
     // it to the undeformed world point keeps each generated root stationary.
     mat4 previous = previousWorld[node];
-    precise vec4 old = previous * (grass ? rest : vec4(position, 1.0));
+    if (displace)
+        local.y = dot(heights, terrainWeights(t.bend.y));
+    if (grass)
+        rest.xyz += t.world[1].xyz * t.bend.z;
+    precise vec4 old = previous * (grass ? rest : vec4(local, 1.0));
     if (bending && old.w != 0.0)
         old.xyz += windDisplacement(old.xyz, vec4(field, positionStep.y), 1.0) * (height * height);
     // In the forward motion variant the inverseVP slot holds the previous VP.
     previousClip = inverseVP * old;
     currentXYW = gl_Position.xyw;
     bool moved = grass ? previous != mat4(1) : previous != t.world;
+    moved = moved || (morph && t.bend.x != t.bend.y) || (grass && t.bend.z != 0.0);
     movingNode = moved || (bending && positionStep.x != positionStep.y) ? 1u : 0u;
 #endif
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);

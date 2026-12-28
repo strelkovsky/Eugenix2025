@@ -89,7 +89,7 @@ void buildBatches(InstancedScene& scene)
         gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, material,
                                {first, count, range.first, range.count},
                                {one.first, one.count, two.first, two.count},
-                               {one.error, two.error, scene.isGround(mesh) ? 1.f : 0.f, 0}});
+                               {one.error, two.error, scene.isGround(mesh) ? 1.f : 0.f, float(range.morphIndices)}});
     };
 
     // A dense prefix indexed by (chunk, terrain node) lets scatter locate its
@@ -616,8 +616,13 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                     stats.levels[i % stats.lodStride()] += copies - extra;
                     if (i / stats.lodStride() < gpu.groundBatches)
                     {
-                        stats.groundLevels[i % stats.lodStride()] += copies;
-                        stats.groundTriangles += copies * (source[passIndex * count + i].indexCount / 3);
+                        const auto& draw = source[passIndex * count + i];
+                        const auto& batch = gpu.batches[i / stats.lodStride()];
+                        if (draw.firstIndex == batch.lodIndices.z + batch.lodIndices.w)
+                            stats.groundMorphs += copies;
+                        else
+                            stats.groundLevels[i % stats.lodStride()] += copies;
+                        stats.groundTriangles += copies * (draw.indexCount / 3);
                     }
                     if (i / stats.lodStride() >= gpu.firstGrassBatch)
                         stats.grassLevels[i % stats.lodStride()] += copies - extra;

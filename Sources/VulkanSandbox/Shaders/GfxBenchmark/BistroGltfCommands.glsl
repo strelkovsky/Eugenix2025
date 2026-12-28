@@ -5,7 +5,7 @@ struct Batch
     uint materialIndex;
     uvec4 range; // first candidate, candidate count, first index, index count
     uvec4 lodIndices; // (first, count) for each simplified level
-    vec4 lodErrors;  // xy: local-space errors
+    vec4 lodErrors;  // xy: local-space errors, z: terrain, w: transition index count
 };
 
 struct Command

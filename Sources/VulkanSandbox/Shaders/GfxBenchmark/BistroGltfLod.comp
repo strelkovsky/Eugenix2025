@@ -15,6 +15,14 @@ layout(std430, binding = 1) buffer Stream { Transform candidates[]; };
 layout(std430, binding = 2) readonly buffer Groups { Batch batches[]; };
 layout(std430, binding = 3) buffer LodHistory { Transition history[]; };
 
+// Ground history uses phase as a continuous LOD coordinate. It can reverse
+// at any point without changing the surface, even on a two-level jump.
+float terrainPhase(float level)
+{
+    float f = fract(level);
+    return floor(level) + f * f * (3.0 - 2.0 * f);
+}
+
 void main()
 {
     // Ground runs first so scatter can read a single, stable level per chunk.
@@ -36,9 +44,25 @@ void main()
             state = history[index];
         bool reset = state.phase < 0.0;
         uint desired = selectLod(batch, t, state.target, reset ? 0.0 : hysteresis);
-        // Dithered copies of a heightfield can leave holes at silhouettes.
-        // Keep hysteresis, but switch the surface and its vegetation atomically.
-        if (reset || fadeStep >= 1.0 || batch.lodErrors.z != 0.0)
+        if (batch.lodErrors.z != 0.0)
+        {
+            float goal = float(desired);
+            float previous = reset || fadeStep >= 1.0 ? goal : state.phase;
+            float current = previous + clamp(goal - previous, -fadeStep, fadeStep);
+            if (abs(current - goal) < 1e-5)
+                current = goal;
+            history[index] = Transition(desired, desired, current);
+
+            // Include the arrival frame so motion vectors still have the old height.
+            // One draw in slot zero, never two complementary dither masks.
+            bool morph = current != previous || current != goal;
+            uint level = morph ? 0u : desired;
+            candidates[first + index].materialIndex = (t.materialIndex & dynamicCaster) | level | (level << 2);
+            if (morph)
+                candidates[first + index].bend = vec4(terrainPhase(current), terrainPhase(previous), 1.0, 0.0);
+            continue;
+        }
+        if (reset || fadeStep >= 1.0)
             state = Transition(desired, desired, 1.0);
         else
         {

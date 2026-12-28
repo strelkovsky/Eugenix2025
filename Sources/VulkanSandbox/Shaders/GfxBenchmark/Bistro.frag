@@ -399,7 +399,9 @@ void main()
         const vec3 levels[3] = vec3[](vec3(.04, .68, .25), vec3(.96, .44, .04), vec3(.09, .27, .96));
         vec2 edge = abs(fract(uv * 8.0 + .5) - .5);
         vec2 grid = smoothstep(vec2(0), max(fwidth(uv) * 12.0, vec2(.0001)), edge);
-        radiance.rgb = mix(radiance.rgb, levels[lodMask - 128], .72) * mix(.2, 1.0, min(grid.x, grid.y));
+        float level = lodMask >= 256 ? float(lodMask - 256) / 1024.0 : float(lodMask - 128);
+        vec3 tint = mix(levels[int(level)], levels[min(int(level) + 1, 2)], fract(level));
+        radiance.rgb = mix(radiance.rgb, tint, .72) * mix(.2, 1.0, min(grid.x, grid.y));
     }
     // Keep HDR coverage for compositing the sky in the presentation pass.
     if (gltf.flags.z != 0u)

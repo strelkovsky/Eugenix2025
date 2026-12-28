@@ -240,12 +240,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         if "GPU supported 1" in log:
             expected += gpu_expected
         if "--terrain" in options or "--heightmap" in options:
-            match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+)", log)
+            match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
                 raise RuntimeError(f"Missing terrain statistics ({variant})")
-            fine, mid, low, triangles = map(int, match.groups())
+            fine, mid, low, triangles, morph = map(int, match.groups())
             limit = 576 if "--grid" in options else 64
-            if fine + mid + low > limit or triangles != fine*512 + mid*288 + low*112:
+            if fine + mid + low + morph > limit or triangles != fine*512 + mid*288 + low*112 + morph*928:
                 raise RuntimeError(f"Inconsistent terrain counts ({variant}): {match.group()}")
             if variant == "-mixed" and "GPU supported 1" in log and not (mid and (fine or low)):
                 raise RuntimeError(f"Expected mixed terrain detail: {match.group()}")
@@ -1475,12 +1475,12 @@ def check_terrain(exe, folder):
     ramp = image("red ramp", 3, 2, [0, 128, 255] * 2)
     saddle = image("saddle", 2, 2, [255, 0, 0, 255])
 
-    def shot(name, *args, source=ramp, grass=True, expected=(), gpu_expected=(), view=camera):
+    def shot(name, *args, source=ramp, grass=True, expected=(), gpu_expected=(), view=camera, frame=18):
         ground = ("--heightmap", source) if source else ("--terrain",)
         plants = ("--grass-density", "9") if grass else ()
         kind = "heightmap" if source else "hills"
         return render(exe, path, meshes=65 + grass, instances=66 + grass, materials=2 + grass,
-                      frame=18, variant="-" + name, gpu_expected=gpu_expected,
+                      frame=frame, variant="-" + name, gpu_expected=gpu_expected,
                       options=(*ground, *plants, "--camera-play", view, "--fps", "60", *args),
                       expected=(f"glTF terrain | {kind} | 129x129 | triangles 32768", *expected))
 
@@ -1504,6 +1504,38 @@ def check_terrain(exe, folder):
                    grass=False, view=overview, gpu_expected=coarse)
     if delta(low, overlay, "overlay")["changed"] < 1000:
         raise RuntimeError("Missing terrain LOD overlay")
+
+    # Cross multiple LOD boundaries, then hold exactly the same camera pose.
+    jump = folder / "jump.cam"
+
+    def move(cut=0):
+        jump.write_text("EugenixCamera 1 84 4\n0 0 .28 1.15 -90 -19 0 1\n.06 0 .28 1.15 -90 -19 0 0\n"
+                        f".075 0 4 5 -90 -38 0 {cut}\n2 0 4 5 -90 -38 0 0\n")
+
+    def transition(tag, *flags, frame=9, smooth=True, grass=False, active=True):
+        expected = ("glTF terrain morph | chunks ",) if active and smooth else ()
+        options = ("--lod-smooth",) if smooth else ()
+        if not grass:
+            options += ("--terrain-lod-view",)
+        return shot(tag, "--lod-pixels", "3", *options, *flags, source=None, grass=grass,
+                    view=jump, frame=frame, gpu_expected=expected)
+
+    move()
+    final = transition("discrete", smooth=False)
+    mid = transition("morph")
+    for mode in ("--hiz", "--temporal-hiz", "--no-bindless"):
+        if delta(mid, transition("morph" + mode, mode), mode)["changed"]:
+            raise RuntimeError(f"Different terrain transition with {mode}")
+    if delta(final, transition("settled", frame=34), "settled")["changed"]:
+        raise RuntimeError("Terrain failed to settle on the destination mesh")
+    wind = ("--wind", "--temporal-hiz", "--taa", "--frames-in-flight")
+    one = transition("grass-one", *wind, "1", grass=True)
+    two = transition("grass-two", *wind, "2", grass=True)
+    if delta(one, two, "grass-morph")["changed"]:
+        raise RuntimeError("Grass reprojection during terrain morph depends on frame slot")
+    move(cut=1)
+    if delta(final, transition("cut", "--temporal-hiz", active=False), "cut")["changed"]:
+        raise RuntimeError("Camera cut retained terrain morph history")
 
     ground = shot("ground", grass=False)
     rejected = shot("steep", "--grass-slope", "10", expected=("height 1.00 | LOD 0/0/0",))

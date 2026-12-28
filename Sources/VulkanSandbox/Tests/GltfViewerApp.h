@@ -975,6 +975,11 @@ namespace Eugenix::Vulkan::Tutorial
                             stats.early, stats.late, stats.lateCommands);
                 _reportedLate = true;
             }
+            if (stats.feedback && stats.groundMorphs && !_reportedMorph)
+            {
+                std::printf("glTF terrain morph | chunks %u | triangles %u\n", stats.groundMorphs, stats.groundTriangles);
+                _reportedMorph = true;
+            }
             if (stats.feedback && stats.fading && !_reportedFade)
             {
                 std::printf("glTF fade | pairs %u | visible %u | targets %u/%u/%u | triangles %u\n",
@@ -987,9 +992,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_terrain)
                 {
                     const auto& levels = stats.groundLevels;
-                    std::printf("glTF chunks | %ux%u | LOD %u/%u/%u | triangles %u\n",
+                    std::printf("glTF chunks | %ux%u | LOD %u/%u/%u | triangles %u | morph %u\n",
                                 HeightField::across, HeightField::across, levels[0], levels[1], levels[2],
-                                stats.groundTriangles);
+                                stats.groundTriangles, stats.groundMorphs);
                 }
                 if (_grass)
                 {
@@ -1398,8 +1403,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_terrain)
                 {
                     const auto& levels = stats.groundLevels;
-                    ImGui::Text("Ground LOD %u / %u / %u   %u triangles", levels[0], levels[1], levels[2],
-                                stats.groundTriangles);
+                    ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
+                                levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);
                     ImGui::Checkbox("Terrain LOD view", &_scene.showGroundLod);
                     if (_scene.showGroundLod)
                         ImGui::TextDisabled("Green 0   Amber 1   Blue 2");
@@ -1460,11 +1465,15 @@ namespace Eugenix::Vulkan::Tutorial
                     if (transitions.enabled)
                     {
                         ImGui::SameLine();
-                        ImGui::Text("Fading %u", stats.fading);
+                        if (_terrain)
+                            ImGui::Text("Morph %u   Fading %u", stats.groundMorphs, stats.fading);
+                        else
+                            ImGui::Text("Fading %u", stats.fading);
                         float percent = transitions.hysteresis * 100.f;
                         if (ImGui::SliderFloat("Hysteresis", &percent, 0.f, 50.f, "%.0f%%", ImGuiSliderFlags_AlwaysClamp))
                             transitions.hysteresis = percent * .01f;
-                        ImGui::SliderFloat("Fade", &transitions.durationMs, 0.f, 500.f, "%.0f ms",
+                        ImGui::SliderFloat(_terrain ? "Duration per LOD" : "Fade", &transitions.durationMs,
+                                           0.f, 500.f, "%.0f ms",
                                            ImGuiSliderFlags_AlwaysClamp);
                     }
                 }
@@ -1970,7 +1979,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool _grid{}, _spin{}, _cpuCulling{}, _noBindless{}, _requestHiZ{}, _requestTemporal{}, _reported{}, _reportedLate{};
-        bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{};
+        bool _lod{}, _requestSmooth{}, _shadowLod{}, _reportedFade{}, _reportedMorph{};
         bool _requestCache{}, _requestSplit{}, _lastHit{};
         bool _csm{}, _csmView{}, _pcss{};
         float _pcssRadius{};

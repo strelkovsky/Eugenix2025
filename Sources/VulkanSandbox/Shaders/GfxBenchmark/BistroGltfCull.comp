@@ -42,6 +42,7 @@ bool intersects(Batch batch, Transform t, uint view)
 #include "BistroGltfLod.glsl"
 
 shared uint outgoing[3];
+shared uint morphGrid;
 
 void main()
 {
@@ -62,12 +63,32 @@ void main()
     else
         first += (shadowSlices() + (view - 1) * cameraSlices()) * config.x;
     bool track = fadeBase != 0 && view != 0;
+    bool ground = batch.lodErrors.z != 0.0;
     if (track)
     {
+        if (lane == 0)
+            morphGrid = 0;
         if (lane < 3)
             outgoing[lane] = 0;
         barrier();
     }
+    // Replicated terrain instances share a draw range. If one is moving,
+    // stationary LOD0 copies in the same batch evaluate the same grid at zero.
+    if (track && ground)
+    {
+        for (uint j = lane; j < batch.range.y; j += 64)
+        {
+#ifdef TEMPORAL
+            Transform terrain = instances[sourceOffset() + batch.range.x + j];
+#else
+            Transform terrain = candidates[batch.range.x + j];
+#endif
+            if (terrain.bend.z == 1.0)
+                atomicOr(morphGrid, 1u);
+        }
+        barrier();
+    }
+    bool useGrid = track && ground && morphGrid != 0;
     uint counts[3] = uint[3](0, 0, 0);
     for (uint base = 0; base < batch.range.y; base += 64)
     {
@@ -127,9 +148,13 @@ void main()
                 uint offset = staticPass ? batch.range.y - 1u - rank : rank;
                 uint target = first + i * config.x + offset;
                 t.materialIndex = batch.materialIndex;
-                // Values 128..130 are camera-only terrain diagnostics, outside the fade bits.
-                if (view != 0 && mode.z != 0 && batch.lodErrors.z != 0.0)
-                    t.normalY.w = float(128u + i);
+                if (ground)
+                {
+                    bool morph = useGrid && i == 0;
+                    t.bend = morph ? vec4(t.bend.xy, 1.0, 0.0) : vec4(0);
+                    if (view != 0 && mode.z != 0)
+                        t.normalY.w = morph ? 256.0 + round(t.bend.x * 1024.0) : float(128u + i);
+                }
                 // Sign fixes which side of the mask a level owns, even when the fade reverses.
                 // Bit 6 marks the outgoing copy for the optional Hi-Z statistics pass.
                 if (old != level)
@@ -153,6 +178,8 @@ void main()
         for (uint i = 0; i < stride; ++i)
         {
             uvec2 range = i == 0 ? batch.range.zw : i == 1 ? batch.lodIndices.xy : batch.lodIndices.zw;
+            if (i == 0 && useGrid)
+                range = uvec2(batch.lodIndices.z + batch.lodIndices.w, uint(batch.lodErrors.w));
             uint start = first + (i < slices ? i * config.x : 0u);
             if (staticPass && counts[i] != 0)
                 start += batch.range.y - counts[i];

@@ -23,11 +23,9 @@ layout(push_constant) uniform Grass
 #ifdef TERRAIN
 // Coarse cells are fans. Project the ray from the centre through the root onto
 // a side, then select that side's unit segment (shared along chunk borders).
-float groundHeight(vec2 p, uvec2 tile, float fineHeight)
+float groundHeight(vec2 p, uvec2 tile, float fineHeight, uint level)
 {
     uint n = uint(terrain.z);
-    uint chunk = (tile.y / chunks.z) * (n / chunks.z) + tile.x / chunks.z;
-    uint level = candidates[chunks.x + chunk * chunks.y].materialIndex & 3u;
     if (level == 0u)
         return fineHeight;
 
@@ -95,7 +93,17 @@ void main()
     precise vec2 delta = (f - float(upper)) / terrain.y;
     precise float ground = plane.x + delta.x * plane.y + delta.y * plane.z;
     // Cover, slope acceptance and blade orientation remain at full resolution.
-    elevation = groundHeight(p, tile, ground);
+    uint chunk = (tile.y / chunks.z) * (uint(terrain.z) / chunks.z) + tile.x / chunks.z;
+    Transform parent = candidates[chunks.x + chunk * chunks.y];
+    if (parent.bend.z == 1.0 && parent.bend.w == 0.0)
+    {
+        vec3 heights = vec3(ground, groundHeight(p, tile, ground, 1u), groundHeight(p, tile, ground, 2u));
+        elevation = dot(heights, terrainWeights(parent.bend.x));
+        float previous = dot(heights, terrainWeights(parent.bend.y));
+        t.bend.z = (previous - elevation) / height;
+    }
+    else
+        elevation = groundHeight(p, tile, ground, parent.materialIndex & 3u);
     // Shear the foot of the tuft onto the triangle while keeping growth vertical.
     up = vec3(-plane.y, 1, -plane.z);
     vec3 baseX = vec3(x.x, dot(x.xz, plane.yz), x.z);

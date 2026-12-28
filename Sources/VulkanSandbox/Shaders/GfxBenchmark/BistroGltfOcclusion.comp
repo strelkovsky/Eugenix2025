@@ -35,7 +35,7 @@ void main()
         if (keep)
         {
             visible[target] = candidates[index];
-            if (fadeBase != 0 && (uint(abs(candidates[index].normalY.w)) & 64u) != 0u)
+            if (fadeBase != 0 && batch.lodErrors.z == 0.0 && (uint(abs(candidates[index].normalY.w)) & 64u) != 0u)
                 atomicAdd(outgoing, 1u);
         }
     }

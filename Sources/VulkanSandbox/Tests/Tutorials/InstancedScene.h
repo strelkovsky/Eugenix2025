@@ -114,6 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t first, count;
             Math::BoundingBox bounds;
             Geometry::MeshLods lods{};
+            uint32_t morphIndices{}; // Common refinement immediately after LOD2.
         };
 
         struct Object
@@ -187,7 +188,8 @@ namespace Eugenix::Vulkan::Tutorial
         Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
         {
             auto t = transforms[node];
-            if (wind.active() && (material == uint32_t(wind.material) || meshIndex == grass.mesh))
+            if (wind.active() && !isGround(meshIndex) &&
+                (material == uint32_t(wind.material) || meshIndex == grass.mesh))
             {
                 const auto& box = ranges[meshIndex].bounds;
                 const float height = 2.f * box.extents.y;
@@ -199,7 +201,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
             // A negative reciprocal tags patch-relative motion, even on a still day.
             if (meshIndex == grass.mesh)
+            {
+                t.bend.z = 0.f; // Grass roots are at zero. Scatter uses Z for previous elevation.
                 t.bend.w = -.5f / ranges[meshIndex].bounds.extents.y;
+            }
             return t;
         }
 
@@ -259,7 +264,7 @@ namespace Eugenix::Vulkan::Tutorial
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
             std::array<uint32_t, 3> levels{}, shadowLevels{}, grassLevels{}, groundLevels{};
-            uint32_t groundTriangles{};
+            uint32_t groundTriangles{}, groundMorphs{};
 
             uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
             uint32_t shadowSlices() const { return shadowLimit > 0 ? 3u : 1u; }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SceneRenderer.h"
+#include "TerrainMorph.h"
 #include "Engine/Assets/StaticGltf.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -147,6 +148,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Pack each mesh exactly once. Its vertex positions, normals and bounds stay in local space.
         Geometry::MeshData data;
+        std::optional<TerrainMorph> morph;
         for (const auto& mesh : source.meshes)
         {
             if (mesh.indices.empty() || mesh.indices.size() % 3 ||
@@ -189,6 +191,13 @@ namespace Eugenix::Vulkan::Tutorial
                     for (auto index : level.indices)
                         data.indices.push_back(base + index);
                 }
+                if (!morph)
+                    morph.emplace(mesh, chunk);
+                const auto count = morph->append(data, mesh);
+                if (!count)
+                    return fail(ErrorKind::Asset, "Invalid terrain transition geometry");
+                scene.ranges.back().morphIndices = count;
+                scene.lodIndexCount += count;
                 continue;
             }
             if (scene.ranges.size() - 1 == scene.grass.mesh)
