@@ -403,7 +403,7 @@ int main(int argc, char** argv)
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
             key == "--physical-sky" || key == "--sky-no-disc" ||
-            key == "--auto-exposure" || key == "--exposure-trace" ||
+            key == "--auto-exposure" || key == "--exposure-trace" || key == "--drs-trace" ||
             key == "--bloom" || key == "--lens-effects" || key == "--bloom-view" ||
             key == "--dof" || key == "--dof-view" || key == "--bokeh-hex" || key == "--motion-blur" ||
             key == "--clouds" || key == "--cloud-no-shadows" ||
@@ -421,6 +421,7 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.exposure.automatic |= key == "--auto-exposure" || key == "--exposure-trace";
             TestRunner::viewer.traceExposure |= key == "--exposure-trace";
+            TestRunner::viewer.traceResolution |= key == "--drs-trace";
             auto& dof = TestRunner::viewer.dof;
             TestRunner::viewer.blur.shutter.enabled |= key == "--motion-blur";
             dof.enabled |= key == "--dof" || key == "--dof-view" || key == "--bokeh-hex";
@@ -850,6 +851,15 @@ int main(int argc, char** argv)
                 viewer.gtaoHistory = number;
             continue;
         }
+        if (key == "--drs")
+        {
+            if (!test || test->key != "84" || value.empty() || !TestRunner::viewer.drs.configure(value))
+            {
+                std::cerr << "Use 84 --drs off or a target FPS in [30, 360].\n";
+                return 2;
+            }
+            continue;
+        }
         if (key == "--tsr")
         {
             uint32_t scale{};
@@ -1011,6 +1021,20 @@ int main(int argc, char** argv)
     {
         std::cerr << "Physical sky replaces --ibl-hdr and follows --sun-azimuth instead of --ibl-yaw.\n";
         return 2;
+    }
+    if (TestRunner::viewer.traceResolution && !TestRunner::viewer.drs.enabled)
+    {
+        std::cerr << "Use --drs-trace with --drs and a target FPS.\n";
+        return 2;
+    }
+    if (TestRunner::viewer.drs.enabled)
+    {
+        if (TestRunner::viewer.tsrScale != 100)
+        {
+            std::cerr << "Choose either --drs or a fixed --tsr scale below 100.\n";
+            return 2;
+        }
+        TestRunner::viewer.taa = true;
     }
     if (TestRunner::viewer.volume.debug() &&
         (TestRunner::viewer.contactView || TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights ||

@@ -35,7 +35,9 @@ static void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedSce
     t.key = key;
 
     const auto size = app.color->extent;
-    const auto offset = taaJitter(static_cast<unsigned>(t.frames), app.cameraScaled());
+    // Keep the 16-phase kernel and display-space velocity at the native DRS level too.
+    t.reconstruct = taa.dynamicResolution || app.cameraScaled();
+    const auto offset = taaJitter(static_cast<unsigned>(t.frames), t.reconstruct);
     t.jitter = {offset[0] / size.width, offset[1] / size.height};
     for (int i = 0; i < 4; ++i)
     {
@@ -96,7 +98,7 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
     else
         app.begin({t.color[write], t.depth[write]});
     const char* shader = exportMotion ? "BistroGltfTSRMotion.frag" :
-                         app.cameraScaled() ? "BistroGltfTSR.frag" : "BistroGltfTAA.frag";
+                         t.reconstruct ? "BistroGltfTSR.frag" : "BistroGltfTAA.frag";
     auto result = app.fullscreen(shader, inputs);
     app.end();
     if (!result)

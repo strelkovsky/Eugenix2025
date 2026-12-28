@@ -268,6 +268,7 @@ namespace Eugenix::Vulkan::Tutorial
             MotionStream transforms;
             float historyWeight = .95f;
             float antiGhosting = .85f;
+            bool dynamicResolution{};
             struct Key
             {
                 const InstancedScene* scene;
@@ -287,6 +288,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 std::array<Texture*, 2> color{}, depth{};
                 Texture *motion{}, *displayMotion{};
+                bool reconstruct{};
                 mat4 previousVP{0.f};
                 vec2 jitter{}, previousJitter{};
                 std::optional<Key> key;
@@ -848,7 +850,7 @@ namespace Eugenix::Vulkan::Tutorial
                     depth = volume->targets.depth;
             }
 
-            const bool upscale = taa && app.cameraScaled();
+            const bool upscale = taa && taa->targets.reconstruct;
             const bool focus = dof && dof->active();
             if (focus)
                 dof->targets.motionDepth = upscale;

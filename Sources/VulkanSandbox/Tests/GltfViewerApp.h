@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GfxBenchmark/DynamicResolution.h"
 #include "Tutorials/GltfScene.h"
 #include "Tutorials/ProbeRoom.h"
 #include <glm/gtc/packing.hpp>
@@ -9,6 +10,7 @@ namespace Eugenix::Vulkan::Tutorial
     class GltfViewerApp final : public RasterLesson
     {
       public:
+        using Resolution = Bistro::DynamicResolution;
         using ProbeMode = SceneRenderer::ProbeMode;
         using VolumeView = SceneRenderer::VolumetricLighting::View;
         using SSRFilter = SceneRenderer::ScreenReflections::Filter;
@@ -24,6 +26,8 @@ namespace Eugenix::Vulkan::Tutorial
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             uint32_t tsrScale = 100;
+            Resolution drs;
+            bool traceResolution{};
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::MotionBlur::Settings blur;
             SceneRenderer::Bloom::Settings bloom;
@@ -82,6 +86,8 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.historyWeight = options.gtaoHistory.value_or(_ao.historyWeight);
             _taa = options.taa;
             _tsrScale = options.tsrScale;
+            _drs = options.drs;
+            _traceResolution = options.traceResolution;
             _taaWeights = options.taaWeights;
             _taaSharpness = options.taaSharpness;
             if (options.taaAntiGhosting)
@@ -239,20 +245,11 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        VkExtent2D cameraExtent() const override
-        {
-            // Diagnostics that bypass the temporal resolve need a native input.
-            if (!_taa || _tsrScale == 100 || maskView() || reflectionView() || (_csm && _csmView))
-                return extent;
-            const auto scaled = [this](uint32_t pixels)
-            {
-                return std::max(1u, (pixels * _tsrScale + 50u) / 100u);
-            };
-            return {scaled(extent.width), scaled(extent.height)};
-        }
+#include "GltfResolution.inl"
 
         Result<> resizeSample() override
         {
+            resetResolution();
             _meter.reset();
             if (cameraScaled())
                 std::printf("glTF TSR | %u%% | raster %ux%u | display %ux%u\n", _tsrScale,
@@ -294,8 +291,10 @@ namespace Eugenix::Vulkan::Tutorial
             _scene.invalidateShadowMap();
         }
 
-        void onFrameComplete(RenderStats&, std::span<const double>) override
+        void onFrameComplete(RenderStats& frame, std::span<const double>) override
         {
+            if (_drs.enabled)
+                completeResolution(frame);
             _meter.complete(_frameIndex, _traceExposure);
         }
 
@@ -465,6 +464,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawSample() override
         {
+            if (_drs.enabled)
+                EX_TRY(selectResolution());
+
             // Spin marks its subtree temporarily. Preserve explicit mobility on stop or selection change.
             if (_spinning && (!_spin || *_spinning != _selected))
             {
@@ -552,7 +554,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_antialiasing.targets.frames == 2)
             {
                 std::printf("glTF TAA | accumulating | Halton %d | shared SSR velocity %d\n",
-                            cameraScaled() ? 16 : 8, int(_ibl && _ssr));
+                            _antialiasing.targets.reconstruct ? 16 : 8, int(_ibl && _ssr));
                 std::printf("glTF TAA settings | sharpness %.3f | anti-ghost %.3f | history %.3f | weights %d\n",
                             _taaSharpness, _antialiasing.antiGhosting, _antialiasing.historyWeight, int(_taaWeights));
             }
@@ -1206,17 +1208,15 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TreePop();
                 }
                 ImGui::BeginDisabled(maskView() || (!_taa && !fits(_ssr, _gtao, _contacts, true)));
-                ImGui::Checkbox("Temporal anti-aliasing", &_taa);
+                if (ImGui::Checkbox("Temporal anti-aliasing", &_taa) && !_taa && _drs.enabled)
+                {
+                    _drs.enabled = false;
+                    targetsDirty = true;
+                }
                 ImGui::EndDisabled();
                 if (_taa)
                 {
-                    constexpr uint32_t scales[] = {100, 85, 75, 67};
-                    constexpr const char* labels[] = {"Native TAA", "TSR 85%", "TSR 75%", "TSR 67%"};
-                    int level = int(std::ranges::find(scales, _tsrScale) - scales);
-                    if (ImGui::Combo("Temporal resolution", &level, labels, IM_ARRAYSIZE(labels)))
-                        _tsrScale = scales[level];
-                    const auto size = cameraExtent();
-                    ImGui::TextDisabled("Raster %ux%u   Display %ux%u", size.width, size.height, extent.width, extent.height);
+                    resolutionControls();
                     ImGui::SliderFloat("TAA history weight", &_antialiasing.historyWeight, 0.f, .98f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("TAA anti-ghosting", &_antialiasing.antiGhosting, 0.f, 1.f, "%.2f",
@@ -1408,7 +1408,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             ImGui::End();
             const auto size = cameraExtent();
-            if (size.width != color->extent.width || size.height != color->extent.height)
+            if (!_drs.enabled && (size.width != color->extent.width || size.height != color->extent.height))
                 targetsDirty = true;
             if (changed)
                 EX_TRY(layoutGrid());

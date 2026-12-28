@@ -1418,6 +1418,57 @@ def mixed_fixture(folder):
     return path
 
 
+def check_drs(exe, folder):
+    path = mixed_fixture(folder)
+    camera = Path(__file__).parent / "Benchmark" / "GltfExposure.cam"
+    levels = (100, 85, 75, 67)
+    for slots, fps in ((1, 30), (2, 360)):
+        # Hardware speeds vary. Verify the decisions against the submitted frames
+        # rather than requiring a particular GPU to exceed the budget.
+        process = subprocess.run(
+            [exe, "84", "--scene", path.name, "--probe-room", "--spin", "--gtao", "--temporal-hiz",
+             "--dof", "--motion-blur", "--camera-play", camera, "--fps", "60", "--no-ui", "--frames", "124",
+             "--frames-in-flight", str(slots), "--drs", str(fps), "--drs-trace"],
+            cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        log = process.stdout.decode(errors="replace")
+        if process.returncode or any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
+            raise RuntimeError(log[-3000:])
+        display = re.search(rf"glTF DRS \| target {fps} FPS \| budget \S+ ms \| display (\d+)x(\d+)", log)
+        if not display or log.count("glTF TAA | history reset") != 1 or "Halton 16" not in log:
+            raise RuntimeError(f"Missing DRS or invalid display history: {log[-1500:]}")
+        width, height = map(int, display.groups())
+        trace = re.findall(r"glTF DRS frame (\d+) \| scale (\d+)% \| GPU (\S+) ms \| next (\d+)%", log)
+        if len(trace) != 124 - slots:
+            raise RuntimeError(f"Wrong number of completed DRS frames: {len(trace)}")
+        for i, (frame, scale, gpu, decision) in enumerate(trace):
+            expected = 100 if i < slots else int(trace[i - slots][3])
+            if int(frame) != i + 1 or int(scale) != expected or int(decision) not in levels:
+                raise RuntimeError(f"GPU timing assigned to the wrong scale at frame {frame}")
+            previous = 100 if not i else int(trace[i - 1][3])
+            if int(decision) != previous and (float(gpu) <= 0 or int(scale) != previous or
+                                              abs(levels.index(previous) - levels.index(int(decision))) != 1):
+                raise RuntimeError(f"Invalid DRS transition at frame {frame}")
+        counts = " ".join(str(sum(int(row[1]) == level for row in trace[:120])) for level in levels)
+        if f"glTF DRS | frames 100/85/75/67 {counts} |" not in log:
+            raise RuntimeError("Incorrect per-scale counters")
+        if all(float(row[2]) > 1.05 * 1000 / fps for row in trace) and trace[-1][1] != "67":
+            raise RuntimeError("Sustained overload did not reach minimum resolution")
+        switches = re.findall(r"glTF DRS \| scale (\d+)% \| raster (\d+)x(\d+) \| (\w+) \| history (\d+)", log)
+        visited = {100}
+        for scale, w, h, action, history in switches:
+            level, index = int(scale), int(history)
+            if (int(w), int(h)) != ((width * level + 50) // 100, (height * level + 50) // 100):
+                raise RuntimeError("Incorrect raster extent after a DRS switch")
+            if action != ("reuse" if level in visited else "allocate") or not slots <= index < 124:
+                raise RuntimeError("DRS lost cached targets or reset its history")
+            if int(trace[index - slots][3]) != level:
+                raise RuntimeError("DRS history does not match the submission timeline")
+            visited.add(level)
+        if log.count("glTF temporal GTAO | history reset") != len(switches) + 1:
+            raise RuntimeError("Incorrect raster history invalidation")
+        print(f"DRS {fps} FPS | slots {slots} | first 120 frames {counts} | switches {len(switches)}", flush=True)
+
+
 def check_tsr(exe, folder):
     path = mixed_fixture(folder)
     camera = Path(__file__).parent / "Benchmark" / "GltfFocus.cam"
@@ -1493,6 +1544,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--drs"]:
+            check_drs(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--tsr"]:
             check_tsr(exe, folder)
             sys.exit(0)
