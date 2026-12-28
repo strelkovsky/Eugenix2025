@@ -127,7 +127,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* auxiliary{};
         Buffer* camera{};
         uint32_t compareMask{};
-        uint32_t materialMask{}; // Repeat textures eligible for material filtering.
+        uint32_t materialMask{}; // Material maps eligible for filtering, excluding depth and lighting inputs.
         std::array<Texture*, 6> textures{};
         Texture* cube{};
         Texture* output{};

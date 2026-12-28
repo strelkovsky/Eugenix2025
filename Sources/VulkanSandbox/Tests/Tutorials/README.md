@@ -68,6 +68,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --drs 100 --ssr-temporal --gtao
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --tsr 67 --taa-stability on --taa-weights
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --specular-aa filtered
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --tsr 67 --anisotropy 4 --mip-bias auto
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -1056,6 +1057,50 @@ $scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Bench
 Число резких перепадов сократилось примерно на 2,5%. Это замер конкретного участка при малом движении камеры. Он включает естественное перемещение деталей по экрану.
 
 В Release при 1440×900 на RTX 3060 медиана GPU-времени полного кадра с `--probe-room --spin` и `GltfFocus.cam` составила 3,584 мс в `classic` и 3,758 мс в `filtered` (+0,174 мс). На каждый режим пришлось четыре запуска по 480 измеренных кадров после 60 кадров прогрева. Замер без TAA и слоёв валидации. Стоимость зависит от площади поверхностей с картами нормалей.
+
+**Этап 37 — Anisotropic Texture Filtering & Mip LOD Bias**
+
+При взгляде вдоль поверхности один пиксель покрывает длинный узкий участок текстуры. Трилинейный фильтр может выбрать слишком грубый mip-уровень и размыть линии поперёк этого участка. Анизотропная фильтрация (AF) учитывает его форму. Смещение LOD меняет выбор mip-уровня, позволяя частично компенсировать уменьшенный растр при TSR и DRS.
+
+В Viewer 84 по умолчанию запрошено **AF 4×** с автоматическим смещением. В ImGui используй `Material AF` и `Automatic mip LOD bias`. При отключении автоматики ползунок начинает с текущего значения.
+
+```powershell
+$scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfFocus.cam --fps 60'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene --anisotropy 1 --mip-bias 0
+.\Bin\x64\VulkanSandbox.exe @scene --anisotropy 4 --mip-bias auto --tsr 67
+.\Bin\x64\VulkanSandbox.exe @scene --anisotropy 16 --mip-bias -0.5 --tsr 67
+.\Bin\x64\VulkanSandbox.exe @scene --drs 120 --drs-trace --ssr-temporal --gtao
+```
+
+| Параметр | Действие |
+| --- | --- |
+| `--anisotropy 1` | Трилинейная фильтрация. Вместе с `--mip-bias 0` воспроизводит режим этапа 36 |
+| `--anisotropy 2\|4\|8\|16` | Запрашивает максимальную анизотропию для материалов. При ограничениях GPU выбирается ближайшая доступная ступень снизу. Без поддержки AF остаётся 1× |
+| `--mip-bias auto` | Смещение равно `0.25 × log2(площадь растра / площадь вывода)` с ограничением от −1 до 0. Это половина поправки за уменьшение линейного разрешения |
+| `--mip-bias -1..1` | Фиксированное смещение в mip-уровнях. Отрицательные значения сохраняют больше деталей, но могут усилить мерцание. Положительные сильнее сглаживают текстуру |
+
+**Масштаб и история**
+
+При 1440×900 строка лога `glTF filtering` показывает фактические размеры и смещение. Ручное изменение фильтра сбрасывает временную историю камеры. При смене AF также обновляются кешированные тени и локальные пробы. Автоматический переход DRS сохраняет историю TSR и использует восстановление этапа 35.
+
+| Масштаб | Растр | Автоматическое смещение |
+| ---: | ---: | ---: |
+| 100% | 1440×900 | 0 |
+| 85% | 1224×765 | −0,1172 |
+| 75% | 1080×675 | −0,2075 |
+| 67% | 965×603 | −0,2888 |
+
+**Реализация**
+
+- [TextureTable](TextureTable.h) хранит пары сэмплеров Repeat и Clamp-to-edge. Для bindless создаётся до пяти неизменяемых наборов дескрипторов по 512 слотов. При переключении AF уже отправленные кадры продолжают использовать прежний набор. Изображения общие для всех уровней. Обычные дескрипторы используют те же сэмплеры, в том числе для карт окклюзии и альфа-масок.
+- [SceneRenderer](SceneRenderer.h) передаёт смещение в проходы материалов камеры. При захвате локальных проб и построении карт теней смещение равно нулю. Карты глубины, таблицы BRDF, кубические карты окружения и постобработка сохраняют собственную фильтрацию.
+- [Bistro.frag](../../Shaders/GfxBenchmark/Bistro.frag) применяет смещение к цвету и свечению. Для нормалей и карты шероховатости и металличности учитываются только положительные смещения. При AF для нормалей используется длинная ось проекции пикселя, чтобы защитить блики от мерцания. В материалах MASK при ненулевом смещении есть дополнительная выборка альфы без смещения. Это сохраняет совпадение вырезов с проходом глубины Hi-Z.
+
+**Проверка**
+
+`ctest --test-dir Build/Vulkan -C Release -R '^Gltf(Filtering|DRS|SpecularAA)$' --output-on-failure` проверяет фильтрацию полосатой текстуры, адресацию, согласованность путей отрисовки, альфа-маски, ручное смещение и пересчёт по реальным размерам растра.
+
+На RTX 3060 в Release при 1440×900 с `--probe-room --spin` и [GltfFocus.cam](../Benchmark/GltfFocus.cam) медиана GPU-времени полного кадра составила 3,731 мс для 1×, 3,767 мс для 4× и 3,816 мс для 16×. Для каждого режима выполнены три запуска по 480 кадров после 60 кадров прогрева, без TAA и слоёв валидации. Разница между 1× и 4× меньше разброса между запусками. На других моделях стоимость зависит от углов обзора и площади текстурированных поверхностей.
 
 **Как переиспользовать рендерер**
 

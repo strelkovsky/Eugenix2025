@@ -211,6 +211,11 @@ void main()
     vec4 flags = material;
 #endif
     vec4 base = texture(albedo, uv, mipBias);
+#ifdef GLTF_MATERIAL
+    // Keep MASK coverage identical to the unbiased camera depth prepass.
+    if (gltf.emissionCutoff.w >= 0.0 && mipBias != 0.0)
+        base.a = texture(albedo, uv).a;
+#endif
 #ifdef BINDLESS
     // Only the mesh paths set settings.w. All vertices of the meshlet carry the same color.
     if (settings.w != 0.0)

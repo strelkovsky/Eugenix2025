@@ -88,7 +88,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -98,6 +98,19 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if filtering is not None:
+        match = re.search(r"glTF filtering \| AF (\d+)x requested (\d+) \| bias (\w+) effective (\S+) \| raster (\d+)x(\d+)", log)
+        size = re.search(r"Capture PNG \| (\d+) x (\d+)", log)
+        if not match or not size:
+            raise RuntimeError(log[-2000:])
+        af, request, mode, bias, w, h = match.groups()
+        width, height = map(int, size.groups())
+        bias_option = options[options.index("--mip-bias") + 1] if "--mip-bias" in options else "auto"
+        shift = .25 * math.log2(int(w) * int(h) / (width * height)) if bias_option == "auto" else float(bias_option)
+        if (int(af) not in (1, 2, 4, 8, 16) or int(af) > int(request) or
+                (mode == "auto") != (bias_option == "auto") or abs(float(bias) - shift) > .0001):
+            raise RuntimeError(f"Incorrect material filtering: {match.group()}")
+        filtering.append(int(af))
     if meter is not None:
         pattern = r"glTF meter (\d+) \| EV (\S+) \| target (\S+) \| logL (\S+) \| multiplier (\S+)"
         meter.extend((int(i), float(ev), float(target), float(luma), float(gain))
@@ -1418,6 +1431,85 @@ def mixed_fixture(folder):
     return path
 
 
+def check_filtering(exe, folder):
+    path = fixture(folder, "filter.gltf")
+    data = json.loads(path.read_text())
+    geometry = folder / "geometry.bin"
+    positions = geometry.read_bytes()[:36]
+    side = 128
+    # Red and blue lines run along the heavily minified U axis. An isotropic
+    # footprint averages them away even though V still resolves the pattern.
+    rows = [b"\0" + bytes((235, 60, 32, 255) if y % 4 < 2 else (35, 75, 235, 255)) * side
+            for y in range(side)]
+
+    def stripes(rows):
+        image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", side, side, 8, 6, 0, 0, 0))
+                 + png_chunk(b"IDAT", zlib.compress(b"".join(rows))) + png_chunk(b"IEND", b""))
+        (folder / "color stripe.png").write_bytes(image)
+
+    stripes(rows)
+    filters = []
+
+    def capture(tag, *args, expected=()):
+        return render(exe, path, variant="-" + tag, options=args, expected=expected, filtering=filters)
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"filter-diff-{name}.png", 0, 15)
+
+    geometry.write_bytes(positions + struct.pack("<6f", 0, 0, 20, 0, 10, 2))
+    linear = capture("linear", "--anisotropy", "1", expected=("glTF filtering | AF 1x requested 1",))
+    default = capture("default", expected=("requested 4 | bias auto effective 0.0000",))
+    explicit = capture("explicit", "--anisotropy", "4", "--mip-bias", "0")
+    if compare(default, explicit, "defaults")["changed"]:
+        raise RuntimeError("Automatic bias changed the native resolution")
+    for option in ("--no-bindless", "--cpu-culling"):
+        if compare(default, capture(option, option), option)["changed"]:
+            raise RuntimeError(f"Material filtering changed with {option}")
+
+    # Clamp-to-edge needs the same AF as repeat, without wrapping out-of-range UVs.
+    data["samplers"] = [{"wrapS": 33071, "wrapT": 33071}]
+    data["textures"][0]["sampler"] = 0
+    path.write_text(json.dumps(data))
+    clamped = capture("clamp")
+    if compare(default, clamped, "wrap")["changed"] < 100:
+        raise RuntimeError("AF lost the glTF addressing mode")
+    ordinary = capture("ordinary", "--no-bindless")
+    if compare(clamped, ordinary, "clamp")["changed"]:
+        raise RuntimeError("Clamp filtering differs between texture table and ordinary descriptors")
+    clamp_linear = capture("clamp-linear", "--anisotropy", "1")
+    repeat_delta = compare(linear, default, "repeat-af")["changed"]
+    clamp_delta = compare(clamp_linear, clamped, "clamp-af")["changed"]
+    print(f"AF changed pixels | repeat {repeat_delta} | clamp {clamp_delta}", flush=True)
+    if filters[1] > 1 and min(repeat_delta, clamp_delta) < 100:
+        raise RuntimeError("AF did not resolve stripes in both addressing modes")
+    if filters[1] == 1 and (repeat_delta or clamp_delta):
+        raise RuntimeError("Unsupported AF did not fall back to trilinear filtering")
+
+    # A shorter U footprint puts the LOD transition inside the manual bias range.
+    data["textures"][0].pop("sampler")
+    path.write_text(json.dumps(data))
+    geometry.write_bytes(positions + struct.pack("<6f", 0, 0, 3, 0, 1.5, 2))
+    opts = ("--anisotropy", "1", "--tsr", "67", "--fps", "60")
+    fine = capture("fine", *opts, "--mip-bias", "-1")
+    soft = capture("soft", *opts, "--mip-bias", "1")
+    if compare(fine, soft, "bias")["changed"] < 100:
+        raise RuntimeError("Missing camera texture bias")
+    auto = capture("auto", *opts, "--mip-bias", "auto")
+    if not compare(auto, soft, "auto")["changed"]:
+        raise RuntimeError("TSR did not apply the automatic bias")
+
+    # Changing the colour bias must not move holes in a MASK primitive.
+    # A constant RGB isolates the cutoff in the camera and depth-only paths.
+    stripes([b"\0" + bytes((235, 60, 32, 255 if y % 4 < 2 else 0)) * side for y in range(side)])
+    data["materials"][0].update(alphaMode="MASK", alphaCutoff=.6)
+    data["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"][3] = 1
+    path.write_text(json.dumps(data))
+    mask = capture("mask", "--mip-bias", "-1")
+    depth = capture("depth", "--hiz", "--mip-bias", "1")
+    if compare(mask, depth, "coverage")["changed"]:
+        raise RuntimeError("Camera bias changed alpha coverage or disagreed with Hi-Z")
+
+
 def check_specular(exe, folder):
     path = fixture(folder, "specular.gltf")
     data = json.loads(path.read_text())
@@ -1575,6 +1667,13 @@ def check_drs(exe, folder):
         if all(float(row[2]) > 1.05 * 1000 / fps for row in trace) and trace[-1][1] != "67":
             raise RuntimeError("Sustained overload did not reach minimum resolution")
         switches = re.findall(r"glTF DRS \| scale (\d+)% \| raster (\d+)x(\d+) \| (\w+) \| history (\d+)", log)
+        filters = re.findall(r"bias auto effective (\S+) \| raster (\d+)x(\d+)", log)
+        sizes = [(width, height)] + [(int(w), int(h)) for _, w, h, _, _ in switches]
+        if [(int(w), int(h)) for _, w, h in filters] != sizes:
+            raise RuntimeError("DRS filtering does not follow raster changes")
+        for bias, w, h in filters:
+            if abs(float(bias) - .25 * math.log2(int(w) * int(h) / (width * height))) > .0001:
+                raise RuntimeError("Incorrect DRS material LOD bias")
         visited = {100}
         for scale, w, h, action, history in switches:
             level, index = int(scale), int(history)
@@ -1665,6 +1764,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--filtering"]:
+            check_filtering(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--specular"]:
             check_specular(exe, folder)
             sys.exit(0)

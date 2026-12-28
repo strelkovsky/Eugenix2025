@@ -26,6 +26,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
             SpecularAA specularAA = SpecularAA::Filtered;
+            unsigned anisotropy = 4;
+            std::optional<float> mipBias;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             uint32_t tsrScale = 100;
@@ -70,6 +72,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             _room = options.probeRoom;
             _renderer.specularAA = options.specularAA;
+            _renderer.mipBias = options.mipBias;
+            _requestedAF = options.anisotropy;
+            _config.vulkan.optionalSamplerAnisotropy = true;
             _meter.settings = options.exposure;
             _blur.settings = options.blur;
             _bloom.settings = options.bloom;
@@ -159,6 +164,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
+            VkPhysicalDeviceProperties props{};
+            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            const float limit = _config.vulkan.enableSamplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.f;
+            EX_TRY(textureTable.prepareFilters(_device, repeatSampler, sampler, limit));
+            textureTable.level = std::min(uint32_t(std::bit_width(_requestedAF) - 1), uint32_t(textureTable.filters.size() - 1));
+            materialAnisotropy = float(1u << textureTable.level);
+
             _canGrade = SceneRenderer::supportsGrading(*this);
             if (_grade.enabled && !_canGrade)
                 return fail(ErrorKind::Unsupported, "Color grading requires compute and a filterable RGBA16F storage volume");
@@ -462,6 +474,48 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        void filteringControls()
+        {
+            static constexpr const char* levels[] = {"1x (trilinear)", "2x", "4x", "8x", "16x"};
+            int level = int(textureTable.level);
+            const bool afChanged = ImGui::Combo("Material AF", &level, levels, int(textureTable.filters.size()));
+            if (afChanged)
+            {
+                textureTable.level = uint32_t(level);
+                _requestedAF = 1u << level;
+                materialAnisotropy = float(_requestedAF);
+                _scene.invalidateShadowMap();
+                _environment.invalidateProbes();
+                _ao.resetHistory();
+            }
+            if (_requestedAF > materialAnisotropy)
+                ImGui::TextDisabled("Device limit: %.0fx (requested %ux)", materialAnisotropy, _requestedAF);
+
+            bool automatic = !_renderer.mipBias;
+            const auto previous = _renderer.mipBias;
+            if (ImGui::Checkbox("Automatic mip LOD bias", &automatic))
+            {
+                if (automatic)
+                    _renderer.mipBias.reset();
+                else
+                    _renderer.mipBias = _renderer.cameraMipBias(color->extent, extent);
+            }
+            if (_renderer.mipBias)
+                ImGui::SliderFloat("Mip LOD bias", &*_renderer.mipBias, -1.f, 1.f, "%+.3f", ImGuiSliderFlags_AlwaysClamp);
+            else
+                ImGui::TextDisabled("Camera bias %+.3f", _renderer.cameraMipBias(color->extent, extent));
+
+            // Manual edits invalidate history. Automatic DRS changes retain
+            // the display history and use the normal four-frame TSR recovery.
+            if (afChanged || previous != _renderer.mipBias)
+            {
+                _filterRaster = {};
+                _scene.resetHistory();
+                _reflections.resetHistory();
+                _antialiasing.resetHistory();
+            }
+        }
+
         vec3 sunDirection() const
         {
             const auto angle = radians(_azimuth);
@@ -472,6 +526,15 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_drs.enabled)
                 EX_TRY(selectResolution());
+
+            const auto raster = color->extent;
+            if (_filterRaster.width != raster.width || _filterRaster.height != raster.height)
+            {
+                _filterRaster = raster;
+                std::printf("glTF filtering | AF %.0fx requested %u | bias %s effective %.4f | raster %ux%u\n",
+                            materialAnisotropy, _requestedAF, _renderer.mipBias ? "manual" : "auto",
+                            _renderer.cameraMipBias(raster, extent), raster.width, raster.height);
+            }
 
             // Spin marks its subtree temporarily. Preserve explicit mobility on stop or selection change.
             if (_spinning && (!_spin || *_spinning != _selected))
@@ -1078,6 +1141,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                filteringControls();
                 int specular = int(_renderer.specularAA);
                 if (ImGui::Combo("Specular AA", &specular, specularModes, IM_ARRAYSIZE(specularModes)))
                     _renderer.specularAA = SpecularAA(specular);
@@ -1483,6 +1547,8 @@ namespace Eugenix::Vulkan::Tutorial
         float _yaw{}, _skyBlur = .22f, _cloudSpeed{};
         uint32_t _bakes{};
         mat4 _skyRay{1};
+        unsigned _requestedAF{};
+        VkExtent2D _filterRaster{};
         SceneRenderer _renderer;
         InstancedScene _scene;
         std::vector<Edit> _edits;

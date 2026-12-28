@@ -8,15 +8,51 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    // One static descriptor array at set 1. Set 0 and the push range remain compatible with Renderer.
+    // Immutable descriptor arrays at set 1. Switching AF levels never edits an in-flight set.
     struct TextureTable
     {
         VkPipelineLayout layout{};
         Pipelines::Layout description;
         VkDescriptorSetLayout setLayout{};
         VkDescriptorPool pool{};
-        VkDescriptorSet set{};
         uint32_t size{};
+
+        struct Filter
+        {
+            VkSampler repeat{}, clamp{};
+            VkDescriptorSet set{};
+        };
+        std::vector<Filter> filters;
+        uint32_t level{};
+
+        // Viewer only. Level zero borrows the renderer's trilinear samplers.
+        // Ordinary bindings use the same pairs even if bindless is unavailable.
+        Result<> prepareFilters(VkDevice device, VkSampler repeat, VkSampler clamp, float limit)
+        {
+            filters.push_back({repeat, clamp});
+            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
+            info.minFilter = info.magFilter = VK_FILTER_LINEAR;
+            info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
+            info.maxLod = VK_LOD_CLAMP_NONE;
+            info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+            info.anisotropyEnable = VK_TRUE;
+            for (unsigned af = 2; af <= 16 && float(af) <= limit; af *= 2)
+            {
+                auto& pair = filters.emplace_back();
+                info.maxAnisotropy = float(af);
+                info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+                EX_TRY(checkResult(vkCreateSampler(device, &info, nullptr, &pair.repeat), "Material repeat sampler"));
+                info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+                EX_TRY(checkResult(vkCreateSampler(device, &info, nullptr, &pair.clamp), "Material clamp sampler"));
+            }
+            return {};
+        }
+
+        VkSampler materialFilter(bool repeat) const
+        {
+            const auto& pair = filters[level];
+            return repeat || !pair.clamp ? pair.repeat : pair.clamp;
+        }
 
         static bool supported(VkPhysicalDevice device, uint32_t capacity)
         {
@@ -68,10 +104,13 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(checkResult(vkCreatePipelineLayout(device, &pipeline, nullptr, &layout),
                                "Texture pipeline layout"));
 
-            VkDescriptorPoolSize descriptors[] = {{array.descriptorType, capacity},
+            if (filters.empty())
+                filters.push_back({sampler, clampSampler});
+            const auto count = uint32_t(filters.size());
+            VkDescriptorPoolSize descriptors[] = {{array.descriptorType, capacity * count},
                                                   {entries[1].descriptorType, 1}};
             VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-            poolInfo.maxSets = 1;
+            poolInfo.maxSets = count;
             poolInfo.poolSizeCount = ci.bindingCount;
             poolInfo.pPoolSizes = descriptors;
             EX_TRY(
@@ -80,35 +119,38 @@ namespace Eugenix::Vulkan::Tutorial
             alloc.descriptorPool = pool;
             alloc.descriptorSetCount = 1;
             alloc.pSetLayouts = &setLayout;
-            EX_TRY(checkResult(vkAllocateDescriptorSets(device, &alloc, &set), "Texture table descriptors"));
+            for (auto& pair : filters)
+            {
+                EX_TRY(checkResult(vkAllocateDescriptorSets(device, &alloc, &pair.set), "Texture table descriptors"));
 
-            // Fill the tail with a valid image, avoiding partially-bound/runtime array requirements.
-            std::vector<VkDescriptorImageInfo> images;
-            images.reserve(capacity);
-            for (const auto* texture : textures)
-            {
-                const auto filter = clampSampler && !texture->repeat ? clampSampler : sampler;
-                images.push_back({filter, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
-            }
-            images.resize(capacity, images.front());
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = set;
-            write.descriptorCount = capacity;
-            write.descriptorType = array.descriptorType;
-            write.pImageInfo = images.data();
-            vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
-            if (scene)
-            {
-                VkWriteDescriptorSetAccelerationStructureKHR acceleration{
-                    VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
-                acceleration.accelerationStructureCount = 1;
-                acceleration.pAccelerationStructures = &scene;
-                write.pNext = &acceleration;
-                write.dstBinding = 1;
-                write.descriptorCount = 1;
-                write.descriptorType = entries[1].descriptorType;
-                write.pImageInfo = nullptr;
+                // Fill the tail with a valid image, avoiding partially-bound/runtime array requirements.
+                std::vector<VkDescriptorImageInfo> images;
+                images.reserve(capacity);
+                for (const auto* texture : textures)
+                {
+                    const auto filter = pair.clamp && !texture->repeat ? pair.clamp : pair.repeat;
+                    images.push_back({filter, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+                }
+                images.resize(capacity, images.front());
+                VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+                write.dstSet = pair.set;
+                write.descriptorCount = capacity;
+                write.descriptorType = array.descriptorType;
+                write.pImageInfo = images.data();
                 vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+                if (scene)
+                {
+                    VkWriteDescriptorSetAccelerationStructureKHR acceleration{
+                        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+                    acceleration.accelerationStructureCount = 1;
+                    acceleration.pAccelerationStructures = &scene;
+                    write.pNext = &acceleration;
+                    write.dstBinding = 1;
+                    write.descriptorCount = 1;
+                    write.descriptorType = entries[1].descriptorType;
+                    write.pImageInfo = nullptr;
+                    vkUpdateDescriptorSets(device, 1, &write, 0, nullptr);
+                }
             }
             size = uint32_t(textures.size());
             return {};
@@ -116,7 +158,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void bind(VkCommandBuffer cmd, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS) const
         {
-            vkCmdBindDescriptorSets(cmd, point, layout, 1, 1, &set, 0, nullptr);
+            vkCmdBindDescriptorSets(cmd, point, layout, 1, 1, &filters[level].set, 0, nullptr);
         }
 
         void destroy(VkDevice device)
@@ -124,6 +166,11 @@ namespace Eugenix::Vulkan::Tutorial
             vkDestroyDescriptorPool(device, pool, nullptr);
             vkDestroyPipelineLayout(device, layout, nullptr);
             vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+            for (size_t i = 1; i < filters.size(); ++i)
+            {
+                vkDestroySampler(device, filters[i].repeat, nullptr);
+                vkDestroySampler(device, filters[i].clamp, nullptr);
+            }
             *this = {};
         }
     };

@@ -38,6 +38,17 @@ namespace Eugenix::Vulkan::Tutorial
         // Matches Frame.specularAA in Bistro.glsl for the camera and local probes.
         enum class SpecularAA { Off, Classic, Filtered };
         SpecularAA specularAA = SpecularAA::Filtered;
+        std::optional<float> mipBias;
+
+        float cameraMipBias(VkExtent2D raster, VkExtent2D display) const
+        {
+            if (mipBias)
+                return std::clamp(*mipBias, -1.f, 1.f);
+            // Half the LOD shift of the geometric mean scale, including rounding.
+            const float x = float(raster.width) / display.width;
+            const float y = float(raster.height) / display.height;
+            return std::clamp(.25f * std::log2(x * y), -1.f, 0.f);
+        }
 
         enum class Casters
         {
@@ -497,12 +508,12 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         static Result<> bindMaterial(RasterLesson& app, Pass<Params>& pass, const SceneMaterial& m,
-                                     Texture* shadowMap)
+                                     Texture* shadowMap, uint32_t materialMask = 0xf)
         {
             auto& bindings = app.bindings;
             pass.params.material = materialFlags(m);
-            // Binding 10 belongs to the lighting pass and survives material switches.
-            bindings.materialMask = 0xf; // Only the four material maps, never depth or lighting LUTs.
+            // Binding 10 is a material occlusion map only in the glTF path.
+            bindings.materialMask = materialMask;
             bindings.textures[0] = m.albedo;
             bindings.textures[1] = m.normal;
             bindings.textures[2] = m.properties ? m.properties : m.normal;
@@ -810,6 +821,11 @@ namespace Eugenix::Vulkan::Tutorial
                 app.sample(lightingMap);
             }
 
+            if (instances)
+            {
+                p.shafts.y = cameraMipBias(app.color->extent, app.extent);
+                p.shafts.z = app.materialAnisotropy;
+            }
             const auto bindLighting = [&]
             {
                 app.bindings = {.cube = lightingMap};
@@ -1028,6 +1044,7 @@ namespace Eugenix::Vulkan::Tutorial
             app.push(material.factors);
             if (depthOnly)
             {
+                app.bindings.materialMask = 1;
                 app.bindings.textures[0] = material.albedo;
                 EX_TRY(app.bindDraw());
             }
@@ -1036,7 +1053,7 @@ namespace Eugenix::Vulkan::Tutorial
                 surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
                 surface.program.depthWrite = !material.transparent();
                 app.bindings.textures[5] = material.occlusion;
-                EX_TRY(bindMaterial(app, surface, material, shadowMap));
+                EX_TRY(bindMaterial(app, surface, material, shadowMap, 0xf | (1u << 5)));
             }
             return {};
         }

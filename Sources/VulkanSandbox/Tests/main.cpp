@@ -542,6 +542,35 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--anisotropy")
+        {
+            unsigned af{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), af);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !std::has_single_bit(af) || af > 16)
+            {
+                std::cerr << "Use 84 --anisotropy 1, 2, 4, 8 or 16.\n";
+                return 2;
+            }
+            TestRunner::viewer.anisotropy = af;
+            continue;
+        }
+        if (key == "--mip-bias")
+        {
+            float bias{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), bias);
+            if (!test || test->key != "84" || (value != "auto" &&
+                (error != std::errc{} || end != value.data() + value.size() || !(bias >= -1.f && bias <= 1.f))))
+            {
+                std::cerr << "Use 84 --mip-bias auto or a value in [-1, 1].\n";
+                return 2;
+            }
+            if (value == "auto")
+                TestRunner::viewer.mipBias.reset();
+            else
+                TestRunner::viewer.mipBias = bias;
+            continue;
+        }
         if (key == "--specular-aa")
         {
             if (!test || test->key != "84" || (value != "off" && value != "classic" && value != "filtered"))

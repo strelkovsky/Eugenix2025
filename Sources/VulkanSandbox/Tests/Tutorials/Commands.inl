@@ -201,8 +201,13 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
         if (i != 12)
             ++sampledImages;
         auto filter = t->repeat ? repeatSampler : sampler;
-        if (t->repeat && (in.materialMask & (1u << (i - 5))))
-            filter = materialSampler();
+        if (in.materialMask & (1u << (i - 5)))
+        {
+            if (textureTable.level > 0)
+                filter = textureTable.materialFilter(t->repeat);
+            else if (t->repeat)
+                filter = materialSampler();
+        }
         if (t->panorama)
             filter = panoramaSampler;
         if (t->nearest)
