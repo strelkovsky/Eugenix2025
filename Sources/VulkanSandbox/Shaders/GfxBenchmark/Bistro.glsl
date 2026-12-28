@@ -48,7 +48,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainClimate;  // Stream seed, moisture, region scale, mode (off, shaded, map).
     vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
 #ifdef WATER_OPTICS
-    vec4 waterOptics; // Reflected and refracted contribution, mirrored cloud layer enabled.
+    vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
 #endif
 #endif
 };

@@ -622,6 +622,11 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF cascaded shadow atlas", _atlas);
             if (_scene.combinedShadow())
                 list.add("glTF combined shadow", _scene.combinedShadow());
+            if (_scene.waterTargets.planar)
+            {
+                list.add("glTF planar water reflection", _scene.waterTargets.planar);
+                list.add("glTF planar reflection depth", _scene.waterTargets.planarDepth);
+            }
             if (_scene.waterTargets.snapshot)
                 list.add("glTF water HDR and linear depth", _scene.waterTargets.snapshot);
             if (_scene.waterTargets.clouds)
@@ -1592,6 +1597,11 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Checkbox("Planar water reflections", &shading.planarWater);
+                        const auto& targets = _scene.waterTargets;
+                        if (shading.planarWater && shading.waterOptics.x > 0.f && targets.planar)
+                            ImGui::Text("Mirror %ux%u   Draws %u", targets.planar->extent.width,
+                                        targets.planar->extent.height, targets.draws);
                         ImGui::SliderFloat("Water reflections", &shading.waterOptics.x, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Water refraction", &shading.waterOptics.y, 0.f, 1.f, "%.2f",

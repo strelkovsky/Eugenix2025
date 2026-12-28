@@ -389,6 +389,12 @@ void main()
     if (wind.w < 0.0 || wind.w == float(emissionIndex))
         emissive *= wind.rgb;
     materialAO = mix(1.0, materialAO, gltf.surface.w);
+#ifdef PLANAR_CAPTURE
+    // Clip after wind, morphing and material derivatives. A triangle crossing
+    // the lake must contribute only the part above the world-space plane.
+    if (world.y < terrainWater.x)
+        discard;
+#endif
     if (rejectGltfSurface(base.a))
         discard;
 #else
@@ -481,6 +487,10 @@ void main()
     if (terrainDetail.w > 0.0 && terrainMaterial.x != 3.0 && terrainClimate.w != 2.0 && lodMask < 128 && settings.w == 0.0)
     {
         float path = distance(world, eye.xyz);
+#ifdef PLANAR_CAPTURE
+        // The final water pass attenuates the eye-to-water segment.
+        path *= clamp((world.y - terrainWater.x) / max(world.y - eye.y, 1e-5), 0.0, 1.0);
+#endif
         float optical = max(path - 2.5, 0.0) * terrainDetail.w;
         // The closest outer edge is 38 units away, even before a window shift.
         float transmittance = exp(-optical * optical) * (1.0 - smoothstep(30.0, 37.5, path));

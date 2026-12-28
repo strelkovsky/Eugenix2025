@@ -248,7 +248,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--distance-fog", "--forest", "--biomes", "--biome-view",
                                                   "--moisture", "--biome-scale", "--water", "--water-level",
                                                   "--shore-height", "--water-waves", "--water-reflections",
-                                                  "--water-refraction"))
+                                                  "--water-refraction", "--water-reflection-mode"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1490,7 +1490,7 @@ def forest_cameras(folder):
     return static, travel
 
 
-def check_water(exe, folder, optics=False):
+def check_water(exe, folder, mode):
     path = fixture(folder, "water.gltf")
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
@@ -1498,6 +1498,8 @@ def check_water(exe, folder, optics=False):
     def shot(name, *args, view=static, plants=False, expected=(), trees=12):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
+        if mode == "--water-optics":
+            extra += ("--water-reflection-mode", "screen")
         return render(exe, path, meshes=579 + 113 * forest + 2 * plants,
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=27, variant="-" + name,
@@ -1508,7 +1510,41 @@ def check_water(exe, folder, optics=False):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if optics:
+    if mode == "--planar-water":
+        # The top ray points 15 degrees down. Even the base of the fixture
+        # (13.6 degrees down) is above the screen. Its reflection is visible.
+        bank = folder / "mirror.cam"
+        bank.write_text("EugenixCamera 1 84 2\n0 0 .23 .95 -90 -36 0 1\n2 0 .23 .95 -90 -36 0 0\n")
+        smooth = ("--terrain-height", "0", "--water-level", ".03", "--water-waves", "0", "--water-refraction", "0")
+        screen = ("--water-reflection-mode", "screen")
+        original = path.read_text()
+        bright = json.loads(original)
+        bright["materials"][0]["emissiveFactor"] = [1, .06, .01]
+        pairs = []
+        for tag, data in (("dark", original), ("bright", json.dumps(bright))):
+            path.write_text(data)
+            pairs.append((
+                shot(tag + "-planar", *smooth, view=bank, trees=0, expected=("glTF planar water |",)),
+                shot(tag + "-screen", *smooth, *screen, view=bank, trees=0),
+                shot(tag + "-submerged", "--terrain-height", "0", "--water-level", ".55",
+                     "--water-refraction", "0", "--cpu-culling", trees=0),
+            ))
+        path.write_text(original)
+        changes = [delta(a, b, f"capture-{i}") for i, (a, b) in enumerate(zip(*pairs))]
+        if changes[0] < 100 or changes[1] or changes[2]:
+            raise RuntimeError(f"Incorrect off-screen or submerged reflection: {changes}")
+        print(f"Off-screen emissive geometry changed {changes[0]} planar pixels, screen and submerged unchanged")
+        opts = ("--water-reflection-mode", "planar", "--water-level", ".095", "--clouds", "--wind",
+                "--temporal-hiz", "--taa", "--csm", "--frames-in-flight")
+        one = shot("planar-one", *opts, "1", view=travel, plants=True)
+        two = shot("planar-two", *opts, "2", view=travel, plants=True)
+        if delta(one, two, "planar-rotation"):
+            raise RuntimeError("Planar reflection changed with frames in flight")
+        shot("planar-scaled", "--water", "--tsr", "75", "--gtao", "--ssr", expected=("glTF planar water |",))
+        render(exe, path, "Use 84 --water-reflection-mode", options=("--water-reflection-mode", "invalid"))
+        return
+
+    if mode == "--water-optics":
         shore = folder / "shore.cam"
         shore.write_text("EugenixCamera 1 84 2\n0 -.28 .56 1.15 -83 -10 0 1\n2 -.28 .56 1.15 -83 -10 0 0\n")
         bank = ("--water-level", ".095", "--water-waves", ".38", "--clouds", "--cloud-no-shadows")
@@ -2971,8 +3007,8 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
-        if sys.argv[2:] in (["--water"], ["--water-optics"]):
-            check_water(exe, folder, optics=sys.argv[2] == "--water-optics")
+        if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"]):
+            check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:
             check_biomes(exe, folder)

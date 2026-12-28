@@ -12,7 +12,7 @@ struct CaptureList
 };
 
 Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, CaptureList& list,
-                            Buffer*& stream, bool staticOnly)
+                            Buffer*& stream, bool staticOnly, const Params* reflected = nullptr)
 {
     auto& batches = list.batches;
     auto& transforms = list.transforms;
@@ -27,11 +27,29 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
                        .model = node.world, .dataIndex = uint32_t(object.node)});
     }
 
+    // Reflection captures can contain a large number of grouped trees and
+    // grass blades. Compact individual instances before uploading the batches.
+    const auto planes = reflected ? std::optional{Math::Frustum::ExtractPlanes(reflected->vp, Math::Frustum::NearNO)}
+                                  : std::nullopt;
     for (const auto group : _queue.Batches())
     {
         const auto start = uint32_t(transforms.size());
         for (const auto& item : group)
             scene.appendInstances(transforms, item.dataIndex, item.mesh, item.material);
+        if (reflected)
+        {
+            const auto& range = scene.ranges[group.front().mesh];
+            const auto hidden = [&](const auto& t)
+            {
+                const auto box = scene.padded(range.bounds, t);
+                const vec3 up(t.world[0].y, t.world[1].y, t.world[2].y);
+                const float top = t.world[3].y + dot(up, box.center) + dot(abs(up), box.extents);
+                return top < reflected->water.x || !Math::Frustum::Visible(*planes, t.world, box);
+            };
+            transforms.erase(std::remove_if(transforms.begin() + start, transforms.end(), hidden), transforms.end());
+            if (start == transforms.size())
+                continue;
+        }
         batches.push_back({group.front().mesh, group.front().material, start, uint32_t(transforms.size()) - start});
     }
     if (!transforms.empty())
@@ -41,9 +59,12 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
         {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
-            if (bytes > props.limits.maxStorageBufferRange)
+            // Reserve the entire window once so camera movement cannot trigger
+            // repeated allocations when another batch becomes visible.
+            const auto capacity = reflected ? scene.instanceCount() * sizeof(InstancedScene::Transform) : bytes;
+            if (capacity > props.limits.maxStorageBufferRange)
                 return fail(ErrorKind::Unsupported, "Capture instance stream exceeds maxStorageBufferRange");
-            EX_ASSIGN(stream, app.frameStorage(bytes));
+            EX_ASSIGN(stream, app.frameStorage(capacity));
         }
         EX_TRY(stream->write(transforms.data(), bytes));
     }

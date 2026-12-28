@@ -624,6 +624,18 @@ int main(int argc, char** argv)
             (thickness ? leaf.thickness : leaf.transmission) = number;
             continue;
         }
+        if (key == "--water-reflection-mode")
+        {
+            if (!test || test->key != "84" || (value != "planar" && value != "screen"))
+            {
+                std::cerr << "Use 84 --water-reflection-mode planar|screen.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.terrain->shading.planarWater = value == "planar";
+            continue;
+        }
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
             key == "--water-reflections" || key == "--water-refraction")
         {

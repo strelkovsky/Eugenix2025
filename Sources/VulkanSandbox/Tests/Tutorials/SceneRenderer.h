@@ -1076,7 +1076,9 @@ namespace Eugenix::Vulkan::Tutorial
 
             const bool waterOptics = instances && p.water.y > 0.f &&
                                      (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
-            if (waterOptics && depth == app.depth)
+            const bool planarWater = waterOptics && instances->groundShading.planarWater && p.waterOptics.x > 0.f;
+            const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
+            if (waterSnapshot && depth == app.depth)
             {
                 auto& sampled = instances->waterTargets.depth;
                 if (!sampled)
@@ -1173,7 +1175,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!rendered || !separate)
                 return rendered;
 
-            if (ssr || ao || contacts || gi || volume || waterOptics)
+            if (ssr || ao || contacts || gi || volume || waterSnapshot)
             {
                 // Vulkan depth is [0,1]. Presentation flips Y after compositing.
                 mat4 toVulkan(1.f);
@@ -1211,6 +1213,11 @@ namespace Eugenix::Vulkan::Tutorial
                 if (waterOptics)
                 {
                     EX_TRY(prepareWaterOptics(app, *instances, depth, environment, p));
+                    if (planarWater)
+                    {
+                        bindLighting();
+                        EX_TRY(captureWater(app, *instances, lightingMap, environment, p));
+                    }
                     surface.program.fragment = environment ? "BistroGltfWaterIBL.frag" : "BistroGltfWater.frag";
                 }
                 surface.params = p;
@@ -1219,7 +1226,8 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     // Opaque splat and detail maps are unused by transparent objects.
                     const auto& t = instances->waterTargets;
-                    app.bindings.groundMaps = {t.snapshot, p.waterOptics.z > 0.f ? t.clouds : t.snapshot};
+                    auto* source = waterSnapshot ? t.snapshot : t.planar;
+                    app.bindings.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
                 }
                 app.begin({app.result}, depth, true);
                 auto transparent = record(p, ScenePass::Transparent, 0);
@@ -1250,8 +1258,8 @@ namespace Eugenix::Vulkan::Tutorial
 
 #include "SceneIndirect.inl"
 #include "SceneRain.inl"
-#include "SceneWater.inl"
 #include "SceneLocalShadows.inl"
+#include "SceneWater.inl"
 #include "SceneProbes.inl"
 #include "SceneSSR.inl"
 #include "SceneTAA.inl"
@@ -1261,7 +1269,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneVolume.inl"
 
         Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
-                                      bool depthOnly)
+                                      bool depthOnly, Texture* planar = nullptr)
         {
             app.push(material.factors);
             if (depthOnly)
@@ -1274,8 +1282,9 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 surface.program.blend = material.transparent() ? Blend::Premultiplied : Blend::Opaque;
                 surface.program.depthWrite = !material.transparent();
-                app.bindings.textures[5] = material.occlusion;
-                EX_TRY(bindMaterial(app, surface, material, shadowMap, 0xf | (1u << 5)));
+                // The water material reuses binding 10 without material LOD bias.
+                app.bindings.textures[5] = planar ? planar : material.occlusion;
+                EX_TRY(bindMaterial(app, surface, material, shadowMap, planar ? 0xf : 0xf | (1u << 5)));
             }
             return {};
         }
@@ -1354,7 +1363,9 @@ namespace Eugenix::Vulkan::Tutorial
                     for (uint32_t i = 0; i < count; ++i)
                         scene.ordered[start + i].normalY.w = 128.f; // Direct rendering uses LOD0.
 
-                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));
+                const bool mirror = stage == ScenePass::Transparent && surface.params.waterOptics.w > 0.f &&
+                                    (material.factors.flags.y & 128u) != 0u;
+                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, mirror ? scene.waterTargets.planar : nullptr));
 
                 const auto step = queueStats.autoInstance ? count : 1u;
                 for (uint32_t i = 0; i < count; i += step)
