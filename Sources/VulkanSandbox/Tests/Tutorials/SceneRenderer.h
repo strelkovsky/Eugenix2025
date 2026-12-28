@@ -280,6 +280,7 @@ namespace Eugenix::Vulkan::Tutorial
                 SpecularAA specular;
                 vec2 parallax;
                 InstancedScene::LightData lights;
+                float localShadowWeight;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -322,6 +323,7 @@ namespace Eugenix::Vulkan::Tutorial
                 SpecularAA specular;
                 vec2 parallax;
                 InstancedScene::LightData lights;
+                float localShadowWeight;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -515,6 +517,7 @@ namespace Eugenix::Vulkan::Tutorial
             surface.program.fragment = environment ? "BistroGltfIBL.frag" : "BistroGltf.frag";
             if (environment)
                 EX_TRY(updateProbes(app, scene, sun, *environment));
+            EX_TRY(updateLocalShadows(app, scene));
             EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t tile)
             {
                 if (isShadow(pass))
@@ -853,11 +856,14 @@ namespace Eugenix::Vulkan::Tutorial
             if (instances)
             {
                 p.lamps = instances->packedLights;
+                p.localShadow = localShadowParams(*instances);
                 p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
             }
             const auto bindLighting = [&]
             {
                 app.bindings = {.cube = lightingMap};
+                if (instances)
+                    app.bindings.localDepth = p.localShadow.x > 0.f ? instances->localShadowAtlas() : lightingMap;
                 if (environment)
                     bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
             };
@@ -1060,6 +1066,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<Params> cameraDepth{{"BistroGltfDepth.vert", "BistroGltfBindlessShadow.frag"}};
 
 #include "SceneIndirect.inl"
+#include "SceneLocalShadows.inl"
 #include "SceneProbes.inl"
 #include "SceneSSR.inl"
 #include "SceneTAA.inl"

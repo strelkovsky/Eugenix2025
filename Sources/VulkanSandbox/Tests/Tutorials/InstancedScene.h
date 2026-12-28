@@ -30,6 +30,15 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<LocalLight, maxLights> lights{};
         float lightIntensity = 1.f;
         LightData packedLights{};
+        float localShadowStrength = 1.f;
+
+        float localShadowWeight() const
+        {
+            return packedLights[0].w > 0.f ? std::clamp(localShadowStrength, 0.f, 1.f) : 0.f;
+        }
+
+        Texture* localShadowAtlas() const { return localMaps.atlas; }
+        uint32_t localShadowBuilds() const { return localMaps.builds; }
 
         Result<> packLights()
         {
@@ -116,6 +125,8 @@ namespace Eugenix::Vulkan::Tutorial
             size_t changedNodes{};
             uint32_t visible{}, shadowCasters{}, shadowDraws{};
             uint32_t commands{}, triangles{};
+            uint32_t localFaces{}, localDraws{};
+            bool localReused{};
             uint32_t shadowTriangles{}, fading{};
             uint32_t staticCasters{}, dynamicCasters{};
             bool split{}, staticReused{};
@@ -200,7 +211,11 @@ namespace Eugenix::Vulkan::Tutorial
         // The scene owns the contents of its shadow target. Invalidate after external writes
         // or in-place edits to geometry, alpha textures or material factors.
         bool cacheShadows{}, splitShadows{};
-        void invalidateShadowMap() { cachedShadow = {}; }
+        void invalidateShadowMap()
+        {
+            cachedShadow = {};
+            localMaps.ready = false;
+        }
 
         // A dynamic root includes its descendants. The imported graph remains renderer-independent.
         void setDynamicCaster(size_t node, bool enabled)
@@ -215,6 +230,16 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         friend class SceneRenderer;
+
+        struct LocalMaps
+        {
+            Texture* atlas{};
+            Buffer* stream{};
+            std::array<vec4, 2 * maxLights> projections{};
+            size_t objects{};
+            uint32_t builds{};
+            bool ready{}, staticOnly{};
+        } localMaps;
 
         struct ShadowKey
         {
@@ -326,6 +351,7 @@ namespace Eugenix::Vulkan::Tutorial
                 // Hiding a subtree removes its old silhouette even though no transform is uploaded.
                 if (!moving)
                     ++staticRevision;
+                localMaps.ready = false;
                 if (partition && moving)
                     dynamicDirty = true;
                 else

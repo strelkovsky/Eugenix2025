@@ -581,7 +581,7 @@ int main(int argc, char** argv)
             TestRunner::viewer.parallaxDepth = depth;
             continue;
         }
-        if (key == "--pom-shadows")
+        if (key == "--pom-shadows" || key == "--local-shadows")
         {
             float strength{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
@@ -589,12 +589,15 @@ int main(int argc, char** argv)
                 strength = value == "on" ? 1.f : 0.f;
             else if (error != std::errc{} || end != value.data() + value.size() || !(strength >= 0.f && strength <= 1.f))
             {
-                std::cerr << "Use 84 --pom-shadows off, on or a strength in [0, 1].\n";
+                std::cerr << "Use 84 " << key << " off, on or a strength in [0, 1].\n";
                 return 2;
             }
             if (!test || test->key != "84")
                 return 2;
-            TestRunner::viewer.parallaxShadows = strength;
+            if (key == "--local-shadows")
+                TestRunner::viewer.localShadows = strength;
+            else
+                TestRunner::viewer.parallaxShadows = strength;
             continue;
         }
         if (key == "--pom-material")

@@ -202,8 +202,10 @@ vec3 accentLighting(vec3 world, vec3 n)
 }
 
 #ifdef GLTF_MATERIAL
+layout(binding = 15) uniform sampler2D localDepth;
+
 // InstancedScene packs enabled lights contiguously. A zero range ends the list.
-vec3 localLighting(vec3 world, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse)
+vec3 localLighting(vec3 world, vec3 g, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, vec3 diffuse)
 {
     vec3 sum = vec3(0);
     for (int i = 0; i < lamps.length(); i += 3)
@@ -234,6 +236,11 @@ vec3 localLighting(vec3 world, vec3 n, vec3 v, float nv, float alpha2, vec3 f0, 
         float ratio = d2 / radius2;
         float window = 1.0 - ratio * ratio;
         vec3 incident = power.rgb * (angular * window * window / max(d2, .0025));
+        if (localShadow.x > 0.0)
+        {
+            float lit = lampVisibility(localDepth, i / 3, -delta, g, true);
+            incident *= mix(1.0, lit, localShadow.x);
+        }
         sum += incident * directBRDF(n, v, l, nv, alpha2, f0, diffuse);
     }
     return sum;
@@ -261,7 +268,7 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     directSun = vec4(direct, 0.0);
 #endif
 #ifdef GLTF_MATERIAL
-    direct += localLighting(world, n, v, nv, alpha * alpha, f0, diffuse);
+    direct += localLighting(world, g, n, v, nv, alpha * alpha, f0, diffuse);
 #else
     for (int i = 0; i < lampCount(); ++i)
     {

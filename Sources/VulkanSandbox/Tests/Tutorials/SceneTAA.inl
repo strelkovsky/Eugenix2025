@@ -8,6 +8,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
     key.specular = specularAA;
     key.parallax = parallaxSettings();
     key.lights = scene.packedLights;
+    key.localShadowWeight = scene.localShadowWeight();
     key.volume = volume ? volume->settings() : vec4(0.f);
     key.volumeShadows = volume && volume->shadows;
     key.shafts = volume ? volume->shafts() : 0.f;

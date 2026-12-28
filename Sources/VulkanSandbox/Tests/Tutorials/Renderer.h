@@ -133,6 +133,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* output{};
         uint32_t outputLevel{};
         std::array<Texture*, 4> table{};
+        Texture* localDepth{}; // glTF receiver, set 0 binding 15
         DynamicUniformSlice constants{};
         // Optional single-level view for the first sampled image (binding 5).
         uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
@@ -153,6 +154,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return cube;
             if (index == 7)
                 return output;
+            if (index == 12)
+                return localDepth;
             return table[index - 8];
         }
 
@@ -201,6 +204,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool firstDispatch{};
         BarrierMode imageBarriers = BarrierMode::Synchronization2;
         bool batchBarriers{};
+        bool localShadowBinding{};
         uint32_t maxDraws = 512;
         VkDeviceSize uniformBytesPerDraw = 256;
         VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},

@@ -12,7 +12,7 @@ Result<> prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysi
     constexpr uint32_t capacity = 512; // BistroGltf.glsl
     const auto& vk = app._config.vulkan;
     if (!vk.descriptorIndexing || !vk.drawIndirectCount || !vk.features.multiDrawIndirect ||
-        app.heaps || app.textureTable.layout || !TextureTable::supported(app._physicalDevice, capacity) ||
+        app.heaps || app.textureTable.layout || !TextureTable::supported(app._physicalDevice, capacity, app.localShadowBinding) ||
         scene.materials.empty() || scene.materials.size() > limits.maxStorageBufferRange / sizeof(Material))
         return {};
 

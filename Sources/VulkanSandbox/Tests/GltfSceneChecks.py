@@ -98,6 +98,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
     log = process.stdout.decode(errors="replace")
     if any(token in log for token in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(log[-3000:])
+    if "--local-shadows" in options and "--spin" in options and re.search(r"glTF local shadows .*\| cached 1 \|", log):
+        raise RuntimeError("Reused a stale shadow atlas for a rotating caster")
     if filtering is not None:
         match = re.search(r"glTF filtering \| AF (\d+)x requested (\d+) \| bias (\w+) effective (\S+) \| raster (\d+)x(\d+)", log)
         size = re.search(r"Capture PNG \| (\d+) x (\d+)", log)
@@ -1431,6 +1433,59 @@ def mixed_fixture(folder):
     return path
 
 
+def check_local_shadows(exe, folder):
+    path = fixture(folder, "atlas.gltf")
+
+    def capture(tag, preset, strength, *args, expected=()):
+        options = ("--probe-room", "--probes", "corrected", "--local-lights", preset,
+                   "--local-shadows", strength, *args)
+        return render(exe, path, meshes=2, instances=29, materials=7, variant="-" + tag,
+                      options=options, expected=expected)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"atlas-diff-{name}.png", 0, 15)["changed"]
+
+    for mode, faces in (("points", 12), ("spots", 2), ("mixed", 14)):
+        off = capture(mode + "-off", mode, "off", expected=("strength 0.000 | faces 0 | draws 0 | cached 0 | builds 0",))
+        # One static probe capture and one full camera atlas, then no depth draws.
+        on = capture(mode + "-on", mode, "on",
+                     expected=(f"strength 1.000 | faces {faces} | draws 0 | cached 1 | builds 2",))
+        if changes(off, on, mode) < 100:
+            raise RuntimeError(f"No visible local shadows for {mode}")
+        if mode == "mixed":
+            half = capture("half", mode, ".5")
+            if min(changes(off, half, "half-off"), changes(half, on, "half-on")) < 100:
+                raise RuntimeError("Local shadow strength did not interpolate visibility")
+            if changes(on, capture("direct", mode, "on", "--no-bindless"), "direct"):
+                raise RuntimeError("Local shadows changed without bindless materials")
+
+            # The gallery has overlapping edges whose draw order differs on CPU.
+            # Compare against this device's unshadowed result, with no fixed tolerance.
+            def cpu_delta(reference, strength):
+                cpu = capture("cpu-" + strength, mode, strength, "--cpu-culling")
+                return difference(exe, reference, cpu, folder / f"cpu-{strength}.png", 0, 15)
+
+            baseline = cpu_delta(off, "off")
+            shaded = cpu_delta(on, "on")
+            if shaded["changed"] > baseline["changed"] or (
+                    shaded["changed"] and shaded["bounds"] != baseline["bounds"]):
+                raise RuntimeError(f"New CPU/GPU differences with local shadows: {baseline} -> {shaded}")
+
+    first = capture("spin1", "mixed", "on", "--spin", "--fps", "60", "--frames-in-flight", "1")
+    second = capture("spin2", "mixed", "on", "--spin", "--fps", "60", "--frames-in-flight", "2")
+    if changes(first, second, "slots"):
+        raise RuntimeError("Animated local shadows differ between frame slots")
+
+    # The fixture has zero base alpha. MASK must discard in the depth pass,
+    # matching the same fully transparent BLEND mesh excluded from the list.
+    path = fixture(folder, "cutout.gltf", mask=True)
+    mask = capture("mask", "mixed", "on")
+    path = fixture(folder, "clear.gltf", blend=True)
+    blend = capture("blend", "mixed", "on")
+    if changes(mask, blend, "alpha"):
+        raise RuntimeError("Invisible geometry cast a local shadow")
+
+
 def check_local_lights(exe, folder):
     path = fixture(folder, "local.gltf")
 
@@ -1898,6 +1953,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--local-shadows"]:
+            check_local_shadows(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--local-lights"]:
             check_local_lights(exe, folder)
             sys.exit(0)

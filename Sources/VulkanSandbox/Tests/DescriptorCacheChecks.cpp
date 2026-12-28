@@ -47,6 +47,9 @@ int main()
     changed.buffers[0].buffer = token<VkBuffer>(6);
     check(!cache.find(changed), "Rotated backing buffer");
     changed = key;
+    changed.images[12] = key.images[0];
+    check(!cache.find(changed), "Local shadow atlas");
+    changed = key;
     changed.buffers[5] = key.buffers[0];
     check(!cache.find(changed), "Optional camera");
     changed = key;

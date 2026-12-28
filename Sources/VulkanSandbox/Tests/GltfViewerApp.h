@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
             std::optional<LightPreset> localLights;
-            std::optional<float> localIntensity;
+            std::optional<float> localIntensity, localShadows;
             SpecularAA specularAA = SpecularAA::Filtered;
             unsigned anisotropy = 4;
             std::optional<float> mipBias;
@@ -81,7 +81,9 @@ namespace Eugenix::Vulkan::Tutorial
             _depthMaterial = options.depthMaterial.value_or(0);
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
             _room = options.probeRoom || _tiled;
-            _lightPreset = options.localLights.value_or(options.localIntensity ? LightPreset::Mixed : LightPreset::Off);
+            const bool local = options.localIntensity.has_value() || options.localShadows.has_value();
+            _lightPreset = options.localLights.value_or(local ? LightPreset::Mixed : LightPreset::Off);
+            _shadowStrength = options.localShadows.value_or(1.f);
             _lightIntensity = options.localIntensity.value_or(1.f);
             _renderer.parallaxDepth = options.parallaxDepth.value_or(_depthMap.empty() ? 0.f : .025f);
             _renderer.parallaxShadows = options.parallaxShadows.value_or(1.f);
@@ -148,6 +150,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.optionalIndirectFirstInstance = true;
             _config.vulkan.descriptorIndexing = true;
             _reload.bistro = true;
+            localShadowBinding = true;
             maxDraws = 4096;
             uniformBytesPerDraw = sizeof(SceneRenderer::Params);
         }
@@ -260,6 +263,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
             applyLightPreset(_lightPreset);
             _scene.lightIntensity = _lightIntensity;
+            _scene.localShadowStrength = _shadowStrength;
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
@@ -382,6 +386,8 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF metered exposure", _meter.slots[_frameIndex].buffer);
             }
             list.add(_scene.stats.split ? "glTF static shadow" : "glTF sun shadow", _shadow);
+            if (_scene.localShadowAtlas() && _scene.localShadowWeight() > 0.f)
+                list.add("glTF local shadow atlas", _scene.localShadowAtlas());
             if (_atlas)
                 list.add("glTF cascaded shadow atlas", _atlas);
             if (_scene.combinedShadow())
@@ -535,6 +541,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
             ImGui::SliderFloat("Local intensity", &_scene.lightIntensity, 0.f, 4.f, "%.2f",
                                ImGuiSliderFlags_AlwaysClamp);
+            ImGui::SliderFloat("Local shadows", &_scene.localShadowStrength, 0.f, 1.f, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+            if (_scene.stats.localFaces)
+                ImGui::TextDisabled("Atlas  %u faces  %u draws  %s  %u builds", _scene.stats.localFaces,
+                                    _scene.stats.localDraws, _scene.stats.localReused ? "cached" : "updated",
+                                    _scene.localShadowBuilds());
             ImGui::SliderInt("Light slot", &_selectedLight, 0, int(_scene.lights.size()) - 1, "%d",
                              ImGuiSliderFlags_AlwaysClamp);
             auto& light = _scene.lights[_selectedLight];
@@ -736,6 +748,13 @@ namespace Eugenix::Vulkan::Tutorial
                             _environment.mode == ProbeMode::Corrected ? "corrected" : "local",
                             _environment.refreshed, _environment.probes[0].captures, _environment.probes[1].captures);
             const auto& stats = _scene.stats;
+            if (_localHit != stats.localReused && (_scene.localShadowAtlas() || _scene.packedLights[0].w > 0.f))
+            {
+                std::printf("glTF local shadows | strength %.3f | faces %u | draws %u | cached %d | builds %u\n",
+                            _scene.localShadowWeight(), stats.localFaces, stats.localDraws,
+                            int(stats.localReused), _scene.localShadowBuilds());
+                _localHit = stats.localReused;
+            }
             if (_csm)
             {
                 const auto rebuild = stats.split ? stats.staticMask : stats.shadowMask;
@@ -1663,7 +1682,8 @@ namespace Eugenix::Vulkan::Tutorial
         VkExtent2D _filterRaster{};
         SceneRenderer _renderer;
         LightPreset _lightPreset{};
-        float _lightIntensity{};
+        float _lightIntensity{}, _shadowStrength{};
+        std::optional<bool> _localHit;
         int _selectedLight{};
         InstancedScene _scene;
         std::vector<Edit> _edits;

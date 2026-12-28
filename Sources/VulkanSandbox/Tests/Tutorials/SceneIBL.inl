@@ -21,6 +21,7 @@ struct ProbeKey
     SpecularAA specular;
     vec2 parallax;
     InstancedScene::LightData lights;
+    float localShadowWeight;
 
     bool operator==(const ProbeKey&) const = default;
 };

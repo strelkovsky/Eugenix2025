@@ -14,7 +14,8 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
         return {};
 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
-                       env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights};
+                       env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights,
+                       scene.localShadowWeight()};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -35,45 +36,10 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
             EX_ASSIGN(probe.filtered, app.persistentTexture({256, 256}, hdr, 6, env.specular->levels));
     }
 
-    // One static LOD0 instance list for every face. The camera's indirect stream,
-    // Hi-Z history and draw statistics are independent of this occasional update.
-    _queue.Begin(vec3(0), scene.objects.size());
-    for (const auto& object : scene.objects)
-    {
-        const auto& node = scene.graph[object.node];
-        if (!node.worldVisible || scene.materials[object.material].transparent() ||
-            (!scene.dynamicNodes.empty() && scene.dynamicNodes[object.node]))
-            continue;
-        _queue.Submit({.layer = Render::RenderLayer::Opaque, .material = object.material, .mesh = object.mesh,
-                       .model = node.world, .dataIndex = uint32_t(object.node)});
-    }
-
-    struct Batch
-    {
-        uint32_t mesh, material, start, count;
-    };
-    std::vector<Batch> batches;
-    std::vector<InstancedScene::Transform> transforms;
-    for (const auto group : _queue.Batches())
-    {
-        const auto start = uint32_t(transforms.size());
-        for (const auto& item : group)
-            transforms.push_back(scene.transforms[item.dataIndex]);
-        batches.push_back({group.front().mesh, group.front().material, start, uint32_t(transforms.size()) - start});
-    }
-    if (!transforms.empty())
-    {
-        const auto bytes = transforms.size() * sizeof(InstancedScene::Transform);
-        if (!env.stream || env.stream->size() < bytes)
-        {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
-            if (bytes > props.limits.maxStorageBufferRange)
-                return fail(ErrorKind::Unsupported, "Probe instance stream exceeds maxStorageBufferRange");
-            EX_ASSIGN(env.stream, app.frameStorage(bytes));
-        }
-        EX_TRY(env.stream->write(transforms.data(), bytes));
-    }
+    // A cached probe must never bake shadows cast by moving objects.
+    CaptureList list;
+    EX_TRY(prepareCaptureList(app, scene, list, env.stream, true));
+    EX_TRY(updateLocalShadows(app, scene, &list));
 
     app.select(scene.mesh);
     surface.program.blend = Blend::Opaque;
@@ -86,6 +52,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.probeFrame = env.frame(ProbeMode::Global);
     p.specularAA = float(specularAA);
     p.lamps = scene.packedLights;
+    p.localShadow = localShadowParams(scene);
     p.shafts = materialSampling(0.f, app.materialAnisotropy); // Probes use native resolution.
     const auto draw = [&](bool depthOnly) -> Result<>
     {
@@ -94,20 +61,11 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
         app.use(pass);
         app.bindings = {.instances = env.stream};
         if (!depthOnly)
-            bindEnvironment(app, env, false);
-        const auto planes = depthOnly ? Math::Frustum::ExtractPlanes(p.lightVP, Math::Frustum::NearZO)
-                                      : Math::Frustum::ExtractPlanes(p.vp, Math::Frustum::NearNO);
-        for (const auto& batch : batches)
         {
-            const auto& range = scene.ranges[batch.mesh];
-            const auto group = std::span(transforms).subspan(batch.start, batch.count);
-            if (std::ranges::none_of(group, [&](const auto& t)
-                { return Math::Frustum::Visible(planes, t.world, range.bounds); }))
-                continue;
-            EX_TRY(bindInstanceMaterial(app, scene.materials[batch.material], env.shadow, depthOnly));
-            app.drawIndexedBound(range.count, batch.count, range.first, 0, batch.start);
+            bindEnvironment(app, env, false);
+            app.bindings.localDepth = p.localShadow.x > 0.f ? scene.localShadowAtlas() : env.shadow;
         }
-        return {};
+        return drawCaptureList(app, scene, list, p, depthOnly, env.shadow);
     };
 
     // Do not bake moving shadows or camera-dependent CSM into the static radiance.

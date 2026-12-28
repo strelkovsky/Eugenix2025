@@ -54,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial
             return repeat || !pair.clamp ? pair.repeat : pair.clamp;
         }
 
-        static bool supported(VkPhysicalDevice device, uint32_t capacity)
+        static bool supported(VkPhysicalDevice device, uint32_t capacity, bool localShadowBinding = false)
         {
             VkPhysicalDeviceDescriptorIndexingProperties indexing{
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES};
@@ -62,7 +62,8 @@ namespace Eugenix::Vulkan::Tutorial
             props.pNext = &indexing;
             vkGetPhysicalDeviceProperties2(device, &props);
             const auto& limits = props.properties.limits;
-            // Set 0 already declares 11 combined samplers, six buffers and one storage image.
+            // Set 0 also declares six buffers and one storage image.
+            const auto baseSamplers = localShadowBinding ? 12ull : 11ull;
             const auto samplers =
                 std::min({limits.maxPerStageDescriptorSamplers, limits.maxPerStageDescriptorSampledImages,
                           limits.maxDescriptorSetSamplers, limits.maxDescriptorSetSampledImages,
@@ -70,8 +71,8 @@ namespace Eugenix::Vulkan::Tutorial
                           indexing.maxPerStageDescriptorUpdateAfterBindSampledImages,
                           indexing.maxDescriptorSetUpdateAfterBindSamplers,
                           indexing.maxDescriptorSetUpdateAfterBindSampledImages});
-            return limits.maxBoundDescriptorSets >= 2 && capacity + 11ull <= samplers &&
-                   capacity + 18ull <=
+            return limits.maxBoundDescriptorSets >= 2 && capacity + baseSamplers <= samplers &&
+                   capacity + baseSamplers + 7 <=
                        std::min(limits.maxPerStageResources, indexing.maxPerStageUpdateAfterBindResources);
         }
 

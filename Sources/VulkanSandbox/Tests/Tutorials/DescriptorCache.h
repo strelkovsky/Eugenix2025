@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
     struct DescriptorKey
     {
         VkDescriptorBufferInfo buffers[6]{}; // bindings 0..4, then camera at 14
-        VkDescriptorImageInfo images[12]{};  // bindings 5..12, then four entries at 13
+        VkDescriptorImageInfo images[13]{};  // 5..12, four entries at 13, local depth at 15
 
         constexpr bool operator==(const DescriptorKey& other) const
         {
@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (a.buffer != b.buffer || a.offset != b.offset || a.range != b.range)
                     return false;
             }
-            for (unsigned i = 0; i < 12; ++i)
+            for (unsigned i = 0; i < std::size(images); ++i)
             {
                 const auto& a = images[i];
                 const auto& b = other.images[i];

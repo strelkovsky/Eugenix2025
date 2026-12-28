@@ -13,17 +13,17 @@ static constexpr VkDescriptorType descriptorType(uint32_t slot)
 
 Result<> createSetBindings()
 {
-    VkDescriptorSetLayoutBinding entries[15]{};
-    for (uint32_t i = 0; i < 15; i++)
+    VkDescriptorSetLayoutBinding entries[16]{};
+    for (uint32_t i = 0; i < std::size(entries); i++)
     {
         auto& e = entries[i];
         e.binding = i;
         e.descriptorCount = i == 13 ? 4 : 1;
-        e.stageFlags = VK_SHADER_STAGE_ALL;
+        e.stageFlags = i == 15 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_ALL;
         e.descriptorType = descriptorType(i);
     }
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    ci.bindingCount = 15;
+    ci.bindingCount = localShadowBinding ? 16u : 15u;
     ci.pBindings = entries;
     EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings),
                        "vkCreateDescriptorSetLayout"));
@@ -41,7 +41,7 @@ Result<> createSetBindings()
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 11 * sets}};
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (localShadowBinding ? 12u : 11u) * sets}};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = sets;
     poolInfo.poolSizeCount = uint32_t(std::size(sizes));
@@ -128,7 +128,7 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
     EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &alloc, &set), "vkAllocateDescriptorSets"));
     ++_stats.setAllocations;
 
-    VkWriteDescriptorSet writes[15]{};
+    VkWriteDescriptorSet writes[16]{};
     uint32_t count = 0;
     auto write = [&](uint32_t slot, uint32_t length = 1) -> VkWriteDescriptorSet&
     {
@@ -150,6 +150,8 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
         write(13, 4).pImageInfo = &key.images[8];
     if (key.buffers[5].buffer)
         write(14).pBufferInfo = &key.buffers[5];
+    if (key.images[12].imageView)
+        write(15).pImageInfo = &key.images[12];
 
     vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
     ++_stats.setUpdates;
@@ -229,6 +231,16 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             key.images[8 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
         }
         sampledImages += 4;
+    }
+
+    if (in.localDepth)
+    {
+        if (!localShadowBinding || heaps)
+            return fail(ErrorKind::InvalidState, "glTF local shadow atlas requires descriptor set binding 15");
+        if (_passes.active())
+            _passes.image(in.localDepth, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, 15);
+        key.images[12] = {nearestSampler, in.localDepth->view, in.localDepth->layout};
+        ++sampledImages;
     }
 
     if (heaps)
