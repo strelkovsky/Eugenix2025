@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--rain" || key == "--wet" || key == "--open-roof" ||
+            key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
@@ -446,6 +446,7 @@ int main(int argc, char** argv)
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
             TestRunner::viewer.rain |= key == "--rain";
+            TestRunner::viewer.droplets.enabled |= key == "--droplets";
             TestRunner::viewer.ssr |= key == "--ssr";
             TestRunner::viewer.ssrView |= key == "--ssr-view";
             using SSRFilter = decltype(TestRunner::viewer.ssrFilter);
@@ -1007,18 +1008,27 @@ int main(int argc, char** argv)
                 viewer.gtaoHistory = number;
             continue;
         }
-        if (key == "--rain-intensity" || key == "--wetness")
+        if (key == "--rain-intensity" || key == "--wetness" ||
+            key == "--drop-density" || key == "--drop-refraction")
         {
+            const float maximum = key == "--drop-refraction" ? 2.f : 1.f;
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
-                !(number >= 0.f && number <= 1.f))
+                !(number >= 0.f && number <= maximum))
             {
-                std::cerr << "Use 84 " << key << " 0..1.\n";
+                std::cerr << "Use 84 " << key << " 0.." << maximum << ".\n";
                 return 2;
             }
             auto& viewer = TestRunner::viewer;
-            (key == "--wetness" ? viewer.wetness : viewer.rainfall) = number;
+            if (key == "--drop-density" || key == "--drop-refraction")
+            {
+                auto& drops = viewer.droplets;
+                drops.enabled = true;
+                (key == "--drop-density" ? drops.density : drops.refraction) = number;
+            }
+            else
+                (key == "--wetness" ? viewer.wetness : viewer.rainfall) = number;
             continue;
         }
         if (key == "--ssgi-radius" || key == "--ssgi-strength" || key == "--ssgi-history")

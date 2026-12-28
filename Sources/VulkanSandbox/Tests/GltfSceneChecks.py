@@ -1447,6 +1447,59 @@ def mixed_fixture(folder):
     return path
 
 
+def check_droplets(exe, folder):
+    path = fixture(folder, "droplets.gltf")
+    camera = Path(__file__).resolve().parent / "Benchmark" / "GltfLocalVolume.cam"
+
+    def capture(tag, *args, frame=20, expected=(), meter=None):
+        options = ("--open-roof", "--night", "--camera-play", camera, "--fps", "60", *args)
+        return render(exe, path, variant="-" + tag, options=options, frame=frame, meshes=2,
+                      materials=7, instances=28, expected=expected, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"droplet-diff-{name}.png", 0, 15)["changed"]
+
+    if changes(capture("wet", "--wet"), capture("after", "--wet", "--droplets"), "wet"):
+        raise RuntimeError("Lens droplets rendered after rainfall stopped")
+    rain = ("--rain", "--probes", "global")
+    plain = capture("rain", *rain)
+    if changes(plain, capture("zero", *rain, "--drop-density", "0"), "disabled"):
+        raise RuntimeError("Zero density altered the camera image")
+    lens = capture("lens", *rain, "--droplets", expected=("glTF droplets | density 0.720 | refraction 1.000",))
+    covered = changes(plain, lens, "coverage")
+    sparse = capture("sparse", *rain, "--drop-density", ".1")
+    if not 100 < changes(plain, sparse, "sparse") < covered:
+        raise RuntimeError("Droplet coverage did not increase with density")
+    if changes(lens, capture("flat", *rain, "--drop-refraction", "0"), "refraction") < 100:
+        raise RuntimeError("Lens refraction did not change the scene")
+
+    # Compare against a clean lens at each time to exclude moving world-space streaks.
+    later = capture("later", *rain, "--droplets", frame=56)
+    clean = capture("clean", *rain, frame=56)
+    changes(clean, later, "later")
+    if changes(folder / "droplet-diff-coverage.png", folder / "droplet-diff-later.png", "animation") < 100:
+        raise RuntimeError("Stationary droplet field")
+
+    preview = (*rain, "--bloom-view")
+    if changes(capture("preview", *preview), capture("preview-lens", *preview, "--droplets"), "preview"):
+        raise RuntimeError("Lens droplets contaminated a diagnostic view")
+    # Metering and temporal history see exactly the same input with either lens.
+    automatic = (*rain, "--auto-exposure", "--exposure-trace", "--taa")
+    a, b = [], []
+    capture("meter", *automatic, meter=a)
+    capture("meter-lens", *automatic, "--droplets", meter=b)
+    if not a or a != b:
+        raise RuntimeError("Droplets changed scene metering or temporal history")
+
+    combo = ("--rain-intensity", ".5", "--drop-density", ".8", "--tsr", "67", "--spin",
+             "--dof", "--motion-blur", "--bloom", "--grade", "cinema", "--frames-in-flight")
+    one = capture("one", *combo, "1", expected=("| coverage 0.400 |",))
+    if changes(one, capture("two", *combo, "2"), "slots"):
+        raise RuntimeError("Lens droplets depend on the frame slot")
+    render(exe, path, "Use 84 --drop-density", options=("--drop-density", "nan"))
+    render(exe, path, "Use 84 --drop-refraction", options=("--drop-refraction", "2.1"))
+
+
 def check_rain(exe, folder):
     path = fixture(folder, "weather.gltf")
     camera = folder / "terrace.cam"
@@ -2053,7 +2106,7 @@ def check_drs(exe, folder):
     camera = Path(__file__).parent / "Benchmark" / "GltfExposure.cam"
     levels = (100, 85, 75, 67)
     for slots, fps, effect in ((1, 30, "GTAO"), (2, 360, "GTAO"), (2, 360, "SSGI")):
-        options = ("--rain", "--ssgi") if effect == "SSGI" else ("--gtao",)
+        options = ("--rain", "--droplets", "--ssgi") if effect == "SSGI" else ("--gtao",)
         # Hardware speeds vary. Verify the decisions against the submitted frames
         # rather than requiring a particular GPU to exceed the budget.
         process = subprocess.run(
@@ -2068,6 +2121,9 @@ def check_drs(exe, folder):
         if not display or log.count("glTF TAA | history reset") != 1 or "Halton 16" not in log:
             raise RuntimeError(f"Missing DRS or invalid display history: {log[-1500:]}")
         width, height = map(int, display.groups())
+        lens = re.findall(r"glTF droplets [^\n]* display (\d+x\d+)", log)
+        if lens != ([f"{width}x{height}"] if "--droplets" in options else []):
+            raise RuntimeError("DRS changed the display-space droplet target")
         trace = re.findall(r"glTF DRS frame (\d+) \| scale (\d+)% \| GPU (\S+) ms \| next (\d+)%", log)
         if len(trace) != 124 - slots:
             raise RuntimeError(f"Wrong number of completed DRS frames: {len(trace)}")
@@ -2182,6 +2238,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--droplets"]:
+            check_droplets(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--rain"]:
             check_rain(exe, folder)
             sys.exit(0)

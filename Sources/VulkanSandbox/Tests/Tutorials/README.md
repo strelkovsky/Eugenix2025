@@ -1373,6 +1373,29 @@ $view = '84 --open-roof --pom .03 --night --local-lights mixed --ssr-temporal --
 
 Тесты `ctest --test-dir Build/Vulkan -C Release -R "GltfRain|GltfDRS|BistroRain" --output-on-failure` проверяют сухую сцену, укрытия, анимацию, привязку материалов, кэш глубины и переключение разрешения при совместной работе с SSGI.
 
+**Этап 46 — Screen Space Rain Droplets**
+
+В Viewer 84 открой `Rain and wet surfaces`, нажми `Rain` и включи `Lens droplets`. Ползунок `Drop density` меняет количество капель на объективе, а `Refraction` задаёт силу искажения фона. Чтобы сравнить результат при одинаковом освещении, отключи только `Lens droplets`. Дождь в сцене и влажность материалов сохранятся.
+
+```powershell
+$view = '84 --open-roof --night --pom .03 --local-lights mixed --ssr-temporal --taa --bloom-strength .08 --rain --fps 60 --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfLocalVolume.cam'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @view
+.\Bin\x64\VulkanSandbox.exe @view --droplets
+.\Bin\x64\VulkanSandbox.exe @view --drop-density .95 --drop-refraction 1.4
+```
+
+| Параметр | Действие |
+|---|---|
+| `--droplets` | Включает капли на объективе. По умолчанию эффект выключен |
+| `--drop-density 0..1` | Включает эффект и задаёт плотность. По умолчанию 0,72. Итоговая плотность умножается на интенсивность дождя |
+| `--drop-refraction 0..2` | Включает эффект и задаёт преломление. По умолчанию 1. При нуле видны блики и размытие по краям капель |
+
+[SceneDroplets.inl](SceneDroplets.inl) выполняет один полноэкранный проход в HDR после TAA или TSR, замера экспозиции, глубины резкости и размытия движения. Капли не попадают в историю TAA и не влияют на адаптацию экспозиции. Bloom и цветокоррекция применяются к изображению с каплями. В GPU Resource Inspector результат доступен как `glTF lens droplets` в разрешении окна.
+
+[Шейдер Bistro](../../Shaders/GfxBenchmark/BistroDroplets.frag) рисует два слоя мелких капель и стекающие струйки, которые оставляют за собой чистые дорожки. Вариант Viewer учитывает небо и облака при преломлении. Рисунок зависит от экранных координат и времени погоды. Он не учитывает укрытие камеры под крышей. При нулевой плотности или без осадков проход пропускается сразу, поэтому после дождя на объективе не остаётся воды. Для мокрых поверхностей без дождя используй `--wet`.
+
+Тесты `ctest --test-dir Build/Vulkan -C Release -R "GltfDroplets|BistroDroplets" --output-on-failure` проверяют оба варианта эффекта. Для Viewer проверяются анимация, плотность, преломление, замер экспозиции, предпросмотр Bloom и совпадение кадров при одном и двух кадрах в обработке.
+
 **Как переиспользовать рендерер**
 
 1. [Assets::Gltf::Load](../../../Engine/Assets/StaticGltf.h) читает сцену через Assimp. Результат владеет данными и сохраняет локальные и мировые матрицы, родителей узлов и ссылки на общие сетки. Ошибки возвращаются через `std::expected`.

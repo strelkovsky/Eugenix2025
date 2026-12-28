@@ -44,6 +44,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool traceResolution{};
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::MotionBlur::Settings blur;
+            SceneRenderer::RainDroplets::Settings droplets;
             SceneRenderer::Bloom::Settings bloom;
             Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
@@ -106,6 +107,7 @@ namespace Eugenix::Vulkan::Tutorial
             _config.vulkan.optionalSamplerAnisotropy = true;
             _meter.settings = options.exposure;
             _blur.settings = options.blur;
+            _droplets.settings = options.droplets;
             _bloom.settings = options.bloom;
             _dof.settings = options.dof;
             _grade = options.grade;
@@ -335,6 +337,7 @@ namespace Eugenix::Vulkan::Tutorial
             _contact.targets = {};
             _volume.targets = {};
             _blur.targets = {};
+            _droplets.resolved = nullptr;
             _bloom.targets = {};
             _dof.targets = {};
             _environment.clouds.layer = nullptr;
@@ -396,6 +399,8 @@ namespace Eugenix::Vulkan::Tutorial
                     list.add("glTF far bokeh", focus.farLayer);
                 }
             }
+            if (_droplets.resolved && _displayInputs.textures[0] == _droplets.resolved)
+                list.add("glTF lens droplets", _droplets.resolved);
             if (_gradeLut)
                 list.add("glTF color grading LUT", _gradeLut);
             const auto& targets = _bloom.targets;
@@ -1085,6 +1090,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             const auto& bloom = _bloom.settings;
             const bool preview = bloom.enabled && bloom.preview;
+            if (!preview)
+                EX_TRY(_renderer.resolveDroplets(*this, _droplets, inputs, push));
             const bool graded = _grade.enabled && _grade.strength > 0.f && !preview;
             if (bloom.active())
             {
@@ -1470,6 +1477,15 @@ namespace Eugenix::Vulkan::Tutorial
                         w.wetness = w.rain = 1.f;
                     ImGui::SliderFloat("Wetness", &w.wetness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Rain intensity", &w.rain, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    auto& drops = _droplets.settings;
+                    ImGui::Checkbox("Lens droplets", &drops.enabled);
+                    if (drops.enabled)
+                    {
+                        ImGui::SliderFloat("Drop density", &drops.density, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Refraction", &drops.refraction, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        if (w.rain == 0.f)
+                            ImGui::TextDisabled("Lens droplets require rain.");
+                    }
                     if (_room && !_openRoof)
                         ImGui::TextDisabled("The ceiling shelters the floor. Try --open-roof.");
                     ImGui::TreePop();
@@ -1820,6 +1836,7 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
         SceneRenderer::MotionBlur _blur;
+        SceneRenderer::RainDroplets _droplets;
         SceneRenderer::Bloom _bloom;
         SceneRenderer::DepthOfField _dof;
         Bistro::ColorGrading _grade;

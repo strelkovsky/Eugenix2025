@@ -4,7 +4,10 @@ layout(std140, binding = 0) uniform DropletFrame
 {
     vec4 lens; // Weather time, coverage, refraction, HDR input.
 };
-layout(binding = 5) uniform sampler2D scene;
+layout(binding = 5) uniform sampler2D hdr;
+#ifdef GLTF_DROPLETS
+#include "BistroSceneRadiance.glsl"
+#endif
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 color;
 
@@ -82,19 +85,26 @@ vec4 rivulet(vec2 p, float time, out float wiped)
 
 vec3 readLens(vec2 st, vec2 pixel)
 {
-    return textureLod(scene, clamp(st, .5 * pixel, 1.0 - .5 * pixel), 0).rgb;
+    st = clamp(st, .5 * pixel, 1.0 - .5 * pixel);
+    vec4 tap = textureLod(hdr, st, 0);
+#ifdef GLTF_DROPLETS
+    // The viewer may still have premultiplied scene coverage and a separate sky.
+    if (tap.a < 1.0)
+        return sceneRadiance(tap, st, vec2(st.x, 1.0 - st.y));
+#endif
+    return tap.rgb;
 }
 
 void main()
 {
-    vec2 size = vec2(textureSize(scene, 0));
+    vec2 size = vec2(textureSize(hdr, 0));
     vec2 p = vec2(uv.x, 1.0 - uv.y) * size * (1080.0 / size.y);
     float wiped;
     vec4 moving = rivulet(p, lens.x, wiped);
     vec4 still = mergeDrops(spray(p, 64.0, lens.x), spray(p + 83.0, 23.0, lens.x));
     still.w *= 1.0 - wiped;
     vec4 drop = mergeDrops(still, moving);
-    color = texelFetch(scene, ivec2(gl_FragCoord.xy), 0);
+    color = texelFetch(hdr, ivec2(gl_FragCoord.xy), 0);
     if (drop.w <= 0.0)
         return;
 
@@ -117,5 +127,10 @@ void main()
     glass += (.04 * r2 + .55 * glint + .31 * crescent) * (min(sky, vec3(2)) + vec3(.16, .18, .21));
     if (lens.w == 0.0)
         glass = min(glass, vec3(1));
+#ifdef GLTF_DROPLETS
+    // Refracted samples already include the sky. Leave uncovered pixels for presentation.
+    color = mix(color, vec4(glass, 1.0), drop.w * .87);
+#else
     color.rgb = mix(color.rgb, glass, drop.w * .87);
+#endif
 }

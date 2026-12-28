@@ -384,6 +384,7 @@ namespace Eugenix::Vulkan::Tutorial
         };
 
 #include "SceneMotionBlur.inl"
+#include "SceneDroplets.inl"
 
         // A material override for assets with a separate depth map. The
         // gallery also supplies matching procedural base colour and normals.
