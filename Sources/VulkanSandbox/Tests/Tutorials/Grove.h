@@ -17,6 +17,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Species trees{35}, bushes{96};
         uint32_t seed = 41;
+        float impostorPixels{};
 
         static float random01(uint32_t key)
         {

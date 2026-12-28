@@ -47,6 +47,15 @@ void main()
     Transform t = transforms[gl_InstanceIndex];
     bool morph = t.bend.w == 0.0 && t.bend.z == 1.0;
     vec3 local = position;
+    bool impostor = (t.materialIndex & 0x80000000u) != 0u;
+    uint tile = (t.materialIndex >> 24) & 15u;
+    vec3 facing = vec3(0);
+    if (impostor)
+    {
+        mat3 basis = groveFrame(tile);
+        local = vec3(0, position.z, 0) + basis * vec3(position.xy, 0);
+        facing = basis[2];
+    }
     vec3 heights = vec3(position.y, coordinates);
     // Every border vertex has identical stored heights. Pass its original Y
     // through bit for bit, even when adjacent chunks have unrelated phases.
@@ -57,7 +66,7 @@ void main()
     // glTF uses unpacked positions. positionStep.xy carries the two submitted wind times.
     bool grass = t.bend.w < 0.0;
     bool bending = !morph && any(notEqual(t.bend.xy, vec2(0)));
-    float height = clamp((position.y - (grass ? 0.0 : t.bend.z)) * abs(t.bend.w), 0.0, 1.0);
+    float height = clamp(((impostor ? local.y : position.y) - (grass ? 0.0 : t.bend.z)) * abs(t.bend.w), 0.0, 1.0);
 #ifdef GLTF_MOTION
     precise vec4 rest = p;
 #endif
@@ -72,16 +81,18 @@ void main()
     lodMask = int(t.normalY.w);
     mirrored = t.normalX.w < 0.0 ? 1u : 0u;
 #ifdef GLTF_BINDLESS
-    materialIndex = t.materialIndex;
+    materialIndex = impostor ? (t.materialIndex & 0x00ffffffu) : t.materialIndex;
 #endif
     // Morph vertices repurpose UV for heights. The terrain spans [-2, 2] in XZ.
     uv = morph ? position.xz * .25 + .5 : coordinates;
+    if (impostor)
+        uv = (coordinates + vec2(tile % 4u, tile / 4u)) * .25;
 #if defined(SHADOW_PASS) && !defined(CAMERA_DEPTH)
     gl_Position = lightVP * p;
 #else
 #ifndef CAMERA_DEPTH
     world = p.xyz;
-    vec3 n = normal;
+    vec3 n = impostor ? facing : normal;
     if (morph)
         n = mat3(terrainNormal(normal.x), terrainNormal(normal.y), terrainNormal(normal.z)) *
             terrainWeights(t.bend.x);

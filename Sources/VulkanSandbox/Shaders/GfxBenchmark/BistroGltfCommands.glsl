@@ -5,7 +5,7 @@ struct Batch
     uint materialIndex;
     uvec4 range; // first candidate, candidate count, first index, index count
     uvec4 lodIndices; // (first, count) for each simplified level
-    vec4 lodErrors;  // xy: local-space errors, z: terrain, w: transition index count
+    vec4 lodErrors;  // xy: local-space errors, z: terrain, w: transition index count or -(atlas material + 1)
 };
 
 struct Command
@@ -26,7 +26,18 @@ layout(std140, binding = 0) uniform Cull
     uint resetLod;
     vec4 limits;  // XYZ shadow LOD limits, W tile count.
     uvec4 jobs[7]; // Command list, logical view, tile, static pass.
+    float impostorRatio; // Maximum projected size divided by the camera focal length.
 };
+
+// An oblique projection of the canopy can extend beyond its rest AABB.
+// Bound its orthographic disk about the trunk, even in a two-level fade.
+vec3 cameraExtent(Batch batch)
+{
+    if (batch.lodErrors.w >= 0.0 || eyeLod.w <= 0.0)
+        return batch.extents;
+    vec3 offset = abs(vec3(batch.center.x, 0, batch.center.z));
+    return offset + vec3(1.12 * length(batch.extents + offset));
+}
 
 // Both command lists have the same stride. Only enabled views need extra transform slices.
 uint tileSlices() { return limits.x > 0.0 ? 3u : 1u; }

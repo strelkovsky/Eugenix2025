@@ -86,10 +86,13 @@ void buildBatches(InstancedScene& scene)
         const auto& range = scene.ranges[mesh];
         const auto& [one, two] = range.lods;
         gpu.hasLods |= one.count != 0;
+        // A non-terrain batch can use the unused morph count for an atlas material.
+        const float auxiliary = range.impostorMaterial == UINT32_MAX ? float(range.morphIndices) :
+                                -float(range.impostorMaterial + 1);
         gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, material,
                                {first, count, range.first, range.count},
                                {one.first, one.count, two.first, two.count},
-                               {one.error, two.error, scene.isGround(mesh) ? 1.f : 0.f, float(range.morphIndices)}});
+                               {one.error, two.error, scene.isGround(mesh) ? 1.f : 0.f, auxiliary}});
     };
 
     // A dense prefix indexed by (chunk, terrain node) lets scatter locate its
@@ -419,8 +422,9 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         uint32_t fadeBase, resetLod;
         vec4 limits; // XYZ world-space tolerances, W number of shadow tiles.
         std::array<glm::uvec4, 7> jobs; // Camera and up to three dynamic/static pairs.
+        float impostorRatio{};
     };
-    static_assert(sizeof(Cull) == 624 && offsetof(Cull, limits) == 496);
+    static_assert(sizeof(Cull) == 640 && offsetof(Cull, limits) == 496);
     Cull params{{}, queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                          : Math::Frustum::Planes{},
                 {candidates, count, state.hiZ ? app.color->extent.width : 0u, state.hiZ ? app.color->extent.height : 0u},
@@ -428,6 +432,8 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                 std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid};
     // Keep list offsets fixed even when only a subset of the atlas needs updating.
     params.limits.w = float(state.tileCount);
+    if (view.focalPixels > 0.f)
+        params.impostorRatio = scene.impostorPixels / view.focalPixels;
     params.jobs[0] = {1, 1, 0, 0};
     uint32_t viewsToCull = 1;
     for (uint32_t i = 0; i < state.tileCount; ++i)
@@ -724,12 +730,20 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
     }
 
     // Material descriptors and push constants are shared by all commands in a run.
+    const auto materialAt = [&](uint32_t slot)
+    {
+        const auto slices = scene.stats.lodStride();
+        const auto& batch = gpu.batches[slot / slices];
+        if (!depthOnly && slot % slices == 2 && batch.lodErrors.w < 0.f)
+            return uint32_t(-batch.lodErrors.w) - 1;
+        return batch.materialIndex;
+    };
     for (uint32_t first = 0; first < count;)
     {
-        const auto material = gpu.batches[first / scene.stats.lodStride()].materialIndex;
+        const auto material = materialAt(first);
         uint32_t end = first + 1;
         while (end < count && end - first < gpu.maxDraws &&
-               gpu.batches[end / scene.stats.lodStride()].materialIndex == material)
+               materialAt(end) == material)
             ++end;
 
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));

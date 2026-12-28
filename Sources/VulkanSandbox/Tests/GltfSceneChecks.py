@@ -1470,6 +1470,56 @@ def terrain_image(folder, name, w, h, pixels):
     return target
 
 
+def check_impostors(exe, folder):
+    path = fixture(folder, "impostors.gltf")
+    near, far = folder / "close.cam", folder / "distant.cam"
+    near.write_text("EugenixCamera 1 84 2\n0 0 .45 2.45 -90 -10 0 1\n2 0 .45 2.45 -90 -10 0 0\n")
+    far.write_text("EugenixCamera 1 84 2\n0 0 4 5 -90 -38 0 1\n2 0 4 5 -90 -38 0 0\n")
+    turf = terrain_image(folder, "turf", 2, 2, [255, 0, 0] * 4)
+
+    def shot(name, *args, view=far, atlas=True, gpu=(), trees=15, bushes=48):
+        kinds = int(trees > 0) + int(bushes > 0)
+        setting = ("--impostors",) if atlas else ()
+        return render(exe, path, meshes=65 + kinds, instances=66 + trees + bushes, materials=2 + kinds * (1 + atlas),
+                      frame=16, variant="-" + name, gpu_expected=gpu,
+                      options=("--terrain", "--terrain-height", "0", "--splatmap", turf, "--tree-count", str(trees),
+                               "--bush-count", str(bushes), "--camera-play", view, "--fps", "60", *setting, *args))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"atlas-diff-{name}.png", 0, 15)
+
+    full = ("--lod-pixels", "0")
+    for option in (full, ("--cpu-culling",)):
+        fine = shot("mesh" + option[0], *option, atlas=False)
+        if delta(fine, shot(option[0], *option), option[0])["changed"]:
+            raise RuntimeError(f"Impostors affected full detail with {option}")
+
+    # All 64 terrain chunks have 112 triangles. Each of the 63 plants
+    # contributes exactly two and the imported fixture has two triangles.
+    coarse = ("--lod-pixels", "64", "--impostor-pixels", "512", "--shadow-lod-texels", "2")
+    expected = ("glTF impostors | limit 512.0 px | trees 15 | bushes 48", "| triangles 7296")
+    distant = shot("distant", *coarse, gpu=expected)
+    mesh = shot("mesh", "--lod-pixels", "64", "--shadow-lod-texels", "2", atlas=False)
+    if delta(mesh, distant, "replace")["changed"] < 100:
+        raise RuntimeError("The distant grove did not switch to impostors")
+    for mode in ("--no-bindless", "--hiz", "--temporal-hiz"):
+        if delta(distant, shot(mode, *coarse, mode, gpu=expected), mode)["mae"] > .01:
+            raise RuntimeError(f"Impostor depth or coverage mismatch with {mode}")
+
+    shot("small", "--impostor-pixels", "1", view=near, gpu=("limit 1.0 px | trees 0 | bushes 0",))
+    shot("trees", *coarse, bushes=0, gpu=("limit 512.0 px | trees 15 | bushes 0",))
+    shot("bushes", *coarse, trees=0, gpu=("limit 512.0 px | trees 0 | bushes 48",))
+    travel = folder / "travel.cam"
+    travel.write_text("EugenixCamera 1 84 3\n0 0 4 5 -90 -38 0 1\n.09 0 4 5 -90 -38 0 0\n.25 0 .85 2.3 -90 -17 0 0\n")
+    motion = ("--lod-smooth", "--wind", "--temporal-hiz", "--taa", "--csm", "--shadow-split", "--frames-in-flight")
+    one = shot("one", *motion, "1", view=travel)
+    two = shot("two", *motion, "2", view=travel)
+    if delta(one, two, "motion")["changed"]:
+        raise RuntimeError("Impostor transition depends on frame slot")
+    for value in ("0", "513", "nan"):
+        render(exe, path, "Use 84 --impostor-pixels", options=("--impostor-pixels", value))
+
+
 def check_grove(exe, folder):
     path = fixture(folder, "grove.gltf")
     camera = folder / "grove.cam"
@@ -2652,6 +2702,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--impostors"]:
+            check_impostors(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--grove"]:
             check_grove(exe, folder)
             sys.exit(0)

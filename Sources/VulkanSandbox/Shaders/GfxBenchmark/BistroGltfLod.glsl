@@ -24,6 +24,14 @@ uint selectLod(Batch batch, Transform t, uint previous, float band)
     mat3 m = mat3(t.world);
     vec3 extents = mat3(abs(m[0]), abs(m[1]), abs(m[2])) * (batch.extents + windPadding(t));
     vec3 delta = abs(eyeLod.xyz - (t.world * batch.center).xyz) - extents;
-    float limit = length(max(delta, vec3(0))) * eyeLod.w;
-    return selectLevel(batch, m, limit, previous, band);
+    float distanceToBox = length(max(delta, vec3(0)));
+    uint level = selectLevel(batch, m, distanceToBox * eyeLod.w, previous, band);
+    if (batch.lodErrors.w >= 0.0 || level == 0u)
+        return level;
+
+    // The camera reuses slot 2. Shadow selection still uses the original
+    // mesh errors. Use the same hysteresis as the transition history.
+    vec3 span = 2.0 * batch.extents * vec3(length(m[0]), length(m[1]), length(m[2]));
+    float limit = distanceToBox * impostorRatio * (previous == 2u ? 1.0 + band : 1.0 - band);
+    return max(max(span.x, span.y), span.z) <= limit ? 2u : 1u;
 }

@@ -389,10 +389,35 @@ namespace Eugenix::Vulkan::Tutorial
             if (_terrain && _terrain->grove)
             {
                 const auto& grove = *_terrain->grove;
-                if (grove.trees.limit)
-                    EX_TRY(setLeaves(grove.trees.material, Grove::atlas(true)));
-                if (grove.bushes.limit)
-                    EX_TRY(setLeaves(grove.bushes.material, Grove::atlas(false)));
+                _scene.impostorPixels = grove.impostorPixels;
+                const auto loadPlant = [&](const Grove::Species& species, bool tree) -> Result<>
+                {
+                    if (!species.limit)
+                        return {};
+                    const auto leaves = Grove::atlas(tree);
+                    EX_TRY(setLeaves(species.material, leaves));
+                    if (!grove.impostorPixels)
+                        return {};
+
+                    auto& range = _scene.ranges[species.mesh];
+                    GroveImpostor atlas;
+                    atlas.bake(scene->meshes[species.mesh], range.bounds, leaves);
+                    auto material = _scene.materials[species.material];
+                    const auto& color = atlas.albedo;
+                    const auto& normal = atlas.normals;
+                    EX_ASSIGN(material.albedo, pixels(color.width, color.height, VK_FORMAT_R8G8B8A8_SRGB,
+                                                      color.pixels.data(), color.pixels.size(), true));
+                    EX_ASSIGN(material.normal, pixels(normal.width, normal.height, VK_FORMAT_R8G8B8A8_UNORM,
+                                                      normal.pixels.data(), normal.pixels.size(), true));
+                    material.albedo->repeat = material.normal->repeat = false;
+                    material.factors.flags.y |= 1u;
+                    material.factors.flags.w = uint32_t(_scene.materials.size());
+                    range.impostorMaterial = uint32_t(_scene.materials.size());
+                    _scene.materials.push_back(material);
+                    return {};
+                };
+                EX_TRY(loadPlant(grove.trees, true));
+                EX_TRY(loadPlant(grove.bushes, false));
             }
             if (_grass || _panels.foliage || _foliageMaterial >= 0 || (_terrain && _terrain->grove))
                 std::printf("glTF foliage | imported %d | gallery %d | transmission %.3f | thickness %.3f\n",
@@ -662,6 +687,19 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!_terrain->splatFile.empty())
                     list.add("Terrain splat", _scene.groundMaps[0]);
                 list.add("Terrain detail", _scene.groundMaps[1]);
+                if (_scene.impostorPixels > 0.f && _terrain->grove)
+                {
+                    const auto inspect = [&](const Grove::Species& species, bool tree)
+                    {
+                        if (!species.limit)
+                            return;
+                        const auto& m = _scene.materials[_scene.ranges[species.mesh].impostorMaterial];
+                        list.add(tree ? "Tree impostor" : "Bush impostor", m.albedo);
+                        list.add(tree ? "Tree impostor normals" : "Bush impostor normals", m.normal);
+                    };
+                    inspect(_terrain->grove->trees, true);
+                    inspect(_terrain->grove->bushes, false);
+                }
             }
             if (_scene.occlusion.pyramid)
             {
@@ -1054,6 +1092,9 @@ namespace Eugenix::Vulkan::Tutorial
                         std::printf("glTF grove | %s | tree LOD %u/%u/%u | bush LOD %u/%u/%u\n",
                                     stats.indirect ? "GPU" : "CPU", trees[0], trees[1], trees[2],
                                     bushes[0], bushes[1], bushes[2]);
+                        if (_scene.impostorPixels > 0.f)
+                            std::printf("glTF impostors | limit %.1f px | trees %u | bushes %u\n",
+                                        _scene.impostorPixels, trees[2], bushes[2]);
                     }
                 }
                 if (_grass)
@@ -1675,6 +1716,14 @@ namespace Eugenix::Vulkan::Tutorial
                                     grove.trees.limit, trees[0], trees[1], trees[2]);
                         ImGui::Text("Bushes %u/%u   visible LOD %u / %u / %u", grove.bushes.planted,
                                     grove.bushes.limit, bushes[0], bushes[1], bushes[2]);
+                        if (_scene.impostorPixels > 0.f)
+                        {
+                            ImGui::Text("LOD 2 impostors   %u visible", trees[2] + bushes[2]);
+                            ImGui::SliderFloat("Impostor size (px)", &_scene.impostorPixels, 1.f, 512.f, "%.0f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                            if (!stats.indirect || !stats.cameraTolerance)
+                                ImGui::TextDisabled("Enable GPU culling and camera LOD to use impostors.");
+                        }
                     }
                     if (_grass)
                     {

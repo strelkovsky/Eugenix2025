@@ -4,7 +4,7 @@ bool occluded(Batch batch, Transform t)
 {
     vec2 lo = vec2(1.0), hi = vec2(-1.0);
     float nearest = 1.0;
-    vec3 extent = batch.extents + windPadding(t);
+    vec3 extent = cameraExtent(batch) + windPadding(t);
     for (uint corner = 0; corner < 8; ++corner)
     {
         vec3 side = mix(vec3(-1), vec3(1), notEqual(uvec3(corner) & uvec3(1, 2, 4), uvec3(0)));

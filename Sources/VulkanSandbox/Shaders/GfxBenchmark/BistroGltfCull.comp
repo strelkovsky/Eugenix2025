@@ -28,7 +28,7 @@ bool intersects(Batch batch, Transform t, uint view)
 
     vec4 center = t.world * batch.center;
     mat3 toLocal = transpose(mat3(t.world));
-    vec3 extent = batch.extents + windPadding(t);
+    vec3 extent = (view == 3u ? cameraExtent(batch) : batch.extents) + windPadding(t);
     for (uint i = 0; i < 6; ++i)
     {
         vec4 plane = planes[view * 6 + i];
@@ -40,6 +40,26 @@ bool intersects(Batch batch, Transform t, uint view)
 }
 
 #include "BistroGltfLod.glsl"
+
+uint groveMaterial(Batch batch, Transform t)
+{
+    vec3 center = (t.world * vec4(0, batch.center.y, 0, 1)).xyz;
+    mat3 inverseWorld = transpose(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ));
+    vec3 local = inverseWorld * (eyeLod.xyz - center);
+    uint best = 0;
+    float score = -1.0;
+    for (uint i = 0; i < 16; ++i)
+    {
+        float facing = dot(local, groveFrame(i)[2]);
+        if (facing > score)
+        {
+            score = facing;
+            best = i;
+        }
+    }
+    // The input dynamic-caster bit is free in the compacted camera stream.
+    return 0x80000000u | (best << 24) | (uint(-batch.lodErrors.w) - 1u);
+}
 
 shared uint outgoing[3];
 shared uint morphGrid;
@@ -147,7 +167,8 @@ void main()
                 // ends of the same batch slice without duplicating the transform buffer.
                 uint offset = staticPass ? batch.range.y - 1u - rank : rank;
                 uint target = first + i * config.x + offset;
-                t.materialIndex = batch.materialIndex;
+                t.materialIndex = i == 2u && view != 0 && batch.lodErrors.w < 0.0 ?
+                                  groveMaterial(batch, t) : batch.materialIndex;
                 if (ground)
                 {
                     bool morph = useGrid && i == 0;
@@ -178,6 +199,8 @@ void main()
         for (uint i = 0; i < stride; ++i)
         {
             uvec2 range = i == 0 ? batch.range.zw : i == 1 ? batch.lodIndices.xy : batch.lodIndices.zw;
+            if (i == 2u && view != 0 && batch.lodErrors.w < 0.0)
+                range = uvec2(batch.lodIndices.z + batch.lodIndices.w, 6);
             if (i == 0 && useGrid)
                 range = uvec2(batch.lodIndices.z + batch.lodIndices.w, uint(batch.lodErrors.w));
             uint start = first + (i < slices ? i * config.x : 0u);

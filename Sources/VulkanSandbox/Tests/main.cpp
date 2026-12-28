@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--terrain" || key == "--terrain-lod-view" || key == "--grove" ||
+            key == "--terrain" || key == "--terrain-lod-view" || key == "--grove" || key == "--impostors" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -458,6 +458,12 @@ int main(int argc, char** argv)
                     if (!viewer.lodPixels)
                         viewer.lodPixels = 2.f;
                 }
+            }
+            if (key == "--impostors")
+            {
+                auto& grove = TestRunner::viewer.enableGrove();
+                if (grove.impostorPixels == 0.f)
+                    grove.impostorPixels = 128.f;
             }
             if (key == "--grove")
                 TestRunner::viewer.enableGrove();
@@ -602,6 +608,19 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--impostor-pixels")
+        {
+            float pixels{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), pixels);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(pixels >= 1.f && pixels <= 512.f))
+            {
+                std::cerr << "Use 84 --impostor-pixels 1..512.\n";
+                return 2;
+            }
+            TestRunner::viewer.enableGrove().impostorPixels = pixels;
             continue;
         }
         if (key == "--tree-count" || key == "--bush-count" || key == "--grove-seed")

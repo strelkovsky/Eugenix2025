@@ -114,6 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t first, count;
             Math::BoundingBox bounds;
             Geometry::MeshLods lods{};
+            uint32_t impostorMaterial = UINT32_MAX;
             uint32_t morphIndices{}; // Common refinement immediately after LOD2.
         };
 
@@ -162,6 +163,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         HeightField::Shading groundShading, submittedGroundShading;
         std::array<Texture*, 2> groundMaps{};
+        float impostorPixels{};
         bool showGroundLod{};
         uint32_t groundMesh = UINT32_MAX;
         bool isGround(uint32_t index) const

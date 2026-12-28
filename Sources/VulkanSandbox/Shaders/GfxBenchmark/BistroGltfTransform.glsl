@@ -23,3 +23,14 @@ vec3 windPadding(Transform t)
         return vec3(0);
     return .13 * length(t.bend.xy) * vec3(length(t.normalX.xyz), length(t.normalY.xyz), length(t.normalZ));
 }
+
+// Eight horizontal views, six elevated views and two poles. The index is
+// selected once during compaction, then shared by depth, colour and motion.
+mat3 groveFrame(uint index)
+{
+    float angle = 6.283185307 * (index < 8u ? float(index) / 8.0 : float(index - 8u) / 6.0);
+    vec3 front = index >= 14u ? vec3(0, index == 14u ? 1.0 : -1.0, 0) :
+                 normalize(vec3(sin(angle), index < 8u ? 0.0 : 1.0, cos(angle)));
+    vec3 right = index >= 14u ? vec3(1, 0, 0) : vec3(cos(angle), 0, -sin(angle));
+    return mat3(right, cross(front, right), front);
+}

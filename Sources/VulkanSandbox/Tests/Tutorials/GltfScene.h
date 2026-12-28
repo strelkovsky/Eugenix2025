@@ -2,6 +2,7 @@
 
 #include "SceneRenderer.h"
 #include "TerrainMorph.h"
+#include "GroveImpostor.h"
 #include "Engine/Assets/StaticGltf.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -218,7 +219,26 @@ namespace Eugenix::Vulkan::Tutorial
                         data.indices.push_back(base + index);
                 }
                 if (plant)
+                {
+                    if (grove->impostorPixels > 0.f)
+                    {
+                        // Only the camera uses the quad immediately after the mesh LOD2.
+                        // Keep the original bounds and local pivot for culling and wind.
+                        if (data.vertices.size() > UINT32_MAX - 4 || data.indices.size() > UINT32_MAX - 6)
+                            return fail(ErrorKind::Asset, "Grove impostor geometry overflow");
+                        const auto start = uint32_t(data.vertices.size());
+                        const auto radius = GroveImpostor::radius(bounds->box);
+                        for (auto uv : {vec2(0, 0), vec2(1, 0), vec2(0, 1), vec2(1, 1)})
+                        {
+                            const vec3 p((2.f * uv - 1.f) * radius, bounds->box.center.y);
+                            data.vertices.push_back({p, vec3(0, 0, 1), uv, {}});
+                        }
+                        data.indices.insert(data.indices.end(), {start, start + 1, start + 2,
+                                                                  start + 2, start + 1, start + 3});
+                        scene.lodIndexCount += 6;
+                    }
                     continue;
+                }
                 if (!morph)
                     morph.emplace(mesh, chunk);
                 const auto count = morph->append(data, mesh);
