@@ -419,7 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
             size_t material;
             std::span<const HeightField::Chunk> chunks;
             const Grove* grove{};
-            uint32_t pageCount = 1;
+            uint32_t pageCount = 1, horizonMesh = UINT32_MAX;
             Imaging::ImageData albedo, normal;
             Imaging::ImageData turf, soil, rock;
             const Imaging::ImageData *splat{}, *detail{};

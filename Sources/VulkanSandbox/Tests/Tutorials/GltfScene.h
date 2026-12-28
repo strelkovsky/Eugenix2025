@@ -145,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial
         // The glTF colour variants statically reference both slots. Share the
         // linear white fallback on scenes without terrain or painted weights.
         Assets::Gltf::Map control;
-        control.repeat = false;
+        control.repeat = ground && ground->horizonMesh != UINT32_MAX;
         EX_ASSIGN(scene.groundMaps[0], texture(control, Encoding::Linear, ground ? ground->splat : nullptr));
         control.repeat = true;
         EX_ASSIGN(scene.groundMaps[1], texture(control, Encoding::Linear, ground ? ground->detail : nullptr));
@@ -209,6 +209,10 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* grove = ground ? ground->grove : nullptr;
             const auto* plant = !grove ? nullptr : id == grove->trees.mesh ? &grove->trees :
                                 id == grove->bushes.mesh ? &grove->bushes : nullptr;
+            // The horizon already has increasing vertex spacing and a fixed
+            // full-resolution inner edge. Generic simplification breaks it.
+            if (ground && id == ground->horizonMesh)
+                continue;
             if (scene.isGround(id) || plant)
             {
                 const auto& chunk = plant ? plant->levels : ground->chunks[(id - ground->mesh) % HeightField::chunkCount];

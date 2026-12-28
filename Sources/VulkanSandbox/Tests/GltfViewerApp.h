@@ -1525,6 +1525,12 @@ namespace Eugenix::Vulkan::Tutorial
                                     w.center.x, w.center.y, w.pages.size(), w.loaded, w.prefetched);
                         ImGui::Text("New %u   Retained %zu   Upload %u pages (%.2f MiB)",
                                     w.replaced, w.pages.size() - w.replaced, w.uploads, w.bytes / 1048576.0);
+                        if (_terrain->horizon)
+                        {
+                            ImGui::Text("Horizon   %.0f units   %zu triangles", TerrainHorizon::outer, w.horizonIndices.size() / 3);
+                            ImGui::SliderFloat("Distance fog", &_scene.groundShading.distanceFog, 0.f, .5f, "%.3f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                        }
                     }
                     ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
                                 levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);

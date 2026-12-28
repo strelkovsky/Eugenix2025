@@ -239,12 +239,13 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
-        if "--terrain" in options or "--heightmap" in options or "--terrain-stream" in options:
+        streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon", "--distance-fog"))
+        if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
                 raise RuntimeError(f"Missing terrain statistics ({variant})")
             fine, mid, low, triangles, morph = map(int, match.groups())
-            limit = 576 if "--grid" in options or "--terrain-stream" in options else 64
+            limit = 576 if "--grid" in options or streamed else 64
             if fine + mid + low + morph > limit or triangles != fine*512 + mid*288 + low*112 + morph*928:
                 raise RuntimeError(f"Inconsistent terrain counts ({variant}): {match.group()}")
             if variant == "-mixed" and "GPU supported 1" in log and not (mid and (fine or low)):
@@ -1468,6 +1469,52 @@ def terrain_image(folder, name, w, h, pixels):
     target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, color, 0, 0, 0))
                        + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
     return target
+
+
+def check_terrain_horizon(exe, folder):
+    path = fixture(folder, "horizon.gltf")
+    static, travel = folder / "overview.cam", folder / "travel.cam"
+    start = "0 2.7 0 -90 -14 0"
+    static.write_text(f"EugenixCamera 1 84 2\n0 {start} 1\n2 {start} 0\n")
+    travel.write_text(f"EugenixCamera 1 84 5\n0 {start} 1\n.10 4 3 0 -90 -15 0 1\n"
+                      ".20 -24 6 20 -90 -19 0 1\n"
+                      f".30 {start} 1\n2 {start} 0\n")
+    topology = "glTF horizon | radius 40 | edge 1536 | vertices 17600 | triangles 33344"
+    changes = ("center 1 0 | resident 9 | generated 3", "center -6 5 | resident 9 | generated 9",
+               "center 0 0 | resident 9 | generated 9 | retained 0 | total 30")
+
+    def shot(name, *args, view=static, density=.06):
+        expected = () if density is None else (topology + f" | fog {density:.3f}",)
+        if view == travel:
+            expected += changes
+        extra = int(density is not None)
+        return render(exe, path, meshes=577 + extra, instances=578 + extra, materials=2,
+                      frame=26, variant="-" + name, ssr_cuts=4 if view == travel else 1,
+                      options=("--camera-play", view, "--fps", "60", "--lod-pixels", "0", *args),
+                      expected=expected)
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"horizon-diff-{name}.png", 0, 15)["changed"]
+
+    near = shot("near", "--terrain-stream", density=None)
+    clear = shot("clear", "--distance-fog", "0", "--terrain-horizon", density=0)
+    fog = shot("fog", "--terrain-horizon")
+    if delta(near, clear, "extent") < 10000:
+        raise RuntimeError("Horizon did not extend the terrain")
+    if delta(clear, fog, "fog") < 10000:
+        raise RuntimeError("Distance fog did not change the horizon")
+    if delta(fog, shot("back", "--terrain-horizon", view=travel), "return"):
+        raise RuntimeError("Horizon changed after returning to the origin")
+    height = terrain_image(folder, "hill", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
+    opts = ("--heightmap", height, "--terrain-horizon", "--distance-fog", ".08", "--taa", "--csm",
+            "--temporal-hiz", "--frames-in-flight")
+    one = shot("one", *opts, "1", view=travel, density=.08)
+    two = shot("two", *opts, "2", view=travel, density=.08)
+    if delta(one, two, "rotation"):
+        raise RuntimeError("Horizon differs between frame slots")
+    shot("cpu", "--terrain-horizon", "--cpu-culling", view=travel)
+    for value in ("nan", "-.1", "1"):
+        render(exe, path, "Use 84 --distance-fog", options=("--distance-fog", value))
 
 
 def check_terrain_stream(exe, folder):
@@ -2756,6 +2803,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--terrain-horizon"]:
+            check_terrain_horizon(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--terrain-stream"]:
             check_terrain_stream(exe, folder)
             sys.exit(0)

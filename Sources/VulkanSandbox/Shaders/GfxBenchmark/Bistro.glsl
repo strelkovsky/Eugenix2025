@@ -44,7 +44,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 shafts; // Strength (zero disables shafts), light-space centre XY and map span (m).
 #ifdef GLTF_MATERIAL
     vec4 terrainMaterial; // Projection mode, tiles per unit, axis exponent and normal strength.
-    vec4 terrainDetail;   // Microdetail strength, tiles per unit and fade end in world units.
+    vec4 terrainDetail;   // Microdetail strength, tiles per unit, fade end and distance fog density.
 #endif
 };
 

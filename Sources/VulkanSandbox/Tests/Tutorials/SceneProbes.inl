@@ -55,6 +55,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.lamps = scene.packedLights;
     p.ground = scene.groundShading.parameters();
     p.groundDetail = scene.groundShading.details();
+    p.groundDetail.w = 0.f; // Camera fog must not be baked into local reflections.
     p.wind = scene.emission.parameters();
     applyWeather(p, true);
     leaves.apply(p);

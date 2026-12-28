@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ProbeRoom.h"
+#include "TerrainHorizon.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -9,7 +10,9 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path file, splatFile, detailFile;
         Imaging::ImageData splat, detail;
         float height = 1.f;
-        bool showLod{}, clearing{}, streaming{};
+        bool showLod{}, clearing{}, streaming{}, horizon{};
+        size_t horizonNode{};
+        uint32_t horizonMesh = UINT32_MAX;
         uint32_t streamSeed = 17;
         std::shared_ptr<Assets::ImageData> sourceHeight;
         std::array<size_t, 9> pageNodes{}, plantNodes{};
@@ -155,6 +158,29 @@ namespace Eugenix::Vulkan::Tutorial
             return grid({}, streaming ? sourceHeight.get() : &image);
         }
 
+        float streamHeight(vec2 world, vec2 p, const Assets::ImageData* image) const
+        {
+            const auto key = GrassPatch::scatter(streamSeed);
+            const auto q = world + vec2(key & 255u, (key >> 8) & 255u);
+            float y = .94f * noise(q * .37f) + .43f * noise(q * .83f) +
+                      .125f * noise(q * 2.13f) + .035f * noise(q * 5.41f);
+            if (image)
+            {
+                const float edge = HeightField::extent - std::max(std::abs(p.x), std::abs(p.y));
+                if (edge > .08f)
+                    y = mix(y, decode(*image, p / (2.f * HeightField::extent) + .5f), smoothstep(.08f, .48f, edge));
+            }
+            // Broad ridges are anchored in the world. The same mountain can
+            // become a detailed page as the camera travels away from spawn.
+            if (horizon)
+            {
+                const float range = smoothstep(9.f, 19.f, length(world));
+                const float ridge = 1.f - clamp(2.6f * std::abs(noise(q * .084f) + .32f * noise(q * .21f)), 0.f, 1.f);
+                y += range * (2.7f * ridge * ridge + .65f * noise(q * .12f));
+            }
+            return height * y;
+        }
+
         // Integer tile origins and a one-cell halo give adjacent pages the same
         // samples and central differences, including at negative coordinates.
         Geometry::MeshData grid(glm::ivec2 cell, const Assets::ImageData* image)
@@ -169,18 +195,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!streaming)
                     return height * (file.empty() ? hills(p) : decode(*image, uv));
 
-                const auto key = GrassPatch::scatter(streamSeed);
-                const auto world = origin + p;
-                const auto q = world + vec2(key & 255u, (key >> 8) & 255u);
-                float y = .94f * noise(q * .37f) + .43f * noise(q * .83f) +
-                          .125f * noise(q * 2.13f) + .035f * noise(q * 5.41f);
-                if (image)
-                {
-                    const float edge = extent - std::max(std::abs(p.x), std::abs(p.y));
-                    if (edge > .08f)
-                        y = mix(y, decode(*image, uv), smoothstep(.08f, .48f, edge));
-                }
-                return height * y;
+                return streamHeight(origin + p, p, image);
             };
             Geometry::MeshData data;
             field = std::make_shared<HeightField>();
@@ -395,6 +410,7 @@ namespace Eugenix::Vulkan::Tutorial
             maps.rock = tile(Layer::Rock);
             maps.splat = splat.pixels.empty() ? nullptr : &splat;
             maps.detail = &detail;
+            maps.horizonMesh = horizonMesh;
             maps.pageCount = streaming ? uint32_t(pageNodes.size()) : 1u;
             if (grove)
                 maps.grove = &*grove;
@@ -551,7 +567,7 @@ namespace Eugenix::Vulkan::Tutorial
             });
             auto& soil = scene.materials.emplace_back();
             soil.metallic = 0.f;
-            soil.baseColor.repeat = soil.normal.repeat = false;
+            soil.baseColor.repeat = soil.normal.repeat = horizon;
             scene.nodes.push_back({"Terrain", std::nullopt, mat4(1), mat4(1)});
             const size_t count = streaming ? pageNodes.size() : 1;
             for (size_t page = 1; page < count; ++page)
@@ -563,6 +579,15 @@ namespace Eugenix::Vulkan::Tutorial
                     scene.instances.push_back({pageNodes[page], scene.meshes.size(), material});
                     scene.meshes.push_back(scene.meshes[mesh + chunk]);
                 }
+            }
+
+            if (horizon)
+            {
+                horizonNode = scene.nodes.size();
+                horizonMesh = uint32_t(scene.meshes.size());
+                scene.instances.push_back({horizonNode, horizonMesh, material});
+                scene.nodes.push_back({"Terrain horizon", std::nullopt, mat4(1), mat4(1)});
+                scene.meshes.push_back(TerrainHorizon::topology());
             }
 
             if (grass)

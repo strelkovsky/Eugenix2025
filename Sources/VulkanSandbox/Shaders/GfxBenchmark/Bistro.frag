@@ -253,7 +253,12 @@ void main()
 #endif
     vec3 v = normalize(eye.xyz - world);
     vec3 g = normalize(geometric);
-    g *= dot(g, v) < 0.0 ? -1.0 : 1.0;
+#ifdef GLTF_MATERIAL
+    // A front-facing hillside may interpolate a normal past grazing.
+    // Flipping it would turn the crest black. The stream is single-sided.
+    if ((gltf.flags.y & 32u) == 0u)
+#endif
+        g *= dot(g, v) < 0.0 ? -1.0 : 1.0;
     bool pavement = flags.y < 0.0;
     flags.y = max(flags.y, 0.0);
     bool bc5 = flags.x >= 2.0;
@@ -439,6 +444,29 @@ void main()
         float level = lodMask >= 256 ? float(lodMask - 256) / 1024.0 : float(lodMask - 128);
         vec3 tint = mix(levels[int(level)], levels[min(int(level) + 1, 2)], fract(level));
         radiance.rgb = mix(radiance.rgb, tint, .72) * mix(.2, 1.0, min(grid.x, grid.y));
+    }
+    // Extinguish premultiplied surface light and coverage together. The
+    // normal HDR sky composite supplies the missing radiance along this ray.
+    if (terrainDetail.w > 0.0 && terrainMaterial.x != 3.0 && lodMask < 128 && settings.w == 0.0)
+    {
+        float path = distance(world, eye.xyz);
+        float optical = max(path - 2.5, 0.0) * terrainDetail.w;
+        // The closest outer edge is 38 units away, even before a window shift.
+        float transmittance = exp(-optical * optical) * (1.0 - smoothstep(30.0, 37.5, path));
+        radiance *= transmittance;
+#ifdef GLTF_GTAO
+        diffuseIndirect.rgb *= transmittance;
+#endif
+#ifdef GLTF_CONTACT
+        directSun.rgb *= transmittance;
+#endif
+#ifdef GLTF_SSR
+        baseRoughness.rgb *= sqrt(transmittance);
+        emissionMetal.rgb *= transmittance;
+#endif
+#ifdef GLTF_SSGI
+        bounceReceiver.rgb *= sqrt(transmittance);
+#endif
     }
     // Keep HDR coverage for compositing the sky in the presentation pass.
     if (gltf.flags.z != 0u)

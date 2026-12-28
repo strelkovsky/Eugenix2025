@@ -412,7 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" ||
+            key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
@@ -448,12 +448,18 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
-            if (key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream")
+            if (key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon")
             {
                 auto& viewer = TestRunner::viewer;
                 if (!viewer.terrain)
                     viewer.terrain.emplace();
-                viewer.terrain->streaming |= key == "--terrain-stream";
+                auto& terrain = *viewer.terrain;
+                if (key == "--terrain-horizon" && !terrain.horizon)
+                {
+                    terrain.horizon = true;
+                    terrain.shading.distanceFog = .06f;
+                }
+                terrain.streaming |= key == "--terrain-stream" || terrain.horizon;
                 if (key == "--terrain-lod-view")
                 {
                     viewer.terrain->showLod = true;
@@ -689,9 +695,9 @@ int main(int argc, char** argv)
             shading.mode = int(mode - shading.names.begin());
             continue;
         }
-        if (key == "--terrain-height" || key == "--grass-slope")
+        if (key == "--terrain-height" || key == "--grass-slope" || key == "--distance-fog")
         {
-            const float limit = key == "--terrain-height" ? 2.f : 80.f;
+            const float limit = key == "--terrain-height" ? 2.f : key == "--distance-fog" ? .5f : 80.f;
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -705,6 +711,11 @@ int main(int argc, char** argv)
                 viewer.terrain.emplace();
             if (key == "--terrain-height")
                 viewer.terrain->height = number;
+            else if (key == "--distance-fog")
+            {
+                viewer.terrain->horizon = viewer.terrain->streaming = true;
+                viewer.terrain->shading.distanceFog = number;
+            }
             else
             {
                 if (!viewer.grass)

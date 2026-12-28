@@ -36,6 +36,9 @@ struct TerrainWindow
 
     std::array<Page, side * side> pages;
     std::array<Buffer*, frames> streams{};
+    std::vector<Vertex> horizon;
+    std::vector<uint32_t> horizonIndices;
+    std::array<bool, frames> horizonDirty{};
     uint32_t prefetched{};
     std::vector<glm::ivec2> retain;
     glm::ivec2 center{};
@@ -49,6 +52,57 @@ struct TerrainWindow
     }
 
     vec3 origin() const { return vec3(center.x, 0, center.y) * width; }
+
+    Result<> updateHorizon(const Terrain& terrain, InstancedScene& scene)
+    {
+        const auto offset = origin();
+        scene.graph.setLocal(terrain.horizonNode + 1, translate(mat4(1), offset));
+        for (auto& vertex : horizon)
+        {
+            const vec2 p(vertex.position.x, vertex.position.z);
+            const auto local = p - floor(p / width + .5f) * width;
+            vertex.position.y = terrain.streamHeight(p + vec2(offset.x, offset.z), local, terrain.sourceHeight.get());
+            vertex.normal = vec3(0);
+        }
+        for (size_t i = 0; i < horizonIndices.size(); i += 3)
+        {
+            auto& a = horizon[horizonIndices[i]];
+            auto& b = horizon[horizonIndices[i + 1]];
+            auto& c = horizon[horizonIndices[i + 2]];
+            const auto n = cross(b.position - a.position, c.position - a.position);
+            if (!(n.y > 0.f))
+                return fail(ErrorKind::InvalidState, "Invalid terrain horizon winding");
+            a.normal += n;
+            b.normal += n;
+            c.normal += n;
+        }
+
+        // Preserve the full perimeter of the detailed terrain, including
+        // per-page corner ownership at the positive and negative boundaries.
+        for (size_t i = 0; i < horizon.size(); ++i)
+        {
+            auto& v = horizon[i];
+            if (i >= 4 * TerrainHorizon::segments)
+            {
+                v.normal = normalize(v.normal);
+                continue;
+            }
+            const vec2 p(v.position.x, v.position.z);
+            const auto delta = clamp(floor(p / width + .5f), vec2(-1), vec2(1));
+            const auto& page = pages[slot(center + glm::ivec2(delta))];
+            const auto grid = glm::uvec2((p - delta * width + HeightField::extent) * HeightField::scale);
+            const auto& edge = page.vertex(grid.x, grid.y);
+            if (v.position.y != edge.position.y)
+                return fail(ErrorKind::InvalidState, "Terrain horizon edge mismatch");
+            v.normal = edge.normal;
+        }
+        const auto bounds = Geometry::ComputeBounds(horizon, &Vertex::position);
+        if (!bounds)
+            return fail(ErrorKind::InvalidState, "Invalid terrain horizon bounds");
+        scene.ranges[terrain.horizonMesh].bounds = bounds->box;
+        horizonDirty.fill(true);
+        return {};
+    }
 
     bool stitched() const
     {
@@ -250,6 +304,17 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
             for (uint32_t f = 0; f < frameCount(); ++f)
                 EX_ASSIGN(w.pages[i].planes[f], storage(terrain.field->planes.size() * sizeof(vec4)));
     }
+    if (terrain.horizon)
+    {
+        const auto& mesh = source.meshes[terrain.horizonMesh];
+        w.horizon.reserve(mesh.vertices.size());
+        for (const auto& v : mesh.vertices)
+            w.horizon.push_back({v.position, v.normal, v.uv});
+        w.horizonIndices = mesh.indices;
+        std::printf("glTF horizon | radius %.0f | edge %u | vertices %zu | triangles %zu | fog %.3f\n",
+                    TerrainHorizon::outer, 4 * TerrainHorizon::segments, w.horizon.size(),
+                    w.horizonIndices.size() / 3, terrain.shading.distanceFog);
+    }
     auto coverage = std::move(terrain.splat.pixels);
     w.generator = terrain;
     w.generator.splat.pixels = std::move(coverage);
@@ -348,6 +413,8 @@ Result<> streamTerrain(vec3 eye)
     {
         if (!w.stitched())
             return fail(ErrorKind::InvalidState, "Streamed terrain edge mismatch");
+        if (_terrain->horizon)
+            EX_TRY(w.updateHorizon(*_terrain, _scene));
         // Retired slots have unrelated bounds, transforms and occlusion history.
         _scene.invalidateBatches();
         _scene.resetHistory();
@@ -355,6 +422,15 @@ Result<> streamTerrain(vec3 eye)
         std::printf("glTF stream | center %d %d | resident %zu | generated %u | retained %zu | total %u | trees %u | bushes %u | prefetched %u\n",
                     w.center.x, w.center.y, w.pages.size(), w.replaced, w.pages.size() - w.replaced, w.loaded,
                     w.trees, w.bushes, w.prefetched);
+    }
+    if (w.horizonDirty[_frameIndex])
+    {
+        // The annulus follows the last page in the shared vertex stream.
+        const auto base = _scene.firstPageVertex + w.pages.size() * _scene.pageVertices;
+        const auto bytes = w.horizon.size() * sizeof(TerrainWindow::Vertex);
+        EX_TRY(_scene.mesh.streams[0]->write(w.horizon.data(), bytes, base * sizeof(TerrainWindow::Vertex)));
+        w.bytes += bytes;
+        w.horizonDirty[_frameIndex] = false;
     }
     return {};
 }
