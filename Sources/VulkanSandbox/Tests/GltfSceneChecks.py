@@ -1418,6 +1418,74 @@ def mixed_fixture(folder):
     return path
 
 
+def check_specular(exe, folder):
+    path = fixture(folder, "specular.gltf")
+    data = json.loads(path.read_text())
+    material = data["materials"][0]
+    material["pbrMetallicRoughness"].update(baseColorFactor=[1, 1, 1, 1], metallicFactor=.7, roughnessFactor=.14)
+
+    def capture(tag, *args, mode="filtered"):
+        path.write_text(json.dumps(data))
+        return render(exe, path, variant="-" + tag, options=args, expected=(f"glTF specular AA {mode}",))
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"specular-diff-{name}.png", 0, 15)
+
+    # Without a normal texture, both modes use only geometric derivatives.
+    plain = capture("plain")
+    if compare(plain, capture("classic", "--specular-aa", "classic", mode="classic"), "plain")["changed"]:
+        raise RuntimeError("Filtering changed a material without a normal map")
+
+    def normal_texture(pair):
+        side = 64
+        row = bytes(pair) * (side // 2)
+        image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", side, side, 8, 6, 0, 0, 0))
+                 + png_chunk(b"IDAT", zlib.compress((b"\0" + row) * side)) + png_chunk(b"IEND", b""))
+        (folder / "color stripe.png").write_bytes(image)
+
+    # Linear normals and sRGB albedo share a source. A flat map with an
+    # imperfect blue channel must not introduce artificial roughness.
+    material["normalTexture"] = {"index": 0}
+    normal_texture([128, 128, 240, 255] * 2)
+    flat = capture("flat-classic", "--specular-aa", "classic", mode="classic")
+    if compare(flat, capture("flat-filtered"), "flat")["peak"] > 1:
+        raise RuntimeError("Constant normal length error was mistaken for variance")
+
+    # Opposite slopes have the same averaged direction in every mip above LOD0.
+    # The second moment must survive mip generation independently of direction.
+    normal_texture([204, 128, 230, 0, 51, 128, 230, 0])
+    geometry = folder / "geometry.bin"
+    original = geometry.read_bytes()
+    geometry.write_bytes(original[:36] + struct.pack("<6f", 0, 0, 64, 0, 32, 64))
+    classic = capture("mip-classic", "--specular-aa", "classic", mode="classic")
+    filtered = capture("mip-filtered")
+    delta = compare(classic, filtered, "mip")
+    print(f"Normal mip variance | changed pixels {delta['changed']}", flush=True)
+    if delta["changed"] < 100:
+        raise RuntimeError("Missing normal variance in minified glossy material")
+    for option in ("--no-bindless", "--cpu-culling"):
+        explicit = capture(option, "--specular-aa", "filtered", option)
+        if compare(filtered, explicit, option)["changed"]:
+            raise RuntimeError(f"Filtered normals changed with {option}")
+
+    material["normalTexture"]["scale"] = 0
+    disabled = capture("zero")
+    del material["normalTexture"]
+    if compare(disabled, capture("none"), "zero")["changed"]:
+        raise RuntimeError("A zero normal scale still changes the material")
+
+    # At close range the texture has visible gradients. Both filtering stages
+    # should now produce distinct images even without temporal anti-aliasing.
+    geometry.write_bytes(original)
+    material["normalTexture"] = {"index": 0}
+    off = capture("near-off", "--specular-aa", "off", mode="off")
+    classic = capture("near-classic", "--specular-aa", "classic", mode="classic")
+    if compare(off, classic, "derivatives")["changed"] < 100:
+        raise RuntimeError("Missing derivative-based specular AA")
+    if compare(classic, capture("near-filtered"), "taps")["changed"] < 100:
+        raise RuntimeError("Missing normal filtering on magnified surfaces")
+
+
 def check_stability(exe, folder):
     path = mixed_fixture(folder)
     camera = folder / "turn.cam"
@@ -1597,6 +1665,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--specular"]:
+            check_specular(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--stability"]:
             check_stability(exe, folder)
             sys.exit(0)

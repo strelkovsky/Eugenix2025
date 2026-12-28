@@ -1,14 +1,15 @@
 // Included by SceneRenderer. The opaque raster pass supplies full-resolution
 // normals, indirect diffuse radiance and (for temporal accumulation) motion.
-static Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOcclusion& ao,
-                            bool temporalHiZ, bool reflections, bool jittered, float focalPixels)
+Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOcclusion& ao,
+                     bool temporalHiZ, bool reflections, bool jittered, float focalPixels) const
 {
     if (!(ao.radius > 0.f && std::isfinite(ao.radius) && focalPixels > 0.f && std::isfinite(focalPixels) &&
           ao.strength >= 0.f && ao.strength <= 1.f && ao.historyWeight >= 0.f && ao.historyWeight < 1.f))
         return fail(ErrorKind::InvalidState, "Invalid GTAO radius, projection, strength or history weight");
 
     auto& t = ao.targets;
-    const AmbientOcclusion::Key key{&scene, scene.staticRevision, scene.graph.size(), ao.radius, jittered, reflections};
+    const AmbientOcclusion::Key key{&scene, scene.staticRevision, scene.graph.size(), ao.radius,
+                                    jittered, reflections, specularAA};
     if (app._cameraCut || !ao.temporal || t.key != key)
         ao.resetHistory();
     t.key = key;

@@ -34,9 +34,9 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
 
 // Resolve resets before rasterization so the motion target and the temporal
 // pass always agree on which previous frame, if any, can be sampled.
-static void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
-                                  ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered,
-                                  const AmbientOcclusion* ao, const ContactShadows* contacts)
+void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
+                       ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered,
+                       const AmbientOcclusion* ao, const ContactShadows* contacts) const
 {
     if (ssr.filter != ScreenReflections::Filter::Temporal)
     {
@@ -49,7 +49,7 @@ static void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, co
         &scene, scene.staticRevision, p.sun, p.probeFrame,
         {ssr.nearPlane, ssr.maxDistance, ssr.thickness, env.intensity},
         p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered, ao ? ao->settings() : vec4(0.f),
-        contacts ? contacts->settings() : vec4(0.f), env.cloudLighting()};
+        contacts ? contacts->settings() : vec4(0.f), env.cloudLighting(), specularAA};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;

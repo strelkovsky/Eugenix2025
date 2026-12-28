@@ -11,6 +11,8 @@ namespace Eugenix::Vulkan::Tutorial
     {
       public:
         using Resolution = Bistro::DynamicResolution;
+        using SpecularAA = SceneRenderer::SpecularAA;
+        static constexpr const char* specularModes[] = {"off", "classic", "filtered"};
         using ProbeMode = SceneRenderer::ProbeMode;
         using VolumeView = SceneRenderer::VolumetricLighting::View;
         using SSRFilter = SceneRenderer::ScreenReflections::Filter;
@@ -23,6 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
             float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
+            SpecularAA specularAA = SpecularAA::Filtered;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             uint32_t tsrScale = 100;
@@ -66,6 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
                                          : options.file)
         {
             _room = options.probeRoom;
+            _renderer.specularAA = options.specularAA;
             _meter.settings = options.exposure;
             _blur.settings = options.blur;
             _bloom.settings = options.bloom;
@@ -633,6 +637,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
+                std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
                 if (_volumetrics && (volumeView() || !maskView()))
                     std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
                                 "anisotropy %.2f | shadows %d\n", int(_volume.view), _volume.density, _volume.range,
@@ -1073,6 +1078,12 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled(_scene.lodIndexCount ? "LOD0 fallback" : "No simplified meshes");
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
+                int specular = int(_renderer.specularAA);
+                if (ImGui::Combo("Specular AA", &specular, specularModes, IM_ARRAYSIZE(specularModes)))
+                    _renderer.specularAA = SpecularAA(specular);
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Classic uses normal derivatives. Filtered also averages four samples and "
+                                      "accounts for normal detail lost in mipmaps.");
                 ImGui::Checkbox("Soft shadows (PCSS)", &_pcss);
                 if (_pcss)
                 {

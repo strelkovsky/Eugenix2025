@@ -542,6 +542,18 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--specular-aa")
+        {
+            if (!test || test->key != "84" || (value != "off" && value != "classic" && value != "filtered"))
+            {
+                std::cerr << "Use 84 --specular-aa off, classic or filtered.\n";
+                return 2;
+            }
+            using Mode = decltype(TestRunner::viewer.specularAA);
+            TestRunner::viewer.specularAA = value == "off" ? Mode::Off :
+                                            value == "classic" ? Mode::Classic : Mode::Filtered;
+            continue;
+        }
         if (key == "--probes")
         {
             if (!test || test->key != "84" || (value != "global" && value != "local" && value != "corrected"))

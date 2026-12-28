@@ -35,6 +35,10 @@ namespace Eugenix::Vulkan::Tutorial
     class SceneRenderer
     {
       public:
+        // Matches Frame.specularAA in Bistro.glsl for the camera and local probes.
+        enum class SpecularAA { Off, Classic, Filtered };
+        SpecularAA specularAA = SpecularAA::Filtered;
+
         enum class Casters
         {
             All,
@@ -204,6 +208,7 @@ namespace Eugenix::Vulkan::Tutorial
                 size_t nodes;
                 float radius;
                 bool jittered, reflections;
+                SpecularAA specular;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -244,6 +249,7 @@ namespace Eugenix::Vulkan::Tutorial
                 bool showCascades, motion, jittered;
                 vec4 ao, contacts;
                 vec2 cloudLighting;
+                SpecularAA specular;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -283,6 +289,7 @@ namespace Eugenix::Vulkan::Tutorial
                 bool volumeShadows;
                 float shafts;
                 vec2 cloudLighting;
+                SpecularAA specular;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -747,7 +754,7 @@ namespace Eugenix::Vulkan::Tutorial
                         p.probes[i] = {vec4(box.origin, box.fade), vec4(box.lower, 0), vec4(box.upper, 0)};
                     }
             }
-            p.specularAA = 1.f;
+            p.specularAA = instances ? float(specularAA) : float(SpecularAA::Classic);
 
             app.select(mesh);
             const bool split = instances && instances->stats.split;

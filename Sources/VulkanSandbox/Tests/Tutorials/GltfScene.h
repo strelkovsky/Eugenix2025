@@ -5,26 +5,46 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    // One upload per (image, transfer function, addressing mode). The same image
+    // One upload per (image, encoding, addressing mode). The same image
     // can provide both linear metallic/roughness and occlusion data.
     inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
                                              const Assets::Gltf::Scene& source, const mat4& root)
     {
-        using Key = std::tuple<size_t, bool, bool>;
+        enum class Encoding { Linear, SRGB, Normal };
+        using Key = std::tuple<size_t, Encoding, bool>;
         std::map<Key, Texture*> cache;
-        const auto texture = [&](const Assets::Gltf::Map& map, bool srgb) -> Result<Texture*>
+        const auto texture = [&](const Assets::Gltf::Map& map, Encoding encoding) -> Result<Texture*>
         {
             const auto id = map.image.value_or(source.images.size());
-            const Key key{id, srgb, map.repeat};
+            if (!map.image && encoding == Encoding::Normal)
+                encoding = Encoding::Linear; // Share the white fallback.
+            const Key key{id, encoding, map.repeat};
             if (const auto found = cache.find(key); found != cache.end())
                 return found->second;
 
             Texture* result{};
-            const auto format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+            const auto format = encoding == Encoding::SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
             if (map.image)
             {
                 const auto& image = source.images[id];
-                EX_ASSIGN(result, app.pixels(image.width, image.height, format, image.pixels.get(), image.size(), true));
+                const auto* pixels = image.pixels.get();
+                std::vector<uint8_t> normal;
+                if (encoding == Encoding::Normal)
+                {
+                    // glTF ignores normal alpha. Store |N.xy|² so the ordinary
+                    // linear mip chain preserves its mean as well as mean N.xy.
+                    if (image.channels != 4)
+                        return fail(ErrorKind::Asset, "Expected RGBA glTF normals");
+                    normal.assign(pixels, pixels + image.size());
+                    for (size_t i = 0; i < normal.size(); i += 4)
+                    {
+                        const int x = 2 * normal[i] - 255;
+                        const int y = 2 * normal[i + 1] - 255;
+                        normal[i + 3] = uint8_t(std::min(255, (x * x + y * y + 127) / 255));
+                    }
+                    pixels = normal.data();
+                }
+                EX_ASSIGN(result, app.pixels(image.width, image.height, format, pixels, image.size(), true));
             }
             else
             {
@@ -41,11 +61,11 @@ namespace Eugenix::Vulkan::Tutorial
         for (const auto& m : source.materials)
         {
             auto& target = materials.emplace_back();
-            EX_ASSIGN(target.albedo, texture(m.baseColor, true));
-            EX_ASSIGN(target.normal, texture(m.normal, false));
-            EX_ASSIGN(target.properties, texture(m.metallicRoughness, false));
-            EX_ASSIGN(target.emission, texture(m.emission, true));
-            EX_ASSIGN(target.occlusion, texture(m.occlusion, false));
+            EX_ASSIGN(target.albedo, texture(m.baseColor, Encoding::SRGB));
+            EX_ASSIGN(target.normal, texture(m.normal, Encoding::Normal));
+            EX_ASSIGN(target.properties, texture(m.metallicRoughness, Encoding::Linear));
+            EX_ASSIGN(target.emission, texture(m.emission, Encoding::SRGB));
+            EX_ASSIGN(target.occlusion, texture(m.occlusion, Encoding::Linear));
             target.doubleSided = m.doubleSided;
             target.factors.baseColor = m.color;
             target.factors.emissionCutoff = vec4(m.emissive, m.cutoff);

@@ -120,7 +120,7 @@ vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out
                   out float reliefVisibility)
 {
 #ifdef GLTF_MATERIAL
-    if (gltf.flags.y == 0u)
+    if (gltf.flags.y == 0u || gltf.surface.z == 0.0)
     {
         st = uv;
         variance = 0.0;
@@ -167,17 +167,32 @@ vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out
     vec2 q = .375 * dy - .125 * dx;
     lod += log2(.85);
     vec3 mean = vec3(0);
+#ifdef GLTF_MATERIAL
+    float mipVariance = 0.0;
+#endif
     for (int i = 0; i < 4; ++i)
     {
         vec2 offset = i < 2 ? p : q;
         vec2 tap = st + ((i & 1) == 0 ? offset : -offset);
-        vec3 texel = textureLod(normals, tap, lod).xyz;
-        mean += decodeMapped(frame, texel, bc5);
+        vec4 texel = textureLod(normals, tap, lod);
+#ifdef GLTF_MATERIAL
+        // E[|N.xy|²] - |E[N.xy]|² within this footprint. Ignore the first
+        // UNORM step to avoid mistaking quantisation for surface detail.
+        vec2 xy = texel.xy * 2.0 - 1.0;
+        mipVariance += max(0.0, texel.a - dot(xy, xy) - 1.0 / 255.0);
+#endif
+        mean += decodeMapped(frame, texel.xyz, bc5);
     }
     mean *= .25;
     // E[|N|²] - |E[N]|² for unit vectors. Reconstruct BC5 Z before averaging.
     float length2 = dot(mean, mean);
     variance = max(0.0, 1.0 - length2);
+#ifdef GLTF_MATERIAL
+    // Within-tap variance complements the variation between the four taps.
+    // Approximate normalTexture.scale in slope space and damp quantised mip noise.
+    float strength = gltf.surface.z;
+    variance += .25 * mipVariance * .35 * strength * strength;
+#endif
     return length2 > 1e-8 ? mean * inversesqrt(length2) : n;
 }
 
