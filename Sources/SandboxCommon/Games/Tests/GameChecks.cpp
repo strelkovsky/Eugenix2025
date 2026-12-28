@@ -1,4 +1,5 @@
 #include "SandboxCommon/Games/Breakout.h"
+#include "SandboxCommon/Games/Game.h"
 #include "SandboxCommon/Games/Isometric.h"
 #include "SandboxCommon/Games/Match2.h"
 #include "SandboxCommon/Games/TicTacToe.h"
@@ -29,6 +30,56 @@ namespace
     bool near(float a, float b)
     {
         return std::abs(a - b) < 1e-5f;
+    }
+
+    void checkGame()
+    {
+        using namespace Range;
+        Game game;
+        game.prepare(1.6f);
+        const auto initial = game.count;
+        auto aim = [&](vec3 p) { return glm::normalize(p-vec3(game.frame.eye)); };
+        const auto plate = game.target(0);
+        const auto center = game.trace(aim(plate));
+        check(center.object >= 0 && game.frame.boxes[center.object].material() == Target &&
+              center.normal.z == 1, "Nearest plate wins over back wall");
+        check(game.trace(aim(plate+vec3(.62f,.62f,0))).object != center.object,
+              "Ignore transparent corners of round plate");
+        const auto clip = game.frame.vp * vec4(plate,1);
+        check(glm::length(game.ray(vec2(clip)/clip.w,1.6f)-aim(plate)) < .0001f,
+              "Cursor ray agrees with projection");
+        game.fire(aim(plate));
+        game.fire(aim(plate));
+        check(game.hits == 1 && game.shots == 2 && game.score == 150, "One score per plate");
+        game.prepare(1.6f);
+        const auto mark = vec3(game.frame.boxes[initial].center);
+        game.update(.1f);
+        game.prepare(1.6f);
+        check(glm::length((vec3(game.frame.boxes[initial].center)-mark)-(game.target(0)-plate)) < .0001f,
+              "Impact follows moving plate");
+        game.paused = true;
+        const auto frozen = game.target(1);
+        game.update(.1f, {1,1});
+        game.fire(aim(frozen));
+        check(game.target(1) == frozen && game.shots == 2, "Pause freezes movement and firing");
+        game = {};
+        game.prepare(1.6f);
+        for (int i = 0; i < 80; ++i) game.fire({0,-1,0});
+        game.prepare(1.6f);
+        check(game.count == initial + 24 + 48 && game.hits == 0, "Bounded impact pools on misses");
+        for (int i = 0; i < 8; ++i) game.update(.1f);
+        game.prepare(1.6f);
+        check(game.count == initial + 24, "Expired sparks stop drawing");
+        game = {};
+        for (int w = 1; w <= waves; ++w)
+        {
+            game.prepare(1.6f);
+            check(game.wave == w, "Advance wave");
+            for (int i = 0; i < lanes; ++i) game.fire(aim(game.target(i)));
+            game.fire({0,-1,0});
+            for (int i = 0; i < 11; ++i) game.update(.1f);
+        }
+        check(game.finished && game.shots == 15 && game.score == 2250, "Perfect game and locked result");
     }
 
     void checkBoard()
@@ -230,6 +281,7 @@ namespace
 
 int main()
 {
+    checkGame();
     checkBoard();
     checkCards();
     checkMap();

@@ -2,7 +2,12 @@
 
 [Каталог семплов](#каталог-семплов) · [GPU Capability Inspector](#gpu-capability-inspector) · [GPU Resource Lifetime Analysis](#gpu-resource-lifetime-analysis) · [GPU Synchronization Inspector](#gpu-synchronization-inspector) · [Render Graph](#render-graph-visualization) · [GPU Resource History](#gpu-resource-history) · [GPU Buffer Viewer](#gpu-buffer-viewer--mesh-preview) · [GPU Draw Call Inspector](#gpu-draw-call-inspector) · [GPU Pipeline Inspector](#gpu-pipeline-inspector) · [GPU Memory Inspector](#gpu-memory-inspector) · [GPU Timeline](#gpu-timeline--frame-history) · [GPU Pass Inspector](#gpu-pass-inspector) · [GPU Resource Inspector](#gpu-resource-inspector) · [Командная строка](#командная-строка) · [Shader Hot Reload](#горячая-перезагрузка-шейдеров) · [RenderDoc](#интеграция-renderdoc) · [Диагностика регрессий](#диагностика-регрессий-в-renderdoc) · [Визуальные регрессионные тесты](#визуальные-регрессионные-тесты) · [Автоматические бенчмарки](#автоматические-бенчмарки) · [Запись и повтор камеры](#запись-и-повтор-камеры) · [Скриншоты и видео](#скриншоты-и-видео) · [Обновление миниатюр](#обновление-миниатюр)
 
-В VulkanSandbox доступны все 79 активных примеров из [OpenGLSandbox](../../../OpenGLSandbox/main.cpp) плюс пять исходных тестов Vulkan, демо DebugDraw, [GfxBenchmark](../GfxBenchmark/README.md), [Cooperative Vector](#82--cooperative-vector), [Sun Court](#83--scene-renderer--sun-court) и [glTF Viewer](#84--scene-renderer--gltf-viewer). Для первых пяти переносов используй `gl1`–`gl5`, так как ключи `1`–`5` заняты исходными тестами Vulkan. Для остальных переносов номера совпадают с меню OpenGL. Номер теста может отличаться от номера урока. Например, тест **66** запускает симуляцию ткани из видео OGLDev **61**.
+В VulkanSandbox доступны все 80 активных примеров из [OpenGLSandbox](../../../OpenGLSandbox/main.cpp) плюс пять исходных тестов Vulkan, демо DebugDraw, [GfxBenchmark](../GfxBenchmark/README.md), [Cooperative Vector](#82--cooperative-vector), [Sun Court](#83--scene-renderer--sun-court) и [glTF Viewer](#84--scene-renderer--gltf-viewer). Для первых пяти переносов используй `gl1`–`gl5`, так как ключи `1`–`5` заняты исходными тестами Vulkan. Для остальных переносов номера совпадают с меню OpenGL. Номер теста может отличаться от номера урока. Например, тест **66** запускает симуляцию ткани из видео OGLDev **61**.
+
+## 85 — Game · Pulse
+
+Запустите `.\Bin\x64\VulkanSandbox.exe 85`. ЛКМ — выстрел, ПКМ — обзор, WASD — движение.
+[Управление и устройство сцены](../../../SandboxCommon/Games/README.md#85--game--pulse).
 
 ## 55 — Общая геометрия
 

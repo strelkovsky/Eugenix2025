@@ -8,6 +8,7 @@
 #include "Original/SpidexEngine.h"
 #include "Original/TicTacToe.h"
 #include "DebugDrawApp.h"
+#include "GameApp.h"
 #include "VectorProductApp.h"
 #include "SunCourtApp.h"
 #include "GltfViewerApp.h"
@@ -208,6 +209,7 @@ namespace
         REGISTER_TEST("51", "Match2", Original::Match2App, Original, Games, "Match 2"),
         REGISTER_TEST("52", "Isometric", Original::IsometricApp, Original, Scenes, "Isometric scene"),
         REGISTER_TEST("71", "SpidexEngineApp", Original::SpidexEngineApp, Original, Games, "Spidex Engine"),
+        REGISTER_TEST("85", "Game", GameApp, Original, Games, "Pulse range"),
         REGISTER_TEST("80", "DebugDraw", DebugDrawApp, Tools, Diagnostics, "Debug draw"),
         REGISTER_TEST("81", "GfxBenchmark - Bistro", GfxBenchmark, Tools, Scenes, "Bistro benchmark"),
         REGISTER_TEST("82", "Compute - Cooperative Vector", VectorProductApp, Tools, Compute, "Cooperative Vector", {64, 1}),

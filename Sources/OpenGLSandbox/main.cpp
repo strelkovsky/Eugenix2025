@@ -87,6 +87,7 @@
 #include "Tests/ShaderEnv.h"
 
 #include "Tests/SpidexEngineApp.h"
+#include "Games/GameApp.h"
 
 using namespace Eugenix;
 
@@ -193,6 +194,7 @@ REGISTER_TEST("51", "Match2", Match2App);
 REGISTER_TEST("52", "Isometric", IsometricApp);
 
 REGISTER_TEST("71", "SpidexEngineApp", SpidexEngineApp);
+REGISTER_TEST("85", "Game", GameApp);
 
 static inline std::string trim(std::string s) 
 {

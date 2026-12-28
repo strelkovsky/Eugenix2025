@@ -128,6 +128,13 @@ else()
         endforeach()
     endif()
 
+    if(NOT SAMPLE_RELOAD OR SAMPLE_RELOAD MATCHES "Game[.]")
+        foreach(stage IN ITEMS vert frag)
+            file(READ "${CMAKE_CURRENT_LIST_DIR}/../../../SandboxCommon/Games/Game.${stage}" gameSource)
+            compile_stage("Game.${stage}" "${gameSource}")
+        endforeach()
+    endif()
+
     if(NOT SAMPLE_RELOAD OR SAMPLE_RELOAD MATCHES "VectorProduct")
         # Shared packed FP16 data, with portable FP32, ordinary FP16 and NV cooperative arithmetic.
         file(READ "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/VectorProduct.comp" product)
