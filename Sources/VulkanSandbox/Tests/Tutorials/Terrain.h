@@ -6,7 +6,8 @@ namespace Eugenix::Vulkan::Tutorial
 {
     struct Terrain
     {
-        fs::path file;
+        fs::path file, splatFile, detailFile;
+        Imaging::ImageData splat, detail;
         float height = 1.f;
         bool showLod{}, clearing{};
         HeightField::Shading shading;
@@ -57,9 +58,81 @@ namespace Eugenix::Vulkan::Tutorial
             return clearing ? mask * smoothstep(.28f, .41f, length(p)) : mask;
         }
 
+        // Store premultiplied weights so transparent texels cannot bleed into
+        // painted neighbours through linear filtering or a coarse mip.
+        Result<Imaging::ImageData> loadSplat() const
+        {
+            if (splatFile.empty())
+                return Imaging::ImageData{};
+            if (splatFile == "demo")
+            {
+                return Imaging::GenerateRgba8<512>([](int x, int y)
+                {
+                    const auto p = (vec2(x, y) + .5f) * (2.f * HeightField::extent / 512.f) - HeightField::extent;
+                    const float edge = .06f * noise(p * 9.f) + .018f * noise(p * 44.f);
+                    const float bank = std::abs(p.x - .83f + .38f * std::sin(2.7f * p.y)) + edge;
+                    const float path = 1.f - smoothstep(.095f, .22f, bank);
+                    const float ledge = 1.f - smoothstep(.21f, .42f, length((p - vec2(-.82f, .49f)) *
+                                                                          vec2(.69f, 1.6f)) + edge);
+                    const float moss = 1.f - smoothstep(.20f, .41f, length(p - vec2(-.65f, -.61f)) + edge);
+                    return Imaging::Rgba8{Imaging::Unorm8(moss), Imaging::Unorm8(path), Imaging::Unorm8(ledge),
+                                          Imaging::Unorm8(moss + path + ledge)};
+                });
+            }
+
+            auto source = Assets::LoadImage(splatFile);
+            if (!source)
+                return fail(ErrorKind::Asset, source.error());
+            if (source->channels < 3)
+                return fail(ErrorKind::Asset, "Terrain splat map requires RGB or RGBA");
+            Imaging::ImageData map{source->width, source->height, 4};
+            map.pixels.resize(size_t(map.width) * map.height * 4);
+            for (size_t i = 0; i < map.pixels.size() / 4; ++i)
+            {
+                const auto* rgb = source->pixels.get() + i * source->channels;
+                const int sum = rgb[0] + rgb[1] + rgb[2];
+                if (!sum)
+                    continue; // Black leaves automatic blending intact, even in an RGB file.
+                const int alpha = source->channels == 4 ? rgb[3] : 255;
+                // Round cumulative weights to keep R + G + B exactly equal to alpha.
+                const int red = (rgb[0] * alpha + sum / 2) / sum;
+                const int rg = ((rgb[0] + rgb[1]) * alpha + sum / 2) / sum;
+                map.pixels[i * 4] = uint8_t(red);
+                map.pixels[i * 4 + 1] = uint8_t(rg - red);
+                map.pixels[i * 4 + 2] = uint8_t(alpha - rg);
+                map.pixels[i * 4 + 3] = uint8_t(alpha);
+            }
+            return map;
+        }
+
+        // Match a clamped, linear level-zero texture fetch at each planting triangle.
+        float planting(vec2 p) const
+        {
+            if (splat.pixels.empty())
+                return coverage(p);
+            const auto texel = (p / (2.f * HeightField::extent) + .5f) * vec2(splat.width, splat.height) - .5f;
+            const auto base = glm::ivec2(floor(texel));
+            const auto f = fract(texel);
+            const auto at = [&](int x, int y)
+            {
+                const auto col = std::clamp(base.x + x, 0, splat.width - 1);
+                const auto row = std::clamp(base.y + y, 0, splat.height - 1);
+                const auto* c = splat.pixels.data() + 4 * (size_t(row) * splat.width + col);
+                return vec4(c[0], c[1], c[2], c[3]) / 255.f;
+            };
+            const auto w = mix(mix(at(0, 0), at(1, 0), f.x), mix(at(0, 1), at(1, 1), f.x), f.y);
+            const float sum = w.r + w.g + w.b;
+            if (sum <= 0.f)
+                return coverage(p);
+            const float grass = w.r / sum * (clearing ? smoothstep(.28f, .41f, length(p)) : 1.f);
+            return mix(coverage(p), grass, w.a);
+        }
+
         Result<Geometry::MeshData> build(bool subject)
         {
             clearing = subject;
+            EX_ASSIGN(splat, loadSplat());
+            EX_ASSIGN(detail, loadDetail());
             Assets::ImageData image;
             if (!file.empty())
             {
@@ -99,7 +172,7 @@ namespace Eugenix::Vulkan::Tutorial
 
                 const auto center = (p + q + r) / 3.f;
                 const vec2 xz(center.x, center.z);
-                field->planes.emplace_back(p.y, -normal.x * scale * scale, -normal.z * scale * scale, coverage(xz));
+                field->planes.emplace_back(p.y, -normal.x * scale * scale, -normal.z * scale * scale, planting(xz));
             };
             for (uint32_t z = 0; z < n; ++z)
                 for (uint32_t x = 0; x < n; ++x)
@@ -129,6 +202,55 @@ namespace Eugenix::Vulkan::Tutorial
             const auto f = smoothstep(vec2(0), vec2(1), fract(p));
             return mix(mix(corner(x, z), corner(x + 1, z), f.x),
                        mix(corner(x, z + 1), corner(x + 1, z + 1), f.x), f.y);
+        }
+
+        // Convert a periodic height signal into slopes, neutral-centred grain
+        // and a roughness modulation. A custom height map uses linear red.
+        Result<Imaging::ImageData> loadDetail() const
+        {
+            Assets::ImageData source;
+            if (!detailFile.empty())
+            {
+                auto image = Assets::LoadImage(detailFile);
+                if (!image)
+                    return fail(ErrorKind::Asset, image.error());
+                if (image->width < 2 || image->height < 2)
+                    return fail(ErrorKind::Asset, "Terrain detail map must be at least 2x2");
+                source = std::move(*image);
+            }
+            const int w = source.pixels ? source.width : 128;
+            const int h = source.pixels ? source.height : 128;
+            std::vector<float> heights(size_t(w) * h);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    const auto i = size_t(y) * w + x;
+                    if (source.pixels)
+                        heights[i] = source.pixels.get()[i * source.channels] / 255.f;
+                    else
+                    {
+                        const auto uv = (vec2(x, y) + .5f) / vec2(w, h);
+                        const float grit = noise(uv * 29.f, {29, 29});
+                        const float grain = float(GrassPatch::scatter(uint32_t(i)) & 255u) / 255.f - .5f;
+                        heights[i] = .5f + .60f * grit + .38f * grain + .22f * noise(uv * 9.f, {9, 9});
+                    }
+                }
+            const auto at = [&](int x, int y)
+            {
+                return heights[size_t((y + h) % h) * w + (x + w) % w];
+            };
+            Imaging::ImageData map{w, h, 4};
+            map.pixels.resize(heights.size() * 4);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x)
+                {
+                    auto* pixel = map.pixels.data() + (size_t(y) * w + x) * 4;
+                    pixel[0] = Imaging::Unorm8(128.5f / 255.f + .36f * (at(x - 1, y) - at(x + 1, y)));
+                    pixel[1] = Imaging::Unorm8(128.5f / 255.f + .36f * (at(x, y - 1) - at(x, y + 1)));
+                    pixel[2] = Imaging::Unorm8(at(x, y));
+                    pixel[3] = Imaging::Unorm8(1.f - at(x, y));
+                }
+            return map;
         }
 
         enum class Layer { Turf, Soil, Rock };
@@ -224,6 +346,8 @@ namespace Eugenix::Vulkan::Tutorial
             maps.turf = tile(Layer::Turf);
             maps.soil = tile(Layer::Soil);
             maps.rock = tile(Layer::Rock);
+            maps.splat = splat.pixels.empty() ? nullptr : &splat;
+            maps.detail = &detail;
             return maps;
         }
 

@@ -137,10 +137,17 @@ namespace Eugenix::Vulkan::Tutorial
             target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
                                     uint32_t(m.blend), uint32_t(materials.size() - 1)};
             if (terrain)
-                target.factors.flags.y |= 8u;
+                target.factors.flags.y |= 8u | (ground->splat ? 16u : 0u);
         }
 
         InstancedScene scene;
+        // The glTF colour variants statically reference both slots. Share the
+        // linear white fallback on scenes without terrain or painted weights.
+        Assets::Gltf::Map control;
+        control.repeat = false;
+        EX_ASSIGN(scene.groundMaps[0], texture(control, Encoding::Linear, ground ? ground->splat : nullptr));
+        control.repeat = true;
+        EX_ASSIGN(scene.groundMaps[1], texture(control, Encoding::Linear, ground ? ground->detail : nullptr));
         if (grass)
             scene.grass = *grass;
         if (ground)

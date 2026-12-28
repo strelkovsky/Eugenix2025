@@ -18,6 +18,9 @@ namespace Eugenix::Vulkan::Tutorial
             int mode = 2;
             float frequency = 1.8f, sharpness = 4.f, strength = 1.f;
 
+            float detailStrength = .85f, detailFrequency = 7.f, detailDistance = 2.8f;
+
+            vec4 details() const { return {detailStrength, detailFrequency, detailDistance, 0.f}; }
             vec4 parameters() const { return {float(mode), frequency, sharpness, strength}; }
             bool operator==(const Shading&) const = default;
         };

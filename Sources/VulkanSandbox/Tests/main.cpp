@@ -601,6 +601,22 @@ int main(int argc, char** argv)
             (thickness ? leaf.thickness : leaf.transmission) = number;
             continue;
         }
+        if (key == "--terrain-detail")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(strength >= 0.f && strength <= 2.f))
+            {
+                std::cerr << "Use 84 --terrain-detail 0..2.\n";
+                return 2;
+            }
+            auto& terrain = TestRunner::viewer.terrain;
+            if (!terrain)
+                terrain.emplace();
+            terrain->shading.detailStrength = strength;
+            continue;
+        }
         if (key == "--terrain-material")
         {
             auto& terrain = TestRunner::viewer.terrain;
@@ -1274,7 +1290,8 @@ int main(int argc, char** argv)
             TestRunner::resource.name = value;
             continue;
         }
-        if (key == "--scene" || key == "--heightmap" || key == "--ibl-hdr" || key == "--pom-depth" ||
+        if (key == "--scene" || key == "--heightmap" || key == "--splatmap" || key == "--detail-map" ||
+            key == "--ibl-hdr" || key == "--pom-depth" ||
             key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
@@ -1283,7 +1300,20 @@ int main(int argc, char** argv)
             const auto path = std::filesystem::absolute(value, ec);
             if (ec || value.empty())
                 return 2;
-            if (key == "--heightmap")
+            if (key == "--splatmap" || key == "--detail-map")
+            {
+                auto& terrain = TestRunner::viewer.terrain;
+                if (!terrain)
+                    terrain.emplace();
+                auto& file = key == "--splatmap" ? terrain->splatFile : terrain->detailFile;
+                if (!test || test->key != "84" || !file.empty())
+                {
+                    std::cerr << "Use 84 " << key << " file.png.\n";
+                    return 2;
+                }
+                file = key == "--splatmap" && value == "demo" ? std::filesystem::path("demo") : path;
+            }
+            else if (key == "--heightmap")
             {
                 auto& terrain = TestRunner::viewer.terrain;
                 if (!test || test->key != "84" || (terrain && !terrain->file.empty()))

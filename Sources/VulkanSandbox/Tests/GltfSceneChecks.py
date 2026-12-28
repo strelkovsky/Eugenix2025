@@ -1459,17 +1459,87 @@ def mixed_fixture(folder):
     return path
 
 
+def terrain_image(folder, name, w, h, pixels):
+    target = folder / (name + ".png")
+    channels = len(pixels) // (w * h)
+    stride = w * channels
+    rows = b"".join(b"\0" + bytes(pixels[j*stride:(j+1)*stride]) for j in range(h))
+    color = {1: 0, 3: 2, 4: 6}[channels]
+    target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, color, 0, 0, 0))
+                       + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
+    return target
+
+
+def check_terrain_maps(exe, folder):
+    path = fixture(folder, "paint.gltf")
+    near, far = folder / "near.cam", folder / "far.cam"
+    near.write_text("EugenixCamera 1 84 2\n0 .12 .38 1.6 -90 -30 0 1\n2 .12 .38 1.6 -90 -30 0 0\n")
+    far.write_text("EugenixCamera 1 84 2\n0 0 4 5 -90 -38 0 1\n2 0 4 5 -90 -38 0 0\n")
+
+    def shot(name, *args, grass=False, view=near, expected=()):
+        plants = ("--grass-density", "9") if grass else ()
+        return render(exe, path, meshes=65 + grass, instances=66 + grass, materials=2 + grass,
+                      frame=10, variant="-" + name, expected=expected,
+                      options=("--terrain-height", "0", *plants, "--camera-play", view, "--fps", "60", *args))
+
+    def changed(a, b, name):
+        return difference(exe, a, b, folder / f"paint-diff-{name}.png", 0, 15)["changed"]
+
+    def paint(name, pixel):
+        return terrain_image(folder, name, 3, 2, pixel * 6)
+
+    auto = shot("auto")
+    for name, pixel in (("black", [0, 0, 0]), ("clear", [20, 200, 30, 0])):
+        if changed(auto, shot(name, "--splatmap", paint(name, pixel)), name):
+            raise RuntimeError(f"{name} splat texels changed automatic shading")
+    turf = ("--splatmap", paint("turf", [255, 0, 0]))
+    soil = ("--splatmap", paint("soil", [0, 255, 0]))
+    red = shot("red", *turf, expected=("glTF terrain maps | splat 3x2 | detail 128x128 | strength 0.85",))
+    if changed(red, shot("dim", "--splatmap", paint("dim", [1, 0, 0])), "normalization"):
+        raise RuntimeError("RGB splat brightness affected normalized weights")
+    if changed(red, shot("meadow", *turf, grass=True), "meadow") < 1000:
+        raise RuntimeError("Turf layer failed to plant grass")
+    if changed(shot("soil", *soil), shot("path", *soil, grass=True), "path"):
+        raise RuntimeError("Grass remained on painted soil")
+
+    mode = ("--terrain-material", "weights")
+    half = shot("half", *mode, "--splatmap", paint("half-rock", [0, 0, 255, 128]))
+    full = shot("full", *mode, "--splatmap", paint("rock", [0, 0, 255]))
+    base = shot("base", *mode)
+    if min(changed(half, base, "partial"), changed(half, full, "opaque")) < 1000:
+        raise RuntimeError("Partial splat opacity did not blend with automatic coverage")
+
+    demo = (*mode, "--splatmap", "demo")
+    mask = shot("demo", *demo)
+    if changed(mask, base, "mask") < 1000:
+        raise RuntimeError("Paint did not affect layer weights")
+    for option in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        if changed(mask, shot("demo" + option, *demo, option), option):
+            raise RuntimeError(f"Painted terrain differs with {option}")
+
+    grain = terrain_image(folder, "grain", 16, 16, [(i * 47) % 256 for i in range(256)])
+    custom = ("--detail-map", grain)
+    off = ("--terrain-detail", "0")
+    close = shot("detail", *custom, expected=("detail 16x16",))
+    if min(changed(close, auto, "custom"), changed(close, shot("off", *off), "detail")) < 1000:
+        raise RuntimeError("Detail map missing at close range")
+    if changed(shot("far", *custom, view=far), shot("flat", *off, view=far), "distance"):
+        raise RuntimeError("Detail map visible beyond fade distance")
+
+    render(exe, path, "Terrain splat map requires RGB or RGBA", options=("--splatmap", grain))
+    pixel = terrain_image(folder, "pixel", 1, 1, [64])
+    render(exe, path, "Terrain detail map must be at least 2x2", options=("--detail-map", pixel))
+    render(exe, path, "Use 84 --splatmap", options=(*soil, *turf))
+    render(exe, path, "Use 84 --terrain-detail", options=("--terrain-detail", "2.01"))
+
+
 def check_terrain(exe, folder):
     path = fixture(folder, "terrain.gltf")
     camera = folder / "hills.cam"
     camera.write_text("EugenixCamera 1 84 2\n0 .1 1.15 3 -92 -20 0 1\n2 .1 1.15 3 -92 -20 0 0\n")
 
     def image(name, w, h, pixels):
-        target = folder / (name + ".png")
-        rows = b"".join(b"\0" + bytes(pixels[j*w:(j+1)*w]) for j in range(h))
-        target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, 0, 0, 0, 0))
-                           + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
-        return target
+        return terrain_image(folder, name, w, h, pixels)
 
     # A non-square linear ramp. Both halves have a slope close to 14 degrees.
     ramp = image("red ramp", 3, 2, [0, 128, 255] * 2)
@@ -2530,6 +2600,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--terrain-maps"]:
+            check_terrain_maps(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--terrain"]:
             check_terrain(exe, folder)
             sys.exit(0)

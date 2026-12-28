@@ -16,7 +16,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
                        env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights,
                        scene.localShadowWeight(), scene.emission.parameters(), weather.wetness, leaves.settings(),
-                       scene.groundShading.parameters()};
+                       scene.groundShading.parameters(), scene.groundShading.details()};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -54,6 +54,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.specularAA = float(specularAA);
     p.lamps = scene.packedLights;
     p.ground = scene.groundShading.parameters();
+    p.groundDetail = scene.groundShading.details();
     p.wind = scene.emission.parameters();
     applyWeather(p, true);
     leaves.apply(p);
@@ -68,6 +69,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
         if (!depthOnly)
         {
             bindEnvironment(app, env, false);
+            app.bindings.groundMaps = scene.groundMaps;
             app.bindings.localDepth = (weather.active() || p.localShadow.x > 0.f) ? scene.localShadowAtlas() : env.shadow;
         }
         return drawCaptureList(app, scene, list, p, depthOnly, env.shadow);

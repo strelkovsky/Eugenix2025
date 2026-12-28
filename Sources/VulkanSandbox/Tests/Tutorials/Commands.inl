@@ -13,17 +13,17 @@ static constexpr VkDescriptorType descriptorType(uint32_t slot)
 
 Result<> createSetBindings()
 {
-    VkDescriptorSetLayoutBinding entries[16]{};
+    VkDescriptorSetLayoutBinding entries[18]{};
     for (uint32_t i = 0; i < std::size(entries); i++)
     {
         auto& e = entries[i];
         e.binding = i;
         e.descriptorCount = i == 13 ? 4 : 1;
-        e.stageFlags = i == 15 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_ALL;
+        e.stageFlags = i >= 15 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_ALL;
         e.descriptorType = descriptorType(i);
     }
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    ci.bindingCount = localShadowBinding ? 16u : 15u;
+    ci.bindingCount = localShadowBinding ? 18u : 15u;
     ci.pBindings = entries;
     EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings),
                        "vkCreateDescriptorSetLayout"));
@@ -41,7 +41,7 @@ Result<> createSetBindings()
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
                                     {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (localShadowBinding ? 12u : 11u) * sets}};
+                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (localShadowBinding ? 14u : 11u) * sets}};
     VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     poolInfo.maxSets = sets;
     poolInfo.poolSizeCount = uint32_t(std::size(sizes));
@@ -128,7 +128,7 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
     EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &alloc, &set), "vkAllocateDescriptorSets"));
     ++_stats.setAllocations;
 
-    VkWriteDescriptorSet writes[16]{};
+    VkWriteDescriptorSet writes[18]{};
     uint32_t count = 0;
     auto write = [&](uint32_t slot, uint32_t length = 1) -> VkWriteDescriptorSet&
     {
@@ -150,8 +150,9 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
         write(13, 4).pImageInfo = &key.images[8];
     if (key.buffers[5].buffer)
         write(14).pBufferInfo = &key.buffers[5];
-    if (key.images[12].imageView)
-        write(15).pImageInfo = &key.images[12];
+    for (uint32_t i = 12; i < std::size(key.images); ++i)
+        if (key.images[i].imageView)
+            write(i + 3).pImageInfo = &key.images[i];
 
     vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
     ++_stats.setUpdates;
@@ -241,6 +242,20 @@ Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POI
             _passes.image(in.localDepth, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, 15);
         key.images[12] = {nearestSampler, in.localDepth->view, in.localDepth->layout};
         ++sampledImages;
+    }
+
+    if (in.groundMaps[0] || in.groundMaps[1])
+    {
+        if (!localShadowBinding || heaps || !in.groundMaps[0] || !in.groundMaps[1])
+            return fail(ErrorKind::InvalidState, "glTF terrain requires both map bindings");
+        for (uint32_t i = 0; i < in.groundMaps.size(); ++i)
+        {
+            auto* map = in.groundMaps[i];
+            if (_passes.active())
+                _passes.image(map, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, int(16 + i));
+            key.images[13 + i] = {i == 0 ? sampler : materialSampler(), map->view, map->layout};
+            ++sampledImages;
+        }
     }
 
     if (heaps)

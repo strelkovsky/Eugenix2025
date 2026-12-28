@@ -1,5 +1,7 @@
 // The terrain is opaque. Its albedo alpha carries the planting mask and its
 // three linear maps store signed slopes (RG), colour variation and roughness.
+layout(binding = 16) uniform sampler2D terrainSplatMap;
+layout(binding = 17) uniform sampler2D terrainDetailMap;
 layout(location = 9) in vec4 groundFrame; // Local smooth normal and morphed height.
 
 struct GroundLayer
@@ -52,6 +54,16 @@ vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weight
     float grass = cover * (1.0 - .68 * high) * (1.0 - .38 * smoothstep(.04, .20, slope));
     weights = vec3((1.0 - stone) * grass, (1.0 - stone) * (1.0 - grass), stone);
 
+    // RGB is normalised and premultiplied by A before mip generation.
+    // Renormalise after filtering to account for quantisation at low opacity.
+    if ((gltf.flags.y & 16u) != 0u)
+    {
+        vec4 paint = texture(terrainSplatMap, uv);
+        float sum = dot(paint.rgb, vec3(1));
+        if (sum > 0.0)
+            weights = mix(weights, paint.rgb / sum, paint.a);
+    }
+
     // Palettes are in linear light. Retain the broad colour variation of the
     // baked map without stretching its fine features down steep rock faces.
     vec3 meadow = mix(vec3(.023, .044, .010), vec3(.145, .198, .046), turf.tint);
@@ -68,6 +80,21 @@ vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weight
     vec3 a = cross(y, g), b = cross(g, x);
     float area = dot(x, a);
     vec3 du = dFdx(local), dv = dFdy(local);
+
+    // Independent UV frequency, with explicit derivatives outside the distance
+    // branch. Keep the weights view and the far field independent of detail.
+    float fade = 1.0 - smoothstep(.5 * terrainDetail.z, terrainDetail.z, distance(eye.xyz, world));
+    if (terrainDetail.x > 0.0 && fade > 0.0 && terrainMaterial.x != 3.0)
+    {
+        float frequency = terrainDetail.y;
+        GroundLayer detail = projectGround(terrainDetailMap, local * frequency, du * (bias * frequency),
+                                           dv * (bias * frequency), axes);
+        float amount = terrainDetail.x * fade * dot(weights, vec3(.65, 1.0, .86));
+        base.rgb *= 1.0 + amount * .72 * (detail.tint - .5);
+        localSlope += amount * detail.slope;
+        roughness = clamp(roughness + amount * .24 * (detail.roughness - .5), .1, 1.0);
+    }
+
     float scale = sqrt((dot(x, x) + dot(y, y)) / max(1e-16, dot(du, du) + dot(dv, dv)));
     vec3 gradient = a * dot(localSlope, du) + b * dot(localSlope, dv);
     if (abs(area) < 1e-14)

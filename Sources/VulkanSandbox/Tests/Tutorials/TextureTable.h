@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
             vkGetPhysicalDeviceProperties2(device, &props);
             const auto& limits = props.properties.limits;
             // Set 0 also declares six buffers and one storage image.
-            const auto baseSamplers = localShadowBinding ? 12ull : 11ull;
+            const auto baseSamplers = localShadowBinding ? 14ull : 11ull;
             const auto samplers =
                 std::min({limits.maxPerStageDescriptorSamplers, limits.maxPerStageDescriptorSampledImages,
                           limits.maxDescriptorSetSamplers, limits.maxDescriptorSetSampledImages,

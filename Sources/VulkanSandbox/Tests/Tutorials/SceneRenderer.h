@@ -94,9 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
-            vec4 ground; // Extra glTF material parameters after the shared Frame prefix.
+            vec4 ground, groundDetail; // Extra glTF material parameters after the shared Frame prefix.
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 784);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 800);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -420,6 +420,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::span<const HeightField::Chunk> chunks;
             Imaging::ImageData albedo, normal;
             Imaging::ImageData turf, soil, rock;
+            const Imaging::ImageData *splat{}, *detail{};
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
@@ -977,6 +978,7 @@ namespace Eugenix::Vulkan::Tutorial
                 applyWeather(p, false);
                 leaves.apply(p);
                 p.ground = instances->groundShading.parameters();
+                p.groundDetail = instances->groundShading.details();
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);
@@ -986,8 +988,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 app.bindings = {.cube = lightingMap};
                 if (instances)
+                {
+                    app.bindings.groundMaps = instances->groundMaps;
                     app.bindings.localDepth = (weather.active() || p.localShadow.x > 0.f) ?
                                               instances->localShadowAtlas() : lightingMap;
+                }
                 if (environment)
                     bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
             };

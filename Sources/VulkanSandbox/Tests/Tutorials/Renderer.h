@@ -134,6 +134,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t outputLevel{};
         std::array<Texture*, 4> table{};
         Texture* localDepth{}; // glTF receiver, set 0 binding 15
+        std::array<Texture*, 2> groundMaps{}; // Splat and detail, bindings 16 and 17
         DynamicUniformSlice constants{};
         // Optional single-level view for the first sampled image (binding 5).
         uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
@@ -156,6 +157,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return output;
             if (index == 12)
                 return localDepth;
+            if (index >= 13)
+                return groundMaps[index - 13];
             return table[index - 8];
         }
 

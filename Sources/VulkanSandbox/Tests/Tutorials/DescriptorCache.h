@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
     struct DescriptorKey
     {
         VkDescriptorBufferInfo buffers[6]{}; // bindings 0..4, then camera at 14
-        VkDescriptorImageInfo images[13]{};  // 5..12, four entries at 13, local depth at 15
+        VkDescriptorImageInfo images[15]{};  // 5..12, four at 13, glTF depth and terrain at 15..17
 
         constexpr bool operator==(const DescriptorKey& other) const
         {

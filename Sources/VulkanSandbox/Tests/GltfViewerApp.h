@@ -332,11 +332,17 @@ namespace Eugenix::Vulkan::Tutorial
                                         _grass ? &*_grass : nullptr, ground ? &*ground : nullptr));
             if (_terrain)
             {
+                // Placement and upload are complete. Only dimensions remain useful to the inspector.
+                std::vector<uint8_t>().swap(_terrain->splat.pixels);
+                std::vector<uint8_t>().swap(_terrain->detail.pixels);
                 _scene.showGroundLod = _terrain->showLod;
                 _scene.groundShading = _terrain->shading;
                 const auto& shading = _scene.groundShading;
                 std::printf("glTF terrain material | %s | tiles %.2f | sharpness %.1f | strength %.2f\n",
                             shading.names[shading.mode], shading.frequency, shading.sharpness, shading.strength);
+                std::printf("glTF terrain maps | splat %dx%d | detail %dx%d | strength %.2f\n",
+                            _terrain->splat.width, _terrain->splat.height, _terrain->detail.width, _terrain->detail.height,
+                            shading.detailStrength);
             }
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
@@ -617,6 +623,12 @@ namespace Eugenix::Vulkan::Tutorial
                     list.add("glTF motion vectors", taa.motion);
                     list.add("glTF previous transforms", _antialiasing.transforms.previousTransforms);
                 }
+            }
+            if (_terrain)
+            {
+                if (!_terrain->splatFile.empty())
+                    list.add("Terrain splat", _scene.groundMaps[0]);
+                list.add("Terrain detail", _scene.groundMaps[1]);
             }
             if (_scene.occlusion.pyramid)
             {
@@ -1422,6 +1434,27 @@ namespace Eugenix::Vulkan::Tutorial
                                                ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Ground normal strength", &shading.strength, 0.f, 2.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
+                    }
+                    if (ImGui::TreeNode("Splat and detail maps"))
+                    {
+                        const auto& map = _terrain->splat;
+                        if (!_terrain->splatFile.empty())
+                            ImGui::Text("Splat %dx%d   R grass / G soil / B rock", map.width, map.height);
+                        else
+                            ImGui::TextDisabled("Automatic weights. Try --splatmap demo");
+                        if (shading.mode == 0)
+                            ImGui::TextDisabled("Baked shading ignores both maps");
+                        if (shading.mode == 1 || shading.mode == 2)
+                        {
+                            ImGui::Text("Detail %dx%d", _terrain->detail.width, _terrain->detail.height);
+                            ImGui::SliderFloat("Detail strength", &shading.detailStrength, 0.f, 2.f, "%.2f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::SliderFloat("Detail tiles per unit", &shading.detailFrequency, 1.f, 24.f, "%.1f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::SliderFloat("Detail fade end", &shading.detailDistance, .25f, 10.f, "%.2f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                        }
+                        ImGui::TreePop();
                     }
                     ImGui::Checkbox("Terrain LOD view", &_scene.showGroundLod);
                     if (_scene.showGroundLod)

@@ -161,6 +161,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         HeightField::Shading groundShading, submittedGroundShading;
+        std::array<Texture*, 2> groundMaps{};
         bool showGroundLod{};
         uint32_t groundMesh = UINT32_MAX;
         bool isGround(uint32_t index) const
