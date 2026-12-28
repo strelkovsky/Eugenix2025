@@ -356,6 +356,13 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
         for (const auto& v : mesh.vertices)
             w.water.push_back({v.position, v.normal, {}});
         _scene.materials[terrain.waterMaterial].factors.flags.y |= 128u;
+        _scene.waterObject = InstancedScene::Object{terrain.waterNode + 1, terrain.waterMesh,
+                                                   uint32_t(terrain.waterMaterial)};
+        VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        info.queryType = VK_QUERY_TYPE_OCCLUSION;
+        info.queryCount = frameCount();
+        EX_TRY(checkResult(vkCreateQueryPool(_device, &info, nullptr, &_scene.waterQueries),
+                           "vkCreateQueryPool (water visibility)"));
     }
     w.generator = terrain;
     if (!terrain.forest)

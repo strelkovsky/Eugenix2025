@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None):
+           reflection_counts=None, updates=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -240,6 +240,15 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
+        if updates is not None:
+            match = re.search(r"glTF reflection updates \| captures (\d+) \| reused (\d+) "
+                              r"\| outside (\d+) \| occluded (\d+)", log)
+            if not match:
+                raise RuntimeError(f"Missing mirror counters ({variant}): {log[-1500:]}")
+            updates.extend(map(int, match.groups()))
+            if updates[0] == 0 and "glTF planar water |" in log:
+                raise RuntimeError(f"Allocated a skipped mirror ({variant})")
+            print(variant, match.group(), flush=True)
         if reflection_counts is not None and "GPU supported 1" in log:
             if "glTF culling | GPU indirect" not in log:
                 raise RuntimeError(f"Unexpected fallback to CPU culling ({variant})")
@@ -263,7 +272,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--moisture", "--biome-scale", "--water", "--water-level",
                                                   "--shore-height", "--water-waves", "--water-reflections",
                                                   "--water-refraction", "--water-reflection-mode",
-                                                  "--water-reflection-cpu", "--reflection-lod-pixels"))
+                                                  "--water-reflection-cpu", "--reflection-lod-pixels",
+                                                  "--water-reflection-updates", "--reflection-interval"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1510,7 +1520,7 @@ def check_water(exe, folder, mode):
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
-    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None):
+    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
@@ -1519,12 +1529,61 @@ def check_water(exe, folder, mode):
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=27, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
-                      reflection_counts=counts,
+                      reflection_counts=counts, updates=updates,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
                                "--bush-count", "12" if plants else "0", *extra, *args))
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if mode == "--adaptive-reflections":
+        sky = folder / "sky.cam"
+        sky.write_text("EugenixCamera 1 84 2\n0 0 1 0 -90 63 0 1\n2 0 1 0 -90 63 0 0\n")
+        bank = folder / "bank.cam"
+        bank.write_text("EugenixCamera 1 84 2\n0 0 .56 1.15 -83 -10 0 1\n2 0 .56 1.15 -83 -10 0 0\n")
+        dry = folder / "dry.cam"
+        dry.write_text("EugenixCamera 1 84 2\n0 0 .56 1.15 -83 -60 0 1\n2 0 .56 1.15 -83 -60 0 0\n")
+        full = ("--water-reflection-updates", "always")
+
+        def measured(name, *args, view=bank, plants=False):
+            counters = []
+            image = shot(name, "--water", *args, view=view, plants=plants, updates=counters)
+            if sum(counters) != 29:
+                raise RuntimeError(f"Missing scheduling decisions ({name}): {counters}")
+            return image, counters
+
+        base = ("--water-level", ".095", "--taa", "--temporal-hiz", "--cloud-no-shadows")
+        reference, every = measured("every", *base, *full)
+        cached, once = measured("cached", *base)
+        if every[0] != 29 or once != [1, 28, 0, 0] or delta(reference, cached, "stable"):
+            raise RuntimeError("Caching changed the water image or followed TAA jitter")
+        _, cpu = measured("cpu-cache", "--water-reflection-cpu", "--water-level", ".095")
+        if cpu[0] != 1 or not cpu[1]:
+            raise RuntimeError("CPU fallback did not reuse the mirror")
+        skyImage, outside = measured("outside", *base, view=sky)
+        skyReference, _ = measured("outside-full", *base, *full, view=sky)
+        if outside[2] != 29 or delta(skyImage, skyReference, "sky"):
+            raise RuntimeError("Water outside the camera was not culled correctly")
+        for slots in ("1", "2"):
+            _, hidden = measured("hidden-" + slots, "--terrain-height", "0", "--water-level", "-1",
+                                 "--frames-in-flight", slots, "--reflection-interval", "1", "--wind",
+                                 view=dry, plants=True)
+            if hidden[3] < 24 or hidden[2] or hidden[0] > 4:
+                raise RuntimeError(f"Occluded water continued updating: {hidden}")
+        _, wind = measured("animated", "--water-level", ".095", "--wind", "--reflection-interval", "4", plants=True)
+        if wind != [8, 21, 0, 0]:
+            raise RuntimeError(f"Unexpected animation cadence: {wind}")
+        _, spin = measured("dynamic", "--water-level", ".095", "--spin")
+        if spin[0] != 29:
+            raise RuntimeError("Moving geometry did not invalidate the mirror")
+        after, cuts = measured("travel", "--temporal-hiz", view=travel)
+        original, _ = measured("travel-full", "--temporal-hiz", *full, view=travel)
+        if cuts[0] < 5 or delta(after, original, "travel"):
+            raise RuntimeError("Stale reflection after camera cuts and terrain streaming")
+        for key, value in (("--water-reflection-updates", "invalid"), ("--reflection-interval", "0"),
+                           ("--reflection-interval", "17"), ("--reflection-interval", "1.5")):
+            render(exe, path, "Use 84 " + key, options=(key, value))
+        return
 
     if mode == "--planar-water":
         # The top ray points 15 degrees down. Even the base of the fixture
@@ -3044,7 +3103,7 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
-        if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"]):
+        if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

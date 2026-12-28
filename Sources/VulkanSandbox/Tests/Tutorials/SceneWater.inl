@@ -140,8 +140,166 @@ Result<> cullMirror(RasterLesson& app, InstancedScene& scene, const Params& p)
     return {};
 }
 
+// Compare the stable view and the inputs that actually shade the mirrored
+// geometry. The lake ripples, cloud layer and refraction are composited live.
+struct MirrorKey
+{
+    const InstancedScene* scene;
+    Params frame;
+    uint64_t revision, dynamicRevision;
+    float pixels, impostors, shadowLimit;
+    vec2 parallax;
+    bool gpu, bindless;
+
+    bool operator==(const MirrorKey&) const = default;
+};
+std::optional<MirrorKey> _mirrorKey;
+vec4 _mirrorAnimation{};
+
+using MirrorAction = InstancedScene::WaterTargets::Action;
+
+// The query surrounds the actual transparent draw, after opaque depth is
+// complete. Read only the slot whose frame fence has already signalled.
+static Result<> waterVisibility(RasterLesson& app, InstancedScene& scene)
+{
+    auto& t = scene.waterTargets;
+    const auto slot = app._frameIndex;
+    if (t.pending[slot])
+    {
+        uint64_t samples{};
+        const auto result = vkGetQueryPoolResults(app._device, scene.waterQueries, slot, 1, sizeof(samples),
+                                                   &samples, sizeof(samples), VK_QUERY_RESULT_64_BIT);
+        if (result != VK_NOT_READY)
+            EX_TRY(checkResult(result, "vkGetQueryPoolResults (water visibility)"));
+        t.hidden = result == VK_SUCCESS && samples == 0;
+        t.pending[slot] = false;
+    }
+    vkCmdResetQueryPool(app.cmd, scene.waterQueries, slot, 1);
+    t.query = true;
+    return {};
+}
+
+static bool waterInView(const InstancedScene& scene, const mat4& stableVP, VkExtent2D extent)
+{
+    if (!scene.waterObject)
+        return true;
+    const auto& water = *scene.waterObject;
+    const auto& node = scene.graph[water.node];
+    if (!node.worldVisible)
+        return false;
+
+    // Include a pixel of guard band for the camera's temporal jitter.
+    auto vp = stableVP;
+    const vec2 scale = vec2(extent.width, extent.height) / vec2(extent.width + 2, extent.height + 2);
+    for (int i = 0; i < 4; ++i)
+    {
+        vp[i].x *= scale.x;
+        vp[i].y *= scale.y;
+    }
+    const auto& bounds = scene.ranges[water.mesh].bounds;
+    const auto planes = Math::Frustum::ExtractPlanes(vp, Math::Frustum::NearNO);
+    if (!Math::Frustum::Visible(planes, node.world, bounds))
+        return false;
+
+    // A lake extending behind the eye can overlap all six half-spaces
+    // individually even when the entire frustum lies above the water.
+    if (const auto corners = Math::Frustum::WorldCorners(vp, Math::Frustum::NearNO))
+    {
+        const auto up = transpose(node.world)[1];
+        const float y = dot(up, vec4(bounds.center, 1));
+        const float radius = Math::Frustum::ProjectedRadius(bounds, vec3(up)) + 1e-4f;
+        const auto [low, high] = std::ranges::minmax(*corners, {}, [](vec3 v) { return v.y; });
+        return low.y <= y + radius && high.y >= y - radius;
+    }
+    return true;
+}
+
+Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
+                        const Environment* env, bool enabled)
+{
+    auto& t = scene.waterTargets;
+    const auto& shading = scene.groundShading;
+    t.query = false;
+    t.draws = 0;
+    t.action = MirrorAction::Off;
+    t.gpu = enabled && scene.stats.indirect && shading.gpuWater;
+    if (enabled && shading.adaptiveWater && !waterInView(scene, stableVP, app.color->extent))
+    {
+        t.action = MirrorAction::Outside;
+        ++t.outside;
+        enabled = false;
+    }
+    if (!enabled)
+    {
+        t.age = 0;
+        t.valid = t.hidden = t.feedback = false;
+        t.pending = {};
+        scene.mirror.completed = {};
+        return {};
+    }
+
+    Params stable = p;
+    stable.vp = stableVP;
+    stable.positionStep.x = stable.positionStep.y = 0.f;
+    stable.weather.z = stable.water.w = 0.f;
+    stable.clouds.y = stable.clouds.z = 0.f;
+    const MirrorKey key{&scene, stable, scene.staticRevision, scene.dynamicRevision,
+                        shading.reflectionPixels, scene.impostorPixels, scene.stats.shadowLimit,
+                        parallaxSettings(), t.gpu, scene.stats.bindless};
+    const vec4 animation(scene.wind.active() ? p.positionStep.x : 0.f, weather.rain > 0.f ? p.weather.z : 0.f,
+                         p.clouds.y, p.clouds.z);
+    const bool reset = !shading.adaptiveWater || !t.valid || !t.planar || app._cameraCut ||
+                       (env && env->refreshed) || _mirrorKey != key;
+    const bool wasHidden = t.hidden;
+    if (reset)
+    {
+        t.pending = {};
+        t.hidden = false;
+    }
+    else if (scene.waterQueries)
+        EX_TRY(waterVisibility(app, scene));
+
+    const bool animated = animation != _mirrorAnimation;
+    const bool due = animated && t.age + 1 >= uint32_t(shading.reflectionInterval);
+    if (!reset && (t.hidden || (!wasHidden && !due)))
+    {
+        // Keep the last reflection bound even when the previous query returned
+        // zero. The first newly exposed fragments still see a valid image.
+        t.action = t.hidden ? MirrorAction::Occluded : MirrorAction::Reuse;
+        if (t.hidden)
+            ++t.occluded;
+        else
+            ++t.reused;
+        ++t.age;
+        auto& slot = scene.mirror.completed[app._frameIndex];
+        if (t.gpu && slot.count)
+        {
+            EX_TRY(mirrorFeedback(app, scene, slot.pixels));
+            slot = {};
+        }
+        return {};
+    }
+
+    t.action = MirrorAction::Capture;
+    t.valid = false;
+    _mirrorKey = key;
+    _mirrorAnimation = animation;
+    if (t.gpu)
+    {
+        Params camera = p;
+        camera.vp = stableVP;
+        EX_TRY(cullMirror(app, scene, camera));
+    }
+    else
+    {
+        scene.mirror.completed = {};
+        t.feedback = false;
+    }
+    return {};
+}
+
 Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
-                      const Environment* env, Params& p)
+                      const Environment* env, Params& p, const mat4& stableVP)
 {
     auto& targets = scene.waterTargets;
     const bool created = !targets.planar;
@@ -154,7 +312,7 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
 
     Params reflected = p;
     reflected.eye.y = 2.f * p.water.x - p.eye.y;
-    reflected.vp = mirrorVP(p.vp, p.water.x);
+    reflected.vp = mirrorVP(stableVP, p.water.x);
     reflected.climate.w = std::min(p.climate.w, 1.f);
     reflected.settings.w = 0.f;
     reflected.shafts = materialSampling(0.f, app.materialAnisotropy);
@@ -184,7 +342,9 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     if (!captured)
         return captured;
     app.sample(targets.planar);
-    p.waterOptics.w = mirrorScale;
+    targets.valid = true;
+    targets.age = 0;
+    ++targets.captures;
     if (created)
         std::printf("glTF planar water | %ux%u | draws %u | %s %zu | level %.3f | %s\n",
                     targets.planar->extent.width, targets.planar->extent.height, targets.draws,

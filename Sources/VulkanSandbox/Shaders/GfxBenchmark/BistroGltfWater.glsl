@@ -86,7 +86,9 @@ vec3 waterReflection(vec3 ray, vec3 environment)
     {
         // The mirrored camera flips clip X to preserve front faces. Its wider
         // frustum keeps displaced samples valid beyond the main screen edges.
-        vec4 clip = vp * vec4(ray * vec3(1, -1, 1), 0);
+        // The transparent pass stores the stable camera VP in inverseVP.
+        // TAA jitter still applies to refraction and the live cloud layer.
+        vec4 clip = inverseVP * vec4(ray * vec3(1, -1, 1), 0);
         if (clip.w > 0.0)
         {
             vec2 st = .5 + .5 * vec2(-clip.x, clip.y) * waterOptics.w / clip.w;

@@ -163,11 +163,22 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         HeightField::Shading groundShading, submittedGroundShading;
-        struct WaterTargets
+        std::optional<Object> waterObject;
+        VkQueryPool waterQueries{}; // Owned by the viewer, survives render target recreation.
+        uint64_t dynamicRevision{};
+        struct WaterImages
         {
             Texture *depth{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{};
+        };
+        struct WaterTargets : WaterImages
+        {
             uint32_t draws{};
             bool gpu{}, feedback{}, reported{};
+            enum class Action { Off, Capture, Reuse, Outside, Occluded };
+            Action action{};
+            uint32_t captures{}, reused{}, outside{}, occluded{}, age{};
+            bool valid{}, query{}, hidden{};
+            std::array<bool, Swapchain::MAX_FRAMES_IN_FLIGHT> pending{};
             std::array<uint32_t, 3> levels{};
             uint64_t triangles{};
         } waterTargets;
@@ -583,7 +594,9 @@ namespace Eugenix::Vulkan::Tutorial
                     continue;
 
                 // Hiding a subtree removes its old silhouette even though no transform is uploaded.
-                if (!moving)
+                if (moving)
+                    ++dynamicRevision;
+                else
                     ++staticRevision;
                 localMaps.ready = false;
                 if (partition && moving)

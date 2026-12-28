@@ -4,6 +4,7 @@ struct RasterTargets
 {
     Texture *color{}, *depth{}, *clouds{}, *motion{};
     InstancedScene::OcclusionTargets occlusion;
+    InstancedScene::WaterImages water;
     SceneRenderer::ScreenReflections::Targets reflections;
     SceneRenderer::AmbientOcclusion::Targets ao;
     SceneRenderer::GlobalIllumination::Targets gi;
@@ -17,6 +18,7 @@ struct RasterTargets
         std::swap(clouds, app._environment.clouds.layer);
         std::swap(motion, app._antialiasing.targets.motion);
         std::swap(occlusion, app._scene.occlusion);
+        std::swap(water, static_cast<InstancedScene::WaterImages&>(app._scene.waterTargets));
         std::swap(reflections, app._reflections.targets);
         std::swap(ao, app._ao.targets);
         std::swap(gi, app._gi.targets);
@@ -91,6 +93,7 @@ Result<> selectResolution()
         // Never read a dormant level's history. The full-size TSR history and the
         // previous node transforms still describe the immediately preceding frame.
         _scene.resetHistory();
+        _scene.waterTargets.valid = false;
         _reflections.resetHistory();
         _ao.resetHistory();
         _gi.resetHistory();

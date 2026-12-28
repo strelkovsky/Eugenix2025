@@ -518,6 +518,18 @@ namespace Eugenix::Vulkan::Tutorial
 #include "GltfResolution.inl"
 #include "Tutorials/TerrainWindow.inl"
 
+        void releaseSample() override
+        {
+            if (_scene.waterQueries)
+            {
+                const auto& t = _scene.waterTargets;
+                std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u\n",
+                            t.captures, t.reused, t.outside, t.occluded);
+                vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
+                _scene.waterQueries = VK_NULL_HANDLE;
+            }
+        }
+
         Result<> resizeSample() override
         {
             resetResolution();
@@ -545,6 +557,7 @@ namespace Eugenix::Vulkan::Tutorial
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
             _meter.reset();
+            _scene.waterTargets.valid = false;
             if (changed.contains("BistroGrade.comp"))
                 _grade.dirty = true;
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
@@ -1601,10 +1614,22 @@ namespace Eugenix::Vulkan::Tutorial
                         const auto& targets = _scene.waterTargets;
                         if (shading.planarWater && shading.waterOptics.x > 0.f)
                         {
+                            ImGui::Checkbox("Adaptive reflection updates", &shading.adaptiveWater);
+                            if (shading.adaptiveWater)
+                                ImGui::SliderInt("Animated mirror interval", &shading.reflectionInterval, 1, 16,
+                                                 "%d frames", ImGuiSliderFlags_AlwaysClamp);
                             ImGui::Checkbox("GPU planar reflections", &shading.gpuWater);
                             if (shading.gpuWater)
                                 ImGui::SliderFloat("Reflection LOD pixels", &shading.reflectionPixels, 0.f, 64.f,
                                                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                            using Action = InstancedScene::WaterTargets::Action;
+                            const char* status = targets.action == Action::Capture ? "Updated" :
+                                                 targets.action == Action::Outside ? "Outside view" :
+                                                 targets.action == Action::Occluded ? "Occluded" :
+                                                 targets.action == Action::Reuse ? "Cached" : "Off";
+                            ImGui::Text("%s   Age %u   Updates %u   Reused %u", status, targets.age,
+                                        targets.captures, targets.reused);
+                            ImGui::Text("Outside %u   Occluded %u", targets.outside, targets.occluded);
                             if (targets.planar)
                                 ImGui::Text("Mirror %ux%u   %s   Draws %u", targets.planar->extent.width,
                                             targets.planar->extent.height, targets.gpu ? "GPU" : "CPU", targets.draws);

@@ -95,6 +95,8 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
             vec4 ground, groundDetail, climate, water, waterOptics; // Extra glTF material parameters after the shared Frame prefix.
+
+            bool operator==(const Params&) const = default;
         };
         static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 848);
 
@@ -1074,27 +1076,21 @@ namespace Eugenix::Vulkan::Tutorial
                 t.camera = depth;
             }
 
-            const bool waterOptics = instances && p.water.y > 0.f &&
+            bool waterOptics = instances && p.water.y > 0.f &&
                                      (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
             const bool planarWater = waterOptics && instances->groundShading.planarWater && p.waterOptics.x > 0.f;
-            const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
             // Build mirror commands before the opaque camera pass. They need
             // neither the camera depth nor the resolved HDR image.
             const bool debugView = (gi && gi->show) || (ao && ao->show) || (contacts && contacts->show) ||
                                    (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)));
             if (instances)
             {
-                auto& targets = instances->waterTargets;
-                targets.gpu = planarWater && !debugView && (!volume || !volume->debug()) &&
-                              instances->stats.indirect && instances->groundShading.gpuWater;
-                if (targets.gpu)
-                    EX_TRY(cullMirror(app, *instances, p));
-                else
-                {
-                    instances->mirror.completed = {};
-                    targets.feedback = false;
-                }
+                EX_TRY(scheduleMirror(app, *instances, p, view.stableVP, environment,
+                                      planarWater && !debugView && (!volume || !volume->debug())));
+                if (instances->waterTargets.action == MirrorAction::Outside)
+                    waterOptics = false;
             }
+            const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
             if (waterSnapshot && depth == app.depth)
             {
                 auto& sampled = instances->waterTargets.depth;
@@ -1230,8 +1226,12 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(prepareWaterOptics(app, *instances, depth, environment, p));
                     if (planarWater)
                     {
-                        bindLighting();
-                        EX_TRY(captureWater(app, *instances, lightingMap, environment, p));
+                        if (instances->waterTargets.action == MirrorAction::Capture)
+                        {
+                            bindLighting();
+                            EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP));
+                        }
+                        p.waterOptics.w = mirrorScale;
                     }
                     surface.program.fragment = environment ? "BistroGltfWaterIBL.frag" : "BistroGltfWater.frag";
                 }
@@ -1239,6 +1239,10 @@ namespace Eugenix::Vulkan::Tutorial
                 bindLighting();
                 if (waterOptics)
                 {
+                    // Planar lookup follows the stable capture. Keep p.inverseVP
+                    // intact for the subsequent fog and camera effects.
+                    if (planarWater)
+                        surface.params.inverseVP = view.stableVP;
                     // Opaque splat and detail maps are unused by transparent objects.
                     const auto& t = instances->waterTargets;
                     auto* source = waterSnapshot ? t.snapshot : t.planar;
@@ -1382,9 +1386,18 @@ namespace Eugenix::Vulkan::Tutorial
                                     (material.factors.flags.y & 128u) != 0u;
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, mirror ? scene.waterTargets.planar : nullptr));
 
+                const bool query = mirror && scene.waterTargets.query;
+                if (query)
+                    vkCmdBeginQuery(app.cmd, scene.waterQueries, app._frameIndex, 0);
                 const auto step = queueStats.autoInstance ? count : 1u;
                 for (uint32_t i = 0; i < count; i += step)
                     app.drawIndexedBound(range.count, step, range.first, 0, offset + start + i);
+                if (query)
+                {
+                    vkCmdEndQuery(app.cmd, scene.waterQueries, app._frameIndex);
+                    scene.waterTargets.pending[app._frameIndex] = true;
+                    scene.waterTargets.query = false;
+                }
 
                 if (depthOnly)
                 {

@@ -25,6 +25,8 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 water{-.08f, 0.f, 1.f, 0.f}; // Level, shore height (zero disables), waves, reserved.
             bool planarWater = true;
             bool gpuWater = true;
+            bool adaptiveWater = true;
+            int reflectionInterval = 2;
             float reflectionPixels = 2.f;
             vec2 waterOptics{1.f, 1.f}; // Reflection and refraction weights.
             vec4 details() const { return {detailStrength, detailFrequency, detailDistance, distanceFog}; }

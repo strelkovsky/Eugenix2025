@@ -628,6 +628,33 @@ int main(int argc, char** argv)
             (thickness ? leaf.thickness : leaf.transmission) = number;
             continue;
         }
+        if (key == "--water-reflection-updates")
+        {
+            if (!test || test->key != "84" || (value != "adaptive" && value != "always"))
+            {
+                std::cerr << "Use 84 --water-reflection-updates adaptive|always.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.terrain->shading.adaptiveWater = value == "adaptive";
+            continue;
+        }
+        if (key == "--reflection-interval")
+        {
+            int interval{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), interval);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                interval < 1 || interval > 16)
+            {
+                std::cerr << "Use 84 --reflection-interval 1..16.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.terrain->shading.reflectionInterval = interval;
+            continue;
+        }
         if (key == "--water-reflection-mode")
         {
             if (!test || test->key != "84" || (value != "planar" && value != "screen"))
