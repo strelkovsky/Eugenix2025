@@ -19,7 +19,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         struct Options
         {
-            fs::path file, panorama;
+            fs::path file, panorama, depthMap;
+            std::optional<size_t> depthMaterial;
+            std::optional<float> parallaxDepth;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
             bool physicalSky{}, hideSun{}, clouds{}, noCloudShadows{};
             float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
@@ -70,7 +72,11 @@ namespace Eugenix::Vulkan::Tutorial
               _file(options.file.empty() ? fs::path(TUTORIAL_ASSETS) / "Tutorial64/DamagedHelmet/DamagedHelmet.gltf"
                                          : options.file)
         {
-            _room = options.probeRoom;
+            _depthMap = options.depthMap;
+            _depthMaterial = options.depthMaterial.value_or(0);
+            _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
+            _room = options.probeRoom || _tiled;
+            _renderer.parallaxDepth = options.parallaxDepth.value_or(_depthMap.empty() ? 0.f : .025f);
             _renderer.specularAA = options.specularAA;
             _renderer.mipBias = options.mipBias;
             _requestedAF = options.anisotropy;
@@ -200,6 +206,12 @@ namespace Eugenix::Vulkan::Tutorial
             if (!scene)
                 return fail(ErrorKind::Asset, _file.string() + ": " + scene.error());
 
+            std::optional<SceneRenderer::Relief> relief;
+            if (!_depthMap.empty())
+            {
+                EX_ASSIGN(relief, loadRelief(*scene, _depthMaterial, _depthMap));
+            }
+
             // Fit only in the viewer. The importer keeps original units, node transforms and pivots.
             std::optional<Geometry::MeshBounds> bounds;
             for (const auto& instance : scene->instances)
@@ -221,7 +233,13 @@ namespace Eugenix::Vulkan::Tutorial
             _extents = bounds->box.extents * fit;
             if (_room)
             {
-                EX_TRY(addProbeRoom(*scene, root, _extents.y));
+                size_t floor{};
+                EX_ASSIGN(floor, addProbeRoom(*scene, root, _extents.y, _tiled));
+                if (_tiled)
+                {
+                    _depthMaterial = floor;
+                    relief = tiledFloor(floor);
+                }
                 root = mat4(1.f);
                 _extents = {1.55f, 1.05f, 1.1f};
                 _environment.probes = {{
@@ -231,7 +249,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             _camera = initialCamera();
 
-            EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root));
+            EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
             EX_TRY(_renderer.configureIndirect(*this, _scene));
             if (_noBindless)
                 _scene.bindless = false;
@@ -700,6 +718,9 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!_reported && (!stats.indirect || (stats.shadowFeedback && !stats.seeded)))
             {
+                if (_tiled || !_depthMap.empty())
+                    std::printf("glTF POM | %s | material %zu | depth %.4f\n", _tiled ? "tiles" : "file",
+                                _depthMaterial, _renderer.parallaxDepth);
                 std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
                 if (_volumetrics && (volumeView() || !maskView()))
                     std::printf("glTF volumetrics | view %d | density %.3f | range %.2f | falloff %.2f | "
@@ -1142,6 +1163,13 @@ namespace Eugenix::Vulkan::Tutorial
                 else if (_lod && stats.feedback)
                     ImGui::Text("LOD0 %u   LOD1 %u   LOD2 %u", _draws.levels[0], _draws.levels[1], _draws.levels[2]);
                 filteringControls();
+                if (_tiled || !_depthMap.empty())
+                {
+                    ImGui::SliderFloat("Parallax depth", &_renderer.parallaxDepth, 0.f, .1f, "%.4f",
+                                       ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Material %zu in scene units. Zero keeps normal mapping only.", _depthMaterial);
+                }
                 int specular = int(_renderer.specularAA);
                 if (ImGui::Combo("Specular AA", &specular, specularModes, IM_ARRAYSIZE(specularModes)))
                     _renderer.specularAA = SpecularAA(specular);
@@ -1498,6 +1526,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera initialCamera() const
         {
+            if (_tiled && !_grid && width() >= height())
+                return {{-.88f, -.39f, 1.58f}, {0, 1, 0}, -73.f, -17.f, 2.f, .12f};
             if (_room && !_grid && width() >= height())
                 return {{-.47f, .15f, 2.67f}, {0, 1, 0}, -80.f, -4.f, 2.f, .12f};
 
@@ -1519,7 +1549,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<size_t> _spinning;
         size_t _cacheHits{}, _cacheBuilds{};
         float _lodPixels{}, _shadowTexels{};
-        fs::path _file, _panorama;
+        fs::path _file, _panorama, _depthMap;
+        size_t _depthMaterial{};
+        bool _tiled{};
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
         SceneRenderer::MotionBlur _blur;

@@ -201,7 +201,8 @@ vec3 accentLighting(vec3 world, vec3 n)
     return sum;
 }
 
-vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 rm, vec3 emissive, vec2 flags)
+vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 rm,
+                 vec3 emissive, vec2 flags, float ao)
 {
     if (!usePBR())
         return shadeLegacy(world, v, lit, n, base, rm, emissive, flags);
@@ -265,7 +266,6 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     }
     vec3 indirect = (1.0 - response) * diffuse * ambient + response * reflection;
 #ifdef GLTF_MATERIAL
-    float ao = mix(1.0, texture(occlusion, uv).r, gltf.surface.w);
 #ifdef GLTF_SSR
     // Reuse the forward MRT layout. Keep the actual specular term including
     // material AO and box projection so a screen hit replaces it exactly once.

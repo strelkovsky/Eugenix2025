@@ -5,37 +5,75 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
+    inline Result<SceneRenderer::Relief> loadRelief(const Assets::Gltf::Scene& scene, size_t index,
+                                                     const std::filesystem::path& path)
+    {
+        if (index >= scene.materials.size())
+            return fail(ErrorKind::Asset, "Invalid glTF POM material index");
+        auto depth = Assets::LoadImage(path, Assets::ImageChannels::RGBA);
+        if (!depth)
+            return fail(ErrorKind::Asset, depth.error());
+
+        // Preserve the original image for other materials and shared ORM maps.
+        // Never rescale the roughness or metallic channels to fit a sidecar.
+        const auto image = scene.materials[index].metallicRoughness.image;
+        const auto* source = image ? &scene.images[*image] : nullptr;
+        if (source && (source->width != depth->width || source->height != depth->height || source->channels != 4))
+            return fail(ErrorKind::Asset, "POM depth must match the metallic/roughness texture size");
+
+        SceneRenderer::Relief relief{index};
+        auto& packed = relief.properties;
+        packed = {depth->width, depth->height, 4};
+        packed.pixels.resize(depth->size(), 255);
+        if (source)
+            std::copy_n(source->pixels.get(), source->size(), packed.pixels.begin());
+        for (size_t i = 0; i < packed.pixels.size(); i += 4)
+            packed.pixels[i + 3] = depth->pixels[i];
+        return relief;
+    }
+
     // One upload per (image, encoding, addressing mode). The same image
     // can provide both linear metallic/roughness and occlusion data.
     inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
-                                             const Assets::Gltf::Scene& source, const mat4& root)
+                                             const Assets::Gltf::Scene& source, const mat4& root,
+                                             const Relief* relief)
     {
+        if (relief && relief->material >= source.materials.size())
+            return fail(ErrorKind::Asset, "Invalid glTF relief override");
+
         enum class Encoding { Linear, SRGB, Normal };
         using Key = std::tuple<size_t, Encoding, bool>;
         std::map<Key, Texture*> cache;
-        const auto texture = [&](const Assets::Gltf::Map& map, Encoding encoding) -> Result<Texture*>
+        const auto texture = [&](const Assets::Gltf::Map& map, Encoding encoding,
+                                 const Imaging::ImageData* replacement = nullptr) -> Result<Texture*>
         {
             const auto id = map.image.value_or(source.images.size());
-            if (!map.image && encoding == Encoding::Normal)
+            if (!replacement && !map.image && encoding == Encoding::Normal)
                 encoding = Encoding::Linear; // Share the white fallback.
             const Key key{id, encoding, map.repeat};
-            if (const auto found = cache.find(key); found != cache.end())
+            const auto found = cache.find(key);
+            if (!replacement && found != cache.end())
                 return found->second;
 
             Texture* result{};
             const auto format = encoding == Encoding::SRGB ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
-            if (map.image)
+            if (replacement || map.image)
             {
-                const auto& image = source.images[id];
-                const auto* pixels = image.pixels.get();
+                const auto* image = replacement ? nullptr : &source.images[id];
+                const auto* pixels = replacement ? replacement->pixels.data() : image->pixels.get();
+                const auto width = replacement ? replacement->width : image->width;
+                const auto height = replacement ? replacement->height : image->height;
+                const auto bytes = replacement ? replacement->pixels.size() : image->size();
+                if (replacement && (!replacement->Valid() || replacement->channels != 4 || replacement->layers != 1))
+                    return fail(ErrorKind::Asset, "Invalid glTF replacement texture");
                 std::vector<uint8_t> normal;
                 if (encoding == Encoding::Normal)
                 {
                     // glTF ignores normal alpha. Store |N.xy|² so the ordinary
                     // linear mip chain preserves its mean as well as mean N.xy.
-                    if (image.channels != 4)
+                    if (image && image->channels != 4)
                         return fail(ErrorKind::Asset, "Expected RGBA glTF normals");
-                    normal.assign(pixels, pixels + image.size());
+                    normal.assign(pixels, pixels + bytes);
                     for (size_t i = 0; i < normal.size(); i += 4)
                     {
                         const int x = 2 * normal[i] - 255;
@@ -44,7 +82,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     pixels = normal.data();
                 }
-                EX_ASSIGN(result, app.pixels(image.width, image.height, format, pixels, image.size(), true));
+                EX_ASSIGN(result, app.pixels(width, height, format, pixels, bytes, true));
             }
             else
             {
@@ -53,24 +91,32 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(result, app.pixels(1, 1, format, &white, sizeof(white), false));
             }
             result->repeat = map.repeat;
-            cache.emplace(key, result);
+            if (!replacement)
+                cache.emplace(key, result);
             return result;
         };
 
         std::vector<SceneMaterial> materials;
         for (const auto& m : source.materials)
         {
+            const auto* detail = relief && materials.size() == relief->material ? relief : nullptr;
+            const auto* normal = detail && !detail->normal.pixels.empty() ? &detail->normal : nullptr;
+            const auto* color = detail && !detail->albedo.pixels.empty() ? &detail->albedo : nullptr;
             auto& target = materials.emplace_back();
-            EX_ASSIGN(target.albedo, texture(m.baseColor, Encoding::SRGB));
-            EX_ASSIGN(target.normal, texture(m.normal, Encoding::Normal));
-            EX_ASSIGN(target.properties, texture(m.metallicRoughness, Encoding::Linear));
+            EX_ASSIGN(target.albedo, texture(m.baseColor, Encoding::SRGB, color));
+            EX_ASSIGN(target.normal, texture(m.normal, Encoding::Normal, normal));
+            auto properties = m.metallicRoughness;
+            if (detail && !properties.image)
+                properties.repeat = m.baseColor.repeat;
+            EX_ASSIGN(target.properties, texture(properties, Encoding::Linear, detail ? &detail->properties : nullptr));
             EX_ASSIGN(target.emission, texture(m.emission, Encoding::SRGB));
             EX_ASSIGN(target.occlusion, texture(m.occlusion, Encoding::Linear));
             target.doubleSided = m.doubleSided;
             target.factors.baseColor = m.color;
             target.factors.emissionCutoff = vec4(m.emissive, m.cutoff);
             target.factors.surface = {m.roughness, m.metallic, m.normalScale, m.occlusionStrength};
-            target.factors.flags = {uint32_t(m.doubleSided), uint32_t(m.normal.image.has_value()), uint32_t(m.blend), 0};
+            target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
+                                    uint32_t(m.blend), 0};
         }
 
         InstancedScene scene;

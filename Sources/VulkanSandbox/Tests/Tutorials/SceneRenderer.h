@@ -38,6 +38,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Matches Frame.specularAA in Bistro.glsl for the camera and local probes.
         enum class SpecularAA { Off, Classic, Filtered };
         SpecularAA specularAA = SpecularAA::Filtered;
+        float parallaxDepth{}; // Maximum relief in scene units. Zero retains normal mapping.
         std::optional<float> mipBias;
 
         float cameraMipBias(VkExtent2D raster, VkExtent2D display) const
@@ -220,6 +221,7 @@ namespace Eugenix::Vulkan::Tutorial
                 float radius;
                 bool jittered, reflections;
                 SpecularAA specular;
+                float parallaxDepth;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -261,6 +263,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec4 ao, contacts;
                 vec2 cloudLighting;
                 SpecularAA specular;
+                float parallaxDepth;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -301,6 +304,7 @@ namespace Eugenix::Vulkan::Tutorial
                 float shafts;
                 vec2 cloudLighting;
                 SpecularAA specular;
+                float parallaxDepth;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -321,8 +325,16 @@ namespace Eugenix::Vulkan::Tutorial
 
 #include "SceneMotionBlur.inl"
 
+        // A material override for assets with a separate depth map. The
+        // gallery also supplies matching procedural base colour and normals.
+        struct Relief
+        {
+            size_t material{};
+            Imaging::ImageData properties, albedo, normal;
+        };
+
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
-                            const mat4& root = mat4(1));
+                            const mat4& root = mat4(1), const Relief* relief = nullptr);
 
         Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
                         std::vector<SceneMaterial> materials)
@@ -825,6 +837,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 p.shafts.y = cameraMipBias(app.color->extent, app.extent);
                 p.shafts.z = app.materialAnisotropy;
+                p.shafts.w = parallaxDepth;
             }
             const auto bindLighting = [&]
             {

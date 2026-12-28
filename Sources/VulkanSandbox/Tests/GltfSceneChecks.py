@@ -1431,6 +1431,68 @@ def mixed_fixture(folder):
     return path
 
 
+def check_parallax(exe, folder):
+    path = fixture(folder, "relief.gltf")
+    data = json.loads(path.read_text())
+    # One shared image drives four channels, including emission. The depth
+    # override must leave both the cache and original material data intact.
+    material = data["materials"][0]
+    material["pbrMetallicRoughness"]["metallicRoughnessTexture"] = {"index": 0}
+    material["emissiveTexture"] = {"index": 0}
+    material["emissiveFactor"] = [.4, .4, .4]
+    material["occlusionTexture"] = {"index": 0}
+    path.write_text(json.dumps(data))
+    depth = ("--pom-depth", "color stripe.png", "--pom-material", "0")
+
+    def capture(tag, *args, **kwargs):
+        return render(exe, path, variant="-" + tag, options=args, **kwargs)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"pom-{name}.png", 0, 15)["changed"]
+
+    reference = capture("reference")
+    flat = capture("flat", *depth, "--pom", "0")
+    if changes(reference, flat, "disabled"):
+        raise RuntimeError("Zero POM depth changed the original glTF material")
+    hit = capture("hit", *depth, "--pom", ".08", expected=("glTF POM | file | material 0 | depth 0.0800",))
+    if changes(flat, hit, "depth") < 100:
+        raise RuntimeError("No UV displacement on a material without normals")
+    for option in ("--cpu-culling", "--no-bindless"):
+        if changes(hit, capture(option, *depth, "--pom", ".08", option), option):
+            raise RuntimeError(f"POM changed with {option}")
+
+    capture("bad-index", "--pom-depth", "color stripe.png", "--pom-material", "23",
+            error="Invalid glTF POM material index")
+    capture("missing", "--pom-depth", "missing.png", error="Cannot decode image")
+
+    # A non-square depth map must not silently rescale metallic/roughness.
+    def write_map(name, pixel):
+        rows = [b"\0" + b"".join(bytes(pixel(x, y)) for x in range(64)) for y in range(32)]
+        image = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", 64, 32, 8, 6, 0, 0, 0))
+                 + png_chunk(b"IDAT", zlib.compress(b"".join(rows))) + png_chunk(b"IEND", b""))
+        (folder / name).write_bytes(image)
+
+    write_map("height.png", lambda x, y: (255 if x % 8 < 4 else 0, 0, 0, 255))
+    capture("mismatch", "--pom-depth", "height.png", error="POM depth must match")
+    # Constant RGB isolates MASK coverage. Neither the ray hit nor the Hi-Z
+    # prepass may move a hole. Also exercise the white properties fallback.
+    write_map("color stripe.png", lambda x, y: (204, 65, 27, 255 if x % 8 < 4 else 0))
+    material.clear()
+    material.update(alphaMode="MASK", alphaCutoff=.6, pbrMetallicRoughness={"baseColorTexture": {"index": 0}})
+    path.write_text(json.dumps(data))
+    mask = capture("mask")
+    masked = capture("masked", "--pom-depth", "height.png", "--hiz", expected=("depth 0.0250",))
+    if changes(mask, masked, "coverage"):
+        raise RuntimeError("POM changed cutout coverage or disagreed with Hi-Z")
+
+    # Same normal map and camera at both depths, including local probe captures.
+    room = dict(meshes=3, instances=29, materials=7, expected=("glTF POM | tiles | material 2",))
+    normal = capture("normal", "--pom", "0", "--probes", "corrected", **room)
+    tiles = capture("tiles", "--pom", ".03", "--probes", "corrected", **room)
+    if changes(normal, tiles, "gallery") < 1000:
+        raise RuntimeError("Missing parallax relief in the gallery")
+
+
 def check_filtering(exe, folder):
     path = fixture(folder, "filter.gltf")
     data = json.loads(path.read_text())
@@ -1764,6 +1826,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--parallax"]:
+            check_parallax(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--filtering"]:
             check_filtering(exe, folder)
             sys.exit(0)

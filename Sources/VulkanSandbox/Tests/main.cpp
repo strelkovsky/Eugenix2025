@@ -542,6 +542,31 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--pom")
+        {
+            float depth{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), depth);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(depth >= 0.f && depth <= .1f))
+            {
+                std::cerr << "Use 84 --pom depth in [0, 0.1].\n";
+                return 2;
+            }
+            TestRunner::viewer.parallaxDepth = depth;
+            continue;
+        }
+        if (key == "--pom-material")
+        {
+            size_t index{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), index);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size())
+            {
+                std::cerr << "Use 84 --pom-depth file.png --pom-material index.\n";
+                return 2;
+            }
+            TestRunner::viewer.depthMaterial = index;
+            continue;
+        }
         if (key == "--anisotropy")
         {
             unsigned af{};
@@ -981,7 +1006,8 @@ int main(int argc, char** argv)
             TestRunner::resource.name = value;
             continue;
         }
-        if (key == "--scene" || key == "--ibl-hdr" || key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
+        if (key == "--scene" || key == "--ibl-hdr" || key == "--pom-depth" ||
+            key == "--screenshot" || key == "--video" || key == "--capture-dir" ||
             key == "--camera-record" || key == "--camera-play" || key == "--benchmark-csv")
         {
             // Resolve relative paths before switching to the assets directory.
@@ -998,6 +1024,12 @@ int main(int argc, char** argv)
                 }
                 TestRunner::viewer.ibl = true;
                 TestRunner::viewer.panorama = path;
+            }
+            else if (key == "--pom-depth")
+            {
+                if (!test || test->key != "84" || !TestRunner::viewer.depthMap.empty())
+                    return 2;
+                TestRunner::viewer.depthMap = path;
             }
             else if (key == "--scene")
             {
@@ -1093,6 +1125,11 @@ int main(int argc, char** argv)
          TestRunner::viewer.motionView || TestRunner::viewer.ssrView || TestRunner::viewer.csmView))
     {
         std::cerr << "Use --volume-view without other diagnostic views.\n";
+        return 2;
+    }
+    if (TestRunner::viewer.depthMaterial && TestRunner::viewer.depthMap.empty())
+    {
+        std::cerr << "--pom-material requires --pom-depth.\n";
         return 2;
     }
     if (TestRunner::viewer.contactView &&

@@ -9,7 +9,7 @@ Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOccl
 
     auto& t = ao.targets;
     const AmbientOcclusion::Key key{&scene, scene.staticRevision, scene.graph.size(), ao.radius,
-                                    jittered, reflections, specularAA};
+                                    jittered, reflections, specularAA, parallaxDepth};
     if (app._cameraCut || !ao.temporal || t.key != key)
         ao.resetHistory();
     t.key = key;

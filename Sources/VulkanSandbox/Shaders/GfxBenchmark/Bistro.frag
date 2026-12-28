@@ -120,7 +120,8 @@ vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out
                   out float reliefVisibility)
 {
 #ifdef GLTF_MATERIAL
-    if (gltf.flags.y == 0u || gltf.surface.z == 0.0)
+    bool hasNormal = (gltf.flags.y & 1u) != 0u && gltf.surface.z != 0.0;
+    if (!hasNormal && thickness <= 0.0)
     {
         st = uv;
         variance = 0.0;
@@ -138,9 +139,18 @@ vec3 mappedNormal(vec3 n, vec3 view, bool bc5, float thickness, out vec2 st, out
     reliefVisibility = 1.0;
     if (thickness > 0.0)
     {
-        float footprint = max(length(dx), length(dy)) * float(textureSize(emission, 0).x);
+        vec2 size = reliefSize();
+        float footprint = max(length(dx * size), length(dy * size));
         st = parallaxUV(view, n, t, bit, area, footprint, thickness, reliefVisibility);
     }
+#ifdef GLTF_MATERIAL
+    // A depth-only material still displaces colour and surface maps.
+    if (!hasNormal)
+    {
+        variance = 0.0;
+        return n;
+    }
+#endif
     float scale = inversesqrt(max(1e-16, max(dot(t,t), dot(bit,bit))));
     mat3 frame = mat3(t * scale, bit * scale, n);
     // Use the same footprint for all normal modes. A negative colour bias
@@ -241,10 +251,14 @@ void main()
     bool bc5 = flags.x >= 2.0;
     if (bc5)
         flags.x -= 2.0;
+#ifdef GLTF_MATERIAL
+    float thickness = (gltf.flags.y & 2u) != 0u ? shafts.w : 0.0;
+#else
     float thickness = max(0.0, -flags.z) * shafts.w;
     flags.z = max(0.0, flags.z);
     if (pavement)
         thickness *= 1.0 - .65 * weather.x * smoothstep(.5, .95, g.y);
+#endif
 
     float normalVariance, reliefVisibility;
     vec2 st;
@@ -288,10 +302,25 @@ void main()
         }
     }
 #ifdef GLTF_MATERIAL
-    vec3 emissive = texture(emission, uv, mipBias).rgb * gltf.emissionCutoff.rgb;
+    vec3 emissive;
+    float materialAO;
+    if (thickness > 0.0)
+    {
+        float bias = exp2(mipBias);
+        emissive = textureGrad(emission, st, dxUV * bias, dyUV * bias).rgb;
+        materialAO = textureGrad(occlusion, st, dxUV, dyUV).r;
+    }
+    else
+    {
+        emissive = texture(emission, uv, mipBias).rgb;
+        materialAO = texture(occlusion, uv).r;
+    }
+    emissive *= gltf.emissionCutoff.rgb;
+    materialAO = mix(1.0, materialAO, gltf.surface.w);
     if (rejectGltfSurface(base.a))
         discard;
 #else
+    float materialAO = 1.0;
     vec3 emissive = texture(emission, uv, mipBias).rgb * flags.z;
     if (flags.y > 1.0)
     {
@@ -314,7 +343,7 @@ void main()
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
     radiance = shadeBistro(world, g, v, visibility(world, g) * reliefVisibility,
-                           n, base.rgb, rm, emissive, flags.xy);
+                           n, base.rgb, rm, emissive, flags.xy, materialAO);
 #ifdef GLTF_MATERIAL
     if (settings.w > 0.0 && cascades[0].z > 0.0)
     {

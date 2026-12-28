@@ -19,6 +19,7 @@ struct ProbeKey
     vec3 sun;
     float intensity, yaw;
     SpecularAA specular;
+    float parallaxDepth;
 
     bool operator==(const ProbeKey&) const = default;
 };
