@@ -412,7 +412,8 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--terrain" || key == "--terrain-lod-view" || key == "--grass" || key == "--foliage" || key == "--wind" ||
+            key == "--terrain" || key == "--terrain-lod-view" || key == "--grove" ||
+            key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -458,6 +459,8 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
+            if (key == "--grove")
+                TestRunner::viewer.enableGrove();
             if (key == "--grass" && !TestRunner::viewer.grass)
                 TestRunner::viewer.grass.emplace();
             TestRunner::viewer.foliage |= key == "--foliage";
@@ -599,6 +602,23 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--tree-count" || key == "--bush-count" || key == "--grove-seed")
+        {
+            uint32_t number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                number > (key == "--grove-seed" ? 65535u : 256u))
+            {
+                std::cerr << "Use 84 --tree-count 0..256 --bush-count 0..256 --grove-seed 0..65535.\n";
+                return 2;
+            }
+            auto& grove = TestRunner::viewer.enableGrove();
+            if (key == "--grove-seed")
+                grove.seed = number;
+            else
+                (key == "--tree-count" ? grove.trees : grove.bushes).limit = number;
             continue;
         }
         if (key == "--terrain-detail")

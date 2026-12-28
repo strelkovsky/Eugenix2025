@@ -11,6 +11,7 @@ namespace Eugenix::Vulkan::Tutorial
         float height = 1.f;
         bool showLod{}, clearing{};
         HeightField::Shading shading;
+        std::optional<Grove> grove;
         uint32_t mesh = UINT32_MAX;
         size_t material{};
         std::vector<HeightField::Chunk> chunks;
@@ -348,7 +349,69 @@ namespace Eugenix::Vulkan::Tutorial
             maps.rock = tile(Layer::Rock);
             maps.splat = splat.pixels.empty() ? nullptr : &splat;
             maps.detail = &detail;
+            if (grove)
+                maps.grove = &*grove;
             return maps;
+        }
+
+        // The coarsest grid keeps every fourth vertex at its original elevation,
+        // even during morphing. Randomise the visit order, never the root position.
+        void plantGrove(Assets::Gltf::Scene& scene, size_t parent)
+        {
+            constexpr uint32_t side = HeightField::cells / 4 - 1;
+            std::array<uint32_t, side * side> sites;
+            const auto seed = grove->seed * 65537u;
+            for (uint32_t i = 0; i < sites.size(); ++i)
+            {
+                sites[i] = i;
+                std::swap(sites[i], sites[GrassPatch::scatter(seed + i) % (i + 1)]);
+            }
+
+            std::vector<vec3> occupied;
+            const auto plant = [&](Grove::Species& species, bool tree)
+            {
+                species.planted = 0;
+                if (!species.limit)
+                    return;
+                species.mesh = uint32_t(scene.meshes.size());
+                species.material = uint32_t(scene.materials.size());
+                scene.meshes.push_back(Grove::makeMesh(species, tree));
+                auto& material = scene.materials.emplace_back();
+                material.metallic = 0.f;
+                material.roughness = .88f;
+                material.cutoff = .39f;
+
+                for (auto id : sites)
+                {
+                    if (species.planted == species.limit)
+                        break;
+                    const vec2 p = vec2(1 + id % side, 1 + id / side) * (4.f / HeightField::scale) - HeightField::extent;
+                    const auto ground = field->sample(p);
+                    const auto key = seed + id + (tree ? 1721u : 3911u);
+                    const float slope = ground.y * ground.y + ground.z * ground.z;
+                    if (slope > (tree ? .49f : .81f) || planting(p) <= Grove::random01(key))
+                        continue;
+                    const float size = tree ? .55f + .56f * Grove::random01(key + 1103) :
+                                              .19f + .25f * Grove::random01(key + 1103);
+                    const float radius = size * (tree ? .215f : .32f);
+                    if (std::ranges::any_of(occupied, [&](vec3 q)
+                        {
+                            const auto delta = p - vec2(q);
+                            return dot(delta, delta) < (radius + q.z) * (radius + q.z);
+                        }))
+                        continue;
+                    occupied.emplace_back(p, radius);
+                    const auto root = translate(mat4(1), vec3(p.x, ground.x, p.y));
+                    const float angle = 6.283185f * Grove::random01(key + 2323);
+                    const float heightScale = .84f + .32f * Grove::random01(key + 3371);
+                    const auto model = scale(rotate(root, angle, vec3(0, 1, 0)), vec3(size, size * heightScale, size));
+                    scene.instances.push_back({scene.nodes.size(), species.mesh, species.material});
+                    scene.nodes.push_back({tree ? "Fir" : "Bush", parent, model, model});
+                    ++species.planted;
+                }
+            };
+            plant(grove->trees, true);
+            plant(grove->bushes, false);
         }
 
         Result<> populate(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
@@ -420,6 +483,8 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.instances.push_back({scene.nodes.size(), grass->mesh, grass->material});
                 scene.nodes.push_back({"Grass", surface, mat4(1), mat4(1)});
             }
+            if (grove)
+                plantGrove(scene, surface);
             if (plants)
             {
                 const auto leaves = scene.meshes.size();

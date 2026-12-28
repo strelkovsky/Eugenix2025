@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Grass.h"
+#include "Grove.h"
 #include <bit>
 #include <optional>
 #include "Render/Vulkan/RenderScene.h"
@@ -169,6 +169,14 @@ namespace Eugenix::Vulkan::Tutorial
             return index >= groundMesh && index - groundMesh < HeightField::chunkCount;
         }
 
+        std::array<uint32_t, 2> groveMaterials{UINT32_MAX, UINT32_MAX};
+
+        bool bends(uint32_t material, uint32_t mesh) const
+        {
+            return material == uint32_t(wind.material) || mesh == grass.mesh ||
+                   material == groveMaterials[0] || material == groveMaterials[1];
+        }
+
         GrassPatch grass;
         std::vector<size_t> grassNodes;
 
@@ -190,8 +198,7 @@ namespace Eugenix::Vulkan::Tutorial
         Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
         {
             auto t = transforms[node];
-            if (wind.active() && !isGround(meshIndex) &&
-                (material == uint32_t(wind.material) || meshIndex == grass.mesh))
+            if (wind.active() && !isGround(meshIndex) && bends(material, meshIndex))
             {
                 const auto& box = ranges[meshIndex].bounds;
                 const float height = 2.f * box.extents.y;
@@ -266,6 +273,14 @@ namespace Eugenix::Vulkan::Tutorial
             float cameraTolerance{}, shadowLimit{};
             bool smoothLod{}, shadowReused{}, shadowFeedback{};
             std::array<uint32_t, 3> levels{}, shadowLevels{}, grassLevels{}, groundLevels{};
+            std::array<std::array<uint32_t, 3>, 2> groveLevels{};
+
+            void countGrove(const std::array<uint32_t, 2>& materials, uint32_t material, uint32_t level, uint32_t count)
+            {
+                for (size_t i = 0; i < materials.size(); ++i)
+                    if (material == materials[i])
+                        groveLevels[i][level] += count;
+            }
             uint32_t groundTriangles{}, groundMorphs{};
 
             uint32_t cameraSlices() const { return cameraTolerance > 0 ? 3u : 1u; }
@@ -485,7 +500,7 @@ namespace Eugenix::Vulkan::Tutorial
                 windVector = wind.strength * vec2(std::cos(angle), std::sin(angle));
                 foliageNodes.assign(graph.size(), 0);
                 for (const auto& object : objects)
-                    if (object.material == uint32_t(wind.material) || object.mesh == grass.mesh)
+                    if (bends(object.material, object.mesh))
                         foliageNodes[object.node] = 1;
             }
             // A wind tick only dirties dynamic depth. The graph and static probe key stay stable.

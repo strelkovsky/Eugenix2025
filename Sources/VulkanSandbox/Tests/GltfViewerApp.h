@@ -72,6 +72,15 @@ namespace Eugenix::Vulkan::Tutorial
             static constexpr float defaultRadius = .5f;
             bool smoothLod{}, shadowCache{}, shadowSplit{}, csm{}, csmView{};
             bool grid{}, spin{}, noInstancing{}, cpuCulling{}, noBindless{}, hiZ{}, temporalHiZ{};
+
+            Grove& enableGrove()
+            {
+                if (!terrain)
+                    terrain.emplace();
+                if (!terrain->grove)
+                    terrain->grove.emplace();
+                return *terrain->grove;
+            }
         };
 
         GltfViewerApp(const char* title, int frames) : GltfViewerApp(title, frames, Options{}) {}
@@ -98,9 +107,15 @@ namespace Eugenix::Vulkan::Tutorial
             const int windMaterial = options.windMaterial >= 0 ? options.windMaterial : _foliageMaterial;
             _grass = options.grass;
             _terrain = options.terrain;
-            if (_terrain && !_grass && options.wind && windMaterial < 0 && !options.foliage)
+            const bool grove = _terrain && _terrain->grove;
+            if (grove && !options.lodPixels)
+            {
+                _lod = true;
+                _lodPixels = 3.f;
+            }
+            if (_terrain && !grove && !_grass && options.wind && windMaterial < 0 && !options.foliage)
                 _grass.emplace();
-            _plants = options.foliage || (options.wind && windMaterial < 0 && !_grass);
+            _plants = options.foliage || (!grove && options.wind && windMaterial < 0 && !_grass);
             _room = options.probeRoom || _tiled || options.linkPanels || (!_terrain && (_openRoof || _plants || _grass));
             _initialWind = {windMaterial, options.wind ? options.windStrength : 0.f, options.windAzimuth};
             _windSpeed = options.windSpeed;
@@ -320,6 +335,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _initialWind.material = int(*_panels.foliage);
             if (_grass && _initialWind.material < 0)
                 _initialWind.material = int(_grass->material);
+            if (_terrain && _terrain->grove)
+            {
+                const auto& grove = *_terrain->grove;
+                for (auto* species : {&grove.trees, &grove.bushes})
+                    if (species->limit && _initialWind.material < 0)
+                        _initialWind.material = int(species->material);
+                std::printf("glTF grove | trees %u/%u | bushes %u/%u | seed %u\n",
+                            grove.trees.planted, grove.trees.limit, grove.bushes.planted, grove.bushes.limit, grove.seed);
+            }
             // The UI can inspect the selected slot before the first scene update.
             if (_initialEmission.material >= 0 && size_t(_initialEmission.material) >= scene->materials.size())
                 return fail(ErrorKind::Asset, "Invalid glTF emissive material index");
@@ -351,7 +375,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 EX_TRY(_scene.markFoliage(index));
                 auto& material = _scene.materials[index];
-                material.factors.flags.y |= 4u;
+                if (material.factors.emissionCutoff.w < 0.f)
+                    material.factors.flags.y |= 4u; // Opaque leaves store thickness. Cutouts use alpha for coverage.
                 EX_ASSIGN(material.albedo, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
                                                   leaf.pixels.data(), leaf.pixels.size(), true));
                 material.albedo->repeat = false;
@@ -361,7 +386,15 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(setLeaves(*_panels.foliage, leafAlbedo()));
             if (_grass)
                 EX_TRY(setLeaves(_grass->material, GrassPatch::albedo()));
-            if (_grass || _panels.foliage || _foliageMaterial >= 0)
+            if (_terrain && _terrain->grove)
+            {
+                const auto& grove = *_terrain->grove;
+                if (grove.trees.limit)
+                    EX_TRY(setLeaves(grove.trees.material, Grove::atlas(true)));
+                if (grove.bushes.limit)
+                    EX_TRY(setLeaves(grove.bushes.material, Grove::atlas(false)));
+            }
+            if (_grass || _panels.foliage || _foliageMaterial >= 0 || (_terrain && _terrain->grove))
                 std::printf("glTF foliage | imported %d | gallery %d | transmission %.3f | thickness %.3f\n",
                             _foliageMaterial, int(_panels.foliage.has_value()), _renderer.leaves.transmission,
                             _renderer.leaves.thickness);
@@ -1014,6 +1047,14 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF chunks | %ux%u | LOD %u/%u/%u | triangles %u | morph %u\n",
                                 HeightField::across, HeightField::across, levels[0], levels[1], levels[2],
                                 stats.groundTriangles, stats.groundMorphs);
+                    if (_terrain->grove)
+                    {
+                        const auto& trees = stats.groveLevels[0];
+                        const auto& bushes = stats.groveLevels[1];
+                        std::printf("glTF grove | %s | tree LOD %u/%u/%u | bush LOD %u/%u/%u\n",
+                                    stats.indirect ? "GPU" : "CPU", trees[0], trees[1], trees[2],
+                                    bushes[0], bushes[1], bushes[2]);
+                    }
                 }
                 if (_grass)
                 {
@@ -1624,6 +1665,17 @@ namespace Eugenix::Vulkan::Tutorial
                 };
                 if (ImGui::TreeNode("Wind and foliage"))
                 {
+                    if (_terrain && _terrain->grove)
+                    {
+                        const auto& grove = *_terrain->grove;
+                        const auto& trees = stats.groveLevels[0];
+                        const auto& bushes = stats.groveLevels[1];
+                        ImGui::Text("Grove seed %u   %s", grove.seed, stats.indirect ? "GPU" : "CPU");
+                        ImGui::Text("Trees %u/%u    visible LOD %u / %u / %u", grove.trees.planted,
+                                    grove.trees.limit, trees[0], trees[1], trees[2]);
+                        ImGui::Text("Bushes %u/%u   visible LOD %u / %u / %u", grove.bushes.planted,
+                                    grove.bushes.limit, bushes[0], bushes[1], bushes[2]);
+                    }
                     if (_grass)
                     {
                         auto& g = _scene.grass;
@@ -1650,7 +1702,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Wind strength", &wind.strength, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind speed", &_windSpeed, 0.f, 4.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Wind azimuth", &wind.azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
-                    if (_grass || _panels.foliage || _foliageMaterial >= 0)
+                    if (_grass || _panels.foliage || _foliageMaterial >= 0 || (_terrain && _terrain->grove))
                     {
                         ImGui::Separator();
                         if (_panels.foliage)

@@ -626,6 +626,9 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
                     }
                     if (i / stats.lodStride() >= gpu.firstGrassBatch)
                         stats.grassLevels[i % stats.lodStride()] += copies - extra;
+                    if (i / stats.lodStride() >= gpu.groundBatches && i / stats.lodStride() < gpu.firstGrassBatch)
+                        stats.countGrove(scene.groveMaterials, gpu.batches[i / stats.lodStride()].materialIndex,
+                                         i % stats.lodStride(), copies - extra);
                     fading += extra;
                 }
                 stats.fading += fading;

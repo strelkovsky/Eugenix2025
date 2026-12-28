@@ -1470,6 +1470,58 @@ def terrain_image(folder, name, w, h, pixels):
     return target
 
 
+def check_grove(exe, folder):
+    path = fixture(folder, "grove.gltf")
+    camera = folder / "grove.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 4 5 -90 -38 0 1\n2 0 4 5 -90 -38 0 0\n")
+    turf = terrain_image(folder, "lawn", 2, 2, [255, 0, 0] * 4)
+    path_map = terrain_image(folder, "trail", 2, 2, [0, 255, 0] * 4)
+
+    def shot(name, *args, trees=15, bushes=48, placed=None, seed=41, mask=turf, gpu=(), grass=False, height="0"):
+        actual = placed if placed is not None else (trees, bushes)
+        kinds = int(trees > 0) + int(bushes > 0) + int(grass)
+        plants = ("--grass-density", "7") if grass else ()
+        return render(exe, path, meshes=65 + kinds, instances=66 + sum(actual) + grass, materials=2 + kinds,
+                      frame=16, variant="-" + name, gpu_expected=gpu,
+                      options=("--terrain", "--terrain-height", height, "--splatmap", mask, "--tree-count", str(trees),
+                               "--bush-count", str(bushes), "--grove-seed", str(seed), "--camera-play", camera,
+                               "--fps", "60", *plants, *args),
+                      expected=(f"glTF grove | trees {actual[0]}/{trees} | bushes {actual[1]}/{bushes} | seed {seed}",))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"grove-diff-{name}.png", 0, 15)
+
+    fine = ("--lod-pixels", "0")
+    full = shot("fine", *fine, gpu=("glTF grove | GPU | tree LOD 15/0/0 | bush LOD 48/0/0",))
+    for mode in ("--cpu-culling", "--no-bindless", "--temporal-hiz"):
+        if delta(full, shot(mode, *fine, mode), mode)["mae"] > .01:
+            raise RuntimeError(f"Different grove coverage with {mode}")
+    # More than two 64-lane waves in a single mesh/material run.
+    shot("dense", *fine, trees=0, bushes=193, gpu=("bush LOD 193/0/0",))
+    reduced = shot("reduced", "--lod-pixels", "64", gpu=("tree LOD 0/0/15 | bush LOD 0/0/48",))
+    if delta(full, reduced, "lod")["changed"] < 100:
+        raise RuntimeError("Distant vegetation still uses full geometry")
+    for name, image in (("seed", shot("seed", *fine, seed=49)), ("wind", shot("wind", *fine, "--wind")),
+                        ("trees", shot("trees", *fine, bushes=0)), ("bushes", shot("bushes", *fine, trees=0))):
+        if delta(full, image, name)["changed"] < 100:
+            raise RuntimeError(f"Missing grove variation for {name}")
+
+    bare = shot("bare", *fine, trees=0, bushes=0, mask=path_map)
+    blocked = shot("blocked", *fine, placed=(0, 0), mask=path_map)
+    if delta(bare, blocked, "trail")["changed"]:
+        raise RuntimeError("Plants on fully painted soil")
+    ridges = terrain_image(folder, "ridges", 5, 2, [0, 255, 0, 255, 0] * 2)
+    shot("steep", *fine, "--heightmap", ridges, height="2", placed=(0, 0))
+
+    motion = ("--wind", "--temporal-hiz", "--taa", "--csm", "--shadow-split", "--lod-smooth", "--frames-in-flight")
+    one = shot("one", *motion, "1", grass=True)
+    two = shot("two", *motion, "2", grass=True)
+    if delta(one, two, "motion")["changed"]:
+        raise RuntimeError("Grove motion differs between frame slots")
+    for option, value in (("--tree-count", "-1"), ("--bush-count", "257"), ("--grove-seed", "65536")):
+        render(exe, path, "Use 84 --tree-count", options=(option, value))
+
+
 def check_terrain_maps(exe, folder):
     path = fixture(folder, "paint.gltf")
     near, far = folder / "near.cam", folder / "far.cam"
@@ -2600,6 +2652,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--grove"]:
+            check_grove(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--terrain-maps"]:
             check_terrain_maps(exe, folder)
             sys.exit(0)

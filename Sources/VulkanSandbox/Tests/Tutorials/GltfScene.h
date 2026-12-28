@@ -156,6 +156,8 @@ namespace Eugenix::Vulkan::Tutorial
                 size_t(ground->mesh) + ground->chunks.size() > source.meshes.size())
                 return fail(ErrorKind::Asset, "Invalid terrain chunk range");
             scene.groundMesh = ground->mesh;
+            if (const auto* grove = ground->grove)
+                scene.groveMaterials = {grove->trees.material, grove->bushes.material};
         }
         scene.materials = std::move(materials);
         if (!scene.graph.add("Scene", std::nullopt, root))
@@ -199,19 +201,24 @@ namespace Eugenix::Vulkan::Tutorial
             // All levels share the original vertices. Preserve LOD0 for shadows, transparency and CPU draws.
             auto& lods = scene.ranges.back().lods;
             const auto id = uint32_t(scene.ranges.size() - 1);
-            if (scene.isGround(id))
+            const auto* grove = ground ? ground->grove : nullptr;
+            const auto* plant = !grove ? nullptr : id == grove->trees.mesh ? &grove->trees :
+                                id == grove->bushes.mesh ? &grove->bushes : nullptr;
+            if (scene.isGround(id) || plant)
             {
-                const auto& chunk = ground->chunks[id - ground->mesh];
+                const auto& chunk = plant ? plant->levels : ground->chunks[id - ground->mesh];
                 for (size_t i = 0; i < lods.size(); ++i)
                 {
                     const auto& level = chunk[i];
                     if (level.indices.size() > UINT32_MAX - data.indices.size())
-                        return fail(ErrorKind::Asset, "Terrain LOD index overflow");
+                        return fail(ErrorKind::Asset, "Procedural LOD index overflow");
                     lods[i] = {uint32_t(data.indices.size()), uint32_t(level.indices.size()), level.error};
                     scene.lodIndexCount += lods[i].count;
                     for (auto index : level.indices)
                         data.indices.push_back(base + index);
                 }
+                if (plant)
+                    continue;
                 if (!morph)
                     morph.emplace(mesh, chunk);
                 const auto count = morph->append(data, mesh);

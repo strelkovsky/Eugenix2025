@@ -418,6 +418,7 @@ namespace Eugenix::Vulkan::Tutorial
             uint32_t mesh;
             size_t material;
             std::span<const HeightField::Chunk> chunks;
+            const Grove* grove{};
             Imaging::ImageData albedo, normal;
             Imaging::ImageData turf, soil, rock;
             const Imaging::ImageData *splat{}, *detail{};
@@ -1348,6 +1349,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     if (first.mesh == scene.grass.mesh)
                         scene.stats.grassLevels[0] += count;
+                    scene.stats.countGrove(scene.groveMaterials, first.material, 0, count);
                     scene.stats.visible += count;
                     stats.levels[0] += count;
                     stats.draws += count / step;
