@@ -1079,24 +1079,39 @@ namespace Eugenix::Vulkan::Tutorial
                 t.camera = depth;
             }
 
-            bool waterOptics = instances && p.water.y > 0.f &&
-                               (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
-            const bool planarWater = waterOptics && instances->groundShading.planarWater && p.waterOptics.x > 0.f;
-            // Build mirror commands before the opaque camera pass. They need
-            // neither the camera depth nor the resolved HDR image.
+            const bool lake = instances && p.water.y > 0.f;
+            const bool submerged = lake && p.eye.y < p.water.x;
+            const bool optics = lake && (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
             const bool debugView = (gi && gi->show) || (ao && ao->show) || (contacts && contacts->show) ||
                                    (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)));
+            const bool composite = !debugView && (!volume || !volume->debug());
+            if (submerged && composite && !instances->showGroundLod && p.ground.x != 3.f &&
+                p.climate.w != 2.f && p.settings.w == 0.f)
+            {
+                const auto& shading = instances->groundShading;
+                const bool mask = shading.underwaterView == HeightField::Shading::UnderwaterTIR;
+                if (mask || (optics && shading.underwaterView == HeightField::Shading::UnderwaterScene))
+                {
+                    p.waterLight.z = shading.underwaterIOR;
+                    p.waterLight.w = float(mask);
+                }
+            }
+
+            // Build mirror commands before the opaque camera pass. The
+            // submerged interface needs this frame's exact depth projection.
+            bool waterOptics = optics && !submerged;
+            const bool planarWater = optics && instances->groundShading.planarWater && p.waterOptics.x > 0.f &&
+                                     (!submerged || (p.waterLight.z > 0.f && p.waterLight.w == 0.f));
             if (instances)
             {
-                EX_TRY(scheduleMirror(app, *instances, p, view.stableVP, environment,
-                                      planarWater && !debugView && (!volume || !volume->debug())));
+                EX_TRY(scheduleMirror(app, *instances, p, submerged ? p.vp : view.stableVP, environment,
+                                      planarWater && composite));
                 if (instances->waterTargets.action == MirrorAction::Outside)
                     waterOptics = false;
             }
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
-            const bool waterScatter = instances && p.water.y > 0.f && p.waterLight.y > 0.f &&
-                                      !debugView && (!volume || !volume->debug()) &&
-                                      (p.eye.y <= p.water.x || instances->waterTargets.action != MirrorAction::Outside);
+            const bool waterScatter = lake && composite && (p.waterLight.y > 0.f || p.waterLight.z > 0.f) &&
+                                      (submerged || instances->waterTargets.action != MirrorAction::Outside);
             const bool waterDepth = waterSnapshot || waterScatter;
             if (waterDepth && depth == app.depth)
             {
@@ -1223,7 +1238,21 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             if (waterScatter)
-                EX_TRY(scatterWater(app, *instances, depth, lightingMap, p));
+            {
+                if (submerged && instances->waterTargets.action == MirrorAction::Capture)
+                {
+                    bindLighting();
+                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, p.vp));
+                }
+                Push air{};
+                if (p.waterLight.z > 0.f && p.waterLight.w == 0.f && instances->groundShading.planarWater &&
+                    p.waterOptics.y > 0.f && waterInView(*instances, view.stableVP, app.color->extent))
+                {
+                    bindLighting();
+                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, &air));
+                }
+                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p, air));
+            }
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite
             // the sorted tail in HDR, then resolve coverage before sky and tone mapping.

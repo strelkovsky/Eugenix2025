@@ -1267,6 +1267,12 @@ if(BUILD_TESTING)
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
+            add_test(NAME GameShadows COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GameShadowChecks.py" "$<TARGET_FILE:VulkanSandbox>")
+            set_tests_properties(GameShadows PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
             add_test(NAME GltfScene COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>")
             set_tests_properties(GltfScene PROPERTIES TIMEOUT 240 RUN_SERIAL TRUE
@@ -1414,6 +1420,12 @@ if(BUILD_TESTING)
             add_test(NAME GltfWaterLighting COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --water-lighting)
             set_tests_properties(GltfWaterLighting PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
+            add_test(NAME GltfUnderwater COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --underwater)
+            set_tests_properties(GltfUnderwater PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 

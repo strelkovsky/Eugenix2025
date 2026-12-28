@@ -275,7 +275,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-reflection-cpu", "--reflection-lod-pixels",
                                                   "--water-reflection-updates", "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
-                                                  "--water-scattering"))
+                                                  "--water-scattering", "--underwater-view", "--underwater-ior"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1537,6 +1537,53 @@ def check_water(exe, folder, mode):
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if mode == "--underwater":
+        def pose(name, height, pitch):
+            track = folder / f"{name}.cam"
+            key = f"-.28 {height} 1.15 -83 {pitch} 0"
+            track.write_text(f"EugenixCamera 1 84 2\n0 {key} 1\n2 {key} 0\n")
+            return track
+
+        flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        # A horizontal interface puts the critical ray 41.39 degrees above the horizon.
+        up = pose("critical", .13, 41.39)
+        mask = (*flat, "--underwater-view", "tir")
+        matched = shot("matched", *mask, "--underwater-ior", "1", view=up)
+        water = shot("water", *mask, view=up, expected=("glTF underwater | IOR 1.333 | view 2",))
+        dense = shot("dense", *mask, "--underwater-ior", "1.6", view=up)
+        area = delta(matched, water, "critical")
+        if area < 1000 or delta(matched, dense, "dense") <= area:
+            raise RuntimeError("The region of total internal reflection must increase with IOR")
+        if delta(matched, shot("zenith", *mask, view=pose("zenith", .13, 88)), "zenith"):
+            raise RuntimeError("Unexpected internal reflection at near-normal incidence")
+
+        lit = shot("interface", *flat, view=up, expected=("glTF planar water |",))
+        old = shot("off", *flat, "--underwater-view", "off", view=up)
+        if delta(lit, old, "interface") < 1000:
+            raise RuntimeError("Underwater interface missing")
+        if delta(lit, shot("no-bending", *flat, "--water-refraction", "0", view=up), "bend") < 100:
+            raise RuntimeError("Transmission direction unchanged")
+        if delta(lit, shot("no-mirror", *flat, "--water-reflections", "0", view=up), "bottom") < 100:
+            raise RuntimeError("Reflected lake bed missing")
+        above = pose("above", .56, -28)
+        if delta(shot("above", *flat, view=above), shot("control", *flat, "--underwater-view", "off", view=above), "above"):
+            raise RuntimeError("Submerged optics changed the above-water camera")
+        shot("cpu", *flat, "--cpu-culling", "--water-scattering", "0", view=up, expected=("glTF planar water |",))
+        shot("screen", *flat, "--water-reflection-mode", "screen", "--tsr", "75", "--ssr", view=up)
+
+        cross = folder / "cross.cam"
+        cross.write_text("EugenixCamera 1 84 3\n0 -.28 .42 1.15 -83 -15 0 1\n"
+                         ".2 -.28 .15 1.15 -83 32 0 0\n1 -.28 .42 1.15 -83 -15 0 0\n")
+        sequence = (*flat, "--temporal-hiz", "--taa", "--csm", "--frames-in-flight")
+        a = shot("single", *sequence, "1", view=cross)
+        b = shot("double", *sequence, "2", view=cross)
+        if delta(a, b, "rotation"):
+            raise RuntimeError("Underwater capture depends on the frame slot")
+        for key, value in (("--underwater-ior", ".99"), ("--underwater-ior", "1.61"),
+                           ("--underwater-ior", "nan"), ("--underwater-view", "bad")):
+            render(exe, path, "Use 84 " + key, options=(key, value))
+        return
 
     if mode == "--water-lighting":
         above = folder / "above.cam"
@@ -3181,7 +3228,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
-                           ["--reflection-reprojection"], ["--water-lighting"]):
+                           ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

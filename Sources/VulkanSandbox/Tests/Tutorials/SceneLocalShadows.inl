@@ -43,8 +43,11 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
             {
                 const auto box = scene.padded(range.bounds, t);
                 const vec3 up(t.world[0].y, t.world[1].y, t.world[2].y);
-                const float top = t.world[3].y + dot(up, box.center) + dot(abs(up), box.extents);
-                return top < reflected->water.x || !Math::Frustum::Visible(*planes, t.world, box);
+                const float side = reflected->waterLight.z > 0.f ? -1.f : 1.f;
+                const float center = t.world[3].y + dot(up, box.center);
+                const float radius = dot(abs(up), box.extents);
+                return (center - reflected->water.x) * side + radius < 0.f ||
+                       !Math::Frustum::Visible(*planes, t.world, box);
             };
             transforms.erase(std::remove_if(transforms.begin() + start, transforms.end(), hidden), transforms.end());
             if (start == transforms.size())

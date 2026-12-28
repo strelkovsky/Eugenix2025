@@ -236,9 +236,7 @@ void main()
 #endif
     vec4 base = texture(albedo, uv, mipBias);
 #ifdef GLTF_MATERIAL
-#ifndef PLANAR_CAPTURE
     float lakeFootprint = max(length(dFdx(world)), length(dFdy(world)));
-#endif
     // Keep MASK coverage identical to the unbiased camera depth prepass.
     if (gltf.emissionCutoff.w >= 0.0 && mipBias != 0.0)
         base.a = texture(albedo, uv).a;
@@ -394,8 +392,8 @@ void main()
     materialAO = mix(1.0, materialAO, gltf.surface.w);
 #ifdef PLANAR_CAPTURE
     // Clip after wind, morphing and material derivatives. A triangle crossing
-    // the lake must contribute only the part above the world-space plane.
-    if (world.y < terrainWater.x)
+    // the lake must contribute only the half facing the real camera.
+    if (waterLight.z > 0.0 ? world.y > terrainWater.x : world.y < terrainWater.x)
         discard;
 #endif
     if (rejectGltfSurface(base.a))
@@ -441,7 +439,7 @@ void main()
             receiverNormal = -g;
     }
 #endif
-#if defined(GLTF_MATERIAL) && !defined(PLANAR_CAPTURE)
+#ifdef GLTF_MATERIAL
     if (terrainWater.y > 0.0 && world.y < terrainWater.x && (gltf.flags.y & 128u) == 0u)
         reliefVisibility *= lakeCaustics(terrainWater.x - world.y, lakeFootprint);
 #endif
@@ -496,7 +494,10 @@ void main()
         float path = distance(world, eye.xyz);
 #ifdef PLANAR_CAPTURE
         // The final water pass attenuates the eye-to-water segment.
-        path *= clamp((world.y - terrainWater.x) / max(world.y - eye.y, 1e-5), 0.0, 1.0);
+        if (waterLight.z > 0.0)
+            path = 0.0; // The submerged return path is attenuated by the interface pass.
+        else
+            path *= clamp((world.y - terrainWater.x) / max(world.y - eye.y, 1e-5), 0.0, 1.0);
 #endif
         float optical = max(path - 2.5, 0.0) * terrainDetail.w;
         // The closest outer edge is 38 units away, even before a window shift.

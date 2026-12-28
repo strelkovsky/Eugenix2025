@@ -278,10 +278,8 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
     vec3 transmitted = flags.x > 0.0 ? leafTransmission(base, rm.y, flags.x) : vec3(0);
     vec3 backlight = leafBacklight(transmitted, n, v, sun.xyz);
     vec3 direct = sunlight(world, n, v, nv, alpha * alpha, f0, diffuse, backlight, lit);
-#ifndef PLANAR_CAPTURE
     if (terrainWater.y > 0.0 && waterLight.y > 0.0 && world.y < terrainWater.x)
         direct *= exp(-waterExtinction() * ((terrainWater.x - world.y) / -lakeBeam().y));
-#endif
 #ifdef GLTF_CONTACT
     // Trace contact shadows from the illuminated side without flipping the stored normals.
     directSun = vec4(direct, float(flags.x > 0.0 && dot(g, sun.xyz) < 0.0));

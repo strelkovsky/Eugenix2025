@@ -168,6 +168,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint64_t dynamicRevision{};
         struct WaterImages
         {
+            Texture *air{}, *airDepth{};
             Texture *depth{}, *scattered{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
         struct WaterTargets : WaterImages
@@ -183,7 +184,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<uint32_t, 3> levels{};
             uint64_t triangles{};
         } waterTargets;
-        Buffer* waterStream{};
+        Buffer *waterStream{}, *airStream{};
         std::array<Texture*, 2> groundMaps{};
         float impostorPixels{};
         uint32_t forestTree{};

@@ -98,7 +98,7 @@ Result<> cullMirror(RasterLesson& app, InstancedScene& scene, const Params& p)
     const bool plant = !scene.grassNodes.empty();
     params.config = {candidates, mirror.count, sourceBase, uint32_t(plant)};
     params.eyeLod = {eye, pixels > 0.f ? pixels / focal : 0.f};
-    params.limits = {0.f, p.water.x, 0.f, 0.f};
+    params.limits = {0.f, p.water.x, p.waterLight.z > 0.f ? -1.f : 1.f, 0.f};
     params.jobs[0] = {0, 1, 0, 0}; // Camera frustum, first and only output list.
     params.impostorRatio = pixels > 0.f ? scene.impostorPixels / focal : 0.f;
     params.forestTree = scene.forestTree;
@@ -321,7 +321,9 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
                         parallaxSettings(), t.gpu, scene.stats.bindless};
     const vec4 animation(scene.wind.active() ? p.positionStep.x : 0.f, weather.rain > 0.f ? p.weather.z : 0.f,
                          p.clouds.y, p.clouds.z);
-    const bool valid = shading.adaptiveWater && t.valid && t.planar && !app._cameraCut &&
+    // A submerged capture contains live caustics and uses the current
+    // jittered projection for depth. Never warp or reuse it across frames.
+    const bool valid = p.waterLight.z == 0.f && shading.adaptiveWater && t.valid && t.planar && !app._cameraCut &&
                        !(env && env->refreshed) && _mirrorKey.has_value();
     const bool reset = !valid || _mirrorKey != key;
     const bool moved = valid && (_mirrorKey->frame.vp != stableVP || _mirrorKey->frame.eye != p.eye);
@@ -374,51 +376,76 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
     return {};
 }
 
+// Both half-space captures use the planar material shader. The downward
+// virtual view may use the GPU mirror list. The wide air view has its own
+// frustum and stream, so it cannot overwrite in-flight bottom commands.
 Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
-                      const Environment* env, Params& p, const mat4& stableVP)
+                      const Environment* env, const Params& p, const mat4& cameraVP, Push* air = nullptr)
 {
     auto& targets = scene.waterTargets;
-    const bool created = !targets.planar;
+    auto& color = air ? targets.air : targets.planar;
+    auto& depth = air ? targets.airDepth : targets.planarDepth;
+    const bool created = !color;
+    const bool gpu = !air && targets.gpu;
     if (created)
     {
         const auto half = mirrorExtent(app.color->extent);
-        EX_ASSIGN(targets.planar, app.texture(half, hdr));
-        EX_ASSIGN(targets.planarDepth, app.texture(half, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(color, app.texture(half, hdr));
+        EX_ASSIGN(depth, app.texture(half, VK_FORMAT_D32_SFLOAT));
     }
 
     Params reflected = p;
-    reflected.eye.y = 2.f * p.water.x - p.eye.y;
-    reflected.vp = mirrorVP(stableVP, p.water.x);
+    if (air)
+    {
+        // Refracted rays near the critical angle travel almost horizontally
+        // even with the camera tilted far up. Cover the shoreline in azimuth.
+        const vec3 up(0, 1, 0);
+        const vec3 forward = normalize(cross(up, vec3(transpose(cameraVP)[0])));
+        const auto projection = Math::PerspectiveNO(radians(75.f), 2.45f, .01f, 80.f);
+        reflected.vp = projection * lookAtRH(p.eye, p.eye + forward + .25f * up, up);
+        reflected.waterLight.z = 0.f;
+        air->model = reflected.vp;
+        air->params = vec4(projection[2][2], projection[3][2], 0, 0);
+        air->mode.x = 1;
+    }
+    else
+    {
+        reflected.eye.y = 2.f * p.water.x - p.eye.y;
+        reflected.vp = mirrorVP(cameraVP, p.water.x);
+    }
     reflected.climate.w = std::min(p.climate.w, 1.f);
     reflected.settings.w = 0.f;
     reflected.shafts = materialSampling(0.f, app.materialAnisotropy);
 
     CaptureList list;
-    if (!targets.gpu)
-        EX_TRY(prepareCaptureList(app, scene, list, scene.waterStream, false, &reflected));
+    if (!gpu)
+        EX_TRY(prepareCaptureList(app, scene, list, air ? scene.airStream : scene.waterStream, false, &reflected));
     surface.program.blend = Blend::Opaque;
     surface.program.depthWrite = true;
     surface.program.fragment = env ? "BistroGltfPlanarIBL.frag" : "BistroGltfPlanar.frag";
     surface.params = reflected;
     app.select(scene.mesh);
     app.use(surface);
-    app.bindings.instances = targets.gpu ? scene.mirror.visible : list.stream;
+    app.bindings.instances = gpu ? scene.mirror.visible : list.stream;
 
     const auto background = app.background;
     app.clearColor(0, 0, 0, 0);
-    app.begin({targets.planar}, targets.planarDepth);
+    app.begin({color}, depth);
     app.background = background;
-    targets.draws = 0;
     SceneDrawStats draws{};
-    auto captured = targets.gpu ? drawIndirect(app, scene, lighting, draws, ScenePass::Reflection, 0)
-                                : drawCaptureList(app, scene, list, reflected, false, lighting, &targets.draws);
-    if (targets.gpu)
-        targets.draws = draws.draws;
+    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, ScenePass::Reflection, 0)
+                        : drawCaptureList(app, scene, list, reflected, false, lighting, &draws.draws);
     app.end();
     if (!captured)
         return captured;
-    app.sample(targets.planar);
-    targets.valid = true;
+    app.sample(color);
+    if (air)
+    {
+        app.sample(depth);
+        return {};
+    }
+    targets.draws = draws.draws;
+    targets.valid = p.waterLight.z == 0.f;
     targets.age = 0;
     ++targets.captures;
     if (created)
@@ -430,21 +457,40 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     return {};
 }
 
-// Read the completed opaque scene before the
-// transparent tail reattaches colour and depth. Never sample a live attachment.
-// Resolve opaque HDR before both the refracted snapshot and the undistorted
+// Read opaque HDR before both the refracted snapshot and the undistorted
 // BLEND fallback. Never feed this view-dependent result into the mirror cache.
 static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
-                             Texture* lighting, const Params& p)
+                             Texture* lighting, const Environment* env, Params p, const Push& air)
 {
-    auto& target = scene.waterTargets.scattered;
+    auto& t = scene.waterTargets;
+    auto& target = t.scattered;
     if (!target)
         EX_ASSIGN(target, app.texture(app.color->extent, hdr));
     app.sampleTogether({app.result, depth, lighting});
     Inputs inputs{.textures = {app.result, depth, lighting}};
+    const char* shader = "BistroWaterScatter.frag";
+    if (p.waterLight.z > 0.f)
+    {
+        const bool planar = t.action == MirrorAction::Capture;
+        if (planar)
+            app.sample(t.planarDepth);
+        inputs.groundMaps = {air.mode.x ? t.air : app.result, air.mode.x ? t.airDepth : depth};
+        inputs.textures[3] = planar ? t.planar : app.result;
+        inputs.textures[4] = planar ? t.planarDepth : depth;
+        p.waterOptics.w = planar ? mirrorScale : 0.f;
+        shader = "BistroUnderwater.frag";
+        if (env)
+        {
+            const bool clouds = env->cloudy() && env->clouds.visible && env->clouds.layer;
+            inputs.textures[5] = clouds ? env->clouds.layer : app.result;
+            inputs.cube = env->source;
+            p.waterOptics.z = float(clouds);
+            shader = "BistroUnderwaterIBL.frag";
+        }
+    }
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
     app.begin({target});
-    auto drawn = app.fullscreen("BistroWaterScatter.frag", inputs);
+    auto drawn = app.fullscreen(shader, inputs, air);
     app.end();
     if (!drawn)
         return drawn;

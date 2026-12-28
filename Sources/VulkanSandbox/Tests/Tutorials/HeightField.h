@@ -30,6 +30,9 @@ namespace Eugenix::Vulkan::Tutorial
             int reflectionReprojection = 1;
             float reflectionPixels = 2.f;
             vec2 waterLight{1.f, 1.f}; // Caustic gain and underwater density.
+            enum UnderwaterView { UnderwaterOff, UnderwaterScene, UnderwaterTIR };
+            int underwaterView = UnderwaterScene;
+            float underwaterIOR = 1.333f;
             vec2 waterOptics{1.f, 1.f}; // Reflection and refraction weights.
             vec4 details() const { return {detailStrength, detailFrequency, detailDistance, distanceFog}; }
             vec4 parameters() const { return {float(mode), frequency, sharpness, strength}; }

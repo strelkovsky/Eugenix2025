@@ -1,0 +1,22 @@
+// Share the warped wave fronts between the surface normal and the
+// approximate ray footprint on submerged receivers.
+const vec2 waveDirection[4] = vec2[](vec2(12, 5), vec2(-9, 17), vec2(41, -21), vec2(30, 52));
+const vec2 waveSlope[4] = vec2[](vec2(.023, .012), vec2(-.014, .022), vec2(.024, -.015), vec2(.015, .025));
+
+vec4 lakePhases(vec2 p, float t, uint seed)
+{
+    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
+    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
+    return vec4(dot(p, waveDirection[0]) + t * 1.5 + 6.0 * warp,
+                dot(p, waveDirection[1]) - t * 1.9 - 5.0 * warp,
+                dot(p, waveDirection[2]) + t * 3.1 + 4.0 * ripple,
+                dot(p, waveDirection[3]) - t * 3.7 - 5.0 * ripple);
+}
+
+vec2 lakeSlope(vec2 p, float t, uint seed, float detail)
+{
+    vec4 wave = sin(lakePhases(p, t, seed));
+    vec2 slope = waveSlope[0] * wave.x + waveSlope[1] * wave.y;
+    slope += detail * (waveSlope[2] * wave.z + waveSlope[3] * wave.w);
+    return slope;
+}

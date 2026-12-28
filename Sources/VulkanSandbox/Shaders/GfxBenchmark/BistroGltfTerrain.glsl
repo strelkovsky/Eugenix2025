@@ -4,20 +4,7 @@ layout(binding = 16) uniform sampler2D terrainSplatMap;
 layout(binding = 17) uniform sampler2D terrainDetailMap;
 layout(location = 9) in vec4 groundFrame; // Local smooth normal and morphed height.
 
-// Share the warped wave fronts between the surface normal and the
-// approximate ray footprint on submerged receivers.
-const vec2 waveDirection[4] = vec2[](vec2(12, 5), vec2(-9, 17), vec2(41, -21), vec2(30, 52));
-const vec2 waveSlope[4] = vec2[](vec2(.023, .012), vec2(-.014, .022), vec2(.024, -.015), vec2(.015, .025));
-
-vec4 lakePhases(vec2 p, float t, uint seed)
-{
-    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
-    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
-    return vec4(dot(p, waveDirection[0]) + t * 1.5 + 6.0 * warp,
-                dot(p, waveDirection[1]) - t * 1.9 - 5.0 * warp,
-                dot(p, waveDirection[2]) + t * 3.1 + 4.0 * ripple,
-                dot(p, waveDirection[3]) - t * 3.7 - 5.0 * ripple);
-}
+#include "BistroLakeWaves.glsl"
 
 float lakeCaustics(float depth, float footprint)
 {
@@ -52,11 +39,9 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     float t = terrainWater.w;
     vec2 p = world.xz;
     uint seed = uint(terrainClimate.x);
-    vec4 wave = sin(lakePhases(p, t, seed));
     float fade = 1.0 - smoothstep(3.0, 18.0, distance(world, eye.xyz));
     float detail = 1.0 - smoothstep(.015, .11, max(length(dFdx(p)), length(dFdy(p))));
-    vec2 slope = waveSlope[0] * wave.x + waveSlope[1] * wave.y;
-    slope += detail * (waveSlope[2] * wave.z + waveSlope[3] * wave.w);
+    vec2 slope = lakeSlope(p, t, seed, detail);
     vec3 n = normalize(vec3(slope.x * terrainWater.z * fade, 1, slope.y * terrainWater.z * fade));
     float ndv = clamp(dot(n, v), 0.0, 1.0);
     float fresnel = .02 + .98 * pow(1.0 - ndv, 5.0);

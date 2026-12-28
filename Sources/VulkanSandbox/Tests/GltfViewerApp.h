@@ -405,6 +405,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (shading.water.y > 0.f)
                     std::printf("glTF water lighting | caustics %.2f | scattering %.2f\n",
                                 shading.waterLight.x, shading.waterLight.y);
+                if (shading.water.y > 0.f)
+                    std::printf("glTF underwater | IOR %.3f | view %d\n", shading.underwaterIOR, shading.underwaterView);
                 const auto climate = shading.climate;
                 if (climate.w > 0.f)
                     std::printf("glTF biomes | seed %.0f | moisture %.3f | scale %.3f | map %d\n",
@@ -644,6 +646,11 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF planar reflection depth", _scene.waterTargets.planarDepth);
                 if (_scene.waterTargets.reprojected)
                     list.add("glTF reprojected reflection", _scene.waterTargets.reprojected);
+            }
+            if (_scene.waterTargets.air)
+            {
+                list.add("glTF underwater air view", _scene.waterTargets.air);
+                list.add("glTF underwater air depth", _scene.waterTargets.airDepth);
             }
             if (_scene.waterTargets.scattered)
                 list.add("glTF underwater scattering", _scene.waterTargets.scattered);
@@ -1621,6 +1628,10 @@ namespace Eugenix::Vulkan::Tutorial
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Underwater scattering", &shading.waterLight.y, 0.f, 4.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Combo("Underwater view", &shading.underwaterView, "Off\0Scene\0TIR mask\0");
+                        ImGui::SliderFloat("Underwater IOR", &shading.underwaterIOR, 1.f, 1.6f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::Text("Critical angle %.2f deg", glm::degrees(std::asin(1.f / shading.underwaterIOR)));
                         ImGui::Checkbox("Planar water reflections", &shading.planarWater);
                         const auto& targets = _scene.waterTargets;
                         if (shading.planarWater && shading.waterOptics.x > 0.f)

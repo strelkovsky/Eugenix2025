@@ -30,8 +30,8 @@ bool intersects(Batch batch, Transform t, uint view)
     mat3 toLocal = transpose(mat3(t.world));
     vec3 extent = (view == 3u ? cameraExtent(batch) : batch.extents) + windPadding(t);
 #ifdef PLANAR_CULL
-    // No shadow tiles in this pass. limits.y holds the water plane.
-    if (center.y + dot(abs(toLocal[1]), extent) < limits.y)
+    // Keep objects intersecting the camera side of the water plane.
+    if ((center.y - limits.y) * limits.z + dot(abs(toLocal[1]), extent) < 0.0)
         return false;
 #endif
     for (uint i = 0; i < 6; ++i)

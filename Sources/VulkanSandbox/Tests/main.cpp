@@ -222,6 +222,7 @@ namespace
     {
       public:
         inline static GltfViewerApp::Options viewer;
+        inline static float gameShadows = 1.f;
         inline static Capture::Options capture;
         inline static Capture::RenderDocOptions renderDoc;
         inline static Capture::CameraOptions camera;
@@ -248,7 +249,8 @@ namespace
         {
             std::cout << "Running " << test.key << " - " << test.title << std::endl;
             auto app = test.key == "84" ? std::make_shared<GltfViewerApp>(test.title, frames, viewer)
-                                        : test.make(test.title, frames);
+                     : test.key == "85" ? std::make_shared<GameApp>(test.title, frames, gameShadows)
+                                       : test.make(test.title, frames);
             app->configureCapture(capture, test.key, renderDoc);
             app->inspect(resource);
             if (passes)
@@ -662,6 +664,18 @@ int main(int argc, char** argv)
                 viewer.terrain->shading.reflectionInterval = interval;
             continue;
         }
+        if (key == "--underwater-view")
+        {
+            if (!test || test->key != "84" || (value != "off" && value != "scene" && value != "tir"))
+            {
+                std::cerr << "Use 84 --underwater-view off|scene|tir.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.terrain->shading.underwaterView = value == "off" ? 0 : value == "scene" ? 1 : 2;
+            continue;
+        }
         if (key == "--water-reflection-mode")
         {
             if (!test || test->key != "84" || (value != "planar" && value != "screen"))
@@ -676,14 +690,14 @@ int main(int argc, char** argv)
         }
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
             key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels" ||
-            key == "--water-caustics" || key == "--water-scattering")
+            key == "--water-caustics" || key == "--water-scattering" || key == "--underwater-ior")
         {
             const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 :
                               key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 :
                               key == "--water-refraction" ? 4 : key == "--reflection-lod-pixels" ? 5 :
-                              key == "--water-caustics" ? 6 : 7;
-            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
-            constexpr float high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f, 3.f, 4.f};
+                              key == "--water-caustics" ? 6 : key == "--water-scattering" ? 7 : 8;
+            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f};
+            constexpr float high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f, 3.f, 4.f, 1.6f};
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -700,8 +714,10 @@ int main(int argc, char** argv)
                 viewer.terrain->shading.waterOptics[index - 3] = number;
             else if (index == 5)
                 viewer.terrain->shading.reflectionPixels = number;
-            else
+            else if (index < 8)
                 viewer.terrain->shading.waterLight[index - 6] = number;
+            else
+                viewer.terrain->shading.underwaterIOR = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")
@@ -945,8 +961,13 @@ int main(int argc, char** argv)
                 strength = value == "on" ? 1.f : 0.f;
             else if (error != std::errc{} || end != value.data() + value.size() || !(strength >= 0.f && strength <= 1.f))
             {
-                std::cerr << "Use 84 " << key << " off, on or a strength in [0, 1].\n";
+                std::cerr << "Use " << key << " off, on or a strength in [0, 1].\n";
                 return 2;
+            }
+            if (test && test->key == "85" && key == "--local-shadows")
+            {
+                TestRunner::gameShadows = strength;
+                continue;
             }
             if (!test || test->key != "84")
                 return 2;
