@@ -294,7 +294,15 @@ void main()
             n = mappedNormal(g, v, bc5, 0.0, st, normalVariance, reliefVisibility);
         else
             n = groundSurface(g, base, packedRM.x, groundWeights, biome);
+        if (terrainWater.y > 0.0)
+            shadeShore(g, base.rgb, packedRM.x);
         base.a = 1.0;
+    }
+    else if ((gltf.flags.y & 128u) != 0u)
+    {
+        reliefVisibility = 1.0;
+        normalVariance = 0.0;
+        n = lakeSurface(v, base, packedRM);
     }
     else
 #endif

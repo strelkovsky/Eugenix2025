@@ -85,6 +85,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return *terrain->grove;
             }
 
+            vec4& enableWater()
+            {
+                enableForest(true);
+                auto& water = terrain->shading.water;
+                if (water.y == 0.f)
+                    water.y = .12f;
+                return water;
+            }
+
             void enableForest(bool biomes, bool map = false)
             {
                 auto& grove = enableGrove();
@@ -757,7 +766,7 @@ namespace Eugenix::Vulkan::Tutorial
         void update(float dt) override
         {
             moveCamera(_camera, dt);
-            if (_renderer.weather.rain > 0.f)
+            if (_renderer.weather.rain > 0.f || _scene.groundShading.water.y > 0.f)
                 _renderer.weather.seconds += dt;
             if (_scene.wind.active())
                 _scene.wind.seconds += dt * _windSpeed;
@@ -1574,6 +1583,11 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
                                 levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);
                     auto& shading = _scene.groundShading;
+                    if (shading.water.y > 0.f)
+                    {
+                        ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
+                        ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    }
                     if (shading.climate.w > 0.f)
                     {
                         bool map = shading.climate.w == 2.f;
@@ -2196,7 +2210,13 @@ namespace Eugenix::Vulkan::Tutorial
         Camera initialCamera() const
         {
             if (_terrain && _terrain->streaming)
-                return {{.16f, .8f * _terrain->height + .56f, 1.65f}, {0, 1, 0}, -94.f, -16.f, 2.f, .12f};
+            {
+                const auto water = _terrain->shading.water;
+                float altitude = .8f * _terrain->height + .56f;
+                if (water.y > 0.f)
+                    altitude = std::max(altitude, water.x + .56f);
+                return {{.16f, altitude, 1.65f}, {0, 1, 0}, -94.f, -16.f, 2.f, .12f};
+            }
             if (_terrain && !_grid)
                 return {{.16f, .74f * _terrain->height + .25f, 2.52f}, {0, 1, 0}, -94.f, -22.f, 2.f, .12f};
             if (_grass && !_grid && width() >= height())

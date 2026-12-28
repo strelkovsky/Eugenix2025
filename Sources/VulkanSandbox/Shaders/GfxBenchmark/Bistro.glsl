@@ -46,6 +46,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainMaterial; // Projection mode, tiles per unit, axis exponent and normal strength.
     vec4 terrainDetail;   // Microdetail strength, tiles per unit, fade end and distance fog density.
     vec4 terrainClimate;  // Stream seed, moisture, region scale, mode (off, shaded, map).
+    vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
 #endif
 };
 

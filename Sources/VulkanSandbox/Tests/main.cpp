@@ -413,7 +413,8 @@ int main(int argc, char** argv)
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
-            key == "--grove" || key == "--impostors" || key == "--forest" || key == "--biomes" || key == "--biome-view" ||
+            key == "--grove" || key == "--impostors" || key == "--forest" ||
+            key == "--biomes" || key == "--biome-view" || key == "--water" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -468,6 +469,8 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
+            if (key == "--water")
+                TestRunner::viewer.enableWater();
             if (key == "--forest" || key == "--biomes" || key == "--biome-view")
                 TestRunner::viewer.enableForest(key != "--forest", key == "--biome-view");
             if (key == "--impostors")
@@ -619,6 +622,21 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--water-level" || key == "--shore-height" || key == "--water-waves")
+        {
+            const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 : 2;
+            constexpr float low[] = {-2.f, .01f, 0.f}, high[] = {2.f, .5f, 2.f};
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= low[index] && number <= high[index]))
+            {
+                std::cerr << "Use 84 " << key << " " << low[index] << ".." << high[index] << ".\n";
+                return 2;
+            }
+            TestRunner::viewer.enableWater()[index] = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")

@@ -31,6 +31,8 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr int forestPatches = forestSide * forestSide - 9;
         uint32_t forestMesh = UINT32_MAX;
         size_t forestNode{};
+        uint32_t waterMesh = UINT32_MAX;
+        size_t waterMaterial{}, waterNode{};
         size_t horizonNode{};
         uint32_t horizonMesh = UINT32_MAX;
         uint32_t streamSeed = 17;
@@ -255,6 +257,11 @@ namespace Eugenix::Vulkan::Tutorial
                     auto& plane = field->planes.back();
                     const auto w = biome(origin + xz, center.y, plane.y * plane.y + plane.z * plane.z);
                     plane.w *= .18f * w.x + w.y + .38f * w.z;
+                    if (shading.water.y > 0.f)
+                    {
+                        const float low = std::min({p.y, q.y, r.y}) - shading.water.x;
+                        plane.w *= smoothstep(.08f, .75f, low / shading.water.y);
+                    }
                 }
             };
             for (uint32_t z = 0; z < n; ++z)
@@ -444,6 +451,7 @@ namespace Eugenix::Vulkan::Tutorial
             maps.splat = splat.pixels.empty() ? nullptr : &splat;
             maps.detail = &detail;
             maps.horizonMesh = horizonMesh;
+            maps.waterMesh = waterMesh;
             maps.forestMesh = forestMesh;
             maps.forestCount = forest ? forestPatches : 0;
             maps.pageCount = streaming ? uint32_t(pageNodes.size()) : 1u;
@@ -514,6 +522,11 @@ namespace Eugenix::Vulkan::Tutorial
                         const auto w = biome(origin + p, ground.x, slope);
                         chance *= tree ? w.z : .12f * w.x + .58f * w.y + .90f * w.z;
                         size *= .78f + .27f * w.z + .16f * w.y;
+                        if (shading.water.y > 0.f)
+                        {
+                            const float bank = (ground.x - shading.water.x) / shading.water.y;
+                            chance *= tree ? smoothstep(.45f, 1.15f, bank) : smoothstep(.14f, .8f, bank);
+                        }
                     }
                     if (chance <= Grove::random01(key))
                         continue;
@@ -682,6 +695,20 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
+            if (shading.water.y > 0.f)
+            {
+                waterMesh = uint32_t(scene.meshes.size());
+                waterMaterial = scene.materials.size();
+                waterNode = scene.nodes.size();
+                scene.instances.push_back({waterNode, waterMesh, waterMaterial});
+                scene.nodes.push_back({"Terrain water", std::nullopt, mat4(1), mat4(1)});
+                scene.meshes.push_back(TerrainHorizon::waterSurface(shading.water.x));
+                auto& lake = scene.materials.emplace_back();
+                lake.blend = true;
+                lake.metallic = 0.f;
+                lake.roughness = 1.f;
+            }
+
             if (grass)
             {
                 if (!grass->terrain)
@@ -710,7 +737,10 @@ namespace Eugenix::Vulkan::Tutorial
                 for (const vec2 p : {vec2(-.85f, .53f), vec2(1.19f, .27f), vec2(-.73f, -1.25f),
                                      vec2(.93f, -.91f), vec2(-1.46f, -.45f), vec2(.81f, 1.21f)})
                 {
-                    const auto root = translate(mat4(1), vec3(p.x, field->sample(p).x - .015f, p.y));
+                    const float y = field->sample(p).x;
+                    if (shading.water.y > 0.f && y < shading.water.x + .25f * shading.water.y)
+                        continue;
+                    const auto root = translate(mat4(1), vec3(p.x, y - .015f, p.y));
                     const auto model = scale(rotate(root, p.x * 5.f, vec3(0, 1, 0)), vec3(.48f + .17f * p.y));
                     scene.instances.push_back({scene.nodes.size(), leaves, *slots.foliage});
                     scene.nodes.push_back({"Foliage", streaming ? std::nullopt : std::optional(surface), model, model});

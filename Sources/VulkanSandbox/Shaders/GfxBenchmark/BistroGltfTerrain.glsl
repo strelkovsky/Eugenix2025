@@ -4,6 +4,50 @@ layout(binding = 16) uniform sampler2D terrainSplatMap;
 layout(binding = 17) uniform sampler2D terrainDetailMap;
 layout(location = 9) in vec4 groundFrame; // Local smooth normal and morphed height.
 
+// Signed depth is sampled from the same streamed pages and outer rings as
+// the ground. Hardware depth testing clips the actual waterline against LOD.
+vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
+{
+    float depth = max(0.0, uv.x);
+    float t = terrainWater.w;
+    vec2 p = world.xz;
+    // Warp the wave fronts in world space to break up parallel bands.
+    // Suppress short waves once a pixel covers a large patch at grazing angles.
+    uint seed = uint(terrainClimate.x);
+    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
+    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
+    float fade = 1.0 - smoothstep(3.0, 18.0, distance(world, eye.xyz));
+    float detail = 1.0 - smoothstep(.015, .11, max(length(dFdx(p)), length(dFdy(p))));
+    vec2 slope = vec2(.023, .012) * sin(dot(p, vec2(12, 5)) + t * 1.5 + 6.0 * warp)
+               + vec2(-.014, .022) * sin(dot(p, vec2(-9, 17)) - t * 1.9 - 5.0 * warp);
+    slope += detail * (vec2(.024, -.015) * sin(dot(p, vec2(41, -21)) + t * 3.1 + 4.0 * ripple)
+                     + vec2(.015, .025) * sin(dot(p, vec2(30, 52)) - t * 3.7 - 5.0 * ripple));
+    vec3 n = normalize(vec3(slope.x * terrainWater.z * fade, 1, slope.y * terrainWater.z * fade));
+    float ndv = clamp(dot(n, v), 0.0, 1.0);
+    float fresnel = .02 + .98 * pow(1.0 - ndv, 5.0);
+    float path = depth / max(ndv, .24);
+    float absorption = 1.0 - exp(-4.2 * path);
+    vec3 scatter = mix(vec3(.036, .235, .195), vec3(.005, .051, .082), absorption);
+    float foam = 1.0 - smoothstep(.008, .065, depth / terrainWater.y);
+    foam *= .29 + .54 * biomeNoise(p * 12.0 + slope * terrainWater.z, seed);
+    colour.rgb = mix(scatter, vec3(.64, .81, .77), foam);
+    colour.a = mix(.18, .98, max(absorption, fresnel)) + foam * .1;
+    colour.a = min(colour.a, 1.0);
+    rm = vec2(.115 + .12 * (1.0 - fade) + .32 * foam, 0);
+    return n;
+}
+
+void shadeShore(vec3 g, inout vec3 colour, inout float roughness)
+{
+    float height = (world.y - terrainWater.x) / terrainWater.y;
+    float bank = (1.0 - smoothstep(.28, 1.0, height)) * smoothstep(.58, .92, g.y);
+    float wet = 1.0 - smoothstep(.02, .44, height);
+    vec3 sand = vec3(.37, .268, .136) * clamp(.6 + 4.0 * colour.g, .56, 1.4);
+    colour = mix(colour, sand, .82 * bank);
+    colour *= mix(vec3(1), vec3(.4, .5, .54), wet);
+    roughness = mix(roughness, .29, wet);
+}
+
 struct GroundLayer
 {
     vec3 slope;

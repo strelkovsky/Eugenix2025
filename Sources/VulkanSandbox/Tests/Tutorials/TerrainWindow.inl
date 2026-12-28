@@ -39,6 +39,8 @@ struct TerrainWindow
     std::vector<Vertex> horizon;
     std::vector<uint32_t> horizonIndices;
     std::array<bool, frames> horizonDirty{};
+    std::vector<Vertex> water;
+    std::array<bool, frames> waterDirty{};
     uint32_t prefetched{};
     std::vector<glm::ivec2> retain;
     glm::ivec2 center{};
@@ -102,6 +104,35 @@ struct TerrainWindow
         scene.ranges[terrain.horizonMesh].bounds = bounds->box;
         horizonDirty.fill(true);
         return {};
+    }
+
+    // The annulus has exactly the horizon's vertex order. Inside it, water
+    // samples the immutable detailed grid, independent of the current LOD.
+    void updateWater(const Terrain& terrain, InstancedScene& scene)
+    {
+        scene.graph.setLocal(terrain.waterNode + 1, translate(mat4(1), origin()));
+        const auto params = terrain.shading.water;
+        uint32_t submerged = 0;
+        for (size_t i = 0; i < water.size(); ++i)
+        {
+            auto& v = water[i];
+            float ground;
+            if (i < horizon.size())
+                ground = horizon[i].position.y;
+            else
+            {
+                const vec2 p(v.position.x, v.position.z);
+                const auto delta = floor(p / width + .5f);
+                const auto& page = pages[slot(center + glm::ivec2(delta))];
+                const auto grid = glm::uvec2((p - delta * width + HeightField::extent) * HeightField::scale);
+                ground = page.vertex(grid.x, grid.y).position.y;
+            }
+            v.uv = {params.x - ground, 0.f};
+            submerged += v.uv.x > 0.f;
+        }
+        waterDirty.fill(true);
+        std::printf("glTF water | level %.3f | shore %.3f | waves %.2f | submerged %u/%zu\n",
+                    params.x, params.y, params.z, submerged, water.size());
     }
 
 #include "TerrainForest.inl"
@@ -318,6 +349,14 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
     }
     if (terrain.forest)
         w.prepareForest(terrain.grove->trees.limit);
+    if (terrain.waterMesh != UINT32_MAX)
+    {
+        const auto& mesh = source.meshes[terrain.waterMesh];
+        w.water.reserve(mesh.vertices.size());
+        for (const auto& v : mesh.vertices)
+            w.water.push_back({v.position, v.normal, {}});
+        _scene.materials[terrain.waterMaterial].factors.flags.y |= 128u;
+    }
     w.generator = terrain;
     if (!terrain.forest)
         std::vector<uint8_t>().swap(terrain.splat.pixels);
@@ -434,6 +473,8 @@ Result<> streamTerrain(vec3 eye)
             EX_TRY(w.updateHorizon(*_terrain, _scene));
         if (_terrain->forest)
             EX_TRY(w.updateForest(*_terrain, _scene));
+        if (!w.water.empty())
+            w.updateWater(*_terrain, _scene);
         // Retired slots have unrelated bounds, transforms and occlusion history.
         _scene.invalidateBatches();
         _scene.resetHistory();
@@ -458,6 +499,15 @@ Result<> streamTerrain(vec3 eye)
         EX_TRY(_scene.mesh.streams[0]->write(w.forestVertices.data(), bytes, base * sizeof(TerrainWindow::Vertex)));
         w.bytes += bytes;
         w.forestDirty[_frameIndex] = false;
+    }
+    if (w.waterDirty[_frameIndex])
+    {
+        const auto base = _scene.firstPageVertex + w.pages.size() * _scene.pageVertices +
+                          w.horizon.size() + w.forestVertices.size();
+        const auto bytes = w.water.size() * sizeof(TerrainWindow::Vertex);
+        EX_TRY(_scene.mesh.streams[0]->write(w.water.data(), bytes, base * sizeof(TerrainWindow::Vertex)));
+        w.bytes += bytes;
+        w.waterDirty[_frameIndex] = false;
     }
     return {};
 }

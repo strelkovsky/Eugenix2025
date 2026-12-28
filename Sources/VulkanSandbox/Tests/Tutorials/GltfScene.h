@@ -211,7 +211,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 id == grove->bushes.mesh ? &grove->bushes : nullptr;
             // The horizon already has increasing vertex spacing and a fixed
             // full-resolution inner edge. Generic simplification breaks it.
-            if (ground && id == ground->horizonMesh)
+            if (ground && (id == ground->horizonMesh || id == ground->waterMesh))
                 continue;
             if (ground && id >= ground->forestMesh && id - ground->forestMesh < ground->forestCount)
             {

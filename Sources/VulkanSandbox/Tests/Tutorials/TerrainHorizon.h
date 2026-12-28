@@ -11,6 +11,56 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr uint32_t segments = 3 * HeightField::cells;
         static constexpr float inner = 3.f * HeightField::extent, outer = 40.f;
 
+        // Reuse the horizon annulus and close its inner boundary with a
+        // coarser grid. Border fans retain every vertex of the adjoining ring.
+        static Geometry::MeshData waterSurface(float level)
+        {
+            auto mesh = topology();
+            for (auto& vertex : mesh.vertices)
+                vertex.position.y = level;
+
+            constexpr uint32_t step = 4;
+            static_assert(segments % step == 0);
+            const auto point = [&](uint32_t x, uint32_t z)
+            {
+                if (z == 0) return x;
+                if (x == segments) return segments + z;
+                if (z == segments) return 3 * segments - x;
+                if (x == 0) return 4 * segments - z;
+                const auto p = vec2(x, z) / HeightField::scale - inner;
+                mesh.vertices.push_back({{p.x, level, p.y}, vec3(0, 1, 0), {}, {}});
+                return uint32_t(mesh.vertices.size() - 1);
+            };
+
+            constexpr uint32_t cells = segments / step;
+            std::vector<uint32_t> grid((cells + 1) * (cells + 1));
+            for (uint32_t z = 0; z <= cells; ++z)
+                for (uint32_t x = 0; x <= cells; ++x)
+                    grid[z * (cells + 1) + x] = point(x * step, z * step);
+
+            for (uint32_t z = 0; z < cells; ++z)
+                for (uint32_t x = 0; x < cells; ++x)
+                {
+                    const auto i = z * (cells + 1) + x;
+                    const auto mid = point(x * step + step / 2, z * step + step / 2);
+                    const auto edge = [&](uint32_t a, uint32_t b, bool border)
+                    {
+                        if (border)
+                            for (uint32_t j = 1; j < step; ++j)
+                            {
+                                mesh.indices.insert(mesh.indices.end(), {mid, a + 1, a});
+                                ++a;
+                            }
+                        mesh.indices.insert(mesh.indices.end(), {mid, b, a});
+                    };
+                    edge(grid[i], grid[i + 1], z == 0);
+                    edge(grid[i + 1], grid[i + cells + 2], x + 1 == cells);
+                    edge(grid[i + cells + 2], grid[i + cells + 1], z + 1 == cells);
+                    edge(grid[i + cells + 1], grid[i], x == 0);
+                }
+            return mesh;
+        }
+
         static Geometry::MeshData topology()
         {
             Geometry::MeshData mesh;

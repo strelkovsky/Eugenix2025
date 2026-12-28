@@ -94,9 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
-            vec4 ground, groundDetail, climate; // Extra glTF material parameters after the shared Frame prefix.
+            vec4 ground, groundDetail, climate, water; // Extra glTF material parameters after the shared Frame prefix.
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 816);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 832);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -419,7 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
             size_t material;
             std::span<const HeightField::Chunk> chunks;
             const Grove* grove{};
-            uint32_t pageCount = 1, horizonMesh = UINT32_MAX;
+            uint32_t pageCount = 1, horizonMesh = UINT32_MAX, waterMesh = UINT32_MAX;
             uint32_t forestMesh = UINT32_MAX, forestCount{};
             Imaging::ImageData albedo, normal;
             Imaging::ImageData turf, soil, rock;
@@ -984,6 +984,8 @@ namespace Eugenix::Vulkan::Tutorial
                 p.ground = instances->groundShading.parameters();
                 p.groundDetail = instances->groundShading.details();
                 p.climate = instances->groundShading.climate;
+                p.water = instances->groundShading.water;
+                p.water.w = weather.seconds;
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);

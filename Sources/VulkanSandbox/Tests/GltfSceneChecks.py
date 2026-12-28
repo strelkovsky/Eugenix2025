@@ -246,7 +246,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             forest_counts.append(int(trees.group(1)))
         streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon",
                                                   "--distance-fog", "--forest", "--biomes", "--biome-view",
-                                                  "--moisture", "--biome-scale"))
+                                                  "--moisture", "--biome-scale", "--water", "--water-level",
+                                                  "--shore-height", "--water-waves"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1486,6 +1487,51 @@ def forest_cameras(folder):
                       ".16 8 3 -4 -90 -15 0 1\n.24 -36 6 24 -90 -15 0 1\n"
                       f".32 {start} 1\n2 {start} 0\n")
     return static, travel
+
+
+def check_water(exe, folder):
+    path = fixture(folder, "water.gltf")
+    static, travel = forest_cameras(folder)
+    height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
+
+    def shot(name, *args, view=static, plants=False, expected=(), trees=12):
+        extra = ("--grass-density", "5") if plants else ()
+        forest = int(trees > 0)
+        return render(exe, path, meshes=579 + 113 * forest + 2 * plants,
+                      instances=580 + 112 * forest + 9 * trees + 117 * plants,
+                      materials=3 + 2 * forest + 3 * plants, frame=27, variant="-" + name,
+                      ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
+                      options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
+                               "--bush-count", "12" if plants else "0", *extra, *args))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    flat = ("--terrain-height", "0", "--lod-pixels", "0")
+    dry = shot("dry", *flat, "--water", trees=0, expected=("submerged 0/",))
+    flood = shot("flood", *flat, "--water-level", ".25", "--water", trees=0,
+                 expected=("glTF water | level 0.250 | shore 0.120 | waves 1.00",))
+    calm = shot("calm", *flat, "--water-waves", "0", "--water-level", ".25", trees=0)
+    if delta(dry, flood, "surface") < 1000 or delta(calm, flood, "waves") < 100:
+        raise RuntimeError("Water or wave normals missing on flooded plain")
+    shot("plants", *flat, "--water-level", ".25", "--moisture", "1", plants=True,
+         expected=("glTF forest | patches 0/112 | trees 0", "| trees 0 | bushes 0 |"))
+    ref = shot("lake", "--water")
+    back = shot("return", "--water", view=travel, expected=("rebuilt 11 | matched 3", "rebuilt 21 | matched 5"))
+    if delta(ref, back, "return"):
+        raise RuntimeError("Water changed after revisiting the same page")
+    narrow = shot("narrow", "--shore-height", ".02", "--cpu-culling", trees=0)
+    wide = shot("wide", "--shore-height", ".4", "--cpu-culling", trees=0)
+    if delta(narrow, wide, "shore") < 1000:
+        raise RuntimeError("Shore height did not affect the bank material")
+    opts = ("--water", "--heightmap", height, "--wind", "--temporal-hiz", "--taa", "--csm", "--frames-in-flight")
+    one = shot("one", *opts, "1", view=travel, plants=True)
+    two = shot("two", *opts, "2", view=travel, plants=True)
+    if delta(one, two, "rotation"):
+        raise RuntimeError("Water vertex stream changed with frames in flight")
+    for key, value in (("--water-level", "nan"), ("--water-level", "2.1"),
+                       ("--shore-height", "0"), ("--water-waves", "-1")):
+        render(exe, path, "Use 84 " + key, options=(key, value))
 
 
 def check_biomes(exe, folder):
@@ -2898,6 +2944,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--water"]:
+            check_water(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:
             check_biomes(exe, folder)
             sys.exit(0)
