@@ -168,7 +168,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if temporal_ao and enabled:
                 expected += ("glTF temporal GTAO | accumulating",)
         taa = any(arg in options for arg in ("--taa", "--taa-sharpness", "--taa-anti-ghost",
-                                              "--taa-history", "--taa-weights"))
+                                              "--taa-history", "--taa-weights", "--taa-stability"))
         scale = int(options[options.index("--tsr") + 1]) if "--tsr" in options else 100
         if (taa or "--tsr" in options) and "--motion-view" not in options and "--ssr-view" not in options:
             resets = log.count("glTF TAA | history reset")
@@ -1418,6 +1418,59 @@ def mixed_fixture(folder):
     return path
 
 
+def check_stability(exe, folder):
+    path = mixed_fixture(folder)
+    camera = folder / "turn.cam"
+    # Reverse the pan at frame 18 without a cut. The first frame in the new
+    # direction must still use history, but less than the old filter.
+    camera.write_text("EugenixCamera 1 84 3\n0 -.54 .13 2.12 -79 -4 0 1\n"
+                      ".3 -.54 .13 2.12 -76 -4 0 0\n1 -.54 .13 2.12 -83 -4 0 0\n")
+
+    def capture(tag, *args):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", "--spin", "--taa-weights", *args)
+        enabled = "off" not in args
+        return render(exe, path, variant="-stability-" + tag, options=options,
+                      expected=(f"| stability {int(enabled)}",), meshes=4, materials=8, instances=30, frame=19)
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"stability-{name}.png", 0, 15)
+
+    black = capture("zero", "--taa-history", "0")
+    for mode, args in (("taa", ()), ("tsr", ("--tsr", "67"))):
+        old = capture(mode + "-old", *args, "--taa-stability", "off")
+        new = capture(mode + "-new", *args)
+        before = compare(black, old, mode + "-before")["mae"]
+        after = compare(black, new, mode + "-after")["mae"]
+        print(f"{mode} reversal | mean weight (0..255) {before:.3f} -> {after:.3f}", flush=True)
+        if not 0 < after < before:
+            raise RuntimeError("Unexpected history contribution after reversing direction")
+        single = capture(mode + "-single", *args, "--taa-stability", "on", "--frames-in-flight", "1")
+        if compare(new, single, mode + "-slots")["changed"]:
+            raise RuntimeError("Velocity history depends on frame slots")
+
+    disabled = capture("disabled", "--taa-anti-ghost", "0")
+    baseline = capture("baseline", "--taa-anti-ghost", "0", "--taa-stability", "off")
+    if compare(disabled, baseline, "disabled")["changed"]:
+        raise RuntimeError("Stability changed history at zero anti-ghosting strength")
+
+    # After an abrupt stop, compare the first stationary frame to a later
+    # frame with the same jitter phase. The object and camera are now still.
+    camera.write_text("EugenixCamera 1 84 3\n0 -.54 .13 2.12 -79 -4 0 1\n"
+                      ".3 -.54 .13 2.12 -76 -4 0 0\n2 -.54 .13 2.12 -76 -4 0 0\n")
+
+    def stopped(tag, mode, frame):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", "--tsr", "67", "--taa-stability", mode)
+        return render(exe, path, variant="-stop-" + tag, options=options,
+                      meshes=4, materials=8, instances=30, frame=frame)
+
+    reference = stopped("settled", "on", 67)
+    before = compare(reference, stopped("old", "off", 19), "stop-old")["mae"]
+    after = compare(reference, stopped("new", "on", 19), "stop-new")["mae"]
+    print(f"TSR stop | distance to settled image {before:.4f} -> {after:.4f}", flush=True)
+    if not 0 < after < before:
+        raise RuntimeError("TSR did not converge faster after a camera stop")
+
+
 def check_drs(exe, folder):
     path = mixed_fixture(folder)
     camera = Path(__file__).parent / "Benchmark" / "GltfExposure.cam"
@@ -1544,6 +1597,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--stability"]:
+            check_stability(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--drs"]:
             check_drs(exe, folder)
             sys.exit(0)

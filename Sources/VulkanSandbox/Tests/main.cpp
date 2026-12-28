@@ -874,6 +874,17 @@ int main(int argc, char** argv)
             TestRunner::viewer.tsrScale = scale;
             continue;
         }
+        if (key == "--taa-stability")
+        {
+            if (!test || test->key != "84" || (value != "on" && value != "off"))
+            {
+                std::cerr << "Use 84 --taa-stability on|off.\n";
+                return 2;
+            }
+            TestRunner::viewer.taa = true;
+            TestRunner::viewer.taaStability = value == "on";
+            continue;
+        }
         if (key == "--taa-sharpness" || key == "--taa-anti-ghost" || key == "--taa-history")
         {
             float number{};

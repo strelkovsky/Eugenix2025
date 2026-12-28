@@ -77,8 +77,8 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
     if (!t.color[write])
     {
         EX_ASSIGN(t.color[write], app.texture(app.extent));
-        // R is signed receiver depth, G is the actual history contribution.
-        EX_ASSIGN(t.depth[write], app.texture(app.extent, VK_FORMAT_R16G16_SFLOAT));
+        // Signed receiver depth, actual history contribution and unjittered display velocity.
+        EX_ASSIGN(t.depth[write], app.texture(app.extent, VK_FORMAT_R16G16B16A16_SFLOAT));
     }
 
     if (exportMotion && !t.displayMotion)
@@ -88,9 +88,16 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
     app.sampleTogether({app.result, motion});
     auto* previous = t.frames ? t.color[read] : app.result;
     auto* previousDepth = t.frames ? t.depth[read] : motion;
+    // After a raster change keep the display history, but trust high-frequency
+    // details less for the first four resolves on the new sampling grid.
+    const auto raster = app.result->extent;
+    const bool changed = raster.width != t.previousRaster.width || raster.height != t.previousRaster.height;
+    constexpr unsigned recovery = 4;
+    const unsigned remaining = !t.frames ? 0 : changed ? recovery : t.transitionFrames;
+    const float transition = float(remaining) / recovery;
     const std::array<vec4, 3> frame{vec4(t.jitter, app.extent.width, app.extent.height),
                                     vec4(float(t.frames), taa.historyWeight, t.previousJitter),
-                                    vec4(taa.antiGhosting, 0, 0, 0)};
+                                    vec4(taa.antiGhosting, float(taa.stability), transition, 0)};
     Inputs inputs{.textures = {app.result, motion, previous, previousDepth}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(frame.data(), sizeof(frame)));
     if (exportMotion)
@@ -109,6 +116,8 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
     else
         app.sampleTogether({t.color[write], t.depth[write]});
     app.result = t.color[write];
+    t.previousRaster = raster;
+    t.transitionFrames = remaining ? remaining - 1 : 0;
     t.previousJitter = t.jitter;
     t.previousVP = rasterVP;
     ++t.frames;

@@ -5,7 +5,7 @@ layout(std140, binding = 0) uniform TemporalFrame
     vec4 jitter; // XY projection shift in render UV, ZW display size in pixels.
     vec4 temporal; // glTF: valid frame count, history cap, previous jitter in UV.
 #ifdef GLTF_TAA
-    vec4 rejection; // X: extra anti-ghosting strength.
+    vec4 rejection; // Strength, temporal stability, raster transition, unused.
 #endif
 };
 layout(binding = 5) uniform sampler2D scene;
@@ -17,7 +17,7 @@ layout(location = 0) out vec4 resolved;
 // glTF presentation composites the sky after TAA. Preserve premultiplied
 // coverage in the HDR target and store signed history depth separately.
 layout(binding = 8) uniform sampler2D previousDepth;
-layout(location = 1) out vec2 depthAndTrust;
+layout(location = 1) out vec4 historyMetadata;
 float coverage;
 float historyTrust = 0.0; // Every early return discards history.
 #endif
@@ -166,6 +166,7 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
 #endif
     float historyAlpha = 0.0;
     float matched = 0.0, previousTrust = 0.0;
+    vec2 previousVelocity = vec2(0);
 #endif
 #ifdef TSR
     value = clipHistory(value, lo, hi);
@@ -197,7 +198,7 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         vec4 old = texelFetch(previous, at, 0);
 #ifdef GLTF_TAA
         float oldAlpha = old.a;
-        vec2 metadata = texelFetch(previousDepth, at, 0).rg;
+        vec4 metadata = texelFetch(previousDepth, at, 0);
         old.a = metadata.x;
 #endif
         // Never apply the stationary jitter exception to a newly uncovered
@@ -222,7 +223,10 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         // Partial silhouette coverage is useful for AA, but is weaker
         // evidence than a sample that actually passed the depth test.
         if (match)
+        {
             matched += w;
+            previousVelocity += w * metadata.zw;
+        }
         previousTrust += w * metadata.y;
         historyAlpha += w * oldAlpha;
 #endif
@@ -311,6 +315,31 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
         float confidence = previousTrust / weight;
         float limit = mix(.55 + .45 * confidence, 1.0, 1.0 - motionRisk);
         float safe = min(trust, limit) * (1.0 - reactive);
+        if (rejection.y > 0.0 && temporal.x > 1.0)
+        {
+            // Only compare velocities from the same layer. Both are measured
+            // in display pixels, so neither jitter nor a DRS step is motion.
+            float support = smoothstep(.15, .85, matched);
+            vec2 prior = previousVelocity / max(matched, .0001);
+            float acceleration = length(motion.xy - prior) / (1.0 + .12 * speedPx);
+            float turn = smoothstep(.35, 2.5, acceleration) * support;
+            float risk = max(disagreement, max(clipping, alphaChange));
+
+            // Keep well-supported stationary detail across Halton phases.
+            // Never lock a changed highlight, a mixed footprint or an alpha edge.
+            float lock = still * support * smoothstep(.55, .88, confidence);
+            lock *= (1.0 - max(turn, rejection.z)) * (1.0 - max(alphaChange, clipping));
+            vec3 excess = abs(history - value) - sigma;
+            lock *= 1.0 - smoothstep(.02, .10, max(excess.x, max(excess.y, excess.z)));
+            safe = mix(safe, trust, lock);
+
+            // A reversal or abrupt stop alone is not a disocclusion. Reduce
+            // stale contributions where the new footprint also disagrees.
+            float contrast = smoothstep(.025, .16, sigma.x);
+            float stale = turn * max(risk, .55 * contrast);
+            float resampled = rejection.z * max(risk, contrast);
+            safe *= 1.0 - max(.8 * stale, .38 * resampled);
+        }
         trust = mix(trust, safe, rejection.x);
     }
     historyTrust = trust;
@@ -346,7 +375,9 @@ void main()
     vec3 rgb = accumulate(pixel, shift, current, motion, depth);
 #ifdef GLTF_TAA
     resolved = vec4(rgb, coverage);
-    depthAndTrust = vec2(depth, historyTrust);
+    // Invalid previous projections must not seed a spurious acceleration.
+    vec2 velocityPx = motion.w < 0.0 ? vec2(0) : clamp(motion.xy, -65504.0, 65504.0);
+    historyMetadata = vec4(depth, historyTrust, velocityPx);
 #else
     resolved = vec4(rgb, depth);
 #endif

@@ -40,6 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
             std::optional<float> gtaoRadius, gtaoStrength, gtaoHistory;
+            bool taaStability = true;
             float taaSharpness = .65f;
             std::optional<float> taaAntiGhosting, taaHistory;
             float intensity = 1.f, yaw{};
@@ -89,6 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
             _drs = options.drs;
             _traceResolution = options.traceResolution;
             _taaWeights = options.taaWeights;
+            _antialiasing.stability = options.taaStability;
             _taaSharpness = options.taaSharpness;
             if (options.taaAntiGhosting)
                 _antialiasing.antiGhosting = *options.taaAntiGhosting;
@@ -555,8 +557,9 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 std::printf("glTF TAA | accumulating | Halton %d | shared SSR velocity %d\n",
                             _antialiasing.targets.reconstruct ? 16 : 8, int(_ibl && _ssr));
-                std::printf("glTF TAA settings | sharpness %.3f | anti-ghost %.3f | history %.3f | weights %d\n",
-                            _taaSharpness, _antialiasing.antiGhosting, _antialiasing.historyWeight, int(_taaWeights));
+                std::printf("glTF TAA settings | sharpness %.3f | anti-ghost %.3f | history %.3f | weights %d | stability %d\n",
+                            _taaSharpness, _antialiasing.antiGhosting, _antialiasing.historyWeight, int(_taaWeights),
+                            int(_antialiasing.stability));
             }
             if (_reflections.targets.frames == 1)
                 std::printf("glTF temporal SSR | history reset | camera cut %d\n", int(_cameraCut));
@@ -1221,6 +1224,9 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("TAA anti-ghosting", &_antialiasing.antiGhosting, 0.f, 1.f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::Checkbox("Temporal stability", &_antialiasing.stability);
+                    if (ImGui::IsItemHovered())
+                        ImGui::SetTooltip("Use velocity history and adapt to raster changes. Strength follows anti-ghosting.");
                     ImGui::SliderFloat("TAA sharpening", &_taaSharpness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::Checkbox("Show TAA weights", &_taaWeights);
                     if (ImGui::IsItemHovered())

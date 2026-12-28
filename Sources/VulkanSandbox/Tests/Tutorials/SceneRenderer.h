@@ -268,6 +268,7 @@ namespace Eugenix::Vulkan::Tutorial
             MotionStream transforms;
             float historyWeight = .95f;
             float antiGhosting = .85f;
+            bool stability = true;
             bool dynamicResolution{};
             struct Key
             {
@@ -289,6 +290,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::array<Texture*, 2> color{}, depth{};
                 Texture *motion{}, *displayMotion{};
                 bool reconstruct{};
+                VkExtent2D previousRaster{};
+                unsigned transitionFrames{};
                 mat4 previousVP{0.f};
                 vec2 jitter{}, previousJitter{};
                 std::optional<Key> key;
