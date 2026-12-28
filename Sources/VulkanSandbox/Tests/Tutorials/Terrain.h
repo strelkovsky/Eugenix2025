@@ -8,7 +8,8 @@ namespace Eugenix::Vulkan::Tutorial
     {
         fs::path file;
         float height = 1.f;
-        bool showLod{};
+        bool showLod{}, clearing{};
+        HeightField::Shading shading;
         uint32_t mesh = UINT32_MAX;
         size_t material{};
         std::vector<HeightField::Chunk> chunks;
@@ -49,8 +50,16 @@ namespace Eugenix::Vulkan::Tutorial
                        mix(at(x, y + 1), at(x + 1, y + 1), p.x - x), p.y - y) - .5f;
         }
 
+        // The grass uses triangle centres, the material samples at texel centres.
+        float coverage(vec2 p) const
+        {
+            float mask = file.empty() ? smoothstep(.11f, .21f, trail(p)) : 1.f;
+            return clearing ? mask * smoothstep(.28f, .41f, length(p)) : mask;
+        }
+
         Result<Geometry::MeshData> build(bool subject)
         {
+            clearing = subject;
             Assets::ImageData image;
             if (!file.empty())
             {
@@ -90,10 +99,7 @@ namespace Eugenix::Vulkan::Tutorial
 
                 const auto center = (p + q + r) / 3.f;
                 const vec2 xz(center.x, center.z);
-                float cover = file.empty() ? smoothstep(.11f, .21f, trail(xz)) : 1.f;
-                if (subject)
-                    cover *= smoothstep(.28f, .41f, length(xz));
-                field->planes.emplace_back(p.y, -normal.x * scale * scale, -normal.z * scale * scale, cover);
+                field->planes.emplace_back(p.y, -normal.x * scale * scale, -normal.z * scale * scale, coverage(xz));
             };
             for (uint32_t z = 0; z < n; ++z)
                 for (uint32_t x = 0; x < n; ++x)
@@ -107,10 +113,15 @@ namespace Eugenix::Vulkan::Tutorial
             return data;
         }
 
-        static float noise(vec2 p)
+        static float noise(vec2 p, glm::ivec2 period = glm::ivec2(0))
         {
-            const auto corner = [](int x, int z)
+            const auto corner = [period](int x, int z)
             {
+                if (period.x)
+                {
+                    x = (x % period.x + period.x) % period.x;
+                    z = (z % period.y + period.y) % period.y;
+                }
                 const auto bits = GrassPatch::scatter(uint32_t(x) * 65537u + uint32_t(z));
                 return float(bits >> 8) * (1.f / 16777216.f) - .5f;
             };
@@ -118,6 +129,64 @@ namespace Eugenix::Vulkan::Tutorial
             const auto f = smoothstep(vec2(0), vec2(1), fract(p));
             return mix(mix(corner(x, z), corner(x + 1, z), f.x),
                        mix(corner(x, z + 1), corner(x + 1, z + 1), f.x), f.y);
+        }
+
+        enum class Layer { Turf, Soil, Rock };
+
+        // Pack two signed bump slopes, colour variation and roughness into one
+        // linear sample per projection. Wrap both the noise and finite differences.
+        static Imaging::ImageData tile(Layer layer)
+        {
+            constexpr int size = 256;
+            std::vector<vec3> samples(size * size);
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                {
+                    const vec2 p = (vec2(x, y) + .5f) / float(size);
+                    const auto band = [&](int u, int v, vec2 offset = vec2(0))
+                    {
+                        return noise(p * vec2(u, v) + offset, {u, v});
+                    };
+                    const float coarse = band(5, 5);
+                    const float grit = band(59, 59);
+                    const float grain = float(GrassPatch::scatter(y * size + x) & 255u) / 255.f - .5f;
+                    auto& s = samples[y * size + x];
+                    if (layer == Layer::Turf)
+                    {
+                        const float blades = band(104, 35, vec2(3.f * coarse, 0));
+                        const float clumps = band(23, 21) + .55f * coarse;
+                        s = {.46f * blades + .20f * grain + .38f * clumps,
+                             .50f + .47f * blades + .30f * grain + .51f * clumps, .88f - .12f * clumps};
+                    }
+                    else if (layer == Layer::Soil)
+                    {
+                        const float pebbles = smoothstep(.16f, .40f, grit + .12f * grain);
+                        const float dust = band(15, 17) + .6f * coarse;
+                        s = {.44f * pebbles + .22f * grain + .18f * dust,
+                             .42f + .29f * pebbles + .23f * grain + .45f * dust, .84f - .19f * pebbles};
+                    }
+                    else
+                    {
+                        const float strata = band(6, 19, vec2(coarse, coarse * 1.6f)) + .15f * grit;
+                        const float seam = 1.f - smoothstep(.012f, .085f, std::abs(strata));
+                        const float ridge = band(18, 12) + .45f * grit;
+                        s = {1.15f * ridge - .52f * seam + .25f * grain + .8f * strata,
+                             .56f + .46f * ridge + .29f * strata + .17f * grain - .31f * seam,
+                             .68f - .21f * ridge + .16f * seam};
+                    }
+                }
+            const auto h = [&](int x, int y)
+            {
+                return samples[((y + size) % size) * size + (x + size) % size].x;
+            };
+            return Imaging::GenerateRgba8<size>([&](int x, int y)
+            {
+                const auto& s = samples[y * size + x];
+                const vec2 slope(h(x - 1, y) - h(x + 1, y), h(x, y - 1) - h(x, y + 1));
+                return Imaging::Rgba8{Imaging::Unorm8(128.5f / 255.f + .25f * slope.x),
+                                      Imaging::Unorm8(128.5f / 255.f + .25f * slope.y),
+                                      Imaging::Unorm8(s.y), Imaging::Unorm8(s.z)};
+            });
         }
 
         SceneRenderer::Ground surface() const
@@ -142,7 +211,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto color = mix(soil, stone, rock);
                 // Only small-scale relief belongs in the normal map. Large slopes come from the mesh.
                 bumps[y * size + x] = (.4f * grain + .9f * gravel + rock * (2.f * strata - .6f * cracks)) / size;
-                return Imaging::Opaque(color * (1.f + .22f * grain + .27f * gravel + .24f * mottling));
+                auto pixel = Imaging::Opaque(color * (1.f + .22f * grain + .27f * gravel + .24f * mottling));
+                pixel[3] = Imaging::Unorm8(coverage(p)); // Opaque terrain keeps its vegetation mask in linear alpha.
+                return pixel;
             });
             maps.normal = Imaging::CreateNormalMap<size>([&](float u, float v)
             {
@@ -150,6 +221,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const int y = std::clamp(int(v * size), 0, size - 1);
                 return bumps[y * size + x];
             }, [](float, float) -> uint8_t { return 255; });
+            maps.turf = tile(Layer::Turf);
+            maps.soil = tile(Layer::Soil);
+            maps.rock = tile(Layer::Rock);
             return maps;
         }
 

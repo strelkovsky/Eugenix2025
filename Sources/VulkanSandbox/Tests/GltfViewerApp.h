@@ -330,7 +330,14 @@ namespace Eugenix::Vulkan::Tutorial
                 ground = _terrain->surface();
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr,
                                         _grass ? &*_grass : nullptr, ground ? &*ground : nullptr));
-            _scene.showGroundLod = _terrain && _terrain->showLod;
+            if (_terrain)
+            {
+                _scene.showGroundLod = _terrain->showLod;
+                _scene.groundShading = _terrain->shading;
+                const auto& shading = _scene.groundShading;
+                std::printf("glTF terrain material | %s | tiles %.2f | sharpness %.1f | strength %.2f\n",
+                            shading.names[shading.mode], shading.frequency, shading.sharpness, shading.strength);
+            }
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
                 EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
@@ -1405,6 +1412,17 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto& levels = stats.groundLevels;
                     ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
                                 levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);
+                    auto& shading = _scene.groundShading;
+                    ImGui::Combo("Ground material", &shading.mode, shading.names.data(), int(shading.names.size()));
+                    if (shading.mode != 0)
+                    {
+                        ImGui::SliderFloat("Tiles per unit", &shading.frequency, .25f, 6.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        if (shading.mode != 1)
+                            ImGui::SliderFloat("Projection sharpness", &shading.sharpness, 1.f, 12.f, "%.1f",
+                                               ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Ground normal strength", &shading.strength, 0.f, 2.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                    }
                     ImGui::Checkbox("Terrain LOD view", &_scene.showGroundLod);
                     if (_scene.showGroundLod)
                         ImGui::TextDisabled("Green 0   Amber 1   Blue 2");

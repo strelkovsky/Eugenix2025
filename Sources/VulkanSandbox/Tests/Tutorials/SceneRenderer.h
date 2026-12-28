@@ -94,8 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
+            vec4 ground; // Extra glTF material parameters after the shared Frame prefix.
         };
-        static_assert(offsetof(Params, specularAA) == 204 && sizeof(Params) == 768);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 784);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -418,6 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
             size_t material;
             std::span<const HeightField::Chunk> chunks;
             Imaging::ImageData albedo, normal;
+            Imaging::ImageData turf, soil, rock;
         };
 
         Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
@@ -552,7 +554,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(renderClouds(app, *environment, view, sun, project));
             }
             EX_TRY(scene.update());
-            if (scene.showGroundLod != scene.submittedGroundLod || scene.grass != scene.submittedGrass ||
+            if (scene.groundShading != scene.submittedGroundShading ||
+                scene.showGroundLod != scene.submittedGroundLod || scene.grass != scene.submittedGrass ||
                 (!scene.wind.sameField(scene.submittedWind) && (scene.wind.active() || scene.submittedWind.active())))
                 app._cameraCut = true; // Discontinuous change of shading or geometry.
             auto& state = scene.stats;
@@ -650,6 +653,7 @@ namespace Eugenix::Vulkan::Tutorial
             scene.submittedWind = scene.wind;
             scene.submittedGrass = scene.grass;
             scene.submittedGroundLod = scene.showGroundLod;
+            scene.submittedGroundShading = scene.groundShading;
             return {};
         }
 
@@ -972,6 +976,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 applyWeather(p, false);
                 leaves.apply(p);
+                p.ground = instances->groundShading.parameters();
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);

@@ -601,6 +601,21 @@ int main(int argc, char** argv)
             (thickness ? leaf.thickness : leaf.transmission) = number;
             continue;
         }
+        if (key == "--terrain-material")
+        {
+            auto& terrain = TestRunner::viewer.terrain;
+            if (!terrain)
+                terrain.emplace();
+            auto& shading = terrain->shading;
+            const auto mode = std::ranges::find(shading.names, value);
+            if (!test || test->key != "84" || mode == shading.names.end())
+            {
+                std::cerr << "Use 84 --terrain-material baked|planar|triplanar|weights.\n";
+                return 2;
+            }
+            shading.mode = int(mode - shading.names.begin());
+            continue;
+        }
         if (key == "--terrain-height" || key == "--grass-slope")
         {
             const float limit = key == "--terrain-height" ? 2.f : 80.f;

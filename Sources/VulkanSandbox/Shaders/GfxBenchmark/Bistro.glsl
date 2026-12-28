@@ -42,6 +42,9 @@ layout(std140, binding = 0) uniform Frame
     vec4 clouds; // Coverage, XZ wind displacement (m), extinction per metre.
     vec4 wind; // Direction XZ, amplitude, seconds.
     vec4 shafts; // Strength (zero disables shafts), light-space centre XY and map span (m).
+#ifdef GLTF_MATERIAL
+    vec4 terrainMaterial; // Projection mode, tiles per unit, axis exponent and normal strength.
+#endif
 };
 
 // The left square is the original full-scene map. The two half-size tiles

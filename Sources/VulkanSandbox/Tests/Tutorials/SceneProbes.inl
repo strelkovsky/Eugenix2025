@@ -15,7 +15,8 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
                        env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights,
-                       scene.localShadowWeight(), scene.emission.parameters(), weather.wetness, leaves.settings()};
+                       scene.localShadowWeight(), scene.emission.parameters(), weather.wetness, leaves.settings(),
+                       scene.groundShading.parameters()};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -52,6 +53,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.probeFrame = env.frame(ProbeMode::Global);
     p.specularAA = float(specularAA);
     p.lamps = scene.packedLights;
+    p.ground = scene.groundShading.parameters();
     p.wind = scene.emission.parameters();
     applyWeather(p, true);
     leaves.apply(p);

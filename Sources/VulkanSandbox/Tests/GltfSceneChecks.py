@@ -1498,6 +1498,26 @@ def check_terrain(exe, folder):
                gpu_expected=coarse)
     if delta(fine, low, "flat")["mae"] > .05:
         raise RuntimeError("Simplifying a flat field changed its shading or coverage")
+    # A horizontal plane has exactly one projection. The difference must appear
+    # only when side projections start contributing on steep sections.
+    plane = shot("planar-flat", *flat, "--terrain-material", "planar", source=None, grass=False, view=overview)
+    if delta(fine, plane, "flat-projection")["mae"] > .01:
+        raise RuntimeError("Triplanar projection changed horizontal terrain")
+
+    cliff = image("cliff", 2, 6, [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0])
+
+    def material(mode, *args):
+        return shot("cliff-" + mode + "".join(args), "--terrain-material", mode, "--terrain-height", "1.5",
+                    *args, source=cliff, grass=False, view=overview, expected=(f"glTF terrain material | {mode} |",))
+
+    steep = material("triplanar")
+    for mode in ("planar", "baked", "weights"):
+        if delta(steep, material(mode), mode)["changed"] < 1000:
+            raise RuntimeError(f"No visible change on cliff with {mode} material")
+    if delta(steep, material("triplanar", "--no-bindless"), "descriptors")["mae"] > .01:
+        raise RuntimeError("Terrain material differs between descriptor paths")
+    render(exe, path, "Use 84 --terrain-material", options=("--terrain-material", "unknown"))
+
     shot("far", "--lod-pixels", "64", source=None, grass=False, view=overview, gpu_expected=coarse)
     shot("mixed", "--terrain-lod-view", "--lod-pixels", "1", source=None, grass=False, view=overview)
     overlay = shot("overlay", *flat, "--terrain-lod-view", "--hiz", "--lod-smooth", source=None,

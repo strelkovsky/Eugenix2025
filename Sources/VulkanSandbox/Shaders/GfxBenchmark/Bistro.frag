@@ -108,6 +108,9 @@ layout(binding = 11) uniform sampler2D lampAtlas;
 #include "BistroWet.glsl"
 #include "BistroParallax.glsl"
 #include "BistroWindows.glsl"
+#ifdef GLTF_MATERIAL
+#include "BistroGltfTerrain.glsl"
+#endif
 
 vec3 decodeMapped(mat3 frame, vec3 texel, bool bc5)
 {
@@ -267,35 +270,57 @@ void main()
 
     float normalVariance, reliefVisibility;
     vec2 st;
-    vec3 n = mappedNormal(g, v, bc5, thickness, st, normalVariance, reliefVisibility);
-    vec2 packedRM = texture(properties, uv, max(0.0, mipBias)).gb;
-    vec2 dxUV = dFdx(uv), dyUV = dFdy(uv);
-    if (any(notEqual(st, uv)))
+    vec3 n;
+    vec2 packedRM;
+#ifdef GLTF_MATERIAL
+    vec3 emissive = vec3(0);
+    float materialAO = 1.0;
+    vec3 groundWeights = vec3(0);
+    bool terrain = (gltf.flags.y & 8u) != 0u;
+    if (terrain)
     {
-        // Original gradients keep the mip stable across ray intersections.
-        // Preserve the original alpha for exact agreement with the depth pass.
-        float bias = exp2(mipBias);
-        base.rgb = textureGrad(albedo, st, dxUV * bias, dyUV * bias).rgb;
-        float propertyBias = max(1.0, bias);
-        packedRM = textureGrad(properties, st, dxUV * propertyBias, dyUV * propertyBias).gb;
+        reliefVisibility = 1.0;
+        normalVariance = 0.0;
+        packedRM = vec2(1, 0);
+        if (terrainMaterial.x == 0.0)
+            n = mappedNormal(g, v, bc5, 0.0, st, normalVariance, reliefVisibility);
+        else
+            n = groundSurface(g, base, packedRM.x, groundWeights);
+        base.a = 1.0;
+    }
+    else
+#endif
+    {
+        n = mappedNormal(g, v, bc5, thickness, st, normalVariance, reliefVisibility);
+        packedRM = texture(properties, uv, max(0.0, mipBias)).gb;
+        vec2 dxUV = dFdx(uv), dyUV = dFdy(uv);
+        if (any(notEqual(st, uv)))
+        {
+            // Original gradients keep the mip stable across ray intersections.
+            // Preserve the original alpha for exact agreement with the depth pass.
+            float bias = exp2(mipBias);
+            base.rgb = textureGrad(albedo, st, dxUV * bias, dyUV * bias).rgb;
+            float propertyBias = max(1.0, bias);
+            packedRM = textureGrad(properties, st, dxUV * propertyBias, dyUV * propertyBias).gb;
+        }
+#ifdef GLTF_MATERIAL
+        if (thickness > 0.0)
+        {
+            float bias = exp2(mipBias);
+            emissive = textureGrad(emission, st, dxUV * bias, dyUV * bias).rgb;
+            materialAO = textureGrad(occlusion, st, dxUV, dyUV).r;
+        }
+        else
+        {
+            emissive = texture(emission, uv, mipBias).rgb;
+            materialAO = texture(occlusion, uv).r;
+        }
+        emissive *= gltf.emissionCutoff.rgb;
+#endif
     }
 #ifdef GLTF_MATERIAL
     base.rgb *= gltf.baseColor.rgb;
     packedRM *= gltf.surface.xy;
-    vec3 emissive;
-    float materialAO;
-    if (thickness > 0.0)
-    {
-        float bias = exp2(mipBias);
-        emissive = textureGrad(emission, st, dxUV * bias, dyUV * bias).rgb;
-        materialAO = textureGrad(occlusion, st, dxUV, dyUV).r;
-    }
-    else
-    {
-        emissive = texture(emission, uv, mipBias).rgb;
-        materialAO = texture(occlusion, uv).r;
-    }
-    emissive *= gltf.emissionCutoff.rgb;
 #endif
     vec2 rm = mix(vec2(.72, 0), packedRM, float(flags.w > 0.0));
     if (usePBR())
@@ -392,6 +417,18 @@ void main()
 #endif
 #ifdef GLTF_CONTACT
         directSun.rgb *= .35;
+#endif
+    }
+    if (terrain && terrainMaterial.x == 3.0)
+    {
+        // Grass, exposed earth and rock. Keep optional lighting passes from
+        // colouring the diagnostic weights a second time.
+        radiance.rgb = mat3(vec3(.035, .72, .12), vec3(.96, .29, .034), vec3(.08, .30, .98)) * groundWeights;
+#ifdef GLTF_GTAO
+        diffuseIndirect.rgb = vec3(0);
+#endif
+#ifdef GLTF_CONTACT
+        directSun.rgb = vec3(0);
 #endif
     }
     if (lodMask >= 128)

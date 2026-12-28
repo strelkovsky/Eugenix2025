@@ -33,6 +33,7 @@ layout(location = 1) in vec3 normal;
 layout(location = 0) out vec3 world;
 layout(location = 1) out vec3 geometric;
 layout(location = 2) out vec2 uv;
+layout(location = 9) out vec4 groundFrame;
 #endif
 
 vec3 terrainNormal(float encoded)
@@ -84,6 +85,7 @@ void main()
     if (morph)
         n = mat3(terrainNormal(normal.x), terrainNormal(normal.y), terrainNormal(normal.z)) *
             terrainWeights(t.bend.x);
+    groundFrame = vec4(n, local.y);
     vec3 transformed = mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * n;
     geometric = morph ? transformed : normalize(transformed);
     if (bending)

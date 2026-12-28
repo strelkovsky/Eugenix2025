@@ -104,7 +104,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* detail = relief && materials.size() == relief->material ? relief : nullptr;
             const auto* normal = detail && !detail->normal.pixels.empty() ? &detail->normal : nullptr;
             const auto* color = detail && !detail->albedo.pixels.empty() ? &detail->albedo : nullptr;
-            if (ground && materials.size() == ground->material)
+            const bool terrain = ground && materials.size() == ground->material;
+            if (terrain)
             {
                 color = &ground->albedo;
                 normal = &ground->normal;
@@ -115,15 +116,28 @@ namespace Eugenix::Vulkan::Tutorial
             auto properties = m.metallicRoughness;
             if (detail && !properties.image)
                 properties.repeat = m.baseColor.repeat;
-            EX_ASSIGN(target.properties, texture(properties, Encoding::Linear, detail ? &detail->properties : nullptr));
-            EX_ASSIGN(target.emission, texture(m.emission, Encoding::SRGB));
-            EX_ASSIGN(target.occlusion, texture(m.occlusion, Encoding::Linear));
+            if (terrain)
+            {
+                // Three linear, repeating layers occupy otherwise unused glTF slots.
+                // Base colour and normals stay clamped for the original baked mode.
+                EX_ASSIGN(target.properties, texture(properties, Encoding::Linear, &ground->turf));
+                EX_ASSIGN(target.emission, texture(m.emission, Encoding::Linear, &ground->soil));
+                EX_ASSIGN(target.occlusion, texture(m.occlusion, Encoding::Linear, &ground->rock));
+            }
+            else
+            {
+                EX_ASSIGN(target.properties, texture(properties, Encoding::Linear, detail ? &detail->properties : nullptr));
+                EX_ASSIGN(target.emission, texture(m.emission, Encoding::SRGB));
+                EX_ASSIGN(target.occlusion, texture(m.occlusion, Encoding::Linear));
+            }
             target.doubleSided = m.doubleSided;
             target.factors.baseColor = m.color;
             target.factors.emissionCutoff = vec4(m.emissive, m.cutoff);
             target.factors.surface = {m.roughness, m.metallic, m.normalScale, m.occlusionStrength};
             target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
                                     uint32_t(m.blend), uint32_t(materials.size() - 1)};
+            if (terrain)
+                target.factors.flags.y |= 8u;
         }
 
         InstancedScene scene;

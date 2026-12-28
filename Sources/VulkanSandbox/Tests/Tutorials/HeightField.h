@@ -11,6 +11,17 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr float extent = 2.f;
         static constexpr float scale = cells / (2.f * extent);
 
+        struct Shading
+        {
+            // Order matches the terrain material modes in BistroGltfTerrain.glsl.
+            static constexpr std::array names{"baked", "planar", "triplanar", "weights"};
+            int mode = 2;
+            float frequency = 1.8f, sharpness = 4.f, strength = 1.f;
+
+            vec4 parameters() const { return {float(mode), frequency, sharpness, strength}; }
+            bool operator==(const Shading&) const = default;
+        };
+
         static constexpr uint32_t chunkSide = 16;
         static constexpr uint32_t across = cells / chunkSide;
         static constexpr uint32_t chunkCount = across * across;
