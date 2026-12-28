@@ -25,6 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::Bloom::Settings bloom;
+            Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
             bool traceExposure{};
             bool volumetrics{};
@@ -60,6 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
             _room = options.probeRoom;
             _meter.settings = options.exposure;
             _bloom.settings = options.bloom;
+            _dof.settings = options.dof;
             _grade = options.grade;
             _traceExposure = options.traceExposure;
             _volumetrics = options.volumetrics;
@@ -243,6 +245,7 @@ namespace Eugenix::Vulkan::Tutorial
             _contact.targets = {};
             _volume.targets = {};
             _bloom.targets = {};
+            _dof.targets = {};
             _environment.clouds.layer = nullptr;
             _atlas = nullptr;
             return {};
@@ -277,6 +280,18 @@ namespace Eugenix::Vulkan::Tutorial
 
         void sampleResources(ResourceCatalog& list) override
         {
+            const auto& focus = _dof.targets;
+            if (focus.resolved)
+            {
+                list.add("glTF focus depth", focus.camera);
+                list.add("glTF focus resolve", focus.resolved);
+                if (focus.packed)
+                {
+                    list.add("glTF focus HDR and CoC", focus.packed);
+                    list.add("glTF near bokeh", focus.nearLayer);
+                    list.add("glTF far bokeh", focus.farLayer);
+                }
+            }
             if (_gradeLut)
                 list.add("glTF color grading LUT", _gradeLut);
             const auto& targets = _bloom.targets;
@@ -430,8 +445,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _spinning = _selected;
             }
 
-            const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, 100.f);
+            const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
             const auto camera = _camera.CalculateViewMatrix();
+            // The imported model is fitted around the origin. Focus distances are axial, not radial.
+            _dof.focus = _dof.settings.follow ? std::clamp(-camera[3].z, .1f, cameraFar) : _dof.settings.distance;
             const SceneView view{.stableVP = projection * camera,
                                  .eye = _camera.getCameraPosition(),
                                  .focalPixels = .5f * height() * std::abs(projection[1][1]),
@@ -473,7 +490,8 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(_renderer.forward(*this, _scene, view, lighting, _csm ? _atlas : _shadow, _draws,
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
                                      _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr,
-                                     _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr));
+                                     _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr,
+                                     sceneView() && _dof.active() ? &_dof : nullptr));
             if (_ibl && _showSky)
                 _skyRay = rotate(mat4(1), _environment.rotation(), vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             const auto& clouds = _environment.clouds;
@@ -628,7 +646,7 @@ namespace Eugenix::Vulkan::Tutorial
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
             }
-            return prepareDisplay();
+            return prepareDisplay(view.focalPixels);
         }
 
         bool contactView() const { return _contacts && _contact.show; }
@@ -643,14 +661,16 @@ namespace Eugenix::Vulkan::Tutorial
                    !(_taa && _taaWeights) && !(_csm && _csmView);
         }
 
-        Result<> prepareDisplay()
+        bool focusView() const { return _dof.settings.enabled && _dof.settings.visualize; }
+
+        Result<> prepareDisplay(float focalPixels)
         {
             auto& push = _displayPush;
             auto& inputs = _displayInputs;
             push = {};
             push.params.x = _exposure;
             inputs = {.textures = {result}};
-            const bool automatic = _meter.settings.automatic && sceneView();
+            const bool automatic = _meter.settings.automatic && sceneView() && !focusView();
             if (_cameraCut || (!automatic && _meter.valid))
                 _meter.reset();
             if (maskView())
@@ -698,6 +718,20 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!sceneView())
                 return {};
+
+            if (_dof.active())
+            {
+                if (!_dof.targets.resolved)
+                    std::printf("glTF DOF | focus %.3f | pupil %.1f | radius %.1f | hex %d | CoC %d\n",
+                                _dof.focus, _dof.settings.pupil, _dof.settings.radius,
+                                int(_dof.settings.hexagonal), int(focusView()));
+                EX_TRY(SceneRenderer::resolveFocus(*this, _dof, inputs, push, focalPixels, _reflections.nearPlane, cameraFar));
+                if (focusView())
+                {
+                    push.mode.y = 1;
+                    return {};
+                }
+            }
 
             const auto& bloom = _bloom.settings;
             const bool preview = bloom.enabled && bloom.preview;
@@ -1225,7 +1259,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (meter.automatic)
                 {
-                    if (!sceneView())
+                    if (!sceneView() || focusView())
                         ImGui::TextDisabled("Meter paused in diagnostic views");
                     else if (_meter.reading)
                     {
@@ -1242,12 +1276,33 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else
                     ImGui::SliderFloat("Exposure", &_exposure, .2f, 3.f);
+                auto& dof = _dof.settings;
+                ImGui::Checkbox("Depth of field", &dof.enabled);
+                if (dof.enabled && ImGui::TreeNode("Focus and bokeh"))
+                {
+                    if (!sceneView())
+                        ImGui::TextDisabled("Depth of field paused in diagnostic views");
+                    if (ImGui::Checkbox("Follow scene center", &dof.follow) && !dof.follow)
+                        dof.distance = _dof.focus;
+                    if (dof.follow)
+                        ImGui::TextDisabled("Focus %.2f scene units", _dof.focus);
+                    else
+                        ImGui::SliderFloat("Focus distance", &dof.distance, .1f, cameraFar, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_Logarithmic);
+                    dof.lensControls();
+                    if (ImGui::Button("Reset focus"))
+                    {
+                        dof = SceneRenderer::DepthOfField::defaults;
+                        dof.enabled = true;
+                    }
+                    ImGui::TreePop();
+                }
                 auto& bloom = _bloom.settings;
                 ImGui::Checkbox("HDR bloom", &bloom.enabled);
                 if (bloom.enabled && ImGui::TreeNode("Bloom settings"))
                 {
                     constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
-                    if (!sceneView())
+                    if (!sceneView() || focusView())
                         ImGui::TextDisabled("Bloom paused in diagnostic views");
                     ImGui::SliderFloat("Bloom strength", &bloom.strength, 0.f, .5f, "%.3f", clamp);
                     ImGui::SliderFloat("Threshold", &bloom.threshold, 0.f, 8.f, "%.2f", clamp);
@@ -1265,7 +1320,7 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::BeginDisabled(!_canGrade);
                 _grade.controls("Color grading");
                 ImGui::EndDisabled();
-                if (_grade.enabled && (!sceneView() || (bloom.enabled && bloom.preview)))
+                if (_grade.enabled && (!sceneView() || focusView() || (bloom.enabled && bloom.preview)))
                     ImGui::TextDisabled("Color grading paused in diagnostic views");
                 if (ImGui::Button("Reset camera"))
                 {
@@ -1309,6 +1364,7 @@ namespace Eugenix::Vulkan::Tutorial
         SceneRenderer::Environment _environment;
         SceneRenderer::Exposure _meter;
         SceneRenderer::Bloom _bloom;
+        SceneRenderer::DepthOfField _dof;
         Bistro::ColorGrading _grade;
         Texture* _gradeLut{};
         bool _canGrade{};
@@ -1336,7 +1392,7 @@ namespace Eugenix::Vulkan::Tutorial
         SceneDrawStats _draws;
         Texture* _shadow{}, *_atlas{};
         size_t _treeSize{}, _objectCount{}, _images{}, _selected{};
-        static constexpr float verticalFov = 42.f;
+        static constexpr float verticalFov = 42.f, cameraFar = 100.f;
         vec3 _extents{};
         Camera _camera;
         float _azimuth = 125.f, _elevation = .72f, _exposure = 1.f;

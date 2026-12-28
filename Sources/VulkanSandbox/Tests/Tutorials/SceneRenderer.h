@@ -2,6 +2,7 @@
 
 #include "StaticScene.h"
 #include "../GfxBenchmark/ColorGrading.h"
+#include "../GfxBenchmark/DepthOfField.h"
 #include "TemporalJitter.h"
 #include "Engine/Math/Cubemap.h"
 #include <bit>
@@ -113,6 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneExposure.inl"
 #include "SceneBloom.inl"
 #include "SceneGrading.inl"
+#include "SceneDepthOfField.inl"
 
         static bool supportsDepthPyramid(const RasterLesson& app)
         {
@@ -345,7 +347,8 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
                          ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr, AmbientOcclusion* ao = nullptr,
-                         ContactShadows* contacts = nullptr, VolumetricLighting* volume = nullptr)
+                         ContactShadows* contacts = nullptr, VolumetricLighting* volume = nullptr,
+                         DepthOfField* dof = nullptr)
         {
             stats = {};
             if (volume && volume->debug())
@@ -462,7 +465,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (isShadow(pass))
                     shadow.params = p;
                 return drawInstances(app, scene, view, lightingMap, stats, pass, tile);
-            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume));
+            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume, dof));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -695,7 +698,7 @@ namespace Eugenix::Vulkan::Tutorial
                                Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
                                TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
                                AmbientOcclusion* ao = nullptr, ContactShadows* contacts = nullptr,
-                               VolumetricLighting* volume = nullptr)
+                               VolumetricLighting* volume = nullptr, DepthOfField* dof = nullptr)
         {
             Params p{};
             p.vp = rasterVP ? *rasterVP : view.stableVP;
@@ -839,6 +842,19 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareVolume(app, *volume, sharedDepth));
                 if (!sharedDepth)
                     depth = volume->targets.depth;
+            }
+
+            if (dof && dof->active())
+            {
+                // Default depth/stencil has no sampled usage. Reuse an existing D32 target whenever possible.
+                auto& t = dof->targets;
+                if (depth == app.depth)
+                {
+                    if (!t.depth)
+                        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+                    depth = t.depth;
+                }
+                t.camera = depth;
             }
 
             // One raster-to-raster velocity and node stream for all temporal consumers.

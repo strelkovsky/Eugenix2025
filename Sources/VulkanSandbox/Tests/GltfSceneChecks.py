@@ -1257,6 +1257,44 @@ def check_grading(exe, folder):
     print("Neutral LUT, strength, presets, metering and grading bypass passed", flush=True)
 
 
+def check_focus(exe, folder):
+    path = folder / "mixed.gltf"
+    camera = Path(__file__).parent / "Benchmark" / "GltfFocus.cam"
+
+    def capture(tag, *args, meter=None, expected=()):
+        options = ("--fps", "60", "--camera-play", camera, "--probe-room", *args)
+        return render(exe, path, variant="-focus-" + tag, options=options, expected=expected,
+                      meshes=4, materials=8, instances=30, meter=meter)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"focus-{name}.png", 0, 15)["changed"]
+
+    opts = ("--physical-sky", "--taa", "--lens-effects", "--exposure-trace", "--grade", "cinema")
+    lens = ("--dof-pupil", "74", "--dof-radius", "18", "--bokeh-boost", "1.2")
+    before, after = [], []
+    base = capture("off", *opts, meter=before)
+    if changes(base, capture("zero", *opts, "--dof-pupil", "0"), "zero"):
+        raise RuntimeError("Zero aperture did not bypass depth of field")
+    sharp = capture("subject", *opts, *lens, "--focus-distance", "1.75", meter=after,
+                    expected=("glTF DOF | focus 1.750",))
+    if not before or before != after:
+        raise RuntimeError("Focus changed the exposure meter")
+    back = capture("back", *opts, *lens, "--focus-distance", "3.2")
+    hexagon = capture("hex", *opts, *lens, "--focus-distance", "1.75", "--bokeh-hex")
+    if changes(base, sharp, "blur") < 1000 or changes(sharp, back, "focus") < 1000:
+        raise RuntimeError("Missing depth of field or focus response")
+    if changes(sharp, hexagon, "aperture") < 100:
+        raise RuntimeError("Aperture shape did not change bokeh")
+    paused = []
+    coc = capture("coc", *opts, *lens, "--dof-view", meter=paused)
+    raw = capture("raw", "--physical-sky", "--taa", *lens, "--dof-view")
+    if paused or changes(coc, raw, "coc"):
+        raise RuntimeError("Exposure, glow or grading changed the CoC diagnostic")
+    if changes(capture("simple", "--dof"), capture("fixed", "--focus-distance", "3.2"), "simple") < 1000:
+        raise RuntimeError("Missing focus response without shared depth")
+    print("Depth of field, aperture shape, metering, CoC and independent depth passed", flush=True)
+
+
 def check_volume(exe, folder):
     path = folder / "mixed.gltf"
     camera = probe_camera(folder)
@@ -1360,6 +1398,7 @@ if __name__ == "__main__":
         check_exposure(exe, folder)
         check_bloom(exe, folder)
         check_grading(exe, folder)
+        check_focus(exe, folder)
         check_bindless(exe, folder)
         check_occlusion(exe, folder)
         check_lod(exe, folder)

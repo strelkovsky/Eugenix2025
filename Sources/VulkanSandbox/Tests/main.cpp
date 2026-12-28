@@ -405,6 +405,7 @@ int main(int argc, char** argv)
             key == "--physical-sky" || key == "--sky-no-disc" ||
             key == "--auto-exposure" || key == "--exposure-trace" ||
             key == "--bloom" || key == "--lens-effects" || key == "--bloom-view" ||
+            key == "--dof" || key == "--dof-view" || key == "--bokeh-hex" ||
             key == "--clouds" || key == "--cloud-no-shadows" ||
             key == "--ibl" || key == "--ibl-no-sky" || key == "--probe-room" || key == "--ssr" || key == "--ssr-view" ||
             key == "--ssr-spatial" || key == "--ssr-temporal" || key == "--ssr-camera-only" ||
@@ -420,6 +421,10 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.exposure.automatic |= key == "--auto-exposure" || key == "--exposure-trace";
             TestRunner::viewer.traceExposure |= key == "--exposure-trace";
+            auto& dof = TestRunner::viewer.dof;
+            dof.enabled |= key == "--dof" || key == "--dof-view" || key == "--bokeh-hex";
+            dof.visualize |= key == "--dof-view";
+            dof.hexagonal |= key == "--bokeh-hex";
             auto& bloom = TestRunner::viewer.bloom;
             bloom.enabled |= key == "--bloom" || key == "--lens-effects" || key == "--bloom-view";
             bloom.lens |= key == "--lens-effects";
@@ -597,6 +602,33 @@ int main(int argc, char** argv)
             }
             TestRunner::viewer.ibl = true;
             (yaw ? TestRunner::viewer.yaw : TestRunner::viewer.intensity) = number;
+            continue;
+        }
+        if (key == "--focus-distance" || key == "--dof-pupil" || key == "--dof-radius" || key == "--bokeh-boost")
+        {
+            const float minimum = key == "--focus-distance" ? .1f : key == "--dof-radius" ? 1.f : 0.f;
+            const float maximum = key == "--dof-radius" ? 20.f : key == "--bokeh-boost" ? 2.f : 100.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " in [" << minimum << ", " << maximum << "].\n";
+                return 2;
+            }
+            auto& dof = TestRunner::viewer.dof;
+            dof.enabled = true;
+            if (key == "--focus-distance")
+            {
+                dof.follow = false;
+                dof.distance = number;
+            }
+            else if (key == "--dof-pupil")
+                dof.pupil = number;
+            else if (key == "--dof-radius")
+                dof.radius = number;
+            else
+                dof.highlights = number;
             continue;
         }
         if (key == "--grade")

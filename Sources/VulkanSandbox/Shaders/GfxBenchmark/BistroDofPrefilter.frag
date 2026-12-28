@@ -3,6 +3,9 @@
 
 layout(binding = 5) uniform sampler2D scene;
 layout(binding = 6) uniform sampler2D depths;
+#ifdef GLTF_DOF
+#include "BistroSceneRadiance.glsl"
+#endif
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 filtered;
 
@@ -15,7 +18,12 @@ void main()
     for (int i = 0; i < 4; ++i)
     {
         ivec2 at = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), size - 1);
-        taps[i] = vec4(texelFetch(scene, at, 0).rgb, cocRadius(depths, at));
+        vec4 tap = texelFetch(scene, at, 0);
+#ifdef GLTF_DOF
+        vec2 st = (vec2(at) + .5) / vec2(size);
+        tap.rgb = sceneRadiance(tap, st, vec2(st.x, 1.0 - st.y));
+#endif
+        taps[i] = vec4(tap.rgb, cocRadius(depths, at));
         nearest = min(nearest, taps[i].a);
     }
     // Preserve thin silhouettes. A bright background sample must not become foreground bokeh.

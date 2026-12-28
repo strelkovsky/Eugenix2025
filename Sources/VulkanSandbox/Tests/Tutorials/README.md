@@ -62,6 +62,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --god-rays --auto-exposure
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects --grade cinema
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --taa --auto-exposure --grade cinema --dof
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -836,6 +837,42 @@ $scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Bench
 4. Замер экспозиции, история TAA, диагностика и ImGui сохраняют исходные значения. В режиме **Show bloom only** цветокоррекция также приостанавливается.
 
 **Ограничения.** LUT процедурная, внешние файлы `.cube` не загружаются. Для эффекта нужны compute в графической очереди и поддержка фильтруемых 3D-текстур RGBA16F с записью из шейдера.
+
+**Этап 31 — Depth of Field & Bokeh**
+
+В семпле 84 включи **Depth of field** и раскрой **Focus and bokeh**. По умолчанию эффект выключен. Когда включён **Follow scene center**, плоскость резкости проходит через начало координат, вокруг которого Viewer размещает импортированную модель. При движении камеры расстояние меняется вместе с проекцией этой точки на ось взгляда. Для перевода фокуса вручную отключи слежение.
+
+На [фиксированном ракурсе](../Benchmark/GltfFocus.cam) сравни кадр 26. При расстоянии 1,75 резкими остаются детали шлема, при 3,2 — задняя стена галереи. Для сравнения диафрагм удерживай расстояние и диаметр входного зрачка постоянными.
+
+```powershell
+$scene = '84 --probe-room --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfFocus.cam --fps 60 --frames 30 --no-ui --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009 --god-rays --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --auto-exposure --lens-effects --grade cinema'.Split(' ')
+$lens = '--dof-pupil 74 --dof-radius 18 --bokeh-boost 1.2'.Split(' ')
+.\Bin\x64\VulkanSandbox.exe @scene
+.\Bin\x64\VulkanSandbox.exe @scene @lens --focus-distance 1.75
+.\Bin\x64\VulkanSandbox.exe @scene @lens --focus-distance 3.2
+.\Bin\x64\VulkanSandbox.exe @scene @lens --focus-distance 1.75 --bokeh-hex
+.\Bin\x64\VulkanSandbox.exe @scene @lens --focus-distance 1.75 --dof-view
+```
+
+| Управление | Что меняется |
+| --- | --- |
+| **Depth of field** или `--dof` | Включает глубину резкости. Любой из ключей ниже тоже включает эффект |
+| **Focus distance** или `--focus-distance` | Фиксирует расстояние от 0,1 до 100 в единицах нормализованной сцены. Отключает слежение за центром |
+| **Entrance pupil** или `--dof-pupil` | Диаметр входного зрачка от 0 до 100 мм, по умолчанию 40. Ноль пропускает размытие |
+| **Max radius at 1080p** или `--dof-radius` | Радиус от 1 до 20 пикселей при высоте 1080, по умолчанию 12. Масштабируется по высоте кадра |
+| **Highlight boost** или `--bokeh-boost` | Вес ярких HDR-выборок от 0 до 2, по умолчанию 0,7 |
+| **Hexagonal aperture** или `--bokeh-hex` | Меняет круглую диафрагму на шестиугольную |
+| **Show CoC** или `--dof-view` | Показывает радиус кружка нерезкости. Чёрный соответствует зоне резкости, оранжевый — ближнему плану, синий — дальнему |
+
+**Как работает эффект**
+
+1. [SceneRenderer](SceneRenderer.h) повторно использует доступную глубину камеры от Temporal Hi-Z, SSR, GTAO, контактных теней или объёмного света. Если активна только стандартная глубина со stencil без поддержки чтения в шейдере, для камеры создаётся D32. Дополнительная отрисовка геометрии не нужна.
+2. [SceneDepthOfField.inl](SceneDepthOfField.inl) выполняет три прохода после TAA и замера экспозиции, до bloom, тональной компрессии и цветокоррекции. [BistroFocus.glsl](../../Shaders/GfxBenchmark/BistroFocus.glsl) восстанавливает обратную глубину из Vulkan depth. Знаковый радиус равен `0.0005 × pupil_mm × focal_px × (1 / focus − 1 / depth)`. Небо считается бесконечно удалённым.
+3. [Предфильтр](../../Shaders/GfxBenchmark/BistroDofPrefilter.frag) объединяет HDR-цвет и видимое небо с облаками. Каждая группа 2×2 даёт один пиксель цвета и радиус ближайшего слоя. [BistroBokeh.frag](../../Shaders/GfxBenchmark/BistroBokeh.frag) собирает 48 выборок по спирали Фогеля и одновременно записывает ближний и дальний слои в половинном разрешении.
+4. [BistroDofResolve.frag](../../Shaders/GfxBenchmark/BistroDofResolve.frag) восстанавливает полное разрешение. Для частично размытого переднего плана фон оценивается по соседним видимым участкам, чтобы через размытие не проступал исходный резкий контур. Итоговый HDR-цвет уже содержит небо. В GPU Resource Inspector доступны `glTF focus depth`, `glTF focus HDR and CoC`, `glTF near bokeh`, `glTF far bokeh` и `glTF focus resolve`.
+5. **Show CoC** пропускает сборку боке, автоэкспозицию, bloom и цветокоррекцию. Диагностика других проходов имеет приоритет над глубиной резкости.
+
+**Ограничения.** Это экранное приближение. На границах сильно размытого объекта возможны ореолы, особенно рядом с ярким фоном. Прозрачные поверхности используют глубину непрозрачной геометрии за ними. Масштаб импортированных моделей нормализуется, поэтому единицы фокуса могут отличаться от метров в исходном glTF.
 
 **Как переиспользовать рендерер**
 

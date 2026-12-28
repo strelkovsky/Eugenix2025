@@ -47,6 +47,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return true;
         }
 
+        void lensControls()
+        {
+            constexpr auto clamp = ImGuiSliderFlags_AlwaysClamp;
+            ImGui::SliderFloat("Entrance pupil (mm)", &pupil, 0.f, 100.f, "%.1f", clamp);
+            ImGui::SliderFloat("Max radius at 1080p", &radius, 1.f, 20.f, "%.1f px", clamp);
+            ImGui::SliderFloat("Highlight boost", &highlights, 0.f, 2.f, "%.2f", clamp);
+            ImGui::Checkbox("Hexagonal aperture", &hexagonal);
+            ImGui::Checkbox("Show CoC (near orange, far blue)", &visualize);
+        }
+
         bool controls(float focus)
         {
             const bool toggled = ImGui::Checkbox("Depth of field (.)", &enabled);
@@ -65,11 +75,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             else
                 ImGui::SliderFloat("Focus (m)", &distance, .5f, 100.f, "%.2f",
                                    clamp | ImGuiSliderFlags_Logarithmic);
-            ImGui::SliderFloat("Entrance pupil (mm)", &pupil, 0.f, 100.f, "%.1f", clamp);
-            ImGui::SliderFloat("Max radius at 1080p", &radius, 1.f, 20.f, "%.1f px", clamp);
-            ImGui::SliderFloat("Highlight boost", &highlights, 0.f, 2.f, "%.2f", clamp);
-            ImGui::Checkbox("Hexagonal aperture", &hexagonal);
-            ImGui::Checkbox("Show CoC (near orange, far blue)", &visualize);
+            lensControls();
             if (ImGui::Button("Reset focus preset"))
                 select(preset);
             ImGui::TreePop();

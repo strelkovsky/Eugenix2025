@@ -41,6 +41,10 @@ void main()
         float weight = clamp(.5 + .5 * (abs(tap.a) - radius), 0.0, 1.0);
         float nearWeight = weight * smoothstep(.5, 1.5, -tap.a);
         float farWeight = weight * smoothstep(.5, 1.5, tap.a);
+        // Behind a defocused foreground edge we need an estimate of the
+        // occluded background, even when that background is in focus.
+        if (focusDisplay.w > 0.0 && center.a < -.75)
+            farWeight = smoothstep(-.75, .0, tap.a);
         float peak = max(tap.r, max(tap.g, tap.b));
         float boost = 1.0 + lens.w * smoothstep(1.0, 5.0, peak);
         vec4 sampleColor = vec4(tap.rgb, 1) * boost;

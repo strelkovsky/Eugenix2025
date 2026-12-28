@@ -2,7 +2,7 @@ layout(std140, binding = 0) uniform FocusFrame
 {
     vec4 lens;   // 1 / focus, pupil radius in pixels, maximum radius in pixels, highlight boost.
     vec4 planes; // 1 / near, 1 / far, motion depth and HDR output, hexagonal aperture.
-    vec4 display; // Exposure, auto exposure, visualize CoC, reserved.
+    vec4 focusDisplay; // Exposure, auto exposure, visualize CoC, recover background.
 };
 
 // Signed circle of confusion radius, in full-resolution pixels. Sky is at infinity.
