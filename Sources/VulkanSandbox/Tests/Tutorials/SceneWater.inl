@@ -432,6 +432,26 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
 
 // Read the completed opaque scene before the
 // transparent tail reattaches colour and depth. Never sample a live attachment.
+// Resolve opaque HDR before both the refracted snapshot and the undistorted
+// BLEND fallback. Never feed this view-dependent result into the mirror cache.
+static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
+                             Texture* lighting, const Params& p)
+{
+    auto& target = scene.waterTargets.scattered;
+    if (!target)
+        EX_ASSIGN(target, app.texture(app.color->extent, hdr));
+    app.sampleTogether({app.result, depth, lighting});
+    Inputs inputs{.textures = {app.result, depth, lighting}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    app.begin({target});
+    auto drawn = app.fullscreen("BistroWaterScatter.frag", inputs);
+    app.end();
+    if (!drawn)
+        return drawn;
+    app.result = target;
+    return {};
+}
+
 static Result<> prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Texture* depth,
                                    const Environment* env, Params& p)
 {

@@ -673,12 +673,15 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
-            key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels")
+            key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels" ||
+            key == "--water-caustics" || key == "--water-scattering")
         {
             const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 :
                               key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 :
-                              key == "--water-refraction" ? 4 : 5;
-            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f}, high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f};
+                              key == "--water-refraction" ? 4 : key == "--reflection-lod-pixels" ? 5 :
+                              key == "--water-caustics" ? 6 : 7;
+            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f};
+            constexpr float high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f, 3.f, 4.f};
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -693,8 +696,10 @@ int main(int argc, char** argv)
                 water[index] = number;
             else if (index < 5)
                 viewer.terrain->shading.waterOptics[index - 3] = number;
-            else
+            else if (index == 5)
                 viewer.terrain->shading.reflectionPixels = number;
+            else
+                viewer.terrain->shading.waterLight[index - 6] = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")

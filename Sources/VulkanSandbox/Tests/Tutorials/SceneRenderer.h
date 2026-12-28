@@ -94,11 +94,12 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
-            vec4 ground, groundDetail, climate, water, waterOptics; // Extra glTF material parameters after the shared Frame prefix.
+            // Extra glTF material parameters after the shared Frame prefix.
+            vec4 ground, groundDetail, climate, water, waterLight, waterOptics;
 
             bool operator==(const Params&) const = default;
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 848);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 864);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -988,6 +989,8 @@ namespace Eugenix::Vulkan::Tutorial
                 p.climate = instances->groundShading.climate;
                 p.water = instances->groundShading.water;
                 p.water.w = weather.seconds;
+                if (!instances->showGroundLod && p.ground.x != 3.f && p.climate.w != 2.f && p.settings.w == 0.f)
+                    p.waterLight = vec4(instances->groundShading.waterLight, 0.f, 0.f);
                 p.waterOptics = vec4(instances->groundShading.waterOptics, 0.f, 0.f);
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
@@ -1077,7 +1080,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             bool waterOptics = instances && p.water.y > 0.f &&
-                                     (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
+                               (p.waterOptics.x > 0.f || p.waterOptics.y > 0.f);
             const bool planarWater = waterOptics && instances->groundShading.planarWater && p.waterOptics.x > 0.f;
             // Build mirror commands before the opaque camera pass. They need
             // neither the camera depth nor the resolved HDR image.
@@ -1091,7 +1094,11 @@ namespace Eugenix::Vulkan::Tutorial
                     waterOptics = false;
             }
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
-            if (waterSnapshot && depth == app.depth)
+            const bool waterScatter = instances && p.water.y > 0.f && p.waterLight.y > 0.f &&
+                                      !debugView && (!volume || !volume->debug()) &&
+                                      (p.eye.y <= p.water.x || instances->waterTargets.action != MirrorAction::Outside);
+            const bool waterDepth = waterSnapshot || waterScatter;
+            if (waterDepth && depth == app.depth)
             {
                 auto& sampled = instances->waterTargets.depth;
                 if (!sampled)
@@ -1182,13 +1189,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             beginCamera(temporal);
             const bool rain = instances && weather.rain > 0.f;
-            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics;
+            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter;
             auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
             if (!rendered || !separate)
                 return rendered;
 
-            if (ssr || ao || contacts || gi || volume || waterSnapshot)
+            if (ssr || ao || contacts || gi || volume || waterDepth)
             {
                 // Vulkan depth is [0,1]. Presentation flips Y after compositing.
                 mat4 toVulkan(1.f);
@@ -1214,6 +1221,9 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (debugView)
                 return {};
+
+            if (waterScatter)
+                EX_TRY(scatterWater(app, *instances, depth, lightingMap, p));
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite
             // the sorted tail in HDR, then resolve coverage before sky and tone mapping.

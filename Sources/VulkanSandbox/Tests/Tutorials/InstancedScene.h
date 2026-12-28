@@ -168,7 +168,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint64_t dynamicRevision{};
         struct WaterImages
         {
-            Texture *depth{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
+            Texture *depth{}, *scattered{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
         struct WaterTargets : WaterImages
         {

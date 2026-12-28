@@ -274,7 +274,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-refraction", "--water-reflection-mode",
                                                   "--water-reflection-cpu", "--reflection-lod-pixels",
                                                   "--water-reflection-updates", "--reflection-interval",
-                                                  "--reflection-reprojection"))
+                                                  "--reflection-reprojection", "--water-caustics",
+                                                  "--water-scattering"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1521,14 +1522,14 @@ def check_water(exe, folder, mode):
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
-    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None):
+    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None, frame=27):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
             extra += ("--water-reflection-mode", "screen")
         return render(exe, path, meshes=579 + 113 * forest + 2 * plants,
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
-                      materials=3 + 2 * forest + 3 * plants, frame=27, variant="-" + name,
+                      materials=3 + 2 * forest + 3 * plants, frame=frame, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
                       reflection_counts=counts, updates=updates,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
@@ -1536,6 +1537,35 @@ def check_water(exe, folder, mode):
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if mode == "--water-lighting":
+        above = folder / "above.cam"
+        above.write_text("EugenixCamera 1 84 2\n0 -.28 .56 1.15 -83 -33 0 1\n2 -.28 .56 1.15 -83 -33 0 0\n")
+        below = folder / "below.cam"
+        below.write_text("EugenixCamera 1 84 2\n0 -.28 .15 1.15 -83 -23 0 1\n2 -.28 .15 1.15 -83 -23 0 0\n")
+        flat = ("--terrain-height", "0", "--water-level", ".25", "--sun-elevation", "45")
+        off = ("--water-caustics", "0", "--water-scattering", "0")
+        lit = shot("lit", *flat, view=above, expected=("glTF water lighting | caustics 1.00 | scattering 1.00",))
+        diffuse = shot("diffuse", *flat, "--water-caustics", "0", view=above)
+        if delta(lit, diffuse, "focus") < 1000 or delta(diffuse, shot("old", *flat, *off, view=above), "medium") < 1000:
+            raise RuntimeError("Missing caustics or underwater scattering")
+        calm = (*flat, "--water-waves", "0")
+        if delta(shot("calm", *calm, view=above), shot("smooth", *calm, "--water-caustics", "0", view=above), "calm"):
+            raise RuntimeError("A flat surface still focuses light")
+        dry = ("--terrain-height", "0", "--water-level", "-.5")
+        if delta(shot("dry", *dry), shot("control", *dry, *off), "dry"):
+            raise RuntimeError("Underwater light leaked onto dry land")
+        # No interface in this view. Only the projected wave pattern should move.
+        submerged = (*flat, "--water-reflections", "0", "--water-refraction", "0", "--cpu-culling")
+        first = shot("below", *submerged, view=below)
+        if delta(first, shot("later", *submerged, view=below, frame=43), "animation") < 1000:
+            raise RuntimeError("Static caustics on submerged receivers")
+        if delta(first, shot("clear", *submerged, "--water-scattering", "0", view=below), "below") < 1000:
+            raise RuntimeError("Missing underwater camera attenuation without water optics")
+        for key, value in (("--water-caustics", "-.1"), ("--water-caustics", "3.1"),
+                           ("--water-scattering", "nan"), ("--water-scattering", "4.1")):
+            render(exe, path, "Use 84 " + key, options=(key, value))
+        return
 
     if mode == "--reflection-reprojection":
         pan = folder / "pan.cam"
@@ -3151,7 +3181,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
-                           ["--reflection-reprojection"]):
+                           ["--reflection-reprojection"], ["--water-lighting"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

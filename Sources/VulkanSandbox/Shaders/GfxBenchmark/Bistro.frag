@@ -236,6 +236,9 @@ void main()
 #endif
     vec4 base = texture(albedo, uv, mipBias);
 #ifdef GLTF_MATERIAL
+#ifndef PLANAR_CAPTURE
+    float lakeFootprint = max(length(dFdx(world)), length(dFdy(world)));
+#endif
     // Keep MASK coverage identical to the unbiased camera depth prepass.
     if (gltf.emissionCutoff.w >= 0.0 && mipBias != 0.0)
         base.a = texture(albedo, uv).a;
@@ -437,6 +440,10 @@ void main()
         if (flags.x > 0.0 && dot(g, sun.xyz) < 0.0)
             receiverNormal = -g;
     }
+#endif
+#if defined(GLTF_MATERIAL) && !defined(PLANAR_CAPTURE)
+    if (terrainWater.y > 0.0 && world.y < terrainWater.x && (gltf.flags.y & 128u) == 0u)
+        reliefVisibility *= lakeCaustics(terrainWater.x - world.y, lakeFootprint);
 #endif
     radiance = shadeBistro(world, g, v, visibility(world, receiverNormal) * reliefVisibility,
                            n, base.rgb, rm, emissive, flags.xy, materialAO);

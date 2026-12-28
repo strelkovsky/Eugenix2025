@@ -47,11 +47,24 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainDetail;   // Microdetail strength, tiles per unit, fade end and distance fog density.
     vec4 terrainClimate;  // Stream seed, moisture, region scale, mode (off, shaded, map).
     vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
+    vec4 waterLight;     // Caustic gain and underwater density.
 #ifdef WATER_OPTICS
     vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
 #endif
 #endif
 };
+
+#ifdef GLTF_MATERIAL
+vec3 lakeBeam()
+{
+    return refract(-sun.xyz, vec3(0, 1, 0), 1.0 / 1.333);
+}
+
+vec3 waterExtinction()
+{
+    return vec3(3.2, 1.42, .85) * waterLight.y;
+}
+#endif
 
 // The left square is the original full-scene map. The two half-size tiles
 // on its right can be refreshed independently of the probe and atmosphere.

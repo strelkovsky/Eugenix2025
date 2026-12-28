@@ -402,6 +402,9 @@ namespace Eugenix::Vulkan::Tutorial
                 _scene.showGroundLod = _terrain->showLod;
                 _scene.groundShading = _terrain->shading;
                 const auto& shading = _scene.groundShading;
+                if (shading.water.y > 0.f)
+                    std::printf("glTF water lighting | caustics %.2f | scattering %.2f\n",
+                                shading.waterLight.x, shading.waterLight.y);
                 const auto climate = shading.climate;
                 if (climate.w > 0.f)
                     std::printf("glTF biomes | seed %.0f | moisture %.3f | scale %.3f | map %d\n",
@@ -642,6 +645,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_scene.waterTargets.reprojected)
                     list.add("glTF reprojected reflection", _scene.waterTargets.reprojected);
             }
+            if (_scene.waterTargets.scattered)
+                list.add("glTF underwater scattering", _scene.waterTargets.scattered);
             if (_scene.waterTargets.snapshot)
                 list.add("glTF water HDR and linear depth", _scene.waterTargets.snapshot);
             if (_scene.waterTargets.clouds)
@@ -1612,6 +1617,10 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Water caustics", &shading.waterLight.x, 0.f, 3.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Underwater scattering", &shading.waterLight.y, 0.f, 4.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Checkbox("Planar water reflections", &shading.planarWater);
                         const auto& targets = _scene.waterTargets;
                         if (shading.planarWater && shading.waterOptics.x > 0.f)

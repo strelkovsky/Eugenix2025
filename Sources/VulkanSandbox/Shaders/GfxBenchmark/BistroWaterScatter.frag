@@ -1,0 +1,69 @@
+#version 460
+#define GLTF_MATERIAL
+#include "Bistro.glsl"
+#include "BistroLights.glsl"
+
+layout(binding = 5) uniform sampler2D opaqueHDR;
+layout(binding = 6) uniform sampler2D opaqueDepth;
+layout(binding = 7) uniform sampler2D shadowAtlas;
+layout(location = 0) in vec2 uv;
+layout(location = 0) out vec4 result;
+
+float waterVisibility(vec3 point)
+{
+    // Use the full-scene tile even when cropped cascades are active.
+    vec3 q = (lightVP * vec4(point, 1)).xyz;
+    if (q.z <= 0.0 || q.z >= 1.0 || max(abs(q.x), abs(q.y)) >= 1.0)
+        return 1.0;
+    vec2 st = globalShadowUV(.5 + .5 * q.xy);
+    return step(q.z - .00012, textureLod(shadowAtlas, st, 0.0).r);
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_FragCoord.xy);
+    result = texelFetch(opaqueHDR, pixel, 0);
+    float z = texelFetch(opaqueDepth, pixel, 0).r;
+    float startDepth = terrainWater.x - eye.y;
+    if (startDepth <= 0.0 && z >= 1.0)
+        return;
+
+    // Clip the camera segment to the submerged half-space. A submerged
+    // eye can also see the sky, which is composited later using coverage.
+    vec4 point = inverseVP * vec4(uv * 2.0 - 1.0, z, 1.0);
+    vec3 delta = point.xyz / max(point.w, 1e-7) - eye;
+    float endDepth = startDepth - delta.y;
+    if (max(startDepth, endDepth) <= 0.0)
+        return;
+    float distanceToHit = max(length(delta), 1e-6);
+    vec3 dir = delta / distanceToHit;
+    float enter = startDepth < 0.0 ? startDepth / delta.y : 0.0;
+    float leave = endDepth < 0.0 ? startDepth / delta.y : 1.0;
+    vec3 start = eye + enter * delta;
+    float path = min((leave - enter) * distanceToHit, 8.0 / waterLight.y);
+
+    // Henyey-Greenstein phase about the refracted beam. Clouds vary slowly
+    // across a ray, while occluders and light extinction vary at each step.
+    vec3 beam = lakeBeam();
+    const float g = .32;
+    float mu = clamp(dot(-beam, dir), -1.0, 1.0);
+    float phase = (1.0 - g * g) / (12.56637 * pow(1.0 + g * g - 2.0 * g * mu, 1.5));
+    vec3 light = solarIrradiance() * phase * cloudTransmission((start + .5 * path * dir) * gltfCloudScale);
+    vec3 ambient = vec3(.13, .22, .29) * (night() ? .07 : 1.0);
+    const int steps = 6;
+    float ds = path / float(steps);
+    vec3 stepT = exp(-waterExtinction() * ds);
+    vec3 weight = vec3(.17, .45, .57) * (1.0 - stepT);
+    vec3 transmission = vec3(1);
+    vec3 scatter = vec3(0);
+    for (int i = 0; i < steps; ++i)
+    {
+        vec3 samplePoint = start + dir * ((float(i) + .5) * ds);
+        float depth = max(terrainWater.x - samplePoint.y, 0.0);
+        vec3 incident = light * exp(-waterExtinction() * (depth / -beam.y)) * waterVisibility(samplePoint);
+        scatter += transmission * weight * (ambient + incident);
+        transmission *= stepT;
+    }
+    result.rgb = result.rgb * transmission + scatter;
+    result.a = 1.0 - (1.0 - result.a) * transmission.g;
+}

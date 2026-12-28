@@ -4,6 +4,46 @@ layout(binding = 16) uniform sampler2D terrainSplatMap;
 layout(binding = 17) uniform sampler2D terrainDetailMap;
 layout(location = 9) in vec4 groundFrame; // Local smooth normal and morphed height.
 
+// Share the warped wave fronts between the surface normal and the
+// approximate ray footprint on submerged receivers.
+const vec2 waveDirection[4] = vec2[](vec2(12, 5), vec2(-9, 17), vec2(41, -21), vec2(30, 52));
+const vec2 waveSlope[4] = vec2[](vec2(.023, .012), vec2(-.014, .022), vec2(.024, -.015), vec2(.015, .025));
+
+vec4 lakePhases(vec2 p, float t, uint seed)
+{
+    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
+    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
+    return vec4(dot(p, waveDirection[0]) + t * 1.5 + 6.0 * warp,
+                dot(p, waveDirection[1]) - t * 1.9 - 5.0 * warp,
+                dot(p, waveDirection[2]) + t * 3.1 + 4.0 * ripple,
+                dot(p, waveDirection[3]) - t * 3.7 - 5.0 * ripple);
+}
+
+float lakeCaustics(float depth, float footprint)
+{
+    float strength = waterLight.x * (1.0 - smoothstep(.009, .055, footprint));
+    if (strength <= 0.0 || terrainWater.z <= 0.0 || night() || sun.y <= 0.0)
+        return 1.0;
+
+    vec3 beam = lakeBeam();
+    vec2 entry = world.xz - beam.xz * (depth / -beam.y);
+    vec4 curvature = cos(lakePhases(entry, terrainWater.w, uint(terrainClimate.x)));
+    mat2 gradient = mat2(0.0);
+    for (int i = 0; i < 4; ++i)
+        gradient += outerProduct(waveSlope[i], waveDirection[i]) * curvature[i];
+
+    // Linearize refraction about the flat plane. Ignore the warp derivative
+    // and soften the focal lines to keep the gain finite at folds.
+    float spread = .55 * terrainWater.z * (1.0 - exp(-10.0 * depth));
+    float area = determinant(mat2(1.0) - spread * gradient);
+    float focus = inversesqrt(area * area + .045);
+    float fade = smoothstep(0.0, .045, depth) * exp(-1.5 * depth) * smoothstep(.0, .24, sun.y);
+    // Match unit area at rest and compensate for the growing bright tail
+    // as the waves steepen. Small ripples must approach neutral gain.
+    float meanFocus = inversesqrt(1.045) + .30 * smoothstep(0.0, .45, spread);
+    return max(.15, 1.0 + strength * fade * (focus - meanFocus));
+}
+
 // Signed depth is sampled from the same streamed pages and outer rings as
 // the ground. Hardware depth testing clips the actual waterline against LOD.
 vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
@@ -11,17 +51,12 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     float depth = max(0.0, uv.x);
     float t = terrainWater.w;
     vec2 p = world.xz;
-    // Warp the wave fronts in world space to break up parallel bands.
-    // Suppress short waves once a pixel covers a large patch at grazing angles.
     uint seed = uint(terrainClimate.x);
-    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
-    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
+    vec4 wave = sin(lakePhases(p, t, seed));
     float fade = 1.0 - smoothstep(3.0, 18.0, distance(world, eye.xyz));
     float detail = 1.0 - smoothstep(.015, .11, max(length(dFdx(p)), length(dFdy(p))));
-    vec2 slope = vec2(.023, .012) * sin(dot(p, vec2(12, 5)) + t * 1.5 + 6.0 * warp)
-               + vec2(-.014, .022) * sin(dot(p, vec2(-9, 17)) - t * 1.9 - 5.0 * warp);
-    slope += detail * (vec2(.024, -.015) * sin(dot(p, vec2(41, -21)) + t * 3.1 + 4.0 * ripple)
-                     + vec2(.015, .025) * sin(dot(p, vec2(30, 52)) - t * 3.7 - 5.0 * ripple));
+    vec2 slope = waveSlope[0] * wave.x + waveSlope[1] * wave.y;
+    slope += detail * (waveSlope[2] * wave.z + waveSlope[3] * wave.w);
     vec3 n = normalize(vec3(slope.x * terrainWater.z * fade, 1, slope.y * terrainWater.z * fade));
     float ndv = clamp(dot(n, v), 0.0, 1.0);
     float fresnel = .02 + .98 * pow(1.0 - ndv, 5.0);
@@ -31,7 +66,10 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     float foam = 1.0 - smoothstep(.008, .065, depth / terrainWater.y);
     foam *= .29 + .54 * biomeNoise(p * 12.0 + slope * terrainWater.z, seed);
     colour.rgb = mix(scatter, vec3(.64, .81, .77), foam);
-    colour.a = mix(.18, .98, max(absorption, fresnel)) + foam * .1;
+    // With volume transport the HDR background already includes the water
+    // column. Only the interface and the foam contribute extra coverage.
+    colour.a = waterLight.y > 0.0 ? mix(.06, .98, fresnel) + foam * .45
+                                  : mix(.18, .98, max(absorption, fresnel)) + foam * .1;
     colour.a = min(colour.a, 1.0);
     rm = vec2(.115 + .12 * (1.0 - fade) + .32 * foam, 0);
     return n;
