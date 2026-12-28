@@ -412,6 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
+            key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
         {
             if (!test || test->key != "84")
@@ -457,8 +458,11 @@ int main(int argc, char** argv)
             TestRunner::viewer.contacts |= key == "--contact-shadows" || key == "--contact-view";
             TestRunner::viewer.contactView |= key == "--contact-view";
             TestRunner::viewer.gtao |= key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial";
+            TestRunner::viewer.ssgi |= key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial";
             TestRunner::viewer.gtaoView |= key == "--gtao-view";
+            TestRunner::viewer.ssgiView |= key == "--ssgi-view";
             TestRunner::viewer.gtaoSpatial |= key == "--gtao-spatial";
+            TestRunner::viewer.ssgiSpatial |= key == "--ssgi-spatial";
             TestRunner::viewer.taa |= key == "--taa" || key == "--taa-weights";
             TestRunner::viewer.taaWeights |= key == "--taa-weights";
             TestRunner::viewer.grid |= key == "--grid";
@@ -999,6 +1003,28 @@ int main(int argc, char** argv)
                 viewer.gtaoHistory = number;
             continue;
         }
+        if (key == "--ssgi-radius" || key == "--ssgi-strength" || key == "--ssgi-history")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            const float minimum = key == "--ssgi-radius" ? .05f : 0.f;
+            const float maximum = key == "--ssgi-radius" ? 6.f : key == "--ssgi-history" ? .98f : 4.f;
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= minimum && number <= maximum))
+            {
+                std::cerr << "Use 84 " << key << " " << minimum << ".." << maximum << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.ssgi = true;
+            if (key == "--ssgi-radius")
+                viewer.ssgiRadius = number;
+            else if (key == "--ssgi-strength")
+                viewer.ssgiStrength = number;
+            else
+                viewer.ssgiHistory = number;
+            continue;
+        }
         if (key == "--drs")
         {
             if (!test || test->key != "84" || value.empty() || !TestRunner::viewer.drs.configure(value))
@@ -1201,6 +1227,14 @@ int main(int argc, char** argv)
             return 2;
         }
         TestRunner::viewer.taa = true;
+    }
+    if (TestRunner::viewer.ssgiView &&
+        (TestRunner::viewer.volume.debug() || TestRunner::viewer.contactView || TestRunner::viewer.gtaoView ||
+         TestRunner::viewer.taaWeights || TestRunner::viewer.motionView || TestRunner::viewer.ssrView ||
+         TestRunner::viewer.csmView))
+    {
+        std::cerr << "Use --ssgi-view without other diagnostic views.\n";
+        return 2;
     }
     if (TestRunner::viewer.volume.debug() &&
         (TestRunner::viewer.contactView || TestRunner::viewer.gtaoView || TestRunner::viewer.taaWeights ||

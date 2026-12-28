@@ -53,7 +53,9 @@ namespace Eugenix::Vulkan::Tutorial
             bool contacts{}, contactView{};
             std::optional<float> contactLength, contactThickness, contactStrength;
             bool gtao{}, gtaoSpatial{}, gtaoView{};
+            bool ssgi{}, ssgiSpatial{}, ssgiView{};
             std::optional<float> gtaoRadius, gtaoStrength, gtaoHistory;
+            std::optional<float> ssgiRadius, ssgiStrength, ssgiHistory;
             bool taaStability = true;
             float taaSharpness = .65f;
             std::optional<float> taaAntiGhosting, taaHistory;
@@ -115,6 +117,12 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.radius = options.gtaoRadius.value_or(_ao.radius);
             _ao.strength = options.gtaoStrength.value_or(_ao.strength);
             _ao.historyWeight = options.gtaoHistory.value_or(_ao.historyWeight);
+            _ssgi = options.ssgi;
+            _gi.temporal = !options.ssgiSpatial;
+            _gi.show = options.ssgiView;
+            _gi.radius = options.ssgiRadius.value_or(_gi.radius);
+            _gi.strength = options.ssgiStrength.value_or(_gi.strength);
+            _gi.historyWeight = options.ssgiHistory.value_or(_gi.historyWeight);
             _taa = options.taa;
             _tsrScale = options.tsrScale;
             _drs = options.drs;
@@ -317,6 +325,7 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.targets = {};
             _antialiasing.targets = {};
             _ao.targets = {};
+            _gi.targets = {};
             _contact.targets = {};
             _volume.targets = {};
             _blur.targets = {};
@@ -346,6 +355,7 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.resetHistory();
             _antialiasing.resetHistory();
             _ao.resetHistory();
+            _gi.resetHistory();
             _blur.resetHistory();
             _scene.invalidateShadowMap();
         }
@@ -426,6 +436,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF probe shadow", _environment.shadow);
             }
             const bool sharedSSR = _ibl && _ssr && !maskView();
+            const bool activeGI = ssgiActive();
             const bool activeAO = _gtao && (_ao.show || _ao.strength > 0.f) && !contactView() && !volumeView();
             const bool activeContact = _contacts && (_contact.show || _contact.strength > 0.f) &&
                                        !(_gtao && _ao.show) && !volumeView();
@@ -435,7 +446,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF volume visibility and distance", _volume.targets.visibility);
                 if (_volume.targets.local && _volume.localWeight(_scene) > 0.f)
                     list.add("glTF local scattering", _volume.targets.local);
-                if (!sharedSSR && !activeAO && !activeContact)
+                if (!sharedSSR && !activeAO && !activeContact && !activeGI)
                     list.add("glTF volume depth", _scene.stats.temporal ? _scene.occlusion.depth : _volume.targets.depth);
             }
             if (activeContact && _contact.targets.sunlight)
@@ -466,6 +477,23 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 }
             }
+            if (activeGI && _gi.targets.raw)
+            {
+                const auto& t = _gi.targets;
+                list.add("glTF SSGI receiver", t.receiver);
+                list.add("glTF SSGI raw", t.raw);
+                list.add("glTF SSGI filtered", t.history[t.frames ? (t.frames - 1) & 1 : 0]);
+                if (!sharedSSR && !activeAO && !activeContact)
+                {
+                    list.add("glTF SSGI depth", _scene.stats.temporal ? _scene.occlusion.depth : t.depth);
+                    list.add("glTF SSGI normals", t.normals);
+                }
+                if (!sharedSSR && !_antialiasing.targets.frames && !_ao.targets.frames && t.frames)
+                {
+                    list.add("glTF motion vectors", t.motion);
+                    list.add("glTF previous transforms", _gi.transforms.previousTransforms);
+                }
+            }
             if (sharedSSR && _reflections.targets.resolved)
             {
                 const auto& t = _reflections.targets;
@@ -475,7 +503,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF SSR normals", t.normals);
                 list.add("glTF SSR specular", t.specular);
                 list.add("glTF SSR resolved", t.resolved);
-                if ((_reflections.usesMotion() || _antialiasing.targets.frames || _ao.targets.frames) && t.motion)
+                if ((_reflections.usesMotion() || _antialiasing.targets.frames || _ao.targets.frames || _gi.targets.frames) && t.motion)
                 {
                     list.add("glTF motion vectors", t.motion);
                     list.add("glTF previous transforms", _reflections.transforms.previousTransforms);
@@ -631,6 +659,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _scene.invalidateShadowMap();
                 _environment.invalidateProbes();
                 _ao.resetHistory();
+                _gi.resetHistory();
             }
             if (_requestedAF > materialAnisotropy)
                 ImGui::TextDisabled("Device limit: %.0fx (requested %ux)", materialAnisotropy, _requestedAF);
@@ -733,6 +762,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _reflections.resetHistory();
             if (!_gtao || bake)
                 _ao.resetHistory();
+            if (!_ssgi || bake)
+                _gi.resetHistory();
             if (!_taa || bake)
                 _antialiasing.resetHistory();
             auto* blur = sceneView() && !focusView() && _blur.settings.active() ? &_blur : nullptr;
@@ -742,7 +773,8 @@ namespace Eugenix::Vulkan::Tutorial
                                      _ibl ? &_environment : nullptr, _ibl && _ssr ? &_reflections : nullptr,
                                      _taa ? &_antialiasing : nullptr, _gtao ? &_ao : nullptr,
                                      _contacts ? &_contact : nullptr, _volumetrics ? &_volume : nullptr,
-                                     sceneView() && !blurView() && _dof.active() ? &_dof : nullptr, blur));
+                                     sceneView() && !blurView() && _dof.active() ? &_dof : nullptr, blur,
+                                     _ssgi ? &_gi : nullptr));
             if (_ibl && _showSky)
                 _skyRay = rotate(mat4(1), _environment.rotation(), vec3(0, 1, 0)) * inverse(projection * mat4(mat3(camera)));
             const auto& clouds = _environment.clouds;
@@ -762,6 +794,10 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF temporal GTAO | history reset | camera cut %d\n", int(_cameraCut));
             if (_ao.targets.frames == 2)
                 std::printf("glTF temporal GTAO | accumulating\n");
+            if (_gi.targets.frames == 1)
+                std::printf("glTF temporal SSGI | history reset | camera cut %d\n", int(_cameraCut));
+            if (_gi.targets.frames == 2)
+                std::printf("glTF temporal SSGI | accumulating\n");
             if (_antialiasing.targets.frames == 1)
                 std::printf("glTF TAA | history reset | camera cut %d\n", int(_cameraCut));
             if (_antialiasing.targets.frames == 2)
@@ -871,6 +907,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_gtao && !contactView() && !volumeView())
                     std::printf("glTF GTAO | temporal %d | view %d | radius %.3f | strength %.3f | history %.3f\n",
                                 int(_ao.temporal), int(_ao.show), _ao.radius, _ao.strength, _ao.historyWeight);
+                if (ssgiActive())
+                    std::printf("glTF SSGI | temporal %d | view %d | radius %.3f | strength %.3f | history %.3f\n",
+                                int(_gi.temporal), int(_gi.show), _gi.radius, _gi.strength, _gi.historyWeight);
                 if (_ibl && _ssr && !maskView())
                 {
                     std::printf("glTF SSR | %s | min depth levels %u | distance %.2f | thickness %.3f\n",
@@ -921,7 +960,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool contactView() const { return _contacts && _contact.show; }
         bool volumeView() const { return _volumetrics && _volume.debug(); }
-        bool maskView() const { return contactView() || (_gtao && _ao.show) || volumeView(); }
+        bool ssgiActive() const
+        {
+            return _ssgi && (_gi.show || _gi.strength > 0.f) && !contactView() && !(_gtao && _ao.show) && !volumeView();
+        }
+        bool maskView() const { return contactView() || (_gtao && _ao.show) || (_ssgi && _gi.show) || volumeView(); }
 
         bool reflectionView() const
         {
@@ -1386,11 +1429,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
-                const auto fits = [&](bool ssr, bool ao, bool contacts, bool forceMotion = false)
+                const auto fits = [&](bool ssr, bool ao, bool contacts, bool forceMotion = false, bool forceGI = false)
                 {
+                    const bool gi = _ssgi || forceGI;
                     const bool motion = forceMotion || _blur.settings.shutter.enabled || _taa || (ssr && _reflections.usesMotion()) ||
-                                        (ao && _ao.temporal);
-                    return SceneRenderer::cameraAttachments(ssr, ao, contacts, motion) <= _attachmentLimit;
+                                        (ao && _ao.temporal) || (gi && _gi.temporal);
+                    return SceneRenderer::cameraAttachments(ssr, ao, contacts, motion, gi) <= _attachmentLimit;
                 };
                 ImGui::Checkbox("Volumetric lighting", &_volumetrics);
                 if (_volumetrics && ImGui::TreeNode("Volume settings"))
@@ -1418,7 +1462,7 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         _volume.view = VolumeView(view);
                         if (_volume.debug())
-                            _ao.show = _contact.show = false;
+                            _ao.show = _contact.show = _gi.show = false;
                     }
                     ImGui::TreePop();
                 }
@@ -1434,7 +1478,7 @@ namespace Eugenix::Vulkan::Tutorial
                                        ImGuiSliderFlags_AlwaysClamp);
                     if (ImGui::Checkbox("Show contact shadows", &_contact.show) && _contact.show)
                     {
-                        _ao.show = false;
+                        _ao.show = _gi.show = false;
                         _volume.view = VolumeView::Scene;
                     }
                     ImGui::TreePop();
@@ -1448,7 +1492,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("AO strength", &_ao.strength, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     if (ImGui::Checkbox("Show GTAO", &_ao.show) && _ao.show)
                     {
-                        _contact.show = false;
+                        _contact.show = _gi.show = false;
                         _volume.view = VolumeView::Scene;
                     }
                     ImGui::BeginDisabled(!_ao.temporal && !fits(_ssr, true, _contacts, true));
@@ -1462,6 +1506,32 @@ namespace Eugenix::Vulkan::Tutorial
                             _ao.resetHistory();
                         ImGui::SameLine();
                         ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_ao.targets.frames));
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::BeginDisabled(!_ssgi && !fits(_ssr, _gtao, _contacts, false, true));
+                ImGui::Checkbox("Screen space global illumination", &_ssgi);
+                ImGui::EndDisabled();
+                if (_ssgi && ImGui::TreeNode("SSGI settings"))
+                {
+                    ImGui::SliderFloat("GI radius", &_gi.radius, .05f, 6.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::SliderFloat("GI strength", &_gi.strength, 0.f, 4.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    if (ImGui::Checkbox("Show SSGI", &_gi.show) && _gi.show)
+                    {
+                        _ao.show = _contact.show = false;
+                        _volume.view = VolumeView::Scene;
+                    }
+                    ImGui::BeginDisabled(!_gi.temporal && !fits(_ssr, _gtao, _contacts, true));
+                    ImGui::Checkbox("Temporal SSGI", &_gi.temporal);
+                    ImGui::EndDisabled();
+                    if (_gi.temporal)
+                    {
+                        ImGui::SliderFloat("GI history weight", &_gi.historyWeight, 0.f, .98f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        if (ImGui::Button("Reset SSGI history"))
+                            _gi.resetHistory();
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%llu frames", static_cast<unsigned long long>(_gi.targets.frames));
                     }
                     ImGui::TreePop();
                 }
@@ -1664,6 +1734,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _reflections.resetHistory();
                     _antialiasing.resetHistory();
                     _ao.resetHistory();
+                    _gi.resetHistory();
                     _blur.resetHistory();
                     _camera = initialCamera();
                     _meter.reset();
@@ -1721,11 +1792,12 @@ namespace Eugenix::Vulkan::Tutorial
         bool _canMeter{}, _traceExposure{};
         SceneRenderer::ScreenReflections _reflections;
         SceneRenderer::AmbientOcclusion _ao;
+        SceneRenderer::GlobalIllumination _gi;
         SceneRenderer::VolumetricLighting _volume;
         bool _volumetrics{};
         SceneRenderer::ContactShadows _contact;
         unsigned _attachmentLimit{};
-        bool _gtao{}, _contacts{};
+        bool _gtao{}, _ssgi{}, _contacts{};
         SceneRenderer::TemporalAA _antialiasing;
         bool _ssr{}, _canSSR{}, _canMotion{}, _taa{}, _taaWeights{};
         uint32_t _tsrScale = 100;

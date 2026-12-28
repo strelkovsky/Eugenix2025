@@ -1,9 +1,8 @@
 // Included by SceneRenderer. The projection offset is in render-target UV.
-void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& scene, const Sun& sun,
-                   const Environment* env, const ScreenReflections* ssr, const AmbientOcclusion* ao,
-                   const ContactShadows* contacts, const VolumetricLighting* volume, mat4& rasterVP) const
+TemporalAA::Key lightingKey(const InstancedScene& scene, const Sun& sun, const Environment* env,
+                            const ScreenReflections* ssr, const AmbientOcclusion* ao, const ContactShadows* contacts,
+                            const VolumetricLighting* volume, const GlobalIllumination* gi) const
 {
-    auto& t = taa.targets;
     TemporalAA::Key key{&scene, scene.staticRevision, scene.graph.size(), vec4(sun.direction, sun.angularRadius)};
     key.specular = specularAA;
     key.parallax = parallaxSettings();
@@ -15,6 +14,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
     key.localVolume = volume ? volume->localWeight(scene) : 0.f;
     key.shafts = volume ? volume->shafts() : 0.f;
     key.contacts = contacts ? contacts->settings() : vec4(0.f);
+    key.gi = gi ? gi->settings() : vec4(0.f);
     key.ao = ao ? ao->settings() : vec4(0.f);
     key.cascades = sun.cascades[0].z > 0.f;
     key.debugCascades = sun.showCascades;
@@ -36,10 +36,12 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
         key.objectMotion = ssr->usesMotion();
         key.trace = {ssr->nearPlane, ssr->maxDistance, ssr->thickness, ssr->spatialStrength};
     }
-    if (app._cameraCut || t.key != key)
-        taa.resetHistory();
-    t.key = key;
+    return key;
+}
 
+void prepareJitter(RasterLesson& app, TemporalAA& taa, mat4& rasterVP) const
+{
+    auto& t = taa.targets;
     const auto size = app.color->extent;
     // Keep the 16-phase kernel and display-space velocity at the native DRS level too.
     t.reconstruct = taa.dynamicResolution || app.cameraScaled();

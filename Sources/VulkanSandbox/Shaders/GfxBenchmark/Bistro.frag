@@ -39,7 +39,7 @@ layout(location = 2) in vec2 uv;
 // follow the base attachments, then velocity is always last.
 #ifdef GLTF_SSR
 const int lightLocation = 4;
-#elif defined(GLTF_GTAO) || defined(GLTF_CONTACT)
+#elif defined(GLTF_GTAO) || defined(GLTF_CONTACT) || defined(GLTF_SSGI)
 const int lightLocation = 2;
 #else
 const int lightLocation = 1;
@@ -52,9 +52,16 @@ const int sunLocation = lightLocation;
 #endif
 #ifdef GLTF_CONTACT
 layout(location = sunLocation) out vec4 directSun;
-const int motionLocation = sunLocation + 1;
+const int giLocation = sunLocation + 1;
 #else
-const int motionLocation = sunLocation;
+const int giLocation = sunLocation;
+#endif
+
+#ifdef GLTF_SSGI
+layout(location = giLocation) out vec4 bounceReceiver;
+const int motionLocation = giLocation + 1;
+#else
+const int motionLocation = giLocation;
 #endif
 
 #ifdef GLTF_MOTION
@@ -82,7 +89,7 @@ void main()
         discard;
 }
 #else
-#if defined(GBUFFER) || defined(GLTF_GTAO) || defined(GLTF_CONTACT)
+#if defined(GBUFFER) || defined(GLTF_GTAO) || defined(GLTF_CONTACT) || defined(GLTF_SSGI)
 #include "BistroGBuffer.glsl"
 #endif
 #if !defined(GBUFFER) || defined(FORWARD_SSR)
@@ -345,7 +352,12 @@ void main()
 #ifdef GLTF_MOTION
     motionVectors = surfaceMotion();
 #endif
-#if defined(GLTF_SSR) || defined(GLTF_GTAO) || defined(GLTF_CONTACT)
+#ifdef GLTF_SSGI
+    // Store diffuse reflectance at full resolution, independent of the incident light.
+    vec3 receiver = .96 * base.rgb * (1.0 - rm.y) * materialAO;
+    bounceReceiver = vec4(sqrt(clamp(receiver, 0.0, 1.0)), 1.0);
+#endif
+#if defined(GLTF_SSR) || defined(GLTF_GTAO) || defined(GLTF_CONTACT) || defined(GLTF_SSGI)
     storeNormals(n, g);
 #elif defined(GBUFFER)
     storeSurface(base.rgb, rm, n, g, emissive, flags.xy, reliefVisibility);

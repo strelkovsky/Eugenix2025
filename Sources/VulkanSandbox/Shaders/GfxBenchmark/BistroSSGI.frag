@@ -72,14 +72,27 @@ void main()
     vec3 normal = geometricNormal(high);
     float reach = min(320.0, settings.x * settings.y / max(depth, .01));
     vec3 origin = world + normal * min(.025, .0015 * depth);
+#ifdef GLTF_GI_TRACE
+    // Separate the angular and radial sequences. Correlating them makes thin
+    // emissive strips leave concentric bands even after temporal accumulation.
+    vec3 seed = fract(gl_FragCoord.xyx * vec3(.1031, .1030, .0973));
+    seed += dot(seed, seed.yzx + 33.33);
+    vec2 shift = fract((seed.xx + seed.yz) * seed.zy);
+    float rotation = fract(shift.x + settings.z * .754877666);
+    float jitter = fract(shift.y + settings.z * .569840296);
+#else
     float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
     float rotation = fract(noise + settings.z * .375);
     float jitter = fract(noise * 7.0 + settings.z * .625);
+#endif
     vec3 sum = vec3(0);
     for (int i = 0; i < directions; ++i)
     {
         float phi = 2.0 * pi * (float(i) + rotation) / float(directions);
         sum += gatherLight(pixel, origin, view, normal, vec2(cos(phi), sin(phi)), reach, jitter);
+#ifdef GLTF_GI_TRACE
+        jitter = fract(jitter + .618033989);
+#endif
     }
     // Azimuthal step divided by pi for diffuse reflection. Apply receiver albedo at full resolution.
     bounce = vec4(sum * (2.0 / float(directions)), depth);

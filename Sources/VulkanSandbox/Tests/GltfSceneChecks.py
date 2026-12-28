@@ -117,6 +117,10 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         pattern = r"glTF meter (\d+) \| EV (\S+) \| target (\S+) \| logL (\S+) \| multiplier (\S+)"
         meter.extend((int(i), float(ev), float(target), float(luma), float(gain))
                      for i, ev, target, luma, gain in re.findall(pattern, log))
+    if "--ssgi" in options and "--ssr-temporal" in options and process.returncode and \
+            "Insufficient color attachments for SSGI" in log:
+        print("Skipping combined SSGI on a device with fewer than eight color attachments", flush=True)
+        return None
     if "--contact-shadows" in options and "--ssr-temporal" in options and process.returncode and \
             "Insufficient color attachments for contact shadows" in log:
         print("No seventh color attachment, skipping combined contact shadows", flush=True)
@@ -182,6 +186,16 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += (f"glTF GTAO | temporal {int(temporal_ao)} | view {int('--gtao-view' in options)}",)
             if temporal_ao and enabled:
                 expected += ("glTF temporal GTAO | accumulating",)
+        if any(str(arg).startswith("--ssgi") for arg in options):
+            enabled = ("--ssgi-view" in options or "--ssgi-strength" not in options or
+                       float(options[options.index("--ssgi-strength") + 1]) > 0)
+            accumulate = enabled and "--ssgi-spatial" not in options
+            if log.count("glTF temporal SSGI | history reset") != (ssr_cuts if accumulate else 0):
+                raise RuntimeError(f"Unexpected SSGI resets ({variant}): {log[-1600:]}")
+            if enabled:
+                expected += (f"glTF SSGI | temporal {int(accumulate)} | view {int('--ssgi-view' in options)}",)
+            if accumulate:
+                expected += ("glTF temporal SSGI | accumulating",)
         taa = any(arg in options for arg in ("--taa", "--taa-sharpness", "--taa-anti-ghost",
                                               "--taa-history", "--taa-weights", "--taa-stability"))
         scale = int(options[options.index("--tsr") + 1]) if "--tsr" in options else 100
@@ -1433,6 +1447,56 @@ def mixed_fixture(folder):
     return path
 
 
+def check_ssgi(exe, folder):
+    path = fixture(folder, "bounce.gltf")
+    camera = Path(__file__).resolve().parent / "Benchmark" / "GltfLocalVolume.cam"
+    gallery = ("--probe-room", "--probes", "global", "--night", "--local-lights", "off")
+
+    def capture(tag, *args):
+        options = (*gallery, "--camera-play", camera, "--fps", "60", *args)
+        return render(exe, path, variant="-" + tag, options=options, frame=16,
+                      meshes=2, materials=7, instances=29)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"ssgi-diff-{name}.png", 0, 15)["changed"]
+
+    off = capture("off")
+    if changes(off, capture("zero", "--ssgi-strength", "0"), "disabled"):
+        raise RuntimeError("Zero SSGI strength changed opaque lighting")
+    on = capture("on", "--ssgi")
+    if changes(off, on, "resolve") < 100:
+        raise RuntimeError("No visible SSGI contribution")
+    if changes(on, capture("direct", "--ssgi", "--no-bindless"), "bindless"):
+        raise RuntimeError("SSGI receiver changed with the material binding path")
+
+    # Isolate diffuse bounce from the panels. The diagnostic excludes the panels' own emission.
+    view = ("--ssgi-view", "--emissive-strength")
+    bright = capture("bright", *view, "3")
+    if changes(bright, capture("dark", *view, "0"), "emission") < 100:
+        raise RuntimeError("SSGI did not gather emissive light")
+    if changes(bright, capture("small", *view, "3", "--ssgi-radius", ".1"), "radius") < 100:
+        raise RuntimeError("SSGI radius did not affect the gather")
+    spatial = capture("spatial", *view, "3", "--ssgi-spatial")
+    # Keep the same ray rotation so only the accumulated history can change the result.
+    if changes(bright, capture("no-history", *view, "3", "--ssgi-history", "0"), "history") < 100:
+        raise RuntimeError("SSGI ignored the temporal history weight")
+
+    args = ("--ssgi", "--spin", "--ssgi-history", ".8", "--frames-in-flight")
+    if changes(capture("one", *args, "1"), capture("two", *args, "2"), "slots"):
+        raise RuntimeError("SSGI history depends on frame slots")
+    cut = folder / "ssgi.cam"
+    cut.write_text("EugenixCamera 1 84 3\n0 .49 .12 2.7 -100 -4 0 1\n"
+                   ".31 -1.10 .18 2.98 -69 1 0 1\n1 -1.10 .18 2.98 -69 1 0 0\n")
+    reset = render(exe, path, variant="-cut", options=(*gallery, "--camera-play", cut, "--fps", "60", *view, "3"),
+                   frame=19, meshes=2, materials=7, instances=29, ssr_cuts=2)
+    if changes(reset, spatial, "cut"):
+        raise RuntimeError("SSGI retained history across a camera cut")
+
+    capture("combined", "--ssgi", "--ssr-temporal", "--taa", "--gtao", "--contact-shadows", "--temporal-hiz")
+    render(exe, path, "Use --ssgi-view", options=("--ssgi-view", "--gtao-view"))
+    render(exe, path, "Use 84 --ssgi-radius", options=("--ssgi-radius", "0"))
+
+
 def check_night(exe, folder):
     path = fixture(folder, "night.gltf")
     data = json.loads(path.read_text())
@@ -2076,6 +2140,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--ssgi"]:
+            check_ssgi(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--night"]:
             check_night(exe, folder)
             sys.exit(0)

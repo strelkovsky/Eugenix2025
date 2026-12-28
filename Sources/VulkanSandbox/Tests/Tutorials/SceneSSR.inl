@@ -36,7 +36,8 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
 // pass always agree on which previous frame, if any, can be sampled.
 void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Environment& env,
                        ScreenReflections& ssr, const Params& p, bool showCascades, bool jittered,
-                       const AmbientOcclusion* ao, const ContactShadows* contacts) const
+                       const AmbientOcclusion* ao, const ContactShadows* contacts,
+                       const GlobalIllumination* gi) const
 {
     if (ssr.filter != ScreenReflections::Filter::Temporal)
     {
@@ -50,7 +51,7 @@ void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Env
         {ssr.nearPlane, ssr.maxDistance, ssr.thickness, env.intensity},
         p.shadowFilter, p.probes, showCascades, ssr.usesMotion(), jittered, ao ? ao->settings() : vec4(0.f),
         contacts ? contacts->settings() : vec4(0.f), env.cloudLighting(), specularAA, parallaxSettings(), scene.packedLights,
-        scene.localShadowWeight(), scene.emission.parameters()};
+        scene.localShadowWeight(), scene.emission.parameters(), gi ? gi->settings() : vec4(0.f)};
     if (app._cameraCut || env.refreshed || t.key != key)
         ssr.resetHistory();
     t.key = key;

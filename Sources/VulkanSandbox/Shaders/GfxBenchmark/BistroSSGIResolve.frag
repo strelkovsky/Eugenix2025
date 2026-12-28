@@ -13,10 +13,16 @@ void main()
     if (z >= 1.0)
         return;
 
+#ifdef GLTF_GI_RESOLVE
+    vec3 encoded = texelFetch(baseRoughness, pixel, 0).rgb;
+    vec3 diffuse = encoded * encoded;
+    vec3 geometric = geometricNormal(uvec2(round(texelFetch(surfaceNormals, pixel, 0).zw * 255.0)));
+#else
     vec3 base, normal, geometric, emission;
     vec2 rm, flags;
     loadSurface(pixel, base, rm, normal, geometric, emission, flags);
     vec3 diffuse = .96 * base * (1.0 - rm.y) * (1.0 - flags.y);
+#endif
     ivec2 full = textureSize(depthMap, 0);
     ivec2 size = textureSize(irradiance, 0);
     float depth = 1.0 / mix(settings.x, settings.y, z);

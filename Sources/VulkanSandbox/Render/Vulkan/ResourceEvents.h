@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan
         enum class Op { Barrier, Global, CopyRead, CopyWrite, Upload, Update, Fill, BlitRead, BlitWrite,
                         Load, Clear, Resolve, BufferBarrier };
         static constexpr size_t limit = 32768;
-        static constexpr unsigned maxColors = 7;
+        static constexpr unsigned maxColors = 8;
         static constexpr unsigned depthSlot = maxColors;
         struct BarrierStats
         {
