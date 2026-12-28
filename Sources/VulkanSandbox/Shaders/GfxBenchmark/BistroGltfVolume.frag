@@ -271,7 +271,8 @@ void main()
             background *= 1.0 - min(.5, mix(1.05, 2.0, dusk) * shafts.x * obscured);
         }
     }
-    vec3 incident = vec3(.055, .074, .1) + solarIrradiance() * (lit * phase);
+    vec3 ambient = night() ? vec3(.003, .005, .01) : vec3(.055, .074, .1);
+    vec3 incident = ambient + solarIrradiance() * (lit * phase);
     vec3 scatter = .9 * incident * (1.0 - transmission) + local;
     if (settings.w == 1.0)
         result = vec4(scatter, 1);

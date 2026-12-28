@@ -402,7 +402,7 @@ int main(int argc, char** argv)
             key == "--no-bindless" || key == "--hiz" || key == "--temporal-hiz" || key == "--lod" ||
             key == "--lod-smooth" || key == "--shadow-lod" || key == "--shadow-cache" ||
             key == "--shadow-split" || key == "--csm" || key == "--csm-view" || key == "--pcss" ||
-            key == "--physical-sky" || key == "--sky-no-disc" ||
+            key == "--physical-sky" || key == "--sky-no-disc" || key == "--night" || key == "--link-panels" ||
             key == "--auto-exposure" || key == "--exposure-trace" || key == "--drs-trace" ||
             key == "--bloom" || key == "--lens-effects" || key == "--bloom-view" ||
             key == "--dof" || key == "--dof-view" || key == "--bokeh-hex" || key == "--motion-blur" ||
@@ -433,7 +433,10 @@ int main(int argc, char** argv)
             bloom.preview |= key == "--bloom-view";
             TestRunner::viewer.clouds |= key == "--clouds" || key == "--cloud-no-shadows";
             TestRunner::viewer.noCloudShadows |= key == "--cloud-no-shadows";
-            TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc" || TestRunner::viewer.clouds;
+            TestRunner::viewer.night |= key == "--night";
+            TestRunner::viewer.linkPanels |= key == "--link-panels";
+            TestRunner::viewer.physicalSky |= key == "--physical-sky" || key == "--sky-no-disc" ||
+                                              TestRunner::viewer.clouds || TestRunner::viewer.night;
             TestRunner::viewer.hideSun |= key == "--sky-no-disc";
             TestRunner::viewer.ibl |= key == "--ibl" || key == "--ibl-no-sky";
             TestRunner::viewer.hideSky |= key == "--ibl-no-sky";
@@ -542,6 +545,31 @@ int main(int argc, char** argv)
         if (next == argc)
             return 2;
         std::string_view value = argv[next++];
+        if (key == "--emissive-strength")
+        {
+            float strength{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), strength);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(strength >= 0.f && strength <= 16.f))
+            {
+                std::cerr << "Use 84 --emissive-strength 0..16.\n";
+                return 2;
+            }
+            TestRunner::viewer.emission.strength = strength;
+            continue;
+        }
+        if (key == "--emissive-material")
+        {
+            int index{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), index);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() || index < -1)
+            {
+                std::cerr << "Use 84 --emissive-material index (-1 for all materials).\n";
+                return 2;
+            }
+            TestRunner::viewer.emission.material = index;
+            continue;
+        }
         if (key == "--local-lights")
         {
             using Viewer = Eugenix::Vulkan::Tutorial::GltfViewerApp;

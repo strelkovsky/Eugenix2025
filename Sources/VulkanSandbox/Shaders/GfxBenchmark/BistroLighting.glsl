@@ -272,10 +272,11 @@ vec4 shadeBistro(vec3 world, vec3 g, vec3 v, float lit, vec3 n, vec3 base, vec2 
 #endif
         direct += light * directBRDF(n, v, l, nv, alpha * alpha, f0, diffuse);
     }
-#endif
 
+    // These lights are placed in the Bistro street's coordinate system.
     if (night() && world.y < 10.0)
         direct += diffuse * accentLighting(world, n) / pi;
+#endif
 
     vec3 r = reflect(-v, n);
     vec3 ambient, reflection, response;

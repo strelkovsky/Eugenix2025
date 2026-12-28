@@ -26,7 +26,9 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<size_t> depthMaterial;
             std::optional<float> parallaxDepth, parallaxShadows;
             bool ibl{}, hideSky{}, probeRoom{}, ssr{}, ssrView{};
-            bool physicalSky{}, hideSun{}, clouds{}, noCloudShadows{};
+            bool physicalSky{}, night{}, hideSun{}, clouds{}, noCloudShadows{};
+            bool linkPanels{};
+            InstancedScene::Emission emission;
             float cloudCover = .48f, cloudDensity = .022f, cloudSpeed = 16.f;
             std::optional<float> sunElevation, sunAzimuth;
             std::optional<ProbeMode> probes;
@@ -80,9 +82,12 @@ namespace Eugenix::Vulkan::Tutorial
             _depthMap = options.depthMap;
             _depthMaterial = options.depthMaterial.value_or(0);
             _tiled = options.parallaxDepth.has_value() && _depthMap.empty();
-            _room = options.probeRoom || _tiled;
+            _room = options.probeRoom || _tiled || options.linkPanels;
+            _linkPanels = options.linkPanels;
+            _initialEmission = options.emission;
             const bool local = options.localIntensity.has_value() || options.localShadows.has_value();
-            _lightPreset = options.localLights.value_or(local ? LightPreset::Mixed : LightPreset::Off);
+            _lightPreset = options.localLights.value_or(local ? LightPreset::Mixed :
+                                                       _linkPanels ? LightPreset::Points : LightPreset::Off);
             _shadowStrength = options.localShadows.value_or(1.f);
             _lightIntensity = options.localIntensity.value_or(1.f);
             _renderer.parallaxDepth = options.parallaxDepth.value_or(_depthMap.empty() ? 0.f : .025f);
@@ -126,8 +131,9 @@ namespace Eugenix::Vulkan::Tutorial
             _reflections.showConfidence = options.ssrView;
             _reflections.motionVectors = !options.cameraOnly;
             _reflections.showMotion = options.motionView;
-            _ibl = options.ibl || _room || options.probes.has_value() || _ssr || options.physicalSky;
-            _environment.physicalSky = options.physicalSky;
+            _environment.physicalSky = options.physicalSky || options.night;
+            _ibl = options.ibl || _room || options.probes.has_value() || _ssr || _environment.physicalSky;
+            _environment.night = options.night;
             _showSun = !options.hideSun;
             _environment.clouds.enabled = options.clouds;
             _environment.clouds.shadows = !options.noCloudShadows;
@@ -244,12 +250,11 @@ namespace Eugenix::Vulkan::Tutorial
             _extents = bounds->box.extents * fit;
             if (_room)
             {
-                size_t floor{};
-                EX_ASSIGN(floor, addProbeRoom(*scene, root, _extents.y, _tiled));
+                EX_ASSIGN(_panels, addProbeRoom(*scene, root, _extents.y, _tiled));
                 if (_tiled)
                 {
-                    _depthMaterial = floor;
-                    relief = tiledFloor(floor);
+                    _depthMaterial = _panels.floor;
+                    relief = tiledFloor(_panels.floor);
                 }
                 root = mat4(1.f);
                 _extents = {1.55f, 1.05f, 1.1f};
@@ -258,9 +263,13 @@ namespace Eugenix::Vulkan::Tutorial
                     {{ .61f, .05f, .52f}, {-.42f, -.96f, -1.05f}, {1.5f, 1.f, 1.2f}, .48f}
                 }};
             }
+            // The UI can inspect the selected slot before the first scene update.
+            if (_initialEmission.material >= 0 && size_t(_initialEmission.material) >= scene->materials.size())
+                return fail(ErrorKind::Asset, "Invalid glTF emissive material index");
             _camera = initialCamera();
 
             EX_TRY(_renderer.uploadGltf(*this, _scene, *scene, root, relief ? &*relief : nullptr));
+            _scene.emission = _initialEmission;
             applyLightPreset(_lightPreset);
             _scene.lightIntensity = _lightIntensity;
             _scene.localShadowStrength = _shadowStrength;
@@ -527,6 +536,39 @@ namespace Eugenix::Vulkan::Tutorial
                 {spot, vec3(.87f, .91f, -.32f) * scale, 3.1f * scale, {.27f, .56f, 1.f}, 5.f * power,
                  vec3(.48f, -.62f, .44f) * scale, 14.f, 30.f}
             }};
+            linkPanels();
+        }
+
+        void linkPanels()
+        {
+            _scene.lights[0].emissionMaterial = _linkPanels ? _panels.amber : -1;
+            _scene.lights[1].emissionMaterial = _linkPanels ? _panels.blue : -1;
+        }
+
+        void emissionControls()
+        {
+            if (!ImGui::TreeNode("Emissive materials"))
+                return;
+
+            auto& e = _scene.emission;
+            ImGui::SliderInt("Material (-1 = all)", &e.material, -1, int(_scene.materials.size()) - 1,
+                             "%d", ImGuiSliderFlags_AlwaysClamp);
+            if (e.material >= 0)
+            {
+                const auto& base = _scene.materials[e.material].factors.emissionCutoff;
+                ImGui::TextDisabled("Source RGB  %.2f  %.2f  %.2f", base.x, base.y, base.z);
+            }
+            ImGui::SliderFloat("Emission strength", &e.strength, 0.f, 16.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+            ImGui::ColorEdit3("Emission tint", value_ptr(e.tint), ImGuiColorEditFlags_Float);
+            if (_room)
+            {
+                ImGui::TextDisabled("Amber panel %d   Blue panel %d", _panels.amber, _panels.blue);
+                if (ImGui::Checkbox("Link side lights to panels", &_linkPanels))
+                    linkPanels();
+            }
+            if (ImGui::Button("Reset emission"))
+                e = {};
+            ImGui::TreePop();
         }
 
         void localLightControls()
@@ -736,7 +778,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF temporal SSR | reprojecting\n");
             if (bake)
             {
-                const auto source = _environment.physicalSky ? "physical sky" : _environment.panorama ? "HDR" : "studio";
+                const auto source = _environment.physicalSky ? (_environment.night ? "night sky" : "physical sky") :
+                                    _environment.panorama ? "HDR" : "studio";
                 std::printf("glTF IBL | %s | bake %u | intensity %.2f | yaw %.1f | GGX levels %u\n",
                             source, ++_bakes, _environment.intensity, degrees(_environment.rotation()),
                             _environment.specular->levels);
@@ -813,6 +856,8 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF POM | %s | material %zu | depth %.4f | self-shadow %.3f\n",
                                 _tiled ? "tiles" : "file", _depthMaterial, _renderer.parallaxDepth,
                                 _renderer.parallaxSettings().y);
+                std::printf("glTF emission | material %d | strength %.3f | linked %d\n",
+                            _scene.emission.material, _scene.emission.strength, int(_linkPanels));
                 std::printf("glTF local lights | %s | intensity %.3f\n",
                             lightModes[int(_lightPreset)], _scene.lightIntensity);
                 std::printf("glTF specular AA %s\n", specularModes[int(_renderer.specularAA)]);
@@ -927,7 +972,9 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     inputs.cube = _environment.source;
                     push.color = vec4(_environment.skySun, .00465f); // Apparent solar radius, about 0.266 degrees.
-                    push.mode.z = int(_showSun);
+                    push.mode.z = int(_showSun) | (_environment.night ? 2 : 0);
+                    if (_environment.night)
+                        push.params.z = _environment.rotation();
                     if (_environment.cloudy() && _environment.clouds.visible)
                     {
                         inputs.textures[2] = _environment.clouds.layer;
@@ -1454,6 +1501,7 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Checkbox("Physical sky", &_environment.physicalSky);
                     if (_environment.physicalSky)
                     {
+                        ImGui::Checkbox("Night lighting", &_environment.night);
                         auto& clouds = _environment.clouds;
                         ImGui::Checkbox("Dynamic clouds", &clouds.enabled);
                         if (clouds.enabled)
@@ -1464,7 +1512,7 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::Checkbox("Cloud shadows", &clouds.shadows);
                         }
                     }
-                    const auto source = _environment.physicalSky ? "Rayleigh + Mie" :
+                    const auto source = _environment.physicalSky ? (_environment.night ? "Moonlight" : "Rayleigh + Mie") :
                                         _environment.panorama ? "Radiance HDR" : "Studio";
                     ImGui::TextDisabled("%s   bakes %u", source, _bakes);
                     ImGui::SliderFloat("IBL intensity", &_environment.intensity, .01f, 4.f, "%.2f",
@@ -1518,15 +1566,17 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::EndDisabled();
                     ImGui::Checkbox("Environment sky", &_showSky);
                     if (_showSky && _environment.physicalSky)
-                        ImGui::Checkbox("Solar disc", &_showSun);
+                        ImGui::Checkbox(_environment.night ? "Lunar disc" : "Solar disc", &_showSun);
                     else if (_showSky)
                         ImGui::SliderFloat("Sky blur", &_skyBlur, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                 }
                 ImGui::EndDisabled();
+                emissionControls();
                 localLightControls();
-                ImGui::SliderFloat("Sun azimuth", &_azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                const bool lunar = _ibl && _environment.physicalSky && _environment.night;
+                ImGui::SliderFloat(lunar ? "Moon azimuth" : "Sun azimuth", &_azimuth, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
                 float elevation = degrees(std::atan(_elevation));
-                if (ImGui::SliderFloat("Sun elevation", &elevation, 0.f, 89.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
+                if (ImGui::SliderFloat(lunar ? "Moon elevation" : "Sun elevation", &elevation, 0.f, 89.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
                     _elevation = std::tan(radians(elevation));
                 auto& meter = _meter.settings;
                 ImGui::BeginDisabled(!_canMeter);
@@ -1689,6 +1739,9 @@ namespace Eugenix::Vulkan::Tutorial
         VkExtent2D _filterRaster{};
         SceneRenderer _renderer;
         LightPreset _lightPreset{};
+        RoomMaterials _panels;
+        bool _linkPanels{};
+        InstancedScene::Emission _initialEmission;
         float _lightIntensity{}, _shadowStrength{};
         std::optional<bool> _localHit;
         int _selectedLight{};

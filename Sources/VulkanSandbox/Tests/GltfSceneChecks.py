@@ -144,7 +144,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             expected += ("| enabled 1 |", *bindless)
             if bindless:
                 print(next(line for line in log.splitlines() if "glTF bindless |" in line), flush=True)
-        ibl = any(str(arg).startswith(("--ibl", "--cloud")) or arg in ("--physical-sky", "--sky-no-disc")
+        ibl = any(str(arg).startswith(("--ibl", "--cloud")) or arg in ("--physical-sky", "--sky-no-disc", "--night")
                   for arg in options)
         if ibl and log.count("glTF IBL |") != 1:
             raise RuntimeError(f"Unexpected IBL bake count ({variant}): {log[-1600:]}")
@@ -1433,6 +1433,79 @@ def mixed_fixture(folder):
     return path
 
 
+def check_night(exe, folder):
+    path = fixture(folder, "night.gltf")
+    data = json.loads(path.read_text())
+    material = data["materials"][0]
+    material["emissiveFactor"] = [.8, .5, .25]
+    material["emissiveTexture"] = {"index": 0}
+    path.write_text(json.dumps(data))
+    camera = folder / "lunar.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 0 5 0 -90 11 0 1\n1 0 5 0 -90 11 0 0\n")
+
+    def capture(tag, *args, room=False, expected=()):
+        options = ("--night", "--fps", "60", *args)
+        if room:
+            options += ("--probe-room", "--probes", "corrected")
+        return render(exe, path, variant="-" + tag, options=options, meshes=2 if room else 1,
+                      materials=7 if room else 1, instances=29 if room else 2,
+                      expected=("glTF IBL | night sky | bake 1", *expected))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"night-diff-{name}.png", 0, 15)
+
+    render(exe, path, "Invalid glTF emissive material index", options=("--emissive-material", "9"))
+    sky = ("--camera-play", camera, "--sun-azimuth", "-90", "--sun-elevation", "11")
+    moon = delta(capture("moon", *sky), capture("hidden", *sky, "--sky-no-disc"), "moon")
+    if not 10 < moon["changed"] < 1000:
+        raise RuntimeError(f"Unexpected lunar disc footprint: {moon}")
+    no_sky = ("--ibl-no-sky", "--emissive-strength", "0")
+    day = render(exe, path, variant="-sun", options=("--physical-sky", *no_sky))
+    dark = capture("dark", *no_sky)
+    if delta(day, dark, "lighting")["changed"] < 100:
+        raise RuntimeError("Moonlight did not change surface lighting")
+    if delta(dark, capture("no-disc", *no_sky, "--sky-no-disc"), "disc")["changed"]:
+        raise RuntimeError("Camera-only moon entered the lighting integrals")
+
+    gain = ("--emissive-strength", "4", "--emissive-material", "0")
+    lit = capture("lit", *gain, "--ibl-no-sky")
+    if delta(dark, lit, "emission")["changed"] < 100:
+        raise RuntimeError("No emissive texture contribution")
+    for option in ("--no-bindless", "--cpu-culling"):
+        if delta(lit, capture(option, *gain, "--ibl-no-sky", option), option)["changed"]:
+            raise RuntimeError(f"Material selection changed with {option}")
+
+    # The asset strength and the viewer multiplier must each be applied once.
+    data["extensionsUsed"] = ["KHR_materials_emissive_strength"]
+    material["extensions"] = {"KHR_materials_emissive_strength": {"emissiveStrength": 4}}
+    path.write_text(json.dumps(data))
+    if delta(lit, capture("asset", "--ibl-no-sky"), "asset")["changed"]:
+        raise RuntimeError("glTF emissive strength did not match the viewer multiplier")
+
+    panels = ("--local-lights", "points", "--emissive-strength", "0", "--link-panels")
+    linked = capture("linked", *panels, room=True, expected=("| linked 1",))
+    unlit = capture("unlit", "--local-lights", "off", "--emissive-strength", "0", room=True)
+    if delta(linked, unlit, "linked")["changed"]:
+        raise RuntimeError("Linked lights remained on with dark panels")
+    for slot in ("5", "6"):
+        opts = (*panels, "--emissive-material", slot, "--bloom-view")
+        image = capture("panel" + slot, *opts, room=True)
+        direct = capture("direct" + slot, *opts, "--no-bindless", room=True)
+        if delta(image, direct, "direct" + slot)["changed"]:
+            raise RuntimeError("Bindless panel selection mismatch")
+        if slot == "5":
+            first = image
+        elif delta(first, image, "panels")["changed"] < 100:
+            raise RuntimeError("Selecting a different emissive panel did not affect bloom")
+
+    combo = ("--clouds", "--local-lights", "mixed", "--volume-local", ".7", "--auto-exposure",
+             "--bloom", "--taa", "--ssr-temporal", "--spin", "--frames-in-flight")
+    a = capture("one", *combo, "1", room=True)
+    b = capture("two", *combo, "2", room=True)
+    if delta(a, b, "slots")["changed"]:
+        raise RuntimeError("Night lighting depends on frame slot")
+
+
 def check_local_volume(exe, folder):
     path = fixture(folder, "local-fog.gltf")
 
@@ -2003,6 +2076,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--night"]:
+            check_night(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--local-volume"]:
             check_local_volume(exe, folder)
             sys.exit(0)

@@ -8,6 +8,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
     key.specular = specularAA;
     key.parallax = parallaxSettings();
     key.lights = scene.packedLights;
+    key.emission = scene.emission.parameters();
     key.localShadowWeight = scene.localShadowWeight();
     key.volume = volume ? volume->settings() : vec4(0.f);
     key.volumeShadows = volume && volume->shadows;
@@ -20,7 +21,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedScene& sce
     if (env)
     {
         key.cloudLighting = env->cloudLighting();
-        key.environment = vec4(env->intensity, env->rotation(), float(env->mode), env->physicalSky ? 2.f : 1.f);
+        key.environment = vec4(env->intensity, env->rotation(), float(env->mode), 1.f + float(env->skyMode()));
         if (env->mode != ProbeMode::Global)
             for (size_t i = 0; i < env->probes.size(); ++i)
             {

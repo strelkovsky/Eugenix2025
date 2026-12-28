@@ -15,7 +15,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
                        env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights,
-                       scene.localShadowWeight()};
+                       scene.localShadowWeight(), scene.emission.parameters()};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -52,6 +52,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.probeFrame = env.frame(ProbeMode::Global);
     p.specularAA = float(specularAA);
     p.lamps = scene.packedLights;
+    p.wind = scene.emission.parameters();
     p.localShadow = localShadowParams(scene);
     p.shafts = materialSampling(0.f, app.materialAnisotropy); // Probes use native resolution.
     const auto draw = [&](bool depthOnly) -> Result<>

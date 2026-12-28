@@ -11,6 +11,21 @@ namespace Eugenix::Vulkan::Tutorial
 {
     struct InstancedScene
     {
+        // Apply one linear RGB multiplier to all materials or to one
+        // specific slot. The uploaded textures and bindless table stay immutable.
+        struct Emission
+        {
+            int material = -1;
+            float strength = 1.f;
+            vec3 tint{1.f};
+
+            vec4 parameters() const { return {tint * strength, float(material)}; }
+            vec3 multiplier(int index) const
+            {
+                return material < 0 || material == index ? tint * strength : vec3(1.f);
+            }
+        } emission;
+
         // World-space lights for the forward pass and static reflection probes.
         struct LocalLight
         {
@@ -22,6 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
             float intensity = 1.f;
             vec3 target{};
             float innerDegrees = 18.f, outerDegrees = 32.f; // Cone half angles
+            int emissionMaterial = -1; // Optionally follow this material's multiplier.
         };
 
         // Three vec4s per light fit in Frame.lamps without changing the Bistro ABI.
@@ -43,6 +59,10 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> packLights()
         {
             packedLights = {};
+            if (emission.material < -1 || (emission.material >= 0 && size_t(emission.material) >= materials.size()) ||
+                !(emission.strength >= 0.f && emission.strength <= 16.f) ||
+                !all(greaterThanEqual(emission.tint, vec3(0.f))) || !all(lessThanEqual(emission.tint, vec3(1.f))))
+                return fail(ErrorKind::InvalidState, "Invalid emissive material index, strength or tint");
             if (!(lightIntensity >= 0.f && std::isfinite(lightIntensity)))
                 return fail(ErrorKind::InvalidState, "Invalid local light multiplier");
 
@@ -52,7 +72,15 @@ namespace Eugenix::Vulkan::Tutorial
                 if (light.type == LocalLight::Type::Off || lightIntensity == 0.f || light.intensity == 0.f)
                     continue;
 
-                const auto radiance = light.color * (light.intensity * lightIntensity);
+                auto radiance = light.color * (light.intensity * lightIntensity);
+                if (light.emissionMaterial >= 0)
+                {
+                    if (size_t(light.emissionMaterial) >= materials.size())
+                        return fail(ErrorKind::InvalidState, "Invalid light emission material");
+                    radiance *= emission.multiplier(light.emissionMaterial);
+                    if (radiance == vec3(0.f))
+                        continue;
+                }
                 if (!(light.range > 0.f && std::isfinite(light.range) && light.intensity > 0.f) ||
                     any(isnan(light.position)) || any(isinf(light.position)) || any(isnan(radiance)) ||
                     any(isinf(radiance)) || any(lessThan(radiance, vec3(0))))

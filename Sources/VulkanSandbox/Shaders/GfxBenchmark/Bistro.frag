@@ -316,6 +316,15 @@ void main()
         materialAO = texture(occlusion, uv).r;
     }
     emissive *= gltf.emissionCutoff.rgb;
+    // The glTF pass reuses Frame.wind for the linear RGB multiplier and
+    // target material (-1 applies to all). Bindless flags.w holds the AO map.
+#ifdef GLTF_BINDLESS
+    uint emissionIndex = materialIndex;
+#else
+    uint emissionIndex = gltf.flags.w;
+#endif
+    if (wind.w < 0.0 || wind.w == float(emissionIndex))
+        emissive *= wind.rgb;
     materialAO = mix(1.0, materialAO, gltf.surface.w);
     if (rejectGltfSurface(base.a))
         discard;

@@ -43,7 +43,13 @@ namespace Eugenix::Vulkan::Tutorial
 
     // A small open-front gallery in normalized world units. The same imported
     // model, materials and scene graph are used in all three reflection modes.
-    inline Result<size_t> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight, bool tiled)
+    struct RoomMaterials
+    {
+        size_t floor{};
+        int amber{}, blue{};
+    };
+
+    inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight, bool tiled)
     {
         auto box = Geometry::CreateBox();
         if (!box)
@@ -115,6 +121,6 @@ namespace Eugenix::Vulkan::Tutorial
             block("Ceiling strip", {side * .89f, .98f, 0}, {.11f, .025f, 2.12f}, light);
             block("Plinth strip", {side * .31f, top - .045f, .583f}, {.61f, .012f, .01f}, light);
         }
-        return floor;
+        return RoomMaterials{floor, int(amber), int(blue)};
     }
 } // namespace Eugenix::Vulkan::Tutorial

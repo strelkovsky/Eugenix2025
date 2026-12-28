@@ -22,6 +22,7 @@ struct ProbeKey
     vec2 parallax;
     InstancedScene::LightData lights;
     float localShadowWeight;
+    vec4 emission;
 
     bool operator==(const ProbeKey&) const = default;
 };
@@ -67,7 +68,10 @@ struct Environment
     // Physical sky overrides the optional panorama. Both disabled selects the studio.
     Texture* panorama{};
     Texture* skyView{};
-    bool physicalSky{}, bakedSky{}, brdfReady{};
+    bool physicalSky{}, night{}, brdfReady{};
+    int bakedSky{};
+    // Frame.probeFrame.w selects studio / panorama, daylight or moonlight.
+    int skyMode() const { return physicalSky ? (night ? 2 : 1) : 0; }
     vec3 skySun{}; // Unit sun in the canonical +X meridian of the baked cubemap.
     float skyYaw{};
 
@@ -76,13 +80,13 @@ struct Environment
     vec4 frame(ProbeMode probeMode) const
     {
         const float angle = rotation();
-        return {std::cos(angle), std::sin(angle), float(probeMode), float(physicalSky)};
+        return {std::cos(angle), std::sin(angle), float(probeMode), float(skyMode())};
     }
 
     bool needsBake(const Sun& sun) const
     {
         // Normalizing a rotated vector can change its Y by a few ULPs.
-        return !ready || physicalSky != bakedSky ||
+        return !ready || skyMode() != bakedSky ||
                (physicalSky && std::abs(skySun.y - sun.direction.y) > 1e-6f);
     }
 
@@ -221,7 +225,8 @@ static Result<> bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     // azimuth rotates lookups, while elevation changes the scattering field.
     env.skySun = {std::sqrt(std::max(0.f, 1.f - elevationSin * elevationSin)), elevationSin, 0.f};
     Params p{};
-    p.sun = vec4(env.skySun, 0.f);
+    p.sun = vec4(env.skySun, float(env.night)); // Sky conversion also needs the ground radiance.
+    p.probeFrame = env.frame(ProbeMode::Global);
     p.settings = {float(env.skyView->extent.width), float(env.skyView->extent.height), 0.f, 0.f};
     Inputs inputs{};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
@@ -282,7 +287,7 @@ static Result<> bakeEnvironment(RasterLesson& app, Environment& env, const Sun& 
     EX_TRY(filterEnvironment(app, env.source, env.diffuse));
     EX_TRY(filterEnvironment(app, env.source, env.specular));
     env.invalidateProbes();
-    env.bakedSky = env.physicalSky;
+    env.bakedSky = env.skyMode();
     env.ready = true;
     return {};
 }

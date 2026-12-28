@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             target.factors.emissionCutoff = vec4(m.emissive, m.cutoff);
             target.factors.surface = {m.roughness, m.metallic, m.normalScale, m.occlusionStrength};
             target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
-                                    uint32_t(m.blend), 0};
+                                    uint32_t(m.blend), uint32_t(materials.size() - 1)};
         }
 
         InstancedScene scene;

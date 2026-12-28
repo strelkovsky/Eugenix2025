@@ -288,6 +288,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec2 parallax;
                 InstancedScene::LightData lights;
                 float localShadowWeight;
+                vec4 emission;
                 bool operator==(const HistoryKey&) const = default;
             };
 
@@ -332,6 +333,7 @@ namespace Eugenix::Vulkan::Tutorial
                 vec2 parallax;
                 InstancedScene::LightData lights;
                 float localShadowWeight;
+                vec4 emission;
                 bool operator==(const Key&) const = default;
             };
             struct Targets
@@ -864,6 +866,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (instances)
             {
                 p.lamps = instances->packedLights;
+                p.wind = instances->emission.parameters(); // glTF has no Bistro foliage pass.
                 p.localShadow = localShadowParams(*instances);
                 p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
             }
