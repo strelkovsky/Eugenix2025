@@ -14,13 +14,13 @@ static Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, Ambi
     t.key = key;
 
     if (!temporalHiZ && !reflections && !t.depth)
-        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(t.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
     if (!reflections && !t.normals)
-        EX_ASSIGN(t.normals, app.texture(app.extent, VK_FORMAT_R8G8B8A8_UNORM));
+        EX_ASSIGN(t.normals, app.texture(app.color->extent, VK_FORMAT_R8G8B8A8_UNORM));
     if (!t.indirect)
-        EX_ASSIGN(t.indirect, app.texture(app.extent));
+        EX_ASSIGN(t.indirect, app.texture(app.color->extent));
 
-    const VkExtent2D half{(app.extent.width + 1) / 2, (app.extent.height + 1) / 2};
+    const VkExtent2D half{(app.color->extent.width + 1) / 2, (app.color->extent.height + 1) / 2};
     if (!t.raw)
         EX_ASSIGN(t.raw, app.texture(half));
     if (ao.temporal && !t.history[t.frames & 1])

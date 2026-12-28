@@ -14,21 +14,21 @@ static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool tempo
         if (!supportsDepthPyramid(app))
             return fail(ErrorKind::Unsupported, "SSR requires an R32F depth pyramid");
         EX_TRY(allocatePyramid(app, t.pyramid, true));
-        EX_ASSIGN(t.response, app.texture(app.extent, VK_FORMAT_R8G8B8A8_UNORM));
-        EX_ASSIGN(t.normals, app.texture(app.extent, VK_FORMAT_R8G8B8A8_UNORM));
-        EX_ASSIGN(t.specular, app.texture(app.extent));
-        EX_ASSIGN(t.resolved, app.texture(app.extent));
+        EX_ASSIGN(t.response, app.texture(app.color->extent, VK_FORMAT_R8G8B8A8_UNORM));
+        EX_ASSIGN(t.normals, app.texture(app.color->extent, VK_FORMAT_R8G8B8A8_UNORM));
+        EX_ASSIGN(t.specular, app.texture(app.color->extent));
+        EX_ASSIGN(t.resolved, app.texture(app.color->extent));
     }
     // Temporal Hi-Z already renders into a sampleable depth attachment.
     if (!temporalHiZ && !t.depth)
-        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(t.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
     if (ssr.filter != ScreenReflections::Filter::None && !t.receiver)
     {
-        EX_ASSIGN(t.receiver, app.texture(app.extent));
-        EX_ASSIGN(t.history[0], app.texture(app.extent));
+        EX_ASSIGN(t.receiver, app.texture(app.color->extent));
+        EX_ASSIGN(t.history[0], app.texture(app.color->extent));
     }
     if (ssr.filter == ScreenReflections::Filter::Temporal && !t.history[1])
-        EX_ASSIGN(t.history[1], app.texture(app.extent));
+        EX_ASSIGN(t.history[1], app.texture(app.color->extent));
     return {};
 }
 
@@ -81,7 +81,7 @@ static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* d
         app.bindings = {.textures = {t.response, t.normals, receiver, depth, trace, previous},
                         .cube = motion, .output = filtered, .sync = ComputeSync::ImageTransition};
         EX_TRY(app.run(RasterLesson::Kernel<Reprojection>{"BistroGltfSSRTemporal.comp", frame},
-                       (app.extent.width + 7) / 8, (app.extent.height + 7) / 8));
+                       (app.color->extent.width + 7) / 8, (app.color->extent.height + 7) / 8));
         app.sample(filtered);
     }
 
@@ -120,7 +120,7 @@ static Result<> resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* d
     app.bindings = {.textures = {t.response, t.normals, t.specular, depth, app.color},
                     .cube = t.pyramid, .output = trace, .sync = ComputeSync::ImageTransition};
     EX_TRY(app.run(RasterLesson::Kernel<Params>{"BistroGltfSSR.comp", p},
-                   (app.extent.width + 7) / 8, (app.extent.height + 7) / 8));
+                   (app.color->extent.width + 7) / 8, (app.color->extent.height + 7) / 8));
     if (filtered)
         EX_TRY(denoiseSSR(app, ssr, depth, trace, p));
     app.result = t.resolved;

@@ -64,6 +64,7 @@
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --clouds --taa --auto-exposure --lens-effects --grade cinema
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --taa --auto-exposure --grade cinema --dof
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --taa --motion-blur
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --tsr 75 --ssr-temporal --gtao
 .\Bin\x64\VulkanSandbox.exe 84 --clouds --cloud-speed 48 --sun-azimuth -96 --sun-elevation 20 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfClouds.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volume-density 0.009
 .\Bin\x64\VulkanSandbox.exe 84 --physical-sky --sun-elevation 8 --sun-azimuth -103 --spin --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfProbes.cam --fps 60 --shadow-split --pcss --csm --ssr-temporal --taa --gtao --contact-shadows --volumetrics
 .\Bin\x64\VulkanSandbox.exe 84 --probe-room --ssr-temporal --csm --pcss --shadow-cache --camera-play .\Sources\VulkanSandbox\Tests\Benchmark\GltfProbes.cam --fps 60 --frames 961
@@ -905,6 +906,39 @@ $shutter = '--shutter-angle 360 --blur-radius 16 --blur-pairs 12'.Split(' ')
 4. [Финальный проход](../../Shaders/GfxBenchmark/BistroMotionBlur.frag) работает в линейном HDR после TAA, замера экспозиции и DOF, до bloom и тональной компрессии. Если даже соседний шлейф короче половины пикселя, остаётся исходный цвет. Для остальных пикселей число выборок зависит от длины вектора. Проверка глубины помогает отделить движущийся передний план от фона.
 
 **Ограничения.** Это экранная аппроксимация по двум положениям объекта. При пересечении разных движений тайл хранит одно доминирующее направление. Скрытые поверхности восстановить нельзя. Прозрачные материалы BLEND, отражения и анимация облаков не записывают собственные векторы. При высокой частоте кадров для небольших смещений эффект едва заметен. На неподвижной сцене остаётся стоимость построения карт и полноэкранного прохода.
+
+**Этап 33 — Temporal Super Resolution (TSR)**
+
+В семпле 84 включи **Temporal anti-aliasing** и выбери **Temporal resolution**. Пункт **Native TAA** оставляет полное разрешение. Остальные режимы уменьшают обе стороны кадра. Например, при 75% видеокарта закрашивает около 56% исходного числа пикселей геометрии. История и финальное изображение сохраняют размер окна.
+
+| Режим | Размер сцены при 1440×900 | Доля пикселей | Фазы Halton |
+| --- | --- | ---: | ---: |
+| `--taa` или `--tsr 100` | 1440×900 | 100% | 8 |
+| `--tsr 85` | 1224×765 | 72,25% | 16 |
+| `--tsr 75` | 1080×675 | 56,25% | 16 |
+| `--tsr 67` | 965×603 | 44,9% | 16 |
+
+Ключ `--tsr` сам включает временное сглаживание. Без ключей настройки семпла остаются прежними. Чтобы увидеть разницу на мелких деталях, сравни сетку на визоре шлема, контуры кабелей и вертикальные лампы. Переключи **Show TAA weights** для просмотра истории. Чёрный означает, что использован только текущий кадр.
+
+```powershell
+$scene = '84 --probe-room --spin --ssr-temporal --gtao --contact-shadows --camera-play Sources/VulkanSandbox/Tests/Benchmark/GltfFocus.cam --fps 60 --frames 36 --no-ui --shot-frame 32'.Split(' ')
+foreach ($scale in 100, 85, 75, 67) {
+    .\Bin\x64\VulkanSandbox.exe @scene --tsr $scale --screenshot "tsr-$scale.png"
+}
+.\Bin\x64\VulkanSandbox.exe @scene --tsr 67 --taa-weights --screenshot tsr-weights.png
+.\Bin\x64\VulkanSandbox.exe 84 --probe-room --spin --tsr 75 --temporal-hiz --motion-blur --dof --lens-effects
+```
+
+**Два разрешения в одном кадре**
+
+1. [SampleApp](SampleApp.h) запрашивает размер целей камеры у семпла. По умолчанию он равен размеру окна. [Viewer](../GltfViewerApp.h) округляет каждую сторону до ближайшего целого, минимум до одного пикселя. Проекция сохраняет пропорции окна. LOD, Hi-Z, SSR, GTAO, контактные тени, объёмный свет и слой облаков учитывают реальный размер растра. Разрешение карт теней и локальных проб задаётся отдельно.
+2. [SceneTAA.inl](SceneTAA.inl) задаёт смещение в долях входного пикселя. [BistroTAA.frag](../../Shaders/GfxBenchmark/BistroTAA.frag) переводит центр каждого выходного пикселя на смещённую входную сетку, восстанавливает цвет по окрестности 3×3 и компенсирует разницу смещений перед репроекцией. Скорость для поиска истории измеряется в выходных пикселях. Вклад прошлого кадра зависит от близости текущего сэмпла, глубины, движения, прозрачности и расхождения цветов.
+3. История хранит линейный HDR-цвет и покрытие. Отдельная текстура хранит знаковую глубину и вес истории. При включённых DOF или Motion Blur вариант `BistroGltfTSRMotion.frag` за тот же проход записывает третью цель с исходными векторами UV и глубиной поверхности на выходной сетке. Это позволяет сохранить радиусы боке и шлейфа в экранных пикселях.
+4. Замер экспозиции, DOF, Motion Blur, bloom, цветокоррекция и вывод работают после восстановления. Параметры `--taa-history`, `--taa-anti-ghost` и `--taa-sharpness` доступны и в TSR. После изменения масштаба или размера окна цели пересоздаются. На склейке истории отбрасываются, первый кадр рендерится без смещения. Просмотр масок GTAO, контактных теней, объёмного света, SSR и каскадов возвращает нативное разрешение.
+
+**Что проверяет тест.** `ctest --test-dir Build/Vulkan -C Release -R '^GltfTSR$' --output-on-failure` сравнивает три масштаба с Native TAA, проверяет размеры растра, накопление и сброс истории, совместимость с Temporal Hi-Z, DOF и Motion Blur. Сцена содержит в том числе прозрачную геометрию.
+
+**Когда применять.** Начни с 75% и сравни GPU-время и стабильность тонких деталей в движении. При быстром движении и появлении ранее закрытых поверхностей истории может не хватить, поэтому в эти моменты особенно заметна потеря деталей на 67%. Выигрыш зависит от доли затрат на пиксельные проходы. Восстановление, полноразмерные эффекты и обработка геометрии по-прежнему требуют времени. На этом этапе масштаб выбирается вручную.
 
 **Как переиспользовать рендерер**
 

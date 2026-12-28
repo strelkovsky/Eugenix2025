@@ -10,10 +10,10 @@ static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, boo
 
     auto& t = volume.targets;
     if (!sharedDepth && !t.depth)
-        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(t.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
     if (!t.visibility)
     {
-        const VkExtent2D half{(app.extent.width + 1) / 2, (app.extent.height + 1) / 2};
+        const VkExtent2D half{(app.color->extent.width + 1) / 2, (app.color->extent.height + 1) / 2};
         EX_ASSIGN(t.visibility, app.texture(half, VK_FORMAT_R16G16_SFLOAT));
     }
     return {};

@@ -169,11 +169,20 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 expected += ("glTF temporal GTAO | accumulating",)
         taa = any(arg in options for arg in ("--taa", "--taa-sharpness", "--taa-anti-ghost",
                                               "--taa-history", "--taa-weights"))
-        if taa and "--motion-view" not in options and "--ssr-view" not in options:
+        scale = int(options[options.index("--tsr") + 1]) if "--tsr" in options else 100
+        if (taa or "--tsr" in options) and "--motion-view" not in options and "--ssr-view" not in options:
             resets = log.count("glTF TAA | history reset")
             if resets != ssr_cuts:
                 raise RuntimeError(f"TAA resets {resets}/{ssr_cuts} ({variant}, exit {process.returncode}): {log[-1600:]}")
-            expected += ("glTF TAA | accumulating | Halton 8", f"| weights {int('--taa-weights' in options)}")
+            phases = 8 if scale == 100 else 16
+            expected += (f"glTF TAA | accumulating | Halton {phases}", f"| weights {int('--taa-weights' in options)}")
+            if scale != 100:
+                capture_size = re.search(r"Capture PNG \| (\d+) x (\d+)", log)
+                if not capture_size:
+                    raise RuntimeError(log[-2000:])
+                width, height = map(int, capture_size.groups())
+                raster = f"{(width * scale + 50) // 100}x{(height * scale + 50) // 100}"
+                expected += (f"glTF TSR | {scale}% | raster {raster} | display {width}x{height}",)
         if "--probes" in options:
             mode = options[options.index("--probes") + 1]
             if log.count("glTF probes |") != int(mode != "global"):
@@ -1392,7 +1401,7 @@ def check_volume(exe, folder):
     print("Volume extinction, sun scattering, CSM, split shadows and temporal Hi-Z passed", flush=True)
 
 
-def check_mixed(exe, folder):
+def mixed_fixture(folder):
     path = fixture(folder, "mixed.gltf")
     data = json.loads(path.read_text())
     data["meshes"].extend([deepcopy(data["meshes"][0]) for _ in range(2)])
@@ -1406,6 +1415,59 @@ def check_mixed(exe, folder):
                      {"mesh": 2, "translation": [0, 0, .1]}]
     data["scenes"][0]["nodes"] = [0, 1, 2]
     path.write_text(json.dumps(data))
+    return path
+
+
+def check_tsr(exe, folder):
+    path = mixed_fixture(folder)
+    camera = Path(__file__).parent / "Benchmark" / "GltfFocus.cam"
+
+    def capture(tag, *args, track=camera, cuts=1, expected=(), frame=18):
+        options = ("--fps", "60", "--camera-play", track, "--probe-room", *args)
+        return render(exe, path, variant="-tsr-" + tag, options=options, expected=expected,
+                      meshes=4, materials=8, instances=30, frame=frame, ssr_cuts=cuts)
+
+    def compare(a, b, name):
+        return difference(exe, a, b, folder / f"tsr-{name}.png", 0, 15)
+
+    opts = ("--spin", "--physical-sky", "--lens-effects", "--grade", "cinema")
+    native = capture("taa", *opts, "--taa")
+    if compare(native, capture("native", *opts, "--tsr", "100"), "native")["changed"]:
+        raise RuntimeError("TSR 100 changed native TAA")
+    for scale in (85, 75, 67):
+        scaled = capture(str(scale), *opts, "--tsr", str(scale))
+        delta = compare(native, scaled, str(scale))
+        width, height = delta["width"], delta["height"]
+        if not 0 < delta["mae"] < 12:
+            raise RuntimeError(f"Unexpected TSR {scale}% reconstruction error: {delta}")
+        print(f"TSR {scale}% at {width}x{height}, mean absolute error {delta['mae']:.3f}", flush=True)
+
+    # Export velocity and receiver depth on the display grid in the same resolve.
+    lens = (*opts, "--tsr", "67", "--dof", "--motion-blur")
+    tiles = f"tiles {(width + 7) // 8}x{(height + 7) // 8} | neighbors {(width + 3) // 4}x{(height + 3) // 4}"
+    combined = capture("lens", *lens, "--frames-in-flight", "2", expected=("glTF DOF |", tiles))
+    single = capture("single", *lens, "--temporal-hiz", "--frames-in-flight", "1")
+    if not compare(scaled, combined, "lens")["changed"] or compare(combined, single, "slots")["changed"]:
+        raise RuntimeError("Missing TSR lens effects or inconsistent frame slots")
+
+    # A stationary camera must not see the 16-phase jitter as object motion.
+    static = capture("steady", "--tsr", "75", "--blur-view", "velocity")
+    black = capture("zero", "--tsr", "75", "--blur-view", "velocity", "--shutter-angle", "0")
+    if compare(static, black, "jitter")["changed"]:
+        raise RuntimeError("TSR jitter produced motion blur")
+
+    cut = folder / "tsr.cam"
+    cut.write_text("EugenixCamera 1 84 3\n0 -.47 .15 2.67 -80 -4 0 1\n"
+                   ".31 .49 .12 2.7 -100 -4 0 1\n1 .49 .12 2.7 -100 -4 0 0\n")
+    weights = ("--tsr", "67", "--taa-weights")
+    warm = capture("warm", *weights, track=cut, frame=16)
+    reset = capture("reset", *weights, track=cut, frame=19, cuts=2)
+    if not compare(warm, black, "warm")["changed"] or compare(reset, black, "reset")["changed"]:
+        raise RuntimeError("TSR did not accumulate history or retained history across a cut")
+
+
+def check_mixed(exe, folder):
+    path = mixed_fixture(folder)
     cpu = render(exe, path, variant="-cpu", meshes=3, materials=2, instances=3,
                  options=("--cpu-culling",), expected=("camera 3/3 | shadow 2/2",))
     gpu = render(exe, path, variant="-gpu", meshes=3, materials=2, instances=3, commands=2,
@@ -1431,6 +1493,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--tsr"]:
+            check_tsr(exe, folder)
+            sys.exit(0)
         external = render(exe, fixture(folder, "nested.gltf"))
         check_instancing(exe, folder / "nested.gltf")
         check_culling(exe, folder)

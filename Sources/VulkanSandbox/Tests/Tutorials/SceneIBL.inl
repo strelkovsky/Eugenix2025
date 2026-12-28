@@ -188,7 +188,7 @@ static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneVie
         return {};
     if (!c.layer)
     {
-        const VkExtent2D half{(app.extent.width + 1) / 2, (app.extent.height + 1) / 2};
+        const VkExtent2D half{(app.color->extent.width + 1) / 2, (app.color->extent.height + 1) / 2};
         EX_ASSIGN(c.layer, app.texture(half, hdr));
     }
     Params p{};

@@ -8,11 +8,16 @@ layout(std140, binding = 0) uniform FocusFrame
 // Signed circle of confusion radius, in full-resolution pixels. Sky is at infinity.
 float cocRadius(sampler2D depths, ivec2 pixel)
 {
-    vec3 sampleValue = texelFetch(depths, pixel, 0).rgb;
+    vec4 sampleValue = texelFetch(depths, pixel, 0);
     float invZ = sampleValue.r < 1.0 ? mix(planes.x, planes.y, sampleValue.r) : 0.0;
     if (planes.z > 0.0)
     {
+#ifdef GLTF_DOF
+        // TSR exports glTF velocity with signed current depth in W.
+        float depth = abs(sampleValue.w);
+#else
         float depth = abs(sampleValue.z);
+#endif
         invZ = depth > 0.0 ? 1.0 / depth : 0.0;
     }
     return clamp(lens.y * (lens.x - invZ), -lens.z, lens.z);

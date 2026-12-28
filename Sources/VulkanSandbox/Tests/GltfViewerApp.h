@@ -23,6 +23,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<ProbeMode> probes;
             SSRFilter ssrFilter = SSRFilter::None;
             bool cameraOnly{}, motionView{}, taa{}, taaWeights{};
+            uint32_t tsrScale = 100;
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::MotionBlur::Settings blur;
             SceneRenderer::Bloom::Settings bloom;
@@ -80,6 +81,7 @@ namespace Eugenix::Vulkan::Tutorial
             _ao.strength = options.gtaoStrength.value_or(_ao.strength);
             _ao.historyWeight = options.gtaoHistory.value_or(_ao.historyWeight);
             _taa = options.taa;
+            _tsrScale = options.tsrScale;
             _taaWeights = options.taaWeights;
             _taaSharpness = options.taaSharpness;
             if (options.taaAntiGhosting)
@@ -237,9 +239,24 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        VkExtent2D cameraExtent() const override
+        {
+            // Diagnostics that bypass the temporal resolve need a native input.
+            if (!_taa || _tsrScale == 100 || maskView() || reflectionView() || (_csm && _csmView))
+                return extent;
+            const auto scaled = [this](uint32_t pixels)
+            {
+                return std::max(1u, (pixels * _tsrScale + 50u) / 100u);
+            };
+            return {scaled(extent.width), scaled(extent.height)};
+        }
+
         Result<> resizeSample() override
         {
             _meter.reset();
+            if (cameraScaled())
+                std::printf("glTF TSR | %u%% | raster %ux%u | display %ux%u\n", _tsrScale,
+                            color->extent.width, color->extent.height, extent.width, extent.height);
             _scene.resetOcclusionTargets();
             _reflections.targets = {};
             _antialiasing.targets = {};
@@ -410,6 +427,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (taa.frames)
             {
                 const auto index = (taa.frames - 1) & 1;
+                if (taa.displayMotion)
+                    list.add("glTF TSR display motion", taa.displayMotion);
                 list.add("glTF TAA history", taa.color[index]);
                 list.add("glTF TAA depth", taa.depth[index]); // G contains the history weight.
                 if (!_ibl || !_ssr)
@@ -462,9 +481,10 @@ namespace Eugenix::Vulkan::Tutorial
             const auto camera = _camera.CalculateViewMatrix();
             // The imported model is fitted around the origin. Focus distances are axial, not radial.
             _dof.focus = _dof.settings.follow ? std::clamp(-camera[3].z, .1f, cameraFar) : _dof.settings.distance;
+            const float focalScale = .5f * std::abs(projection[1][1]);
             const SceneView view{.stableVP = projection * camera,
                                  .eye = _camera.getCameraPosition(),
-                                 .focalPixels = .5f * height() * std::abs(projection[1][1]),
+                                 .focalPixels = focalScale * color->extent.height,
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
             const auto sun = sunDirection();
             const auto light = glm::orthoRH(-2.2f, 2.2f, -2.2f, 2.2f, .1f, 10.f) *
@@ -531,7 +551,8 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF TAA | history reset | camera cut %d\n", int(_cameraCut));
             if (_antialiasing.targets.frames == 2)
             {
-                std::printf("glTF TAA | accumulating | Halton 8 | shared SSR velocity %d\n", int(_ibl && _ssr));
+                std::printf("glTF TAA | accumulating | Halton %d | shared SSR velocity %d\n",
+                            cameraScaled() ? 16 : 8, int(_ibl && _ssr));
                 std::printf("glTF TAA settings | sharpness %.3f | anti-ghost %.3f | history %.3f | weights %d\n",
                             _taaSharpness, _antialiasing.antiGhosting, _antialiasing.historyWeight, int(_taaWeights));
             }
@@ -662,18 +683,22 @@ namespace Eugenix::Vulkan::Tutorial
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
             }
-            return prepareDisplay(view.focalPixels);
+            return prepareDisplay(focalScale * height());
         }
 
         bool contactView() const { return _contacts && _contact.show; }
         bool volumeView() const { return _volumetrics && _volume.debug(); }
         bool maskView() const { return contactView() || (_gtao && _ao.show) || volumeView(); }
 
+        bool reflectionView() const
+        {
+            return _ibl && _ssr && (_reflections.showConfidence ||
+                                   (_reflections.usesMotion() && _reflections.showMotion));
+        }
+
         bool sceneView() const
         {
-            const bool reflectionView = _ibl && _ssr && (_reflections.showConfidence ||
-                                        (_reflections.usesMotion() && _reflections.showMotion));
-            return !maskView() && !reflectionView &&
+            return !maskView() && !reflectionView() &&
                    !(_taa && _taaWeights) && !(_csm && _csmView);
         }
 
@@ -1185,6 +1210,13 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::EndDisabled();
                 if (_taa)
                 {
+                    constexpr uint32_t scales[] = {100, 85, 75, 67};
+                    constexpr const char* labels[] = {"Native TAA", "TSR 85%", "TSR 75%", "TSR 67%"};
+                    int level = int(std::ranges::find(scales, _tsrScale) - scales);
+                    if (ImGui::Combo("Temporal resolution", &level, labels, IM_ARRAYSIZE(labels)))
+                        _tsrScale = scales[level];
+                    const auto size = cameraExtent();
+                    ImGui::TextDisabled("Raster %ux%u   Display %ux%u", size.width, size.height, extent.width, extent.height);
                     ImGui::SliderFloat("TAA history weight", &_antialiasing.historyWeight, 0.f, .98f, "%.2f",
                                        ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("TAA anti-ghosting", &_antialiasing.antiGhosting, 0.f, 1.f, "%.2f",
@@ -1365,6 +1397,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (ImGui::Button("Reset camera"))
                 {
                     _reflections.resetHistory();
+                    _antialiasing.resetHistory();
+                    _ao.resetHistory();
+                    _blur.resetHistory();
                     _camera = initialCamera();
                     _meter.reset();
                     _scene.resetHistory();
@@ -1372,6 +1407,9 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::TextDisabled("WASD + right mouse button");
             }
             ImGui::End();
+            const auto size = cameraExtent();
+            if (size.width != color->extent.width || size.height != color->extent.height)
+                targetsDirty = true;
             if (changed)
                 EX_TRY(layoutGrid());
             return {};
@@ -1421,6 +1459,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool _gtao{}, _contacts{};
         SceneRenderer::TemporalAA _antialiasing;
         bool _ssr{}, _canSSR{}, _canMotion{}, _taa{}, _taaWeights{};
+        uint32_t _tsrScale = 100;
         float _taaSharpness{};
         bool _ibl{}, _showSky{}, _showSun{}, _canIBL{}, _room{};
         int _probeIndex{};

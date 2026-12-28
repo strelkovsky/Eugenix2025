@@ -850,6 +850,20 @@ int main(int argc, char** argv)
                 viewer.gtaoHistory = number;
             continue;
         }
+        if (key == "--tsr")
+        {
+            uint32_t scale{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), scale);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                (scale != 100 && scale != 85 && scale != 75 && scale != 67))
+            {
+                std::cerr << "Use 84 --tsr 100|85|75|67 (100 selects native TAA).\n";
+                return 2;
+            }
+            TestRunner::viewer.taa = true;
+            TestRunner::viewer.tsrScale = scale;
+            continue;
+        }
         if (key == "--taa-sharpness" || key == "--taa-anti-ghost" || key == "--taa-history")
         {
             float number{};

@@ -9,11 +9,11 @@ static Result<> prepareContacts(RasterLesson& app, ContactShadows& contacts, boo
 
     auto& t = contacts.targets;
     if (!temporalHiZ && !sharedSurface && !t.depth)
-        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(t.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
     if (!sharedSurface && !t.normals)
-        EX_ASSIGN(t.normals, app.texture(app.extent, VK_FORMAT_R8G8B8A8_UNORM));
+        EX_ASSIGN(t.normals, app.texture(app.color->extent, VK_FORMAT_R8G8B8A8_UNORM));
     if (!t.sunlight)
-        EX_ASSIGN(t.sunlight, app.texture(app.extent));
+        EX_ASSIGN(t.sunlight, app.texture(app.color->extent));
     return {};
 }
 

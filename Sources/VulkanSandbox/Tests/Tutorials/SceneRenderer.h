@@ -286,7 +286,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Targets
             {
                 std::array<Texture*, 2> color{}, depth{};
-                Texture* motion{};
+                Texture *motion{}, *displayMotion{};
                 mat4 previousVP{0.f};
                 vec2 jitter{}, previousJitter{};
                 std::optional<Key> key;
@@ -848,14 +848,18 @@ namespace Eugenix::Vulkan::Tutorial
                     depth = volume->targets.depth;
             }
 
-            if (dof && dof->active())
+            const bool upscale = taa && app.cameraScaled();
+            const bool focus = dof && dof->active();
+            if (focus)
+                dof->targets.motionDepth = upscale;
+            if (focus && !upscale)
             {
                 // Default depth/stencil has no sampled usage. Reuse an existing D32 target whenever possible.
                 auto& t = dof->targets;
                 if (depth == app.depth)
                 {
                     if (!t.depth)
-                        EX_ASSIGN(t.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+                        EX_ASSIGN(t.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
                     depth = t.depth;
                 }
                 t.camera = depth;
@@ -985,7 +989,14 @@ namespace Eugenix::Vulkan::Tutorial
             if (volume)
                 EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, environment, p));
             if (taa)
-                EX_TRY(resolveTAA(app, *taa, motion, p.vp));
+            {
+                // With TSR the same surface sample supplies both lens passes at display resolution.
+                EX_TRY(resolveTAA(app, *taa, motion, p.vp, upscale && (blur || focus)));
+                if (focus && upscale)
+                    dof->targets.camera = taa->targets.displayMotion;
+                if (blur && upscale)
+                    blur->targets.source = taa->targets.displayMotion;
+            }
             return {};
         }
 

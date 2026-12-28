@@ -39,6 +39,14 @@ namespace Eugenix::Vulkan::Tutorial
             }
             return {};
         }
+        // Camera attachments may be smaller than the swapchain. Presentation stays native.
+        virtual VkExtent2D cameraExtent() const { return extent; }
+
+        bool cameraScaled() const
+        {
+            return color->extent.width != extent.width || color->extent.height != extent.height;
+        }
+
         virtual Result<> resizeSample()
         {
             return {};
@@ -228,8 +236,9 @@ namespace Eugenix::Vulkan::Tutorial
             targetBuffers.clear();
             while (images.size() > permanentImages)
                 images.pop_back();
-            EX_ASSIGN(color, texture(extent));
-            EX_ASSIGN(depth, texture(extent, depthFormat));
+            const auto size = cameraExtent();
+            EX_ASSIGN(color, texture(size));
+            EX_ASSIGN(depth, texture(size, depthFormat));
 
             EX_TRY(resizeSample());
             return {};

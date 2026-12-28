@@ -9,6 +9,7 @@ struct DepthOfField
     struct Targets
     {
         Texture *depth{}, *camera{}, *packed{}, *nearLayer{}, *farLayer{}, *resolved{};
+        bool motionDepth{};
     } targets;
 
     bool active() const { return settings.enabled && (settings.visualize || settings.pupil > 0.f); }
@@ -36,7 +37,7 @@ static Result<> resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& di
 
     const std::array<vec4, 3> params{
         vec4(1.f / effect.focus, .0005f * s.pupil * focalPixels, s.radius * app.extent.height / 1080.f, s.highlights),
-        vec4(1.f / nearPlane, 1.f / farPlane, 0, float(s.hexagonal)),
+        vec4(1.f / nearPlane, 1.f / farPlane, float(t.motionDepth), float(s.hexagonal)),
         vec4(0, 0, float(s.visualize), 1)};
     const bool ibl = display.cube && !s.visualize;
     auto* source = display.textures[0];

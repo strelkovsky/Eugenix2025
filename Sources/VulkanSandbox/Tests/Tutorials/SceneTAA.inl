@@ -34,8 +34,9 @@ static void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedSce
         taa.resetHistory();
     t.key = key;
 
-    const auto offset = taaJitter(static_cast<unsigned>(t.frames));
-    t.jitter = {offset[0] / app.extent.width, offset[1] / app.extent.height};
+    const auto size = app.color->extent;
+    const auto offset = taaJitter(static_cast<unsigned>(t.frames), app.cameraScaled());
+    t.jitter = {offset[0] / size.width, offset[1] / size.height};
     for (int i = 0; i < 4; ++i)
     {
         rasterVP[i].x += 2.f * t.jitter.x * rasterVP[i].w;
@@ -46,7 +47,7 @@ static void prepareJitter(RasterLesson& app, TemporalAA& taa, const InstancedSce
 static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, MotionStream& stream, Texture*& target)
 {
     if (!target)
-        EX_ASSIGN(target, app.texture(app.extent));
+        EX_ASSIGN(target, app.texture(app.color->extent));
 
     const size_t count = scene.graph.size();
     if (stream.previousWorld.size() != count)
@@ -64,9 +65,11 @@ static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, Mo
     return stream.previousTransforms->write(stream.previousWorld.data(), count * sizeof(mat4));
 }
 
-static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, const mat4& rasterVP)
+static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, const mat4& rasterVP,
+                           bool exportMotion)
 {
     auto& t = taa.targets;
+    // The two history pairs always match the display, even for a smaller input.
     const auto write = t.frames & 1;
     const auto read = write ^ 1;
     if (!t.color[write])
@@ -75,6 +78,9 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
         // R is signed receiver depth, G is the actual history contribution.
         EX_ASSIGN(t.depth[write], app.texture(app.extent, VK_FORMAT_R16G16_SFLOAT));
     }
+
+    if (exportMotion && !t.displayMotion)
+        EX_ASSIGN(t.displayMotion, app.texture(app.extent));
 
     // Always bind readable images on a cut. The shader ignores these placeholders.
     app.sampleTogether({app.result, motion});
@@ -85,13 +91,21 @@ static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, 
                                     vec4(taa.antiGhosting, 0, 0, 0)};
     Inputs inputs{.textures = {app.result, motion, previous, previousDepth}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(frame.data(), sizeof(frame)));
-    app.begin({t.color[write], t.depth[write]});
-    auto result = app.fullscreen("BistroGltfTAA.frag", inputs);
+    if (exportMotion)
+        app.begin({t.color[write], t.depth[write], t.displayMotion});
+    else
+        app.begin({t.color[write], t.depth[write]});
+    const char* shader = exportMotion ? "BistroGltfTSRMotion.frag" :
+                         app.cameraScaled() ? "BistroGltfTSR.frag" : "BistroGltfTAA.frag";
+    auto result = app.fullscreen(shader, inputs);
     app.end();
     if (!result)
         return result;
 
-    app.sampleTogether({t.color[write], t.depth[write]});
+    if (exportMotion)
+        app.sampleTogether({t.color[write], t.depth[write], t.displayMotion});
+    else
+        app.sampleTogether({t.color[write], t.depth[write]});
     app.result = t.color[write];
     t.previousJitter = t.jitter;
     t.previousVP = rasterVP;

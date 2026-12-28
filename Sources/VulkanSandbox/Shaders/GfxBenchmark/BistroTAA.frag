@@ -23,20 +23,23 @@ float historyTrust = 0.0; // Every early return discards history.
 #endif
 
 #ifdef OUTPUT_MOTION
+#ifdef GLTF_TAA
+layout(location = 2) out vec4 displayMotion;
+#else
 layout(location = 1) out vec4 displayMotion;
+#endif
 #endif
 
 vec4 readMotion(ivec2 pixel)
 {
     vec4 v = texelFetch(velocity, pixel, 0);
 #ifdef GLTF_TAA
-    // SSR samples jittered history, TAA samples the stable display grid.
+    // SSR samples jittered history, TAA and TSR sample the stable display grid.
     if (v.w == 0.0)
         return vec4(0);
     vec2 delta = (v.xy + jitter.xy - temporal.zw) * jitter.zw;
     return vec4(delta, v.w, v.z > 0.0 ? v.z : -1.0);
-#endif
-#ifdef TSR
+#elif defined(TSR)
     v.xy *= jitter.zw / vec2(textureSize(velocity, 0));
 #endif
     return v;
@@ -155,7 +158,12 @@ vec3 accumulate(ivec2 pixel, vec2 shift, vec3 current, vec4 motion, out float hi
     }
     vec3 value = filtered / kernel;
 #ifdef GLTF_TAA
+#ifdef TSR
+    // A negative reconstruction lobe must not extrapolate silhouette coverage.
+    coverage = clamp(alphaSum / kernel, alphaLo, alphaHi);
+#else
     coverage = alphaSum / kernel;
+#endif
     float historyAlpha = 0.0;
     float matched = 0.0, previousTrust = 0.0;
 #endif
@@ -326,7 +334,12 @@ void main()
 #endif
     vec4 motion = readMotion(pixel);
 #ifdef OUTPUT_MOTION
+#ifdef GLTF_TAA
+    // Keep the glTF UV/depth encoding for the existing full-resolution lens passes.
+    displayMotion = texelFetch(velocity, pixel, 0);
+#else
     displayMotion = motion;
+#endif
 #endif
     vec3 current = texelFetch(scene, pixel, 0).rgb;
     float depth;

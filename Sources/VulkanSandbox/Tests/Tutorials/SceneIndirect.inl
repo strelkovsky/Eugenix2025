@@ -89,7 +89,7 @@ void buildBatches(InstancedScene& scene)
 // Hi-Z rejects against the farthest surface. SSR walks the nearest depth of the final camera pass.
 static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool reflections)
 {
-    const auto size = app.extent;
+    const auto size = app.color->extent;
     const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
     const uint32_t levels = std::bit_width(std::max(half.width, half.height));
     pyramid = &app.images.emplace_back();
@@ -288,7 +288,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
         gpu.lodValid = false;
     if (scene.stats.hiZ && !scene.occlusion.pyramid)
     {
-        EX_ASSIGN(scene.occlusion.depth, app.texture(app.extent, VK_FORMAT_D32_SFLOAT));
+        EX_ASSIGN(scene.occlusion.depth, app.texture(app.color->extent, VK_FORMAT_D32_SFLOAT));
         EX_TRY(allocatePyramid(app, scene.occlusion.pyramid, false));
     }
     if (temporal && (!gpu.history || gpu.history->size() < candidates * sizeof(uint32_t)))
@@ -374,7 +374,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     static_assert(sizeof(Cull) == 624 && offsetof(Cull, limits) == 496);
     Cull params{{}, queue.frustumCulling ? Math::Frustum::ExtractPlanes(view.stableVP, Math::Frustum::NearNO)
                                          : Math::Frustum::Planes{},
-                {candidates, count, state.hiZ ? app.extent.width : 0u, state.hiZ ? app.extent.height : 0u},
+                {candidates, count, state.hiZ ? app.color->extent.width : 0u, state.hiZ ? app.color->extent.height : 0u},
                 rasterVP, {view.eye, state.cameraTolerance},
                 std::clamp(scene.transitions.hysteresis, 0.f, .5f), step, fadeBase, !gpu.lodValid};
     // Keep list offsets fixed even when only a subset of the atlas needs updating.
