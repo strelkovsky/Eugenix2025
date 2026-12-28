@@ -1,5 +1,6 @@
 #version 460
 #include "Bistro.glsl"
+#include "BistroWind.glsl"
 
 #include "BistroGltfTransform.glsl"
 
@@ -38,6 +39,16 @@ void main()
 {
     Transform t = transforms[gl_InstanceIndex];
     precise vec4 p = t.world * vec4(position, 1.0);
+    // glTF uses unpacked positions. positionStep.xy carries the two submitted wind times.
+    float height = clamp((position.y - t.bend.z) * t.bend.w, 0.0, 1.0);
+    vec3 field = vec3(0);
+    vec3 displacement = vec3(0);
+    if (t.bend.w > 0.0)
+    {
+        field = vec3(normalize(t.bend.xy), length(t.bend.xy));
+        displacement = windDisplacement(p.xyz, vec4(field, positionStep.x), 1.0);
+        p.xyz += displacement * (height * height);
+    }
     lodMask = int(t.normalY.w);
     mirrored = t.normalX.w < 0.0 ? 1u : 0u;
 #ifdef GLTF_BINDLESS
@@ -50,15 +61,24 @@ void main()
 #ifndef CAMERA_DEPTH
     world = p.xyz;
     geometric = normalize(mat3(t.normalX.xyz, t.normalY.xyz, t.normalZ.xyz) * normal);
+    if (t.bend.w > 0.0)
+    {
+        // Inverse transpose of the height-dependent bend, treating the local gust as constant.
+        vec3 gradient = t.normalY.xyz * (2.0 * height * t.bend.w);
+        float scale = max(0.1, 1.0 + dot(gradient, displacement));
+        geometric = normalize(geometric - gradient * (dot(geometric, displacement) / scale));
+    }
 #endif
     gl_Position = vp * p;
 #ifdef GLTF_MOTION
     uint node = uint(abs(t.normalX.w)) - 1u;
     precise vec4 old = previousWorld[node] * vec4(position, 1.0);
+    if (t.bend.w > 0.0 && old.w != 0.0)
+        old.xyz += windDisplacement(old.xyz, vec4(field, positionStep.y), 1.0) * (height * height);
     // In the forward motion variant the inverseVP slot holds the previous VP.
     previousClip = inverseVP * old;
     currentXYW = gl_Position.xyw;
-    movingNode = previousWorld[node] != t.world ? 1u : 0u;
+    movingNode = previousWorld[node] != t.world || (t.bend.w > 0.0 && positionStep.x != positionStep.y) ? 1u : 0u;
 #endif
     gl_Position.z = .5 * (gl_Position.z + gl_Position.w);
 #endif

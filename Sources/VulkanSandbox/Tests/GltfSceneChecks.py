@@ -1447,6 +1447,58 @@ def mixed_fixture(folder):
     return path
 
 
+def check_wind(exe, folder):
+    path = fixture(folder, "wind.gltf")
+    camera = folder / "foliage.cam"
+    camera.write_text("EugenixCamera 1 84 2\n0 -.62 -.13 1.94 -101 -11 0 1\n2 -.62 -.13 1.94 -101 -11 0 0\n")
+
+    def capture(tag, *args, frame=22, expected=()):
+        options = ("--open-roof", "--foliage", "--camera-play", camera, "--fps", "60", *args)
+        return render(exe, path, variant="-" + tag, options=options, frame=frame, meshes=3,
+                      materials=9, instances=56, expected=expected)
+
+    def changes(a, b, name):
+        return difference(exe, a, b, folder / f"wind-diff-{name}.png", 0, 15)["changed"]
+
+    still = capture("still")
+    if changes(still, capture("zero", "--wind-strength", "0"), "disabled"):
+        raise RuntimeError("Zero strength deformed the plants")
+    wind = ("--wind-strength", "1.6", "--wind-azimuth", "45")
+    moving = capture("wind", *wind, expected=("glTF wind | material 7 | strength 1.600",))
+    if changes(still, moving, "bend") < 1000 or changes(moving, capture("later", *wind, frame=51), "time") < 1000:
+        raise RuntimeError("Missing or stationary wind")
+    if changes(moving, capture("reverse", "--wind-strength", "1.6", "--wind-azimuth", "-135"), "reverse") < 1000:
+        raise RuntimeError("Ignored wind direction")
+    if changes(capture("paused", "--wind-speed", "0"), capture("paused-later", "--wind-speed", "0", frame=51), "pause"):
+        raise RuntimeError("Paused wind continued moving")
+
+    for tag, flag in (("cpu", "--cpu-culling"), ("bound", "--no-bindless"), ("depth", "--hiz"),
+                      ("temporal", "--temporal-hiz")):
+        if changes(moving, capture(tag, *wind, flag), tag):
+            raise RuntimeError(f"Wind geometry differs in {tag}")
+    csm = (*wind, "--csm", "--local-lights", "mixed", "--wet")
+    split = capture("split", *csm, "--shadow-split",
+                    expected=("glTF shadow split | static 50 | dynamic 6 | restored 1",))
+    if changes(split, capture("full", *csm), "shadows"):
+        raise RuntimeError("Wind shadows differ after restoring static depth")
+
+    motion = capture("motion", "--motion-view", *wind)
+    if motion and changes(motion, capture("no-motion", "--motion-view"), "velocity") < 500:
+        raise RuntimeError("Missing foliage velocities")
+    combo = (*wind, "--probes", "corrected", "--rain", "--droplets", "--tsr", "67", "--ssr-temporal",
+             "--motion-blur", "--frames-in-flight")
+    if changes(capture("one", *combo, "1"), capture("two", *combo, "2"), "slots"):
+        raise RuntimeError("Wind history depends on frame slot")
+
+    original = render(exe, path)
+    imported = render(exe, path, variant="-imported", options=("--wind-material", "0"))
+    if changes(original, imported, "imported") < 100:
+        raise RuntimeError("No wind on the mirrored glTF pair")
+    render(exe, path, "Invalid glTF wind material", options=("--wind-material", "99"))
+    for option, value in (("strength", "nan"), ("speed", "-1"), ("azimuth", "181")):
+        render(exe, path, "Use 84 --wind-" + option, options=("--wind-" + option, value))
+
+
 def check_droplets(exe, folder):
     path = fixture(folder, "droplets.gltf")
     camera = Path(__file__).resolve().parent / "Benchmark" / "GltfLocalVolume.cam"
@@ -2238,6 +2290,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--wind"]:
+            check_wind(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--droplets"]:
             check_droplets(exe, folder)
             sys.exit(0)

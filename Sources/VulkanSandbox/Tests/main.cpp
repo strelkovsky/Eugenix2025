@@ -412,6 +412,7 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
+            key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
             key == "--motion-view" || key == "--taa" || key == "--taa-weights")
@@ -445,6 +446,8 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
+            TestRunner::viewer.foliage |= key == "--foliage";
+            TestRunner::viewer.wind |= key == "--wind";
             TestRunner::viewer.rain |= key == "--rain";
             TestRunner::viewer.droplets.enabled |= key == "--droplets";
             TestRunner::viewer.ssr |= key == "--ssr";
@@ -565,6 +568,41 @@ int main(int argc, char** argv)
                 return 2;
             }
             TestRunner::viewer.emission.strength = strength;
+            continue;
+        }
+        if (key == "--wind-material")
+        {
+            int index{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), index);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() || index < 0)
+            {
+                std::cerr << "Use 84 --wind-material index.\n";
+                return 2;
+            }
+            TestRunner::viewer.windMaterial = index;
+            TestRunner::viewer.wind = true;
+            continue;
+        }
+        if (key == "--wind-strength" || key == "--wind-speed" || key == "--wind-azimuth")
+        {
+            const float lo = key == "--wind-azimuth" ? -180.f : 0.f;
+            const float hi = key == "--wind-azimuth" ? 180.f : key == "--wind-speed" ? 4.f : 2.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= lo && number <= hi))
+            {
+                std::cerr << "Use 84 " << key << " " << lo << ".." << hi << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.wind = true;
+            if (key == "--wind-azimuth")
+                viewer.windAzimuth = number;
+            else if (key == "--wind-speed")
+                viewer.windSpeed = number;
+            else
+                viewer.windStrength = number;
             continue;
         }
         if (key == "--emissive-material")

@@ -52,7 +52,7 @@ Result<> prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysi
 void buildBatches(InstancedScene& scene)
 {
     auto& gpu = scene.gpu;
-    gpu.nodes.clear();
+    gpu.candidates.clear();
     gpu.batches.clear();
     gpu.hasLods = false;
     gpu.transparent.clear();
@@ -71,15 +71,15 @@ void buildBatches(InstancedScene& scene)
     Render::RenderQueueStats plan;
     for (const auto batch : _queue.Batches(plan))
     {
-        const auto first = uint32_t(gpu.nodes.size());
+        const auto first = uint32_t(gpu.candidates.size());
         for (const auto& item : batch)
-            gpu.nodes.push_back(item.dataIndex);
+            gpu.candidates.push_back({item.dataIndex, item.mesh, item.material});
 
         const auto& range = scene.ranges[batch.front().mesh];
         const auto& [one, two] = range.lods;
         gpu.hasLods |= one.count != 0;
         gpu.batches.push_back({vec4(range.bounds.center, 1), range.bounds.extents, batch.front().material,
-                               {first, uint32_t(gpu.nodes.size()) - first, range.first, range.count},
+                               {first, uint32_t(gpu.candidates.size()) - first, range.first, range.count},
                                {one.first, one.count, two.first, two.count}, {one.error, two.error, 0, 0}});
     }
     gpu.submitted = plan.submitted;
@@ -123,7 +123,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
-    const auto bytes = scene.stats.cameraSlices() * gpu.nodes.size() * sizeof(InstancedScene::Transform);
+    const auto bytes = scene.stats.cameraSlices() * gpu.candidates.size() * sizeof(InstancedScene::Transform);
     if (!gpu.filtered || gpu.filtered->size() < bytes)
         EX_ASSIGN(gpu.filtered, app.frameStorage(bytes));
 
@@ -132,6 +132,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
     app.select(scene.mesh);
     app.begin({}, scene.occlusion.depth);
     cameraDepth.params.vp = rasterVP;
+    cameraDepth.params.positionStep = scene.windTimes();
     cameraDepth.program.usesTextureTable = true;
     app.use(cameraDepth);
     Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream};
@@ -237,14 +238,14 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     const auto groups = uint32_t(gpu.batches.size());
     stats.bindless = scene.bindless && scene.supportsBindless() && groups <= gpu.maxDraws;
     stats.hiZ = stats.bindless && scene.hiZ && scene.supportsHiZ() && queue.frustumCulling;
-    if ((stats.tileCount + 1) * gpu.nodes.size() + gpu.transparent.size() > capacity)
+    if ((stats.tileCount + 1) * gpu.candidates.size() + gpu.transparent.size() > capacity)
     {
         stats.indirect = stats.bindless = stats.hiZ = false;
         scene.resetHistory();
         return;
     }
     stats.temporal = stats.hiZ && scene.temporalHiZ &&
-                     (stats.tileCount + 3) * gpu.nodes.size() + gpu.transparent.size() <= capacity;
+                     (stats.tileCount + 3) * gpu.candidates.size() + gpu.transparent.size() <= capacity;
 
     // Camera and shadow share command capacity, but reserve transform slices independently.
     // Preserve the camera path first if the device cannot fit both sets of LODs.
@@ -253,7 +254,7 @@ void prepareCulling(RasterLesson& app, InstancedScene& scene, const SceneView& v
     {
         const auto fits = [&]
         {
-            return stats.streamSlices() * gpu.nodes.size() + gpu.transparent.size() <= capacity;
+            return stats.streamSlices() * gpu.candidates.size() + gpu.transparent.size() <= capacity;
         };
         if (view.pixelBudget > 0 && view.focalPixels > 0)
         {
@@ -280,7 +281,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     auto& queue = app._stats.queue;
     const auto count = scene.stats.commands;
     const auto groups = uint32_t(gpu.batches.size());
-    const auto candidates = uint32_t(gpu.nodes.size());
+    const auto candidates = uint32_t(gpu.candidates.size());
     const bool temporal = scene.stats.temporal;
     if (!temporal || app._cameraCut)
         gpu.historyValid = false;
@@ -335,10 +336,10 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     uint32_t active = 0;
     for (uint32_t i = 0; i < candidates; ++i)
     {
-        const auto node = gpu.nodes[i];
+        const auto& [node, mesh, material] = gpu.candidates[i];
         if (scene.graph[node].worldVisible)
         {
-            input[i] = scene.transforms[node];
+            input[i] = scene.instance(node, mesh, material);
             // Material is assigned by the batch after culling. Preserve bit 31 across camera LOD selection.
             if (staticView && scene.dynamicNodes[node])
                 input[i].materialIndex = 0x80000000u;

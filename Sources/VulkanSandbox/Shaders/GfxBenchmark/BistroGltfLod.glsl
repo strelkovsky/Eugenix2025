@@ -22,7 +22,7 @@ uint selectLod(Batch batch, Transform t, uint previous, float band)
         return 0;
 
     mat3 m = mat3(t.world);
-    vec3 extents = mat3(abs(m[0]), abs(m[1]), abs(m[2])) * batch.extents;
+    vec3 extents = mat3(abs(m[0]), abs(m[1]), abs(m[2])) * (batch.extents + windPadding(t));
     vec3 delta = abs(eyeLod.xyz - (t.world * batch.center).xyz) - extents;
     float limit = length(max(delta, vec3(0))) * eyeLod.w;
     return selectLevel(batch, m, limit, previous, band);

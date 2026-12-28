@@ -4,10 +4,11 @@ bool occluded(Batch batch, Transform t)
 {
     vec2 lo = vec2(1.0), hi = vec2(-1.0);
     float nearest = 1.0;
+    vec3 extent = batch.extents + windPadding(t);
     for (uint corner = 0; corner < 8; ++corner)
     {
         vec3 side = mix(vec3(-1), vec3(1), notEqual(uvec3(corner) & uvec3(1, 2, 4), uvec3(0)));
-        vec3 local = batch.center.xyz + side * batch.extents;
+        vec3 local = batch.center.xyz + side * extent;
         vec4 clip = cameraVP * (t.world * vec4(local, 1));
         // A projected box that crosses the eye or near plane is not a safe occlusion candidate.
         if (clip.w <= 1e-5 || clip.z <= -clip.w)

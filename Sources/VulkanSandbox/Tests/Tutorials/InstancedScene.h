@@ -129,8 +129,48 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 normalX, normalY;
             vec3 normalZ;
             uint32_t materialIndex{};
+            vec4 bend{}; // Scaled wind XZ, local root Y, reciprocal height.
         };
-        static_assert(offsetof(Transform, materialIndex) == 108 && sizeof(Transform) == 112);
+        static_assert(offsetof(Transform, materialIndex) == 108 && offsetof(Transform, bend) == 112 &&
+                      sizeof(Transform) == 128);
+
+        struct Wind
+        {
+            int material = -1;
+            float strength{}, azimuth = -20.f, seconds{};
+
+            bool active() const { return material >= 0 && strength > 0.f; }
+            bool sameField(const Wind& other) const
+            {
+                return material == other.material && strength == other.strength && azimuth == other.azimuth;
+            }
+        } wind;
+
+        // A node may contain both the pot and the leaves. Only deform the selected primitive.
+        Transform instance(size_t node, uint32_t meshIndex, uint32_t material) const
+        {
+            auto t = transforms[node];
+            if (wind.active() && material == uint32_t(wind.material))
+            {
+                const auto& box = ranges[meshIndex].bounds;
+                const float height = 2.f * box.extents.y;
+                if (height > 1e-6f)
+                {
+                    const float scale = std::min(1.f, height * length(vec3(t.world[1])));
+                    t.bend = vec4(windVector * scale, box.center.y - box.extents.y, 1.f / height);
+                }
+            }
+            return t;
+        }
+
+        // Match windPadding() in BistroGltfTransform.glsl for the CPU queue and local shadows.
+        static Math::BoundingBox padded(Math::BoundingBox box, const Transform& t)
+        {
+            if (t.bend.w > 0.f)
+                box.extents += .13f * length(vec2(t.bend)) *
+                    vec3(length(vec3(t.normalX)), length(vec3(t.normalY)), length(t.normalZ));
+            return box;
+        }
 
         Eugenix::Scene::SceneGraph graph;
         std::vector<Object> objects;
@@ -287,12 +327,21 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 2> compositeShadows{};
         std::vector<uint8_t> dynamicRoots, dynamicNodes;
         bool dynamicDirty{};
+        Wind submittedWind{};
+        vec2 windVector{};
+        std::vector<uint8_t> foliageNodes;
+
+        vec4 windTimes(float intensity = 0.f) const
+        {
+            return {wind.seconds, wind.sameField(submittedWind) ? submittedWind.seconds : wind.seconds,
+                    0.f, intensity};
+        }
         uint64_t staticRevision{}; // Independent of the shadow cache and camera visibility.
 
         // Shadow, camera LODs, optionally late LODs and the unculled source transforms.
         uint32_t streamTail() const
         {
-            return stats.streamSlices() * uint32_t(gpu.nodes.size());
+            return stats.streamSlices() * uint32_t(gpu.candidates.size());
         }
 
         struct alignas(16) Batch
@@ -333,7 +382,7 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* filtered{};
             Buffer* compacted{};
             Buffer* counts{};
-            std::vector<uint32_t> nodes;
+            std::vector<Object> candidates;
             std::vector<Batch> batches;
             std::vector<Object> transparent;
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
@@ -355,7 +404,31 @@ namespace Eugenix::Vulkan::Tutorial
             revisions.resize(graph.size());
             ordered.clear();
             const bool partition = cacheShadows && splitShadows;
-            const bool trackMotion = partition || !dynamicRoots.empty();
+            if (wind.material < -1 || (wind.material >= 0 && size_t(wind.material) >= materials.size()) ||
+                !(wind.strength >= 0.f && wind.strength <= 2.f && std::isfinite(wind.azimuth) &&
+                  std::isfinite(wind.seconds)))
+                return fail(ErrorKind::InvalidState, "Invalid foliage material or wind parameters");
+
+            if (wind.active())
+            {
+                const float angle = radians(wind.azimuth);
+                windVector = wind.strength * vec2(std::cos(angle), std::sin(angle));
+                foliageNodes.assign(graph.size(), 0);
+                for (const auto& object : objects)
+                    if (object.material == uint32_t(wind.material))
+                        foliageNodes[object.node] = 1;
+            }
+            // A wind tick only dirties dynamic depth. The graph and static probe key stay stable.
+            if ((wind.active() || submittedWind.active()) &&
+                (!wind.sameField(submittedWind) || wind.seconds != submittedWind.seconds))
+            {
+                localMaps.ready = false;
+                if (partition)
+                    dynamicDirty = true;
+                else
+                    invalidateShadowMap();
+            }
+            const bool trackMotion = partition || wind.active() || !dynamicRoots.empty();
             if (trackMotion)
             {
                 dynamicRoots.resize(graph.size());
@@ -367,7 +440,8 @@ namespace Eugenix::Vulkan::Tutorial
                 bool moving = false;
                 if (trackMotion)
                 {
-                    moving = dynamicRoots[i] || (node.parent && dynamicNodes[*node.parent]);
+                    moving = dynamicRoots[i] || (wind.active() && foliageNodes[i]) ||
+                             (node.parent && dynamicNodes[*node.parent]);
                     // A change in membership must remove the old silhouette from the static map.
                     if (bool(dynamicNodes[i]) != moving)
                     {

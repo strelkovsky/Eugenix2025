@@ -31,7 +31,7 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
     {
         const auto start = uint32_t(transforms.size());
         for (const auto& item : group)
-            transforms.push_back(scene.transforms[item.dataIndex]);
+            transforms.push_back(scene.instance(item.dataIndex, item.mesh, item.material));
         batches.push_back({group.front().mesh, group.front().material, start, uint32_t(transforms.size()) - start});
     }
     if (!transforms.empty())
@@ -64,7 +64,7 @@ Result<> drawCaptureList(RasterLesson& app, const InstancedScene& scene, const C
         const auto& range = scene.ranges[batch.mesh];
         const auto group = std::span(transforms).subspan(batch.start, batch.count);
         if (std::ranges::none_of(group, [&](const auto& t)
-            { return Math::Frustum::Visible(planes, t.world, range.bounds); }))
+            { return Math::Frustum::Visible(planes, t.world, scene.padded(range.bounds, t)); }))
             continue;
         EX_TRY(bindInstanceMaterial(app, scene.materials[batch.material], sunDepth, depthOnly));
         if (drawCount)
@@ -146,6 +146,7 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
         vkCmdSetViewport(app.cmd, 0, 1, &viewport);
         vkCmdSetScissor(app.cmd, 0, 1, &rect);
         Params p{};
+        p.positionStep = scene.windTimes();
         p.lightVP = rainProjection();
         shadow.params = p;
         app.use(shadow);
@@ -170,6 +171,7 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
             const vec3 direction = point ? axis.forward : vec3(cone);
             const vec3 up = point ? axis.up : std::abs(cone.y) < .99f ? vec3(0, 1, 0) : vec3(0, 0, 1);
             Params p{};
+            p.positionStep = scene.windTimes();
             p.lightVP = projection * lookAtRH(origin, origin + direction, up);
             const VkRect2D rect{{int32_t(face * localTile), int32_t(i * localTile)}, {localTile, localTile}};
             const VkViewport viewport{float(rect.offset.x), float(rect.offset.y), float(localTile), float(localTile), 0, 1};

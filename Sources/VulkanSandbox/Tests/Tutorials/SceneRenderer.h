@@ -515,6 +515,8 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(renderClouds(app, *environment, view, sun, project));
             }
             EX_TRY(scene.update());
+            if (!scene.wind.sameField(scene.submittedWind) && (scene.wind.active() || scene.submittedWind.active()))
+                app._cameraCut = true; // Discontinuous change of the vertex deformation field.
             auto& state = scene.stats;
             if (sun.cascades[0].z > 0.f)
             {
@@ -606,6 +608,7 @@ namespace Eugenix::Vulkan::Tutorial
                 for (uint32_t i = 0; i < state.tileCount; ++i)
                     scene.cachedShadow[i] = shadowKey(scene, shadowMap, i);
             scene.dynamicDirty = false;
+            scene.submittedWind = scene.wind;
             return {};
         }
 
@@ -854,7 +857,8 @@ namespace Eugenix::Vulkan::Tutorial
                 p.shadowFilter.z = halfWidth * texel / depthRange;
                 p.settings.x = 1.5f * texel; // glTF receiver offset along the normal.
             }
-            p.positionStep = vec4(1, 1, 1, environment ? environment->intensity : -1.f);
+            const float intensity = environment ? environment->intensity : -1.f;
+            p.positionStep = instances ? instances->windTimes(intensity) : vec4(1, 1, 1, intensity);
             if (environment)
             {
                 p.probeFrame = environment->frame(environment->mode);
@@ -927,7 +931,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 applyWeather(p, false);
                 p.lamps = instances->packedLights;
-                p.wind = instances->emission.parameters(); // glTF has no Bistro foliage pass.
+                p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);
                 p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
             }
@@ -1229,7 +1233,8 @@ namespace Eugenix::Vulkan::Tutorial
                     (stage == ScenePass::Transparent && !transparent))
                     continue;
 
-                const auto& bounds = scene.ranges[object.mesh].bounds;
+                const auto bounds = scene.padded(scene.ranges[object.mesh].bounds,
+                                                 scene.instance(object.node, object.mesh, object.material));
                 const auto center = vec3(node.world * vec4(bounds.center, 1));
                 _queue.SubmitBounded({.layer = transparent ? Render::RenderLayer::Transparent
                                                            : Render::RenderLayer::Opaque,
@@ -1246,7 +1251,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& material = scene.materials[first.material];
                 const auto start = uint32_t(scene.ordered.size());
                 for (const auto& item : batch)
-                    scene.ordered.push_back(scene.transforms[item.dataIndex]);
+                    scene.ordered.push_back(scene.instance(item.dataIndex, item.mesh, item.material));
                 const auto count = uint32_t(scene.ordered.size()) - start;
 
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly));

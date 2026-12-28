@@ -41,15 +41,73 @@ namespace Eugenix::Vulkan::Tutorial
         return relief;
     }
 
+    // Authored in sRGB. The rib and fine veins follow the blade's own UVs.
+    inline Imaging::ImageData leafAlbedo()
+    {
+        constexpr int size = 256;
+        return Imaging::GenerateRgba8<size>([](int x, int y)
+        {
+            const float u = (x + .5f) / size, v = (y + .5f) / size;
+            const float edge = std::abs(2.f * u - 1.f);
+            const float veins = std::sin(130.f * v - 21.f * edge + 2.f * std::sin(14.f * v));
+            const float grain = std::sin(443.f * u + 2.f * veins);
+            const float rib = 1.f - smoothstep(.01f, .065f - .04f * v, edge);
+            const float rim = smoothstep(.88f, 1.f, edge);
+            auto color = mix(vec3(.085f, .19f, .11f), vec3(.32f, .58f, .23f), v);
+            color *= 1.f + .055f * grain + .09f * veins;
+            color += vec3(.24f, .18f, .07f) * (rib + .6f * rim);
+            return Imaging::Opaque(color);
+        });
+    }
+
+    // Radial rosette. Each blade has a raised midrib, an arch and a narrow tip.
+    // The local base stays at y = 0 for every instance and every generated LOD.
+    inline Geometry::MeshData makeFoliage()
+    {
+        Geometry::MeshData mesh;
+        constexpr int segments = 12;
+        for (int leaf = 0; leaf < 54; ++leaf)
+        {
+            const float angle = 2.399963f * leaf;
+            const float age = (leaf + .5f) / 54.f;
+            const float length = .74f + .18f * std::sin(7.f * angle);
+            const float reach = .055f + .29f * age;
+            const vec3 radial(std::cos(angle), 0.f, std::sin(angle));
+            const vec3 side(-radial.z, 0.f, radial.x);
+            const vec3 up(0, 1, 0);
+            for (int j = 0; j <= segments; ++j)
+            {
+                const float t = float(j) / segments;
+                const float arch = .82f * age;
+                const auto center = radial * (.055f * age + reach * t * t) + up * (length * t * (1.f - arch * t));
+                const auto tangent = normalize(radial * (2.f * reach * t) + up * (length * (1.f - 2.f * arch * t)));
+                const auto normal = normalize(cross(side, tangent));
+                const float width = .003f + (.026f + .019f * age) * std::sin(3.14159265f * t);
+                const auto first = uint32_t(mesh.vertices.size());
+                for (int k = -1; k <= 1; ++k)
+                {
+                    const auto p = center + width * (side * float(k) + normal * (k == 0 ? .24f : 0.f));
+                    mesh.vertices.push_back({p, normalize(normal + side * (.45f * k)), {.5f * (k + 1), t}, {}});
+                }
+                if (j)
+                    for (auto i : {first - 3, first - 2})
+                        mesh.indices.insert(mesh.indices.end(), {i, i + 1, i + 3, i + 3, i + 1, i + 4});
+            }
+        }
+        return mesh;
+    }
+
     // A small open-front gallery in normalized world units. The same imported
     // model, materials and scene graph are used in all three reflection modes.
     struct RoomMaterials
     {
         size_t floor{};
         int amber{}, blue{};
+        std::optional<size_t> foliage;
     };
 
-    inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight, bool tiled, bool openRoof = false)
+    inline Result<RoomMaterials> addProbeRoom(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
+                                             bool tiled, bool openRoof = false, bool plants = false)
     {
         auto box = Geometry::CreateBox();
         if (!box)
@@ -122,6 +180,34 @@ namespace Eugenix::Vulkan::Tutorial
             block("Ceiling strip", {side * .89f, .98f, 0}, {.11f, .025f, 2.12f}, light);
             block("Plinth strip", {side * .31f, top - .045f, .583f}, {.61f, .012f, .01f}, light);
         }
-        return RoomMaterials{floor, int(amber), int(blue)};
+        std::optional<size_t> foliage;
+        if (plants)
+        {
+            const auto leaves = scene.meshes.size();
+            scene.meshes.push_back(makeFoliage());
+            foliage = material(vec3(1.f), vec3(0), 0.f, .48f);
+            const auto soil = material({.029f, .016f, .01f}, vec3(0), 0.f, .95f);
+            scene.materials[*foliage].doubleSided = true;
+            for (float side : {-1.f, 1.f})
+                for (int i = 0; i < 2; ++i)
+                {
+                    const float x = side * (i ? .89f : .91f);
+                    const float z = i ? -.48f : .71f;
+                    const float height = i ? .49f : .25f;
+                    block("Planter", {x, -.96f + height * .5f, z}, {.38f, height, .38f}, graphite);
+                    const float topY = -.96f + height;
+                    block("Soil", {x, topY + .005f, z}, {.34f, .01f, .34f}, soil);
+                    for (float sign : {-1.f, 1.f})
+                    {
+                        block("Rim", {x + sign * .18f, topY + .017f, z}, {.02f, .034f, .38f}, graphite);
+                        block("Rim", {x, topY + .017f, z + sign * .18f}, {.34f, .034f, .02f}, graphite);
+                    }
+                    const auto root = translate(mat4(1), vec3(x, topY, z));
+                    const auto m = scale(rotate(root, side + 1.7f * i, vec3(0, 1, 0)), vec3(i ? 1.25f : .92f));
+                    scene.instances.push_back({scene.nodes.size(), leaves, *foliage});
+                    scene.nodes.push_back({"Foliage", std::nullopt, m, m});
+                }
+        }
+        return RoomMaterials{floor, int(amber), int(blue), foliage};
     }
 } // namespace Eugenix::Vulkan::Tutorial

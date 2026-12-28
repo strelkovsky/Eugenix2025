@@ -28,10 +28,11 @@ bool intersects(Batch batch, Transform t, uint view)
 
     vec4 center = t.world * batch.center;
     mat3 toLocal = transpose(mat3(t.world));
+    vec3 extent = batch.extents + windPadding(t);
     for (uint i = 0; i < 6; ++i)
     {
         vec4 plane = planes[view * 6 + i];
-        float radius = dot(abs(toLocal * plane.xyz), batch.extents);
+        float radius = dot(abs(toLocal * plane.xyz), extent);
         if (dot(plane, center) < -radius)
             return false;
     }
