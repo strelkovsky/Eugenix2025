@@ -4,6 +4,9 @@
 #include "Tutorials/GltfScene.h"
 #include "Tutorials/Terrain.h"
 #include <glm/gtc/packing.hpp>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -108,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
             _grass = options.grass;
             _terrain = options.terrain;
             const bool grove = _terrain && _terrain->grove;
-            if (grove && !options.lodPixels)
+            if ((grove || (_terrain && _terrain->streaming)) && !options.lodPixels)
             {
                 _lod = true;
                 _lodPixels = 3.f;
@@ -265,6 +268,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _environment.panorama->panorama = true;
             }
 
+            if (_terrain && _terrain->streaming && (_grid || (_spin && _file.empty())))
+                return fail(ErrorKind::InvalidState, "Terrain streaming requires a fixed world without grid copies");
             if (_terrain && _room)
                 return fail(ErrorKind::InvalidState, "Terrain cannot be combined with the gallery or its tiled floor");
             std::expected<Assets::Gltf::Scene, std::string> scene;
@@ -341,8 +346,9 @@ namespace Eugenix::Vulkan::Tutorial
                 for (auto* species : {&grove.trees, &grove.bushes})
                     if (species->limit && _initialWind.material < 0)
                         _initialWind.material = int(species->material);
-                std::printf("glTF grove | trees %u/%u | bushes %u/%u | seed %u\n",
-                            grove.trees.planted, grove.trees.limit, grove.bushes.planted, grove.bushes.limit, grove.seed);
+                if (!_terrain->streaming)
+                    std::printf("glTF grove | trees %u/%u | bushes %u/%u | seed %u\n",
+                                grove.trees.planted, grove.trees.limit, grove.bushes.planted, grove.bushes.limit, grove.seed);
             }
             // The UI can inspect the selected slot before the first scene update.
             if (_initialEmission.material >= 0 && size_t(_initialEmission.material) >= scene->materials.size())
@@ -356,9 +362,12 @@ namespace Eugenix::Vulkan::Tutorial
                                         _grass ? &*_grass : nullptr, ground ? &*ground : nullptr));
             if (_terrain)
             {
-                // Placement and upload are complete. Only dimensions remain useful to the inspector.
-                std::vector<uint8_t>().swap(_terrain->splat.pixels);
                 std::vector<uint8_t>().swap(_terrain->detail.pixels);
+                // Transfer painted coverage to the worker before discarding CPU textures.
+                if (_terrain->streaming)
+                    EX_TRY(prepareWindow(*scene));
+                else
+                    std::vector<uint8_t>().swap(_terrain->splat.pixels);
                 _scene.showGroundLod = _terrain->showLod;
                 _scene.groundShading = _terrain->shading;
                 const auto& shading = _scene.groundShading;
@@ -462,6 +471,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
 #include "GltfResolution.inl"
+#include "Tutorials/TerrainWindow.inl"
 
         Result<> resizeSample() override
         {
@@ -899,6 +909,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _spinning = _selected;
             }
 
+            if (_window)
+                EX_TRY(streamTerrain(_camera.getCameraPosition()));
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
             const auto camera = _camera.CalculateViewMatrix();
             // The imported model is fitted around the origin. Focus distances are axial, not radial.
@@ -909,9 +921,11 @@ namespace Eugenix::Vulkan::Tutorial
                                  .focalPixels = focalScale * color->extent.height,
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
             const auto sun = sunDirection();
-            const float radius = _terrain ? 3.4f : 2.2f;
-            const auto light = glm::orthoRH(-radius, radius, -radius, radius, .1f, 10.f) *
-                               lookAtRH(sun * 5.f, vec3(0), vec3(0, 1, 0));
+            const float radius = _window ? 9.5f : _terrain ? 3.4f : 2.2f;
+            const auto anchor = _window ? _window->origin() : vec3(0);
+            const float lightDistance = _window ? 12.f : 5.f;
+            const auto light = glm::orthoRH(-radius, radius, -radius, radius, .1f, 2.f * lightDistance) *
+                               lookAtRH(anchor + sun * lightDistance, anchor, vec3(0, 1, 0));
             clearColor(0, 0, 0, 0);
             SceneRenderer::Sun lighting{sun, light, _shadowLod ? _shadowTexels : 0.f};
             if (_pcss)
@@ -1504,6 +1518,14 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_terrain)
                 {
                     const auto& levels = stats.groundLevels;
+                    if (_window)
+                    {
+                        const auto& w = *_window;
+                        ImGui::Text("Terrain stream   (%d, %d)   %zu pages   %u loaded   %u prefetched",
+                                    w.center.x, w.center.y, w.pages.size(), w.loaded, w.prefetched);
+                        ImGui::Text("New %u   Retained %zu   Upload %u pages (%.2f MiB)",
+                                    w.replaced, w.pages.size() - w.replaced, w.uploads, w.bytes / 1048576.0);
+                    }
                     ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
                                 levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);
                     auto& shading = _scene.groundShading;
@@ -1691,10 +1713,13 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::TextDisabled("Triangles   camera %u   shadow %u", _draws.triangles, stats.shadowTriangles);
                 }
                 ImGui::TextDisabled("%zu nodes updated", stats.changedNodes);
-                changed = ImGui::Checkbox("3 x 3 grid", &_grid);
-                ImGui::SameLine();
+                if (!_window)
+                {
+                    changed = ImGui::Checkbox("3 x 3 grid", &_grid);
+                    ImGui::SameLine();
+                }
                 ImGui::Text("F9 Instancing %s", _stats.queue.autoInstance ? "on" : "off");
-                if (!changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
+                if (!_window && !changed && ImGui::CollapsingHeader("Scene graph", _room ? 0 : ImGuiTreeNodeFlags_DefaultOpen))
                     nodeEditor();
                 ImGui::Separator();
                 const auto fits = [&](bool ssr, bool ao, bool contacts, bool forceMotion = false, bool forceGI = false)
@@ -1712,10 +1737,11 @@ namespace Eugenix::Vulkan::Tutorial
                         const auto& trees = stats.groveLevels[0];
                         const auto& bushes = stats.groveLevels[1];
                         ImGui::Text("Grove seed %u   %s", grove.seed, stats.indirect ? "GPU" : "CPU");
-                        ImGui::Text("Trees %u/%u    visible LOD %u / %u / %u", grove.trees.planted,
-                                    grove.trees.limit, trees[0], trees[1], trees[2]);
-                        ImGui::Text("Bushes %u/%u   visible LOD %u / %u / %u", grove.bushes.planted,
-                                    grove.bushes.limit, bushes[0], bushes[1], bushes[2]);
+                        const uint32_t patches = _window ? uint32_t(_window->pages.size()) : 1;
+                        ImGui::Text("Trees %u/%u    visible LOD %u / %u / %u",
+                                    _window ? _window->trees : grove.trees.planted, patches * grove.trees.limit, trees[0], trees[1], trees[2]);
+                        ImGui::Text("Bushes %u/%u   visible LOD %u / %u / %u",
+                                    _window ? _window->bushes : grove.bushes.planted, patches * grove.bushes.limit, bushes[0], bushes[1], bushes[2]);
                         if (_scene.impostorPixels > 0.f)
                         {
                             ImGui::Text("LOD 2 impostors   %u visible", trees[2] + bushes[2]);
@@ -2114,6 +2140,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Camera initialCamera() const
         {
+            if (_terrain && _terrain->streaming)
+                return {{.16f, .8f * _terrain->height + .56f, 1.65f}, {0, 1, 0}, -94.f, -16.f, 2.f, .12f};
             if (_terrain && !_grid)
                 return {{.16f, .74f * _terrain->height + .25f, 2.52f}, {0, 1, 0}, -94.f, -22.f, 2.f, .12f};
             if (_grass && !_grid && width() >= height())

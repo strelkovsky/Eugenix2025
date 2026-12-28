@@ -412,7 +412,8 @@ int main(int argc, char** argv)
             key == "--volumetrics" || key == "--volume-no-shadows" || key == "--god-rays" ||
             key == "--contact-shadows" || key == "--contact-view" ||
             key == "--gtao" || key == "--gtao-view" || key == "--gtao-spatial" ||
-            key == "--terrain" || key == "--terrain-lod-view" || key == "--grove" || key == "--impostors" ||
+            key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" ||
+            key == "--grove" || key == "--impostors" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -447,11 +448,12 @@ int main(int argc, char** argv)
             TestRunner::viewer.probeRoom |= key == "--probe-room";
             TestRunner::viewer.openRoof |= key == "--open-roof";
             TestRunner::viewer.wet |= key == "--wet";
-            if (key == "--terrain" || key == "--terrain-lod-view")
+            if (key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream")
             {
                 auto& viewer = TestRunner::viewer;
                 if (!viewer.terrain)
                     viewer.terrain.emplace();
+                viewer.terrain->streaming |= key == "--terrain-stream";
                 if (key == "--terrain-lod-view")
                 {
                     viewer.terrain->showLod = true;
@@ -608,6 +610,22 @@ int main(int argc, char** argv)
             }
             auto& leaf = TestRunner::viewer.leaves;
             (thickness ? leaf.thickness : leaf.transmission) = number;
+            continue;
+        }
+        if (key == "--stream-seed")
+        {
+            uint32_t seed{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), seed);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() || seed > 65535)
+            {
+                std::cerr << "Use 84 --stream-seed 0..65535.\n";
+                return 2;
+            }
+            auto& terrain = TestRunner::viewer.terrain;
+            if (!terrain)
+                terrain.emplace();
+            terrain->streaming = true;
+            terrain->streamSeed = seed;
             continue;
         }
         if (key == "--impostor-pixels")

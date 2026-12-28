@@ -165,10 +165,19 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<Texture*, 2> groundMaps{};
         float impostorPixels{};
         bool showGroundLod{};
+        struct GroundPage
+        {
+            size_t node{};
+            std::shared_ptr<HeightField> field;
+            Buffer* planes{};
+        };
+        std::vector<GroundPage> pages;
+        size_t firstPageVertex{}, pageVertices{};
         uint32_t groundMesh = UINT32_MAX;
         bool isGround(uint32_t index) const
         {
-            return index >= groundMesh && index - groundMesh < HeightField::chunkCount;
+            return index >= groundMesh && index - groundMesh <
+                   HeightField::chunkCount * (pages.empty() ? 1 : pages.size());
         }
 
         std::array<uint32_t, 2> groveMaterials{UINT32_MAX, UINT32_MAX};
@@ -191,7 +200,11 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto root = instance(node, meshIndex, material);
             if (meshIndex == grass.mesh)
-                grass.append(list, root);
+            {
+                const auto parent = graph[node].parent;
+                const auto page = std::ranges::find(pages, parent.value_or(SIZE_MAX), &GroundPage::node);
+                grass.append(list, root, page == pages.end() ? grass.terrain.get() : page->field.get());
+            }
             else
                 list.push_back(root);
         }

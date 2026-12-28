@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         template<class Transform>
-        void append(std::vector<Transform>& list, const Transform& root) const
+        void append(std::vector<Transform>& list, const Transform& root, const HeightField* surface) const
         {
             const mat3 normal(vec3(root.normalX), vec3(root.normalY), root.normalZ);
             constexpr float q = .70710678f;
@@ -122,9 +122,9 @@ namespace Eugenix::Vulkan::Tutorial
 
                 float elevation = 0.f;
                 vec3 up(0, 1, 0), baseX = x, baseZ = z;
-                if (terrain)
+                if (surface)
                 {
-                    const auto plane = terrain->sample(offset);
+                    const auto plane = surface->sample(offset);
                     const float chance = float(scatter(bits ^ 0xa53c91edu) >> 8) * (1.f / 16777216.f);
                     if (plane.y * plane.y + plane.z * plane.z > limit || chance >= plane.w)
                         continue;

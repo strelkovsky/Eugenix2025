@@ -36,6 +36,12 @@ vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weight
 {
     // UV remains continuous across all chunks, including the transition grid.
     vec3 local = vec3(uv.x * 4.0 - 2.0, groundFrame.w, uv.y * 4.0 - 2.0);
+    if ((gltf.flags.y & 32u) != 0u)
+    {
+        local = world; // The surface pattern must not restart at a streamed page boundary.
+        base.g = .12;
+        base.a = 1.0;
+    }
     vec3 up = normalize(groundFrame.xyz);
     vec3 axes = pow(abs(up), vec3(terrainMaterial.z));
     axes /= dot(axes, vec3(1));

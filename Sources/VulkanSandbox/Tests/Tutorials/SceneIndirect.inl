@@ -68,7 +68,7 @@ void buildBatches(InstancedScene& scene)
             continue;
         if (scene.isGround(object.mesh))
         {
-            if (object.mesh == scene.groundMesh)
+            if ((object.mesh - scene.groundMesh) % HeightField::chunkCount == 0)
             {
                 groundMaterial = object.material;
                 gpu.groundNodes.push_back(object.node);
@@ -97,7 +97,17 @@ void buildBatches(InstancedScene& scene)
 
     // A dense prefix indexed by (chunk, terrain node) lets scatter locate its
     // parent's LOD even after sorting, grid replication or temporal compaction.
-    if (!gpu.groundNodes.empty())
+    if (!scene.pages.empty())
+    {
+        // Streamed pages have independent vertex ranges, bounds and LOD errors.
+        for (const auto& object : scene.objects)
+            if (scene.isGround(object.mesh))
+            {
+                addBatch(object.mesh, object.material, uint32_t(gpu.candidates.size()), 1);
+                gpu.candidates.push_back(object);
+            }
+    }
+    else if (!gpu.groundNodes.empty())
     {
         for (uint32_t i = 0; i < HeightField::chunkCount; ++i)
         {
@@ -485,8 +495,13 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
             const auto it = std::ranges::find(gpu.groundNodes, parent.value_or(SIZE_MAX));
             if (it == gpu.groundNodes.end())
                 return fail(ErrorKind::InvalidState, "Terrain grass has no ground node");
-            const glm::uvec4 layout{sourceBase + uint32_t(it - gpu.groundNodes.begin()),
-                                    uint32_t(gpu.groundNodes.size()), HeightField::chunkSide, HeightField::finePlanes};
+            const auto page = uint32_t(it - gpu.groundNodes.begin());
+            const bool streamed = !scene.pages.empty();
+            if (streamed)
+                scatter.instances = scene.pages[page].planes;
+            const glm::uvec4 layout{sourceBase + (streamed ? page * HeightField::chunkCount : page),
+                                    streamed ? 1u : uint32_t(gpu.groundNodes.size()),
+                                    HeightField::chunkSide, HeightField::finePlanes};
             args.model[0] = std::bit_cast<vec4>(layout);
         }
         const auto shader = grass.terrain ? "BistroGltfTerrainGrass.comp" : "BistroGltfGrass.comp";

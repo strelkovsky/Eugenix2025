@@ -419,6 +419,7 @@ namespace Eugenix::Vulkan::Tutorial
             size_t material;
             std::span<const HeightField::Chunk> chunks;
             const Grove* grove{};
+            uint32_t pageCount = 1;
             Imaging::ImageData albedo, normal;
             Imaging::ImageData turf, soil, rock;
             const Imaging::ImageData *splat{}, *detail{};
@@ -473,7 +474,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto bytes = terrain->planes.size() * sizeof(vec4);
                 if (bytes > scene.gpu.maxStorageRange)
                     return {};
-                EX_ASSIGN(scene.gpu.terrainPlanes, app.storage(bytes, terrain->planes.data()));
+                if (scene.pages.empty())
+                    EX_ASSIGN(scene.gpu.terrainPlanes, app.storage(bytes, terrain->planes.data()));
             }
             scene.gpuCulling = true;
             EX_TRY(prepareBindless(app, scene, props.limits));

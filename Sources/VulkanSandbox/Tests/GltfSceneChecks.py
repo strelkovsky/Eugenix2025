@@ -239,12 +239,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
-        if "--terrain" in options or "--heightmap" in options:
+        if "--terrain" in options or "--heightmap" in options or "--terrain-stream" in options:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
                 raise RuntimeError(f"Missing terrain statistics ({variant})")
             fine, mid, low, triangles, morph = map(int, match.groups())
-            limit = 576 if "--grid" in options else 64
+            limit = 576 if "--grid" in options or "--terrain-stream" in options else 64
             if fine + mid + low + morph > limit or triangles != fine*512 + mid*288 + low*112 + morph*928:
                 raise RuntimeError(f"Inconsistent terrain counts ({variant}): {match.group()}")
             if variant == "-mixed" and "GPU supported 1" in log and not (mid and (fine or low)):
@@ -1468,6 +1468,60 @@ def terrain_image(folder, name, w, h, pixels):
     target.write_bytes(b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", struct.pack(">2I5B", w, h, 8, color, 0, 0, 0))
                        + png_chunk(b"IDAT", zlib.compress(rows)) + png_chunk(b"IEND", b""))
     return target
+
+
+def check_terrain_stream(exe, folder):
+    path = fixture(folder, "stream.gltf")
+    static, travel = folder / "start.cam", folder / "cross.cam"
+    start = "0 1.6 0 -90 -19 0"
+    static.write_text(f"EugenixCamera 1 84 2\n0 {start} 1\n2 {start} 0\n")
+    travel.write_text(f"EugenixCamera 1 84 7\n0 {start} 1\n.08 {start} 0\n"
+                      ".10 4 1.6 0 -90 -19 0 1\n.20 8 1.6 -4 -90 -19 0 1\n"
+                      f".30 -28 1.6 20 -90 -19 0 1\n.40 {start} 1\n2 {start} 0\n")
+    initial = "center 0 0 | resident 9 | generated 9 | retained 0 | total 9"
+    changes = ("center 1 0 | resident 9 | generated 3 | retained 6 | total 12",
+               "center 2 -1 | resident 9 | generated 5 | retained 4 | total 17",
+               "center -7 5 | resident 9 | generated 9 | retained 0 | total 26",
+               "center 0 0 | resident 9 | generated 9 | retained 0 | total 35")
+
+    def shot(name, *args, view=static, plants=False):
+        vegetation = ("--grass-density", "5", "--impostors", "--tree-count", "6", "--bush-count", "12") if plants else ()
+        return render(exe, path, meshes=577 + 3 * plants, instances=578 + 171 * plants,
+                      ssr_cuts=5 if view == travel else 1,
+                      materials=2 + 5 * plants, frame=36, variant="-" + name,
+                      options=("--terrain-stream", "--camera-play", view, "--fps", "60", "--cloud-no-shadows",
+                               *vegetation, *args),
+                      expected=(initial, *changes) if view == travel else (initial,))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"stream-diff-{name}.png", 0, 15)
+
+    ref = shot("start", "--lod-pixels", "0")
+    back = shot("return", "--lod-pixels", "0", view=travel)
+    if delta(ref, back, "return")["changed"]:
+        raise RuntimeError("Reloaded terrain did not restore the original surface")
+    if delta(ref, shot("seed", "--stream-seed", "42", "--lod-pixels", "0"), "seed")["changed"] < 1000:
+        raise RuntimeError("Stream seed did not affect the generated pages")
+    motion = ("--wind", "--temporal-hiz", "--taa", "--csm", "--shadow-split",
+              "--lod-smooth", "--frames-in-flight")
+    one = shot("one", *motion, "1", view=travel, plants=True)
+    two = shot("two", *motion, "2", view=travel, plants=True)
+    if delta(one, two, "rotation")["changed"]:
+        raise RuntimeError("Streamed geometry depends on the frame slot")
+    # Jump just past the boundary without a prefetch run-up. The reverse
+    # crossing must reuse all three retired pages, independent of CPU speed.
+    reverse = folder / "reverse.cam"
+    reverse.write_text(f"EugenixCamera 1 84 4\n0 {start} 1\n.1 2.01 1.6 0 -90 -19 0 1\n"
+                       f".2 {start} 1\n2 {start} 0\n")
+    height = terrain_image(folder, "ridge", 3, 3, [128, 245, 129, 53, 230, 60, 143, 160, 50])
+    paint = terrain_image(folder, "grass", 2, 2, [255, 0, 0] * 4)
+    render(exe, path, meshes=577, instances=578, materials=2, frame=21, variant="-reverse",
+           options=("--terrain-stream", "--camera-play", reverse, "--fps", "60", "--heightmap", height,
+                    "--splatmap", paint, "--cpu-culling"),
+           expected=(initial, changes[0], "center 0 0 | resident 9 | generated 3 | retained 6 | total 15",
+                     "total 15 | trees 0 | bushes 0 | prefetched 3"))
+    render(exe, path, "Use 84 --stream-seed", options=("--stream-seed", "65536"))
+    render(exe, path, "Terrain streaming requires a fixed world", options=("--terrain-stream", "--grid"))
 
 
 def check_impostors(exe, folder):
@@ -2702,6 +2756,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--terrain-stream"]:
+            check_terrain_stream(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--impostors"]:
             check_impostors(exe, folder)
             sys.exit(0)

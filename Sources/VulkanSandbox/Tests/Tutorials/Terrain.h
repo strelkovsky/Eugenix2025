@@ -9,7 +9,10 @@ namespace Eugenix::Vulkan::Tutorial
         fs::path file, splatFile, detailFile;
         Imaging::ImageData splat, detail;
         float height = 1.f;
-        bool showLod{}, clearing{};
+        bool showLod{}, clearing{}, streaming{};
+        uint32_t streamSeed = 17;
+        std::shared_ptr<Assets::ImageData> sourceHeight;
+        std::array<size_t, 9> pageNodes{}, plantNodes{};
         HeightField::Shading shading;
         std::optional<Grove> grove;
         uint32_t mesh = UINT32_MAX;
@@ -56,6 +59,8 @@ namespace Eugenix::Vulkan::Tutorial
         float coverage(vec2 p) const
         {
             float mask = file.empty() ? smoothstep(.11f, .21f, trail(p)) : 1.f;
+            if (streaming)
+                mask = 1.f;
             return clearing ? mask * smoothstep(.28f, .41f, length(p)) : mask;
         }
 
@@ -145,9 +150,38 @@ namespace Eugenix::Vulkan::Tutorial
                 image = std::move(*source);
             }
 
+            if (streaming && image.pixels)
+                sourceHeight = std::make_shared<Assets::ImageData>(std::move(image));
+            return grid({}, streaming ? sourceHeight.get() : &image);
+        }
+
+        // Integer tile origins and a one-cell halo give adjacent pages the same
+        // samples and central differences, including at negative coordinates.
+        Geometry::MeshData grid(glm::ivec2 cell, const Assets::ImageData* image)
+        {
             constexpr auto n = HeightField::cells;
             constexpr float extent = HeightField::extent;
             constexpr float scale = HeightField::scale;
+            const vec2 origin = vec2(cell) * (2.f * extent);
+            const auto elevation = [&](vec2 p)
+            {
+                const vec2 uv = p / (2.f * extent) + .5f;
+                if (!streaming)
+                    return height * (file.empty() ? hills(p) : decode(*image, uv));
+
+                const auto key = GrassPatch::scatter(streamSeed);
+                const auto world = origin + p;
+                const auto q = world + vec2(key & 255u, (key >> 8) & 255u);
+                float y = .94f * noise(q * .37f) + .43f * noise(q * .83f) +
+                          .125f * noise(q * 2.13f) + .035f * noise(q * 5.41f);
+                if (image)
+                {
+                    const float edge = extent - std::max(std::abs(p.x), std::abs(p.y));
+                    if (edge > .08f)
+                        y = mix(y, decode(*image, uv), smoothstep(.08f, .48f, edge));
+                }
+                return height * y;
+            };
             Geometry::MeshData data;
             field = std::make_shared<HeightField>();
             field->planes.reserve(2 * n * n);
@@ -157,7 +191,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     const auto uv = vec2(x, z) / float(n);
                     const auto p = (uv * 2.f - 1.f) * extent;
-                    const float h = height * (file.empty() ? hills(p) : decode(image, uv));
+                    const float h = elevation(p);
                     data.vertices.push_back({{p.x, h, p.y}, vec3(0), uv, {}});
                 }
 
@@ -183,7 +217,19 @@ namespace Eugenix::Vulkan::Tutorial
                     triangle(b + 1, a + 1, b);
                 }
             for (auto& vertex : data.vertices)
+            {
+                if (streaming)
+                {
+                    const vec2 p(vertex.position.x, vertex.position.z);
+                    if (std::abs(p.x) == extent || std::abs(p.y) == extent)
+                    {
+                        const vec2 dx(1.f / scale, 0), dz(0, 1.f / scale);
+                        vertex.normal = {elevation(p - dx) - elevation(p + dx), 2.f / scale,
+                                         elevation(p - dz) - elevation(p + dz)};
+                    }
+                }
                 vertex.normal = normalize(vertex.normal);
+            }
             return data;
         }
 
@@ -349,6 +395,7 @@ namespace Eugenix::Vulkan::Tutorial
             maps.rock = tile(Layer::Rock);
             maps.splat = splat.pixels.empty() ? nullptr : &splat;
             maps.detail = &detail;
+            maps.pageCount = streaming ? uint32_t(pageNodes.size()) : 1u;
             if (grove)
                 maps.grove = &*grove;
             return maps;
@@ -356,11 +403,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         // The coarsest grid keeps every fourth vertex at its original elevation,
         // even during morphing. Randomise the visit order, never the root position.
-        void plantGrove(Assets::Gltf::Scene& scene, size_t parent)
+        template<class Place> void scatterGrove(uint32_t variation, Place place)
         {
             constexpr uint32_t side = HeightField::cells / 4 - 1;
             std::array<uint32_t, side * side> sites;
-            const auto seed = grove->seed * 65537u;
+            const auto seed = grove->seed * 65537u + variation;
             for (uint32_t i = 0; i < sites.size(); ++i)
             {
                 sites[i] = i;
@@ -373,14 +420,6 @@ namespace Eugenix::Vulkan::Tutorial
                 species.planted = 0;
                 if (!species.limit)
                     return;
-                species.mesh = uint32_t(scene.meshes.size());
-                species.material = uint32_t(scene.materials.size());
-                scene.meshes.push_back(Grove::makeMesh(species, tree));
-                auto& material = scene.materials.emplace_back();
-                material.metallic = 0.f;
-                material.roughness = .88f;
-                material.cutoff = .39f;
-
                 for (auto id : sites)
                 {
                     if (species.planted == species.limit)
@@ -405,13 +444,83 @@ namespace Eugenix::Vulkan::Tutorial
                     const float angle = 6.283185f * Grove::random01(key + 2323);
                     const float heightScale = .84f + .32f * Grove::random01(key + 3371);
                     const auto model = scale(rotate(root, angle, vec3(0, 1, 0)), vec3(size, size * heightScale, size));
-                    scene.instances.push_back({scene.nodes.size(), species.mesh, species.material});
-                    scene.nodes.push_back({tree ? "Fir" : "Bush", parent, model, model});
+                    place(species, tree, model);
                     ++species.planted;
                 }
             };
             plant(grove->trees, true);
             plant(grove->bushes, false);
+        }
+
+        void plantGrove(Assets::Gltf::Scene& scene, size_t parent)
+        {
+            const auto prepare = [&](Grove::Species& species, bool tree)
+            {
+                if (!species.limit)
+                    return;
+                species.mesh = uint32_t(scene.meshes.size());
+                species.material = uint32_t(scene.materials.size());
+                scene.meshes.push_back(Grove::makeMesh(species, tree));
+                auto& material = scene.materials.emplace_back();
+                material.metallic = 0.f;
+                material.roughness = .88f;
+                material.cutoff = .39f;
+            };
+            prepare(grove->trees, true);
+            prepare(grove->bushes, false);
+            const auto add = [&](const Grove::Species& species, bool tree, const mat4& model)
+            {
+                scene.instances.push_back({scene.nodes.size(), species.mesh, species.material});
+                scene.nodes.push_back({tree ? "Fir" : "Bush", parent, model, model});
+            };
+            if (!streaming)
+                return scatterGrove(0, add);
+
+            // Fixed graph slots let a recycled page change density without
+            // rebuilding the global scene graph or the material table.
+            for (size_t i = 0; i < pageNodes.size(); ++i)
+            {
+                parent = pageNodes[i];
+                plantNodes[i] = scene.nodes.size();
+                for (uint32_t j = 0; j < grove->trees.limit; ++j)
+                    add(grove->trees, true, mat4(1));
+                for (uint32_t j = 0; j < grove->bushes.limit; ++j)
+                    add(grove->bushes, false, mat4(1));
+            }
+        }
+
+        template<class Emit> void split(const Geometry::MeshData& ground, Emit emit)
+        {
+            // Normals and UVs have already been computed on the continuous grid.
+            // Copy complete border vertices and keep every chunk on the same transform.
+            constexpr auto side = HeightField::chunkSide, pitch = HeightField::cells + 1;
+            field->planes.resize(HeightField::finePlanes * 5 / 2);
+            chunks.clear();
+            chunks.reserve(HeightField::chunkCount);
+            for (uint32_t z = 0; z < HeightField::cells; z += side)
+                for (uint32_t x = 0; x < HeightField::cells; x += side)
+                {
+                    Geometry::MeshData part;
+                    part.vertices.reserve((side + 1) * (side + 1));
+                    part.indices.reserve(6 * side * side);
+                    for (uint32_t j = 0; j <= side; ++j)
+                    {
+                        const auto row = ground.vertices.begin() + (z + j) * pitch + x;
+                        part.vertices.insert(part.vertices.end(), row, row + side + 1);
+                        if (j == side)
+                            break;
+                        for (uint32_t i = 0; i < side; ++i)
+                        {
+                            const auto a = j * (side + 1) + i, b = a + side + 1;
+                            part.indices.insert(part.indices.end(), {a, b, a + 1, b + 1, a + 1, b});
+                        }
+                    }
+                    auto& lods = chunks.emplace_back();
+                    lods[0] = field->simplify(part, x, z, 2);
+                    lods[1] = field->simplify(part, x, z, 4);
+                    lods[1].error = std::max(lods[0].error, lods[1].error);
+                    emit(std::move(part), lods);
+                }
         }
 
         Result<> populate(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
@@ -434,40 +543,27 @@ namespace Eugenix::Vulkan::Tutorial
             const auto surface = scene.nodes.size();
             mesh = uint32_t(scene.meshes.size());
             material = scene.materials.size();
-            // Normals and UVs have already been computed on the continuous grid.
-            // Copy complete border vertices and keep every chunk on the same transform.
-            constexpr auto side = HeightField::chunkSide, pitch = HeightField::cells + 1;
-            field->planes.resize(HeightField::finePlanes * 5 / 2);
-            chunks.clear();
-            chunks.reserve(HeightField::chunkCount);
-            for (uint32_t z = 0; z < HeightField::cells; z += side)
-                for (uint32_t x = 0; x < HeightField::cells; x += side)
-                {
-                    scene.instances.push_back({surface, scene.meshes.size(), material});
-                    auto& part = scene.meshes.emplace_back();
-                    part.vertices.reserve((side + 1) * (side + 1));
-                    part.indices.reserve(6 * side * side);
-                    for (uint32_t j = 0; j <= side; ++j)
-                    {
-                        const auto row = ground.vertices.begin() + (z + j) * pitch + x;
-                        part.vertices.insert(part.vertices.end(), row, row + side + 1);
-                        if (j == side)
-                            break;
-                        for (uint32_t i = 0; i < side; ++i)
-                        {
-                            const auto a = j * (side + 1) + i, b = a + side + 1;
-                            part.indices.insert(part.indices.end(), {a, b, a + 1, b + 1, a + 1, b});
-                        }
-                    }
-                    auto& lods = chunks.emplace_back();
-                    lods[0] = field->simplify(part, x, z, 2);
-                    lods[1] = field->simplify(part, x, z, 4);
-                    lods[1].error = std::max(lods[0].error, lods[1].error);
-                }
+            pageNodes[0] = surface;
+            split(ground, [&](Geometry::MeshData part, const HeightField::Chunk&)
+            {
+                scene.instances.push_back({surface, scene.meshes.size(), material});
+                scene.meshes.push_back(std::move(part));
+            });
             auto& soil = scene.materials.emplace_back();
             soil.metallic = 0.f;
             soil.baseColor.repeat = soil.normal.repeat = false;
             scene.nodes.push_back({"Terrain", std::nullopt, mat4(1), mat4(1)});
+            const size_t count = streaming ? pageNodes.size() : 1;
+            for (size_t page = 1; page < count; ++page)
+            {
+                pageNodes[page] = scene.nodes.size();
+                scene.nodes.push_back({"Terrain page", std::nullopt, mat4(1), mat4(1)});
+                for (size_t chunk = 0; chunk < chunks.size(); ++chunk)
+                {
+                    scene.instances.push_back({pageNodes[page], scene.meshes.size(), material});
+                    scene.meshes.push_back(scene.meshes[mesh + chunk]);
+                }
+            }
 
             if (grass)
             {
@@ -480,8 +576,11 @@ namespace Eugenix::Vulkan::Tutorial
                 grass->material = uint32_t(scene.materials.size());
                 scene.meshes.push_back(GrassPatch::tuft());
                 scene.materials.emplace_back().metallic = 0.f;
-                scene.instances.push_back({scene.nodes.size(), grass->mesh, grass->material});
-                scene.nodes.push_back({"Grass", surface, mat4(1), mat4(1)});
+                for (size_t page = 0; page < count; ++page)
+                {
+                    scene.instances.push_back({scene.nodes.size(), grass->mesh, grass->material});
+                    scene.nodes.push_back({"Grass", pageNodes[page], mat4(1), mat4(1)});
+                }
             }
             if (grove)
                 plantGrove(scene, surface);
@@ -497,7 +596,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto root = translate(mat4(1), vec3(p.x, field->sample(p).x - .015f, p.y));
                     const auto model = scale(rotate(root, p.x * 5.f, vec3(0, 1, 0)), vec3(.48f + .17f * p.y));
                     scene.instances.push_back({scene.nodes.size(), leaves, *slots.foliage});
-                    scene.nodes.push_back({"Foliage", surface, model, model});
+                    scene.nodes.push_back({"Foliage", streaming ? std::nullopt : std::optional(surface), model, model});
                 }
             }
             return {};

@@ -138,7 +138,7 @@ namespace Eugenix::Vulkan::Tutorial
             target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
                                     uint32_t(m.blend), uint32_t(materials.size() - 1)};
             if (terrain)
-                target.factors.flags.y |= 8u | (ground->splat ? 16u : 0u);
+                target.factors.flags.y |= 8u | (ground->splat ? 16u : 0u) | (ground->pageCount > 1 ? 32u : 0u);
         }
 
         InstancedScene scene;
@@ -154,9 +154,11 @@ namespace Eugenix::Vulkan::Tutorial
         if (ground)
         {
             if (ground->chunks.size() != HeightField::chunkCount ||
-                size_t(ground->mesh) + ground->chunks.size() > source.meshes.size())
+                size_t(ground->mesh) + ground->chunks.size() * ground->pageCount > source.meshes.size())
                 return fail(ErrorKind::Asset, "Invalid terrain chunk range");
             scene.groundMesh = ground->mesh;
+            if (ground->pageCount > 1)
+                scene.pages.resize(ground->pageCount);
             if (const auto* grove = ground->grove)
                 scene.groveMaterials = {grove->trees.material, grove->bushes.material};
         }
@@ -184,6 +186,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::Asset, "Invalid glTF mesh bounds");
 
             const auto base = uint32_t(data.vertices.size());
+            if (!scene.pages.empty() && scene.ranges.size() == scene.groundMesh)
+                scene.firstPageVertex = base;
             scene.ranges.push_back({uint32_t(data.indices.size()), uint32_t(mesh.indices.size()), bounds->box});
             for (const auto& vertex : mesh.vertices)
             {
@@ -207,7 +211,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 id == grove->bushes.mesh ? &grove->bushes : nullptr;
             if (scene.isGround(id) || plant)
             {
-                const auto& chunk = plant ? plant->levels : ground->chunks[id - ground->mesh];
+                const auto& chunk = plant ? plant->levels : ground->chunks[(id - ground->mesh) % HeightField::chunkCount];
                 for (size_t i = 0; i < lods.size(); ++i)
                 {
                     const auto& level = chunk[i];
@@ -245,6 +249,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!count)
                     return fail(ErrorKind::Asset, "Invalid terrain transition geometry");
                 scene.ranges.back().morphIndices = count;
+                if (!scene.pages.empty() && id + 1 == scene.groundMesh + HeightField::chunkCount)
+                    scene.pageVertices = data.vertices.size() - scene.firstPageVertex;
                 scene.lodIndexCount += count;
                 continue;
             }
