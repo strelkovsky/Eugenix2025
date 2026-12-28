@@ -77,10 +77,10 @@ Result<> updateForest(Terrain& terrain, InstancedScene& scene)
                 cache.cell = cell;
                 cache.trees.clear();
                 terrain.clearing = subject && cell == glm::ivec2(0);
-                terrain.scatterGrove(terrain.pageSeed(cell), [&](const Grove::Species&, bool, const mat4& model)
+                terrain.scatterGrove(cell, [&](const Grove::Species&, bool, const mat4& model)
                 {
                     cache.trees.push_back(model);
-                }, cell);
+                }, true);
                 ++forestBuilt;
             }
 

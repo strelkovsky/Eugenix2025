@@ -88,7 +88,7 @@ def layers(folder, reverse):
 
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
-           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=()):
+           frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -239,7 +239,14 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                     raise RuntimeError(f"Unexpected shadow map rebuild ({variant})")
         if "GPU supported 1" in log:
             expected += gpu_expected
-        streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon", "--distance-fog", "--forest"))
+        if forest_counts is not None:
+            trees = re.search(r"glTF forest \| patches \d+/112 \| trees (\d+)", log)
+            if not trees:
+                raise RuntimeError(f"Missing forest statistics ({variant})")
+            forest_counts.append(int(trees.group(1)))
+        streamed = any(key in options for key in ("--terrain-stream", "--stream-seed", "--terrain-horizon",
+                                                  "--distance-fog", "--forest", "--biomes", "--biome-view",
+                                                  "--moisture", "--biome-scale"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1471,14 +1478,61 @@ def terrain_image(folder, name, w, h, pixels):
     return target
 
 
-def check_forest(exe, folder):
-    path = fixture(folder, "forest.gltf")
+def forest_cameras(folder):
     static, travel = folder / "overview.cam", folder / "forest.cam"
     start = "0 2.7 0 -90 -13 0"
     static.write_text(f"EugenixCamera 1 84 2\n0 {start} 1\n2 {start} 0\n")
     travel.write_text(f"EugenixCamera 1 84 6\n0 {start} 1\n.08 4 3 0 -90 -15 0 1\n"
                       ".16 8 3 -4 -90 -15 0 1\n.24 -36 6 24 -90 -15 0 1\n"
                       f".32 {start} 1\n2 {start} 0\n")
+    return static, travel
+
+
+def check_biomes(exe, folder):
+    path = fixture(folder, "biomes.gltf")
+    static, travel = forest_cameras(folder)
+    bare = terrain_image(folder, "stone", 2, 2, [0, 0, 255] * 4)
+    height = terrain_image(folder, "hills", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
+    counts = []
+
+    def shot(name, *args, view=static, plants=False, expected=()):
+        extra = ("--grass-density", "5") if plants else ()
+        return render(exe, path, meshes=691 + 2 * plants, instances=799 + 117 * plants,
+                      materials=4 + 3 * plants, frame=27, variant="-" + name, forest_counts=counts,
+                      ssr_cuts=5 if view == travel else 1, expected=expected,
+                      options=("--camera-play", view, "--fps", "60", "--tree-count", "12",
+                               "--bush-count", "12" if plants else "0", *extra, *args))
+
+    def delta(a, b, name):
+        return difference(exe, a, b, folder / f"biomes-diff-{name}.png", 0, 15)["changed"]
+
+    flat = ("--terrain-height", "0", "--lod-pixels", "0")
+    dry = shot("dry", *flat, "--moisture", "0")
+    normal = shot("default", *flat, "--biomes")
+    wet = shot("wet", *flat, "--moisture", "1")
+    if not counts[0] < counts[1] < counts[2] <= 112 * 12 or delta(dry, wet, "climate") < 1000:
+        raise RuntimeError(f"Biome density did not follow moisture: {counts}")
+    back = shot("return", *flat, "--biomes", view=travel, expected=("rebuilt 11 | matched 3", "rebuilt 21 | matched 5"))
+    if delta(normal, back, "return") or counts[-1] != counts[1]:
+        raise RuntimeError("Biome distribution changed after revisiting a page")
+    shot("bare", "--biomes", "--moisture", "1", "--splatmap", bare, expected=("glTF forest | patches 0/112 | trees 0",))
+    diagnostic = shot("map", *flat, "--biome-view", "--biomes", "--stream-seed", "17",
+                      expected=("glTF biomes | seed 17 | moisture 0.500 | scale 1.000 | map 1",))
+    scaled = shot("scale", *flat, "--biome-scale", "2", "--biome-view", "--cpu-culling")
+    if delta(normal, diagnostic, "map") < 1000 or delta(diagnostic, scaled, "scale") < 1000:
+        raise RuntimeError("Missing biome diagnostic or region scaling")
+    opts = ("--biomes", "--heightmap", height, "--wind", "--temporal-hiz", "--taa", "--csm", "--frames-in-flight")
+    one = shot("one", *opts, "1", view=travel, plants=True)
+    two = shot("two", *opts, "2", view=travel, plants=True)
+    if delta(one, two, "rotation"):
+        raise RuntimeError("Biome vegetation changed with frames in flight")
+    for key, value in (("--moisture", "-.01"), ("--moisture", "nan"), ("--biome-scale", "0"), ("--biome-scale", "5")):
+        render(exe, path, "Use 84 " + key, options=(key, value))
+
+
+def check_forest(exe, folder):
+    path = fixture(folder, "forest.gltf")
+    static, travel = forest_cameras(folder)
     bare = terrain_image(folder, "bare", 2, 2, [0, 0, 255] * 4)
     height = terrain_image(folder, "ridge", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
@@ -2844,6 +2898,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Scene loader ") as tmp:
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
+        if sys.argv[2:] == ["--biomes"]:
+            check_biomes(exe, folder)
+            sys.exit(0)
         if sys.argv[2:] == ["--forest"]:
             check_forest(exe, folder)
             sys.exit(0)

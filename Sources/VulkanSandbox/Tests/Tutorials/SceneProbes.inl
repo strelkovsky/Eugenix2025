@@ -16,7 +16,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     const ProbeKey key{&scene, scene.staticRevision, scene.objects.size(), sun.viewProjection, sun.direction,
                        env.intensity, env.rotation(), specularAA, parallaxSettings(), scene.packedLights,
                        scene.localShadowWeight(), scene.emission.parameters(), weather.wetness, leaves.settings(),
-                       scene.groundShading.parameters(), scene.groundShading.details()};
+                       scene.groundShading.parameters(), scene.groundShading.details(), scene.groundShading.climate};
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         const auto& box = env.probes[i];
@@ -55,6 +55,8 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     p.lamps = scene.packedLights;
     p.ground = scene.groundShading.parameters();
     p.groundDetail = scene.groundShading.details();
+    p.climate = scene.groundShading.climate;
+    p.climate.w = std::min(p.climate.w, 1.f); // Keep the diagnostic palette out of probes.
     p.groundDetail.w = 0.f; // Camera fog must not be baked into local reflections.
     p.wind = scene.emission.parameters();
     applyWeather(p, true);

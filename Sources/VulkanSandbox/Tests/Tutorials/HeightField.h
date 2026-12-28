@@ -21,6 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
             float detailStrength = .85f, detailFrequency = 7.f, detailDistance = 2.8f;
 
             float distanceFog{};
+            vec4 climate{0.f, .5f, 1.f, 0.f}; // Seed, moisture, region size, mode (off, shaded, map).
             vec4 details() const { return {detailStrength, detailFrequency, detailDistance, distanceFog}; }
             vec4 parameters() const { return {float(mode), frequency, sharpness, strength}; }
             bool operator==(const Shading&) const = default;

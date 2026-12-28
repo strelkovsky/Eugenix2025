@@ -25,7 +25,7 @@ struct ProbeKey
     vec4 emission;
     float wetness;
     vec2 leaves;
-    vec4 ground, groundDetail;
+    vec4 ground, groundDetail, climate;
 
     bool operator==(const ProbeKey&) const = default;
 };

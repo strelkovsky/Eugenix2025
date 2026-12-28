@@ -94,9 +94,9 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 localShadow;
             mat4 rainVP;
             vec4 weather, clouds, wind, shafts;
-            vec4 ground, groundDetail; // Extra glTF material parameters after the shared Frame prefix.
+            vec4 ground, groundDetail, climate; // Extra glTF material parameters after the shared Frame prefix.
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 800);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 816);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -983,6 +983,7 @@ namespace Eugenix::Vulkan::Tutorial
                 leaves.apply(p);
                 p.ground = instances->groundShading.parameters();
                 p.groundDetail = instances->groundShading.details();
+                p.climate = instances->groundShading.climate;
                 p.lamps = instances->packedLights;
                 p.wind = instances->emission.parameters(); // glTF keeps emission independent of vertex deformation.
                 p.localShadow = localShadowParams(*instances);

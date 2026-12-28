@@ -32,7 +32,7 @@ GroundLayer projectGround(sampler2D layer, vec3 p, vec3 dx, vec3 dy, vec3 axes)
     return GroundLayer(slope, values.x, values.y);
 }
 
-vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weights)
+vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weights, vec4 biome)
 {
     // UV remains continuous across all chunks, including the transition grid.
     vec3 local = vec3(uv.x * 4.0 - 2.0, groundFrame.w, uv.y * 4.0 - 2.0);
@@ -60,6 +60,14 @@ vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weight
     float grass = cover * (1.0 - .68 * high) * (1.0 - .38 * smoothstep(.04, .20, slope));
     weights = vec3((1.0 - stone) * grass, (1.0 - stone) * (1.0 - grass), stone);
 
+    if (terrainClimate.w > 0.0)
+    {
+        float green = dot(biome.xyz, vec3(.32, .94, .58));
+        green = clamp(green + .26 * (turf.tint - soil.tint), 0.0, 1.0);
+        float exposed = max(biome.w, .45 * stone);
+        weights = vec3((1.0 - exposed) * green, (1.0 - exposed) * (1.0 - green), exposed);
+    }
+
     // RGB is normalised and premultiplied by A before mip generation.
     // Renormalise after filtering to account for quantisation at low opacity.
     if ((gltf.flags.y & 16u) != 0u)
@@ -75,6 +83,13 @@ vec3 groundSurface(vec3 g, inout vec4 base, out float roughness, out vec3 weight
     vec3 meadow = mix(vec3(.023, .044, .010), vec3(.145, .198, .046), turf.tint);
     vec3 earth = mix(vec3(.062, .034, .016), vec3(.265, .161, .077), soil.tint);
     vec3 cliff = mix(vec3(.027, .026, .024), vec3(.216, .191, .162), rock.tint);
+    if (terrainClimate.w > 0.0)
+    {
+        // Dry grasses turn straw-coloured. The forest floor is darker and cooler.
+        meadow *= biome.x * vec3(2.15, 1.12, .73) + biome.y * vec3(.96, 1.1, 1.04)
+                + biome.z * vec3(.46, .71, .72) + biome.w;
+        earth *= mix(vec3(1.46, 1.25, .92), vec3(.56, .64, .62), biome.z + .45 * biome.y);
+    }
     float mottling = clamp(.75 + 2.2 * base.g, .8, 1.28);
     base = vec4((weights.x * meadow + weights.y * earth) * mottling + weights.z * cliff, 1);
     roughness = dot(weights, vec3(turf.roughness, soil.roughness, rock.roughness));

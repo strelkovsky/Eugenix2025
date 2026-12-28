@@ -179,8 +179,7 @@ struct TerrainWindow
         });
         if (terrain.grove)
         {
-            const auto variation = terrain.pageSeed(cell);
-            terrain.scatterGrove(variation, [&](const Grove::Species&, bool tree, const mat4& model)
+            terrain.scatterGrove(cell, [&](const Grove::Species&, bool tree, const mat4& model)
             {
                 (tree ? page.trees : page.bushes).push_back(model);
             });

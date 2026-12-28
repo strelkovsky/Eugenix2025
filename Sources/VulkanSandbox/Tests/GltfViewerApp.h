@@ -84,6 +84,21 @@ namespace Eugenix::Vulkan::Tutorial
                     terrain->grove.emplace();
                 return *terrain->grove;
             }
+
+            void enableForest(bool biomes, bool map = false)
+            {
+                auto& grove = enableGrove();
+                if (grove.impostorPixels == 0.f)
+                    grove.impostorPixels = 128.f;
+                if (!terrain->horizon)
+                    terrain->shading.distanceFog = .06f;
+                terrain->forest = terrain->horizon = terrain->streaming = true;
+                if (biomes)
+                {
+                    auto& mode = terrain->shading.climate.w;
+                    mode = std::max(mode, map ? 2.f : 1.f);
+                }
+            }
         };
 
         GltfViewerApp(const char* title, int frames) : GltfViewerApp(title, frames, Options{}) {}
@@ -110,6 +125,8 @@ namespace Eugenix::Vulkan::Tutorial
             const int windMaterial = options.windMaterial >= 0 ? options.windMaterial : _foliageMaterial;
             _grass = options.grass;
             _terrain = options.terrain;
+            if (_terrain && _terrain->shading.climate.w > 0.f)
+                _terrain->shading.climate.x = float(_terrain->streamSeed);
             const bool grove = _terrain && _terrain->grove;
             if (_terrain && _terrain->forest)
             {
@@ -376,6 +393,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _scene.showGroundLod = _terrain->showLod;
                 _scene.groundShading = _terrain->shading;
                 const auto& shading = _scene.groundShading;
+                const auto climate = shading.climate;
+                if (climate.w > 0.f)
+                    std::printf("glTF biomes | seed %.0f | moisture %.3f | scale %.3f | map %d\n",
+                                climate.x, climate.y, climate.z, int(climate.w == 2.f));
                 std::printf("glTF terrain material | %s | tiles %.2f | sharpness %.1f | strength %.2f\n",
                             shading.names[shading.mode], shading.frequency, shading.sharpness, shading.strength);
                 std::printf("glTF terrain maps | splat %dx%d | detail %dx%d | strength %.2f\n",
@@ -389,6 +410,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 EX_TRY(_scene.markFoliage(index));
                 auto& material = _scene.materials[index];
+                if (_scene.groundShading.climate.w > 0.f)
+                    material.factors.flags.y |= 64u;
                 if (material.factors.emissionCutoff.w < 0.f)
                     material.factors.flags.y |= 4u; // Opaque leaves store thickness. Cutouts use alpha for coverage.
                 EX_ASSIGN(material.albedo, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
@@ -1551,6 +1574,16 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::Text("Ground LOD %u / %u / %u   Morph %u   %u triangles",
                                 levels[0], levels[1], levels[2], stats.groundMorphs, stats.groundTriangles);
                     auto& shading = _scene.groundShading;
+                    if (shading.climate.w > 0.f)
+                    {
+                        bool map = shading.climate.w == 2.f;
+                        if (ImGui::Checkbox("Biome map", &map))
+                            shading.climate.w = map ? 2.f : 1.f;
+                        ImGui::SameLine();
+                        ImGui::Text("Moisture %.2f   Scale %.2f", shading.climate.y, shading.climate.z);
+                        if (map)
+                            ImGui::TextUnformatted("Dry (ochre) / Meadow (lime) / Forest (teal) / Rock (grey)");
+                    }
                     ImGui::Combo("Ground material", &shading.mode, shading.names.data(), int(shading.names.size()));
                     if (shading.mode != 0)
                     {

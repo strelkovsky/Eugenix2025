@@ -5,6 +5,21 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
+    namespace Biomes
+    {
+        using uint = uint32_t;
+        using glm::ivec2;
+        using glm::floor;
+        using glm::fract;
+        using glm::mix;
+        using glm::smoothstep;
+        using glm::clamp;
+        using glm::max;
+
+#define BIOME_FN inline
+#include "../../Shaders/GfxBenchmark/BistroGltfBiomes.glsl"
+    }
+
     struct Terrain
     {
         fs::path file, splatFile, detailFile;
@@ -27,6 +42,12 @@ namespace Eugenix::Vulkan::Tutorial
         size_t material{};
         std::vector<HeightField::Chunk> chunks;
         std::shared_ptr<HeightField> field;
+
+        vec4 biome(vec2 worldXZ, float elevation, float gradient2) const
+        {
+            const float slope = 1.f - 1.f / std::sqrt(1.f + gradient2);
+            return Biomes::biomeWeights(worldXZ, elevation, slope, shading.climate);
+        }
 
         // A winding trail between two ridges. Imported maps supply the entire surface.
         static float trail(vec2 p)
@@ -228,6 +249,13 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto center = (p + q + r) / 3.f;
                 const vec2 xz(center.x, center.z);
                 field->planes.emplace_back(p.y, -normal.x * scale * scale, -normal.z * scale * scale, planting(xz));
+                if (shading.climate.w > 0.f)
+                {
+                    // Both grass scatter paths read this density from the same triangle.
+                    auto& plane = field->planes.back();
+                    const auto w = biome(origin + xz, center.y, plane.y * plane.y + plane.z * plane.z);
+                    plane.w *= .18f * w.x + w.y + .38f * w.z;
+                }
             };
             for (uint32_t z = 0; z < n; ++z)
                 for (uint32_t x = 0; x < n; ++x)
@@ -443,12 +471,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         // The coarsest grid keeps every fourth vertex at its original elevation,
         // even during morphing. Randomise the visit order, never the root position.
-        template<class Place> void scatterGrove(uint32_t variation, Place place,
-                                                std::optional<glm::ivec2> distant = std::nullopt)
+        template<class Place> void scatterGrove(glm::ivec2 cell, Place place, bool distant = false)
         {
             constexpr uint32_t side = HeightField::cells / 4 - 1;
             std::array<uint32_t, side * side> sites;
-            const auto seed = grove->seed * 65537u + variation;
+            const auto seed = grove->seed * 65537u + (streaming ? pageSeed(cell) : 0u);
+            const vec2 origin = vec2(cell) * (2.f * HeightField::extent);
+            const bool useBiomes = shading.climate.w > 0.f;
             for (uint32_t i = 0; i < sites.size(); ++i)
             {
                 sites[i] = i;
@@ -466,13 +495,28 @@ namespace Eugenix::Vulkan::Tutorial
                     if (species.planted == species.limit)
                         break;
                     const vec2 p = vec2(1 + id % side, 1 + id / side) * (4.f / HeightField::scale) - HeightField::extent;
-                    const vec3 ground = distant ? forestGround(*distant, p) : vec3(field->sample(p));
                     const auto key = seed + id + (tree ? 1721u : 3911u);
-                    const float slope = ground.y * ground.y + ground.z * ground.z;
-                    if (slope > (tree ? .49f : .81f) || planting(p) <= Grove::random01(key))
+                    // Thin candidates before the sparse height lookup. Otherwise a
+                    // small fertile strip can still fill the entire page quota.
+                    if (useBiomes && Grove::random01(key + 8537u) >=
+                        float(species.limit) * (tree ? 2.8f : 1.9f) / float(sites.size()))
                         continue;
-                    const float size = tree ? .55f + .56f * Grove::random01(key + 1103) :
-                                              .19f + .25f * Grove::random01(key + 1103);
+
+                    const vec3 ground = distant ? forestGround(cell, p) : vec3(field->sample(p));
+                    const float slope = ground.y * ground.y + ground.z * ground.z;
+                    if (slope > (tree ? .49f : .81f))
+                        continue;
+                    float chance = planting(p);
+                    float size = tree ? .55f + .56f * Grove::random01(key + 1103) :
+                                        .19f + .25f * Grove::random01(key + 1103);
+                    if (useBiomes)
+                    {
+                        const auto w = biome(origin + p, ground.x, slope);
+                        chance *= tree ? w.z : .12f * w.x + .58f * w.y + .90f * w.z;
+                        size *= .78f + .27f * w.z + .16f * w.y;
+                    }
+                    if (chance <= Grove::random01(key))
+                        continue;
                     const float radius = size * (tree ? .215f : .32f);
                     if (std::ranges::any_of(occupied, [&](vec3 q)
                         {
@@ -516,7 +560,7 @@ namespace Eugenix::Vulkan::Tutorial
                 scene.nodes.push_back({tree ? "Fir" : "Bush", parent, model, model});
             };
             if (!streaming)
-                return scatterGrove(0, add);
+                return scatterGrove({}, add);
 
             // Fixed graph slots let a recycled page change density without
             // rebuilding the global scene graph or the material table.

@@ -282,6 +282,9 @@ void main()
     float materialAO = 1.0;
     vec3 groundWeights = vec3(0);
     bool terrain = (gltf.flags.y & 8u) != 0u;
+    vec4 biome = vec4(0);
+    if (terrainClimate.w > 0.0 && terrain)
+        biome = biomeWeights(world.xz, world.y, 1.0 - abs(normalize(groundFrame.xyz).y), terrainClimate);
     if (terrain)
     {
         reliefVisibility = 1.0;
@@ -290,7 +293,7 @@ void main()
         if (terrainMaterial.x == 0.0)
             n = mappedNormal(g, v, bc5, 0.0, st, normalVariance, reliefVisibility);
         else
-            n = groundSurface(g, base, packedRM.x, groundWeights);
+            n = groundSurface(g, base, packedRM.x, groundWeights, biome);
         base.a = 1.0;
     }
     else
@@ -324,6 +327,13 @@ void main()
 #endif
     }
 #ifdef GLTF_MATERIAL
+    if (terrainClimate.w > 0.0 && (gltf.flags.y & 64u) != 0u)
+    {
+        // Leaf colour follows regional moisture, independent of leaf orientation.
+        vec4 cover = biomeWeights(world.xz, world.y, 0.0, terrainClimate);
+        base.rgb *= mix(vec3(1), vec3(1.62, .92, .54), cover.x);
+        base.rgb *= mix(vec3(1), vec3(.78, .95, 1.12), cover.z);
+    }
     base.rgb *= gltf.baseColor.rgb;
     packedRM *= gltf.surface.xy;
 #endif
@@ -424,11 +434,14 @@ void main()
         directSun.rgb *= .35;
 #endif
     }
-    if (terrain && terrainMaterial.x == 3.0)
+    if (terrain && (terrainMaterial.x == 3.0 || terrainClimate.w == 2.0))
     {
         // Grass, exposed earth and rock. Keep optional lighting passes from
         // colouring the diagnostic weights a second time.
         radiance.rgb = mat3(vec3(.035, .72, .12), vec3(.96, .29, .034), vec3(.08, .30, .98)) * groundWeights;
+        if (terrainClimate.w == 2.0)
+            radiance.rgb = biome.x * vec3(.95, .41, .05) + biome.y * vec3(.36, .86, .09)
+                         + biome.z * vec3(.009, .15, .10) + biome.w * vec3(.47, .53, .68);
 #ifdef GLTF_GTAO
         diffuseIndirect.rgb = vec3(0);
 #endif
@@ -447,7 +460,7 @@ void main()
     }
     // Extinguish premultiplied surface light and coverage together. The
     // normal HDR sky composite supplies the missing radiance along this ray.
-    if (terrainDetail.w > 0.0 && terrainMaterial.x != 3.0 && lodMask < 128 && settings.w == 0.0)
+    if (terrainDetail.w > 0.0 && terrainMaterial.x != 3.0 && terrainClimate.w != 2.0 && lodMask < 128 && settings.w == 0.0)
     {
         float path = distance(world, eye.xyz);
         float optical = max(path - 2.5, 0.0) * terrainDetail.w;
