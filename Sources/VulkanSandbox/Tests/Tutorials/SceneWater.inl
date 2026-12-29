@@ -138,6 +138,8 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
         }
         water.count = std::min(water.count + 1, uint32_t(water.hits.size()));
         std::move_backward(water.hits.begin(), water.hits.begin() + water.count - 1, water.hits.begin() + water.count);
+        std::move_backward(water.launch.begin(), water.launch.begin() + water.count - 1, water.launch.begin() + water.count);
+        water.launch[0] = xz;
         water.hits[0] = vec4(xz, 0.f, power);
         ++counter;
     };
@@ -178,6 +180,7 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
         track.valid = true;
     };
     trace(water.camera, p.eye, .012f);
+    const vec2 shift = water.current * std::clamp(dt, 0.f, .1f);
     for (size_t i = 0; i < water.objects.size(); ++i)
     {
         const auto& object = scene.objects[i];
@@ -197,11 +200,15 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
             center.z = water.hulls[i]->course.y;
         }
         const float half = Math::Frustum::ProjectedRadius(box, vec3(transpose(node.world)[1]));
+        // Use motion through the water, not over the ground. Once a
+        // drifting hull catches the current it stops making new waves.
+        if (track.valid)
+            track.last += shift;
         if (boats && track.valid && dt > 0.f && std::abs(center.y - level) <= half &&
             std::abs(track.previous.y - level) <= track.halfHeight)
         {
             const vec2 xz(center.x, center.z);
-            const vec2 delta = xz - vec2(track.previous.x, track.previous.z);
+            const vec2 delta = xz - vec2(track.previous.x, track.previous.z) - shift;
             const float distance = length(delta);
             if (distance > .025f * dt && distance <= 3.f * dt && lakeAt(scene, xz, level))
             {
@@ -579,6 +586,7 @@ MirrorKey captureKey(const InstancedScene& scene, const Params& p, const mat4& s
     stable.vp = stableVP;
     stable.positionStep.x = stable.positionStep.y = 0.f;
     stable.weather.z = stable.water.w = 0.f;
+    stable.lakeFlow = vec4(0.f);
     stable.clouds.y = stable.clouds.z = 0.f;
     return {&scene, stable, scene.staticRevision, scene.dynamicRevision,
             shading.reflectionPixels, scene.impostorPixels, scene.stats.shadowLimit,

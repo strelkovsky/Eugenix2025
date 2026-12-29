@@ -106,11 +106,12 @@ namespace Eugenix::Vulkan::Tutorial
                 bool operator==(const Wake&) const = default;
             };
             std::array<Wake, 3> wakes;
+            vec4 lakeFlow;
 
             bool operator==(const Params&) const = default;
         };
         static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && offsetof(Params, impacts) == 880 &&
-                      offsetof(Params, wakes) == 1024 && sizeof(Params) == 1504);
+                      offsetof(Params, wakes) == 1024 && offsetof(Params, lakeFlow) == 1504 && sizeof(Params) == 1520);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -1000,6 +1001,7 @@ namespace Eugenix::Vulkan::Tutorial
                 p.climate = instances->groundShading.climate;
                 p.water = instances->groundShading.water;
                 p.water.w = weather.seconds;
+                p.lakeFlow = vec4(instances->interaction.displacement, 0.f, 0.f);
                 if (!instances->showGroundLod && p.ground.x != 3.f && p.climate.w != 2.f && p.settings.w == 0.f)
                     p.waterLight = vec4(instances->groundShading.waterLight, 0.f, 0.f);
                 p.waterOptics = vec4(instances->groundShading.waterOptics, 0.f, 0.f);
@@ -1350,6 +1352,17 @@ namespace Eugenix::Vulkan::Tutorial
             if (streaksVisible || (taa && matter.x > 0.f) || splash)
             {
                 p.vp = view.stableVP;
+                // Rings travel with the water. Airborne drops retain their
+                // launch position (also the deterministic particle seed).
+                if (splash)
+                {
+                    const auto& water = instances->interaction;
+                    for (uint32_t i = 0; i < water.count; ++i)
+                    {
+                        p.impacts[i].x = water.launch[i].x;
+                        p.impacts[i].y = water.launch[i].y;
+                    }
+                }
                 auto* shelter = streaksVisible ? instances->localShadowAtlas() : nullptr;
                 EX_TRY(drawWeather(app, depth, shelter, lightingMap, taa, motion, p, matter, splash));
             }

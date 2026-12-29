@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None):
+           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -137,6 +137,11 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             raise RuntimeError(log[-2000:])
     else:
         scene = f"{meshes} meshes | {instances} instances | {materials or meshes} materials | {images} images"
+        if drift is not None:
+            result = re.search(r"first drift ([-\d.]+) ([-\d.]+) \| speed ([-\d.]+) ([-\d.]+)", log)
+            if not result:
+                raise RuntimeError(f"Missing drift telemetry ({variant}): {log[-1500:]}")
+            drift.append(tuple(map(float, result.groups())))
         if buoyancy is not None:
             result = re.search(r"peak heave ([\d.]+) \| tilt ([\d.]+) deg", log)
             if not result:
@@ -314,7 +319,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds",
                                                   "--water-impact", "--water-ripples", "--water-splashes",
                                                   "--boat-wakes", "--bow-waves", "--wake-foam", "--buoyancy",
-                                                  "--boat-draft", "--wave-response"))
+                                                  "--boat-draft", "--wave-response", "--water-current", "--water-drag"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1578,7 +1583,7 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode == "--buoyancy":
+    if mode in ("--buoyancy", "--water-current"):
         from GltfBoats import CAMERA, fleet
 
         boats = folder / "boats.glb"
@@ -1589,12 +1594,66 @@ def check_water(exe, folder, mode):
         afloat = "glTF buoyancy | bodies 2 | afloat 2 | grounded 0"
         flat = "peak heave 0.000000 | tilt 0.0000 deg"
 
-        def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None):
+        def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None,
+                       rate=60, drift=None, height="0"):
             return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=frame,
-                          variant="-" + tag, expected=expected, buoyancy=values,
-                          options=("--camera-play", route, "--fps", "60", "--terrain-height", "0",
+                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift,
+                          options=("--camera-play", route, "--fps", str(rate), "--terrain-height", height,
                                    "--tree-count", "0", "--bush-count", "0", "--water-level", level,
                                    "--water-waves", waves, *args))
+
+        if mode == "--water-current":
+            flow = ("--water-current", ".12,-.11")
+            values = []
+
+            def run_flow(tag, *args, rate=60, seconds=2, **kwargs):
+                return float_shot(tag, *args, rate=rate, frame=seconds * rate - 2, drift=values, **kwargs)
+
+            # Analytical solution for constant flow from rest, with no contact.
+            for rate in (30, 60, 120):
+                run_flow(f"free-{rate}", "--buoyancy", *flow, rate=rate, expected=(afloat,))
+                gain = 1 - math.exp(-1.8 * 2)
+                reference = [v * (2 - gain / 1.8) for v in (.12, -.11)] + [v * gain for v in (.12, -.11)]
+                if max(abs(x - y) for x, y in zip(values[-1], reference)) > .00003:
+                    raise RuntimeError(f"Incorrect drift at {rate} FPS: {values[-1]} vs {reference}")
+                print(f"{rate} FPS drift and speed {values[-1]}", flush=True)
+
+            run_flow("slow", *flow, "--water-drag", ".4")
+            if not 0 < values[-1][0] < values[0][0]:
+                raise RuntimeError("Drag setting did not change acceleration")
+            run_flow("grounded", "--buoyancy", *flow, level=".01", expected=("afloat 0 | grounded 2",))
+            if any(values[-1]):
+                raise RuntimeError("Grounded boats moved")
+
+            # A plane rising in +Z blocks the normal component, preserving +X.
+            bank = terrain_image(folder, "bank", 2, 2, [0, 0, 255, 255])
+            run_flow("slide", "--buoyancy", "--heightmap", bank, "--water-current", ".15,.5",
+                     height="1", expected=("| bank 2 |",))
+            x, z, vx, vz = values[-1]
+            if not (.20 < x < .24 and .14 < z < .18 and vx > .14 and abs(vz) < .0001):
+                raise RuntimeError(f"Failed to slide along the bank: {values[-1]}")
+
+            # Anchored hulls still disturb moving water. Freely drifting
+            # hulls stop leaving a wake when their relative speed decays.
+            fixed = float_shot("fixed", *flow, expected=("glTF boat wakes | active 2",))
+            calm = float_shot("no-flow")
+            if delta(fixed, calm, "anchored") < 100:
+                raise RuntimeError("Anchored boats left no wake in the current")
+            run_flow("settled", "--buoyancy", *flow, seconds=3, expected=("glTF boat wakes | active 0",))
+            if delta(float_shot("zero", "--buoyancy", "--water-current", "0,0"),
+                     float_shot("default", "--buoyancy"), "still"):
+                raise RuntimeError("Zero current changed buoyancy")
+
+            spray = ("--water-impact", "0,.25", "--boat-wakes", "0", "--bow-waves", "0", "--water-ripples", "0")
+            if delta(float_shot("spray", *spray, frame=41), float_shot("spray-flow", *spray, *flow, frame=41), "spray"):
+                raise RuntimeError("Surface advection changed airborne drops")
+            temporal = (*flow, "--buoyancy", "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+            if delta(float_shot("one", *temporal, "1", waves="1"), float_shot("two", *temporal, "2", waves="1"), "slots"):
+                raise RuntimeError("Current depends on frame slot")
+            for key, value in (("--water-current", ".1"), ("--water-current", "0,nan"), ("--water-current", "-1.2,0"),
+                               ("--water-drag", "0"), ("--water-drag", "13")):
+                render(exe, boats, "Use 84 " + key, options=(key, value))
+            return
 
         calm = float_shot("calm", "--buoyancy", expected=(afloat, still, flat))
         deeper = float_shot("deep", "--boat-draft", ".45", expected=(afloat, flat))
@@ -3741,7 +3800,7 @@ if __name__ == "__main__":
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
                            ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
-                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"]):
+                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

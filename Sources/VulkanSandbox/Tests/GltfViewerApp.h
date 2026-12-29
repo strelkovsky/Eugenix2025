@@ -50,6 +50,7 @@ namespace Eugenix::Vulkan::Tutorial
             SceneRenderer::MotionBlur::Settings blur;
             SceneRenderer::RainDroplets::Settings droplets;
             std::optional<vec2> waterImpact;
+            vec2 current{};
             Buoyancy::Settings buoyancy;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
@@ -178,6 +179,7 @@ namespace Eugenix::Vulkan::Tutorial
             _blur.settings = options.blur;
             _droplets.settings = options.droplets;
             _initialInteraction.scripted = options.waterImpact;
+            _initialInteraction.current = options.current;
             _buoyancy.settings = options.buoyancy;
             _initialInteraction.ripples = options.ripples;
             _initialInteraction.splashes = options.splashes;
@@ -555,6 +557,15 @@ namespace Eugenix::Vulkan::Tutorial
                                 _buoyancy.bodies.size(), _buoyancy.afloat, _buoyancy.grounded,
                                 _buoyancy.peakHeave, _buoyancy.peakTilt);
                 const auto& hits = _scene.interaction;
+                if (hits.current != vec2(0.f) || _buoyancy.settings.enabled)
+                {
+                    const auto* first = _buoyancy.bodies.empty() ? nullptr : &_buoyancy.bodies.front();
+                    const auto offset = first ? first->offset : vec2(0.f);
+                    const auto speed = first ? first->speed : vec2(0.f);
+                    std::printf("glTF current | flow %.4f %.4f | bank %u | blocked frames %u | first drift %.6f %.6f | speed %.6f %.6f\n",
+                                hits.current.x, hits.current.y, _buoyancy.atBank, _buoyancy.bankContacts,
+                                offset.x, offset.y, speed.x, speed.y);
+                }
                 std::printf("glTF water impacts | placed %u | crossings %u | wake %u | rejected %u | active %u\n",
                             hits.clicks, hits.crossings, hits.strokes, hits.rejected, hits.count);
                 std::printf("glTF boat wakes | active %u | samples %u\n", hits.activeWakes, hits.wakeSamples);
@@ -1706,6 +1717,10 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        auto& hits = _scene.interaction;
+                        ImGui::SliderFloat2("Water current XZ", &hits.current.x, -1.f, 1.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+                        if (ImGui::Button("Stop current"))
+                            hits.current = {};
                         if (!_scene.interaction.objects.empty())
                         {
                             auto& motion = _buoyancy.settings;
@@ -1714,10 +1729,11 @@ namespace Eugenix::Vulkan::Tutorial
                             {
                                 ImGui::SliderFloat("Draft fraction", &motion.draft, .05f, .9f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                 ImGui::SliderFloat("Wave response", &motion.response, 0.f, 3.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                                ImGui::TextDisabled("Afloat %u   Grounded %u", _buoyancy.afloat, _buoyancy.grounded);
+                                ImGui::SliderFloat("Water drag", &motion.drag, .1f, 12.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                ImGui::TextDisabled("Afloat %u   Grounded %u   At bank %u", _buoyancy.afloat,
+                                                    _buoyancy.grounded, _buoyancy.atBank);
                             }
                         }
-                        auto& hits = _scene.interaction;
                         ImGui::SliderFloat("Impact ripples", &hits.ripples, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Splash intensity", &hits.splashes, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Click the lake to splash. Active impacts %u / 8", hits.count);

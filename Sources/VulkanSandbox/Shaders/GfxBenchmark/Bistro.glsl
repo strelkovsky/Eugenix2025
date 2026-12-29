@@ -63,6 +63,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 impacts[8];    // World XZ, elapsed seconds, impulse.
     vec4 wakeSettings; // Trail, bow wave and foam gains.
     BoatWake boatWakes[3];
+    vec4 lakeFlow; // Accumulated current displacement XZ, world units.
 #ifdef UNDERWATER
     mat4 bottomVP;    // Actual raster camera (including jitter) of the last lake bed capture.
 #endif

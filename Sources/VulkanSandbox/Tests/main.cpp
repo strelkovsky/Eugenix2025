@@ -716,11 +716,12 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
-        if (key == "--boat-draft" || key == "--wave-response")
+        if (key == "--boat-draft" || key == "--wave-response" || key == "--water-drag")
         {
             const bool draft = key == "--boat-draft";
-            const float low = draft ? .05f : 0.f;
-            const float high = draft ? .9f : 3.f;
+            const bool drag = key == "--water-drag";
+            const float low = draft ? .05f : drag ? .1f : 0.f;
+            const float high = draft ? .9f : drag ? 12.f : 3.f;
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -732,10 +733,13 @@ int main(int argc, char** argv)
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
             viewer.buoyancy.enabled = true;
-            (draft ? viewer.buoyancy.draft : viewer.buoyancy.response) = number;
+            if (drag)
+                viewer.buoyancy.drag = number;
+            else
+                (draft ? viewer.buoyancy.draft : viewer.buoyancy.response) = number;
             continue;
         }
-        if (key == "--water-impact")
+        if (key == "--water-impact" || key == "--water-current")
         {
             const auto parse = [](std::string_view text, float& number)
             {
@@ -745,14 +749,18 @@ int main(int argc, char** argv)
             const auto split = value.find(',');
             glm::vec2 point{};
             if (!test || test->key != "84" || split == std::string_view::npos ||
-                !parse(value.substr(0, split), point.x) || !parse(value.substr(split + 1), point.y))
+                !parse(value.substr(0, split), point.x) || !parse(value.substr(split + 1), point.y) ||
+                (key == "--water-current" && (std::abs(point.x) > 1.f || std::abs(point.y) > 1.f)))
             {
-                std::cerr << "Use 84 --water-impact X,Z.\n";
+                std::cerr << "Use 84 " << key << (key == "--water-current" ? " X,Z in -1..1.\n" : " X,Z.\n");
                 return 2;
             }
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
-            viewer.waterImpact = point;
+            if (key == "--water-current")
+                viewer.current = point;
+            else
+                viewer.waterImpact = point;
             continue;
         }
         if (key == "--water-ripples" || key == "--water-splashes" || key == "--boat-wakes" ||

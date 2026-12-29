@@ -11,6 +11,9 @@ const mat4x2 waveDirection = mat4x2(vec2(12, 5), vec2(-9, 17), vec2(41, -21), ve
 
 LAKE_FN vec4 lakePhases(vec2 p, float t, uint seed)
 {
+#ifndef LAKE_CPU
+    p -= lakeFlow.xy;
+#endif
     float warp = biomeNoise(p * 2.4f + vec2(.25f, -.17f) * t, seed);
     float ripple = biomeNoise(p * 8.7f + vec2(-.37f, .42f) * t, seed + 17u);
     return vec4(dot(p, waveDirection[0]) + t * 1.5f + 6.f * warp,

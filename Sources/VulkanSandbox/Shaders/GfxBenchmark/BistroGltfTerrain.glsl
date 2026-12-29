@@ -52,7 +52,8 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
         foam = min(1.0, foam + impact.z * (.38 + .48 * biomeNoise(p * 91.0, seed)));
     if (wake.z > .001 && wakeSettings.z > 0.0)
     {
-        float froth = biomeNoise(p * 66.0 + slope, seed) * .63 + biomeNoise(p * 153.0, seed) * .37;
+        vec2 foamUV = p - lakeFlow.xy;
+        float froth = biomeNoise(foamUV * 66.0 + slope, seed) * .63 + biomeNoise(foamUV * 153.0, seed) * .37;
         foam = min(1.0, foam + wake.z * wakeSettings.z * fade * smoothstep(-.21, .22, froth));
     }
     colour.rgb = mix(scatter, vec3(.64, .81, .77), foam);

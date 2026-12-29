@@ -201,6 +201,23 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<vec2> click, scripted;
             float ripples = 1.f, splashes = 1.f;
             std::array<vec4, 8> hits{};
+            std::array<vec2, 8> launch{};
+            vec2 current{}, displacement{};
+
+            // Move existing disturbances before sampling the water for
+            // buoyancy. Integrate changes of current without phase jumps.
+            void advect(float seconds)
+            {
+                const vec2 shift = current * seconds;
+                if (shift == vec2(0.f))
+                    return;
+                displacement += shift;
+                for (uint32_t i = 0; i < count; ++i)
+                    hits[i] += vec4(shift, 0.f, 0.f);
+                for (auto& wake : wakes)
+                    for (uint32_t i = 0; i < wake.count; ++i)
+                        wake.path[i] += vec4(shift, 0.f, 0.f);
+            }
             uint32_t count{}, clicks{}, crossings{}, strokes{}, rejected{};
         } interaction;
 
@@ -293,7 +310,7 @@ namespace Eugenix::Vulkan::Tutorial
             return world;
         }
 
-        std::optional<float> lakeBed(vec2 xz) const
+        std::optional<float> lakeBed(vec2 xz, vec2* gradient = nullptr) const
         {
             for (const auto& page : pages)
             {
@@ -301,7 +318,12 @@ namespace Eugenix::Vulkan::Tutorial
                 const vec3 origin(node.dirty ? pendingWorld(page.node)[3] : node.world[3]);
                 const vec2 local = xz - vec2(origin.x, origin.z);
                 if (page.field && glm::all(glm::lessThanEqual(abs(local), vec2(HeightField::extent))))
-                    return origin.y + page.field->sample(local).x;
+                {
+                    const auto plane = page.field->sample(local);
+                    if (gradient)
+                        *gradient = vec2(plane.y, plane.z);
+                    return origin.y + plane.x;
+                }
             }
             return std::nullopt;
         }
