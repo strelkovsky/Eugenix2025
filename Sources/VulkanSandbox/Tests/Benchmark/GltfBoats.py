@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import math
 import struct
 from collections import defaultdict
 from pathlib import Path
@@ -68,6 +69,19 @@ def boat(paint):
     return triangles
 
 
+def island():
+    """A long, low island between the orange boat and the far waypoint."""
+    def sample(x, z):
+        dx = max(0, abs(x - .18) - .59)
+        dz = z + .81 + .045 * math.sin(5 * x)
+        distance = math.hypot(dx, dz)
+        height = 1.06 - 1.65 * distance + .06 * math.sin(12 * x + 7 * z)
+        return round(255 * min(1, max(.38, height)))
+
+    pixels = bytes(sample(x / 32 - 2, z / 32 - 2) for z in range(129) for x in range(129))
+    return b"P5\n129 129\n255\n" + pixels
+
+
 def fleet(*, head_on=False):
     data = bytearray()
     views, accessors, meshes = [], [], []
@@ -103,8 +117,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
+    parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")
     args = parser.parse_args()
     folder = args.folder
     folder.mkdir(parents=True, exist_ok=True)
+    if args.island:
+        (folder / "Island.pgm").write_bytes(island())
     (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on))
     (folder / "LakeTenders.cam").write_text(CAMERA, encoding="ascii")

@@ -8,7 +8,7 @@ namespace Eugenix::Vulkan::Tutorial
     // for the human and the pilot. All speeds are in scene units per second.
     struct BoatAutopilot
     {
-        enum Mode { Off, Following, Braking, Arrived, NoRoute, Unsafe, Stalled, Manual };
+        enum Mode { Off, Following, Braking, Arrived, NoRoute, NoPath, Unsafe, Stalled, Manual };
         Mode mode = Off;
         int boat = -1;
         static constexpr float defaultSpeed = .36f;
@@ -24,6 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
             case Braking: return "AP BRAKE";
             case Arrived: return "ARRIVED";
             case NoRoute: return "NO ROUTE";
+            case NoPath: return "NO PATH";
             case Unsafe: return "AP UNSAFE";
             case Stalled: return "AP STALLED";
             case Manual: return "MANUAL";

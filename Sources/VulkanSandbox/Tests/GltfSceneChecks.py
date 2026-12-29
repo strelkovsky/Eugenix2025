@@ -1596,6 +1596,68 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_pathfinding(exe, folder):
+    from GltfBoats import fleet, island
+
+    boats = folder / "fleet.glb"
+    boats.write_bytes(fleet())
+    coast = folder / "island.pgm"
+    coast.write_bytes(island())
+
+    def sail(name, points, *args, rate=20, seconds=15, height=".54", reached=True):
+        legs = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        image, log = instrument_shot(exe, boats, name, "--boat-autopilot", "--boat-collisions", "--boat-draft", ".28",
+                                     "--water-drag", "1.65", "--boat-side-drag", "8", *legs, *args,
+                                     rate=rate, seconds=seconds, height=height)
+        lines = re.findall(r"glTF (?:pathfinding|autopilot|collisions|route) (\| .*)", log)
+        print(name, *(line.strip() for line in lines), flush=True)
+        if len(lines) != 4:
+            raise RuntimeError(f"No pathfinding telemetry for {name}")
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", " ".join(lines))}
+        if values["points"] != len(points) or values["impacts"]:
+            raise RuntimeError(f"Unexpected impact or modified itinerary in {name}")
+        if reached is not None:
+            state, count = ("ARRIVED", len(points)) if reached else ("NO PATH", 0)
+            if (f"glTF autopilot | {state}" not in log or values["reached"] != count or
+                    values["throttle"] or values["rudder"]):
+                raise RuntimeError(f"Expected {state} and neutral helm in {name}")
+        return image, values
+
+    _, direct = sail("clear", [(.328, -.65)], "--boat-pathfinding", "on", seconds=4, height="0")
+    if direct["expanded"] or direct["plans"] != 1 or direct["failures"]:
+        raise RuntimeError("Clear line of sight should bypass A*")
+
+    # The streaming terrain blends the outer rim of each page. A closed
+    # ring around the goal removes even the path through adjacent pages.
+    pool = terrain_image(folder, "pool", 65, 65, [
+        255 if .32**2 < (x / 16 - 2.328)**2 + (y / 16 - .9)**2 < .46**2 else 0
+        for y in range(65) for x in range(65)])
+    _, blocked = sail("blocked", [(.328, -1.1)], "--heightmap", pool, seconds=1, height="1", reached=False)
+    if blocked["failures"] != 1 or blocked["plans"] != 1:
+        raise RuntimeError("Do not continually replan an unreachable target")
+
+    # The only gap is on a page boundary. The chase camera recycles
+    # terrain slots while the boat is inside the turning clearance.
+    ridge = terrain_image(folder, "ridge", 65, 65, [
+        255 if abs(y / 16 - 1.1875) <= .125 else 0 for y in range(65) for x in range(65)])
+    _, streamed = sail("gap", [(.328, -1.62)], "--heightmap", ridge, seconds=22, height="1")
+    if streamed["grids"] < 2 or not streamed["detours"] or streamed["failures"]:
+        raise RuntimeError("The route was lost while crossing a terrain page boundary")
+
+    goals = [(.328, -1.62), (-.65, -1.55)]
+    _, trip = sail("trip", goals, "--heightmap", coast, "--no-ui", seconds=19)
+    if trip["grids"] != 1 or not trip["detours"] or not trip["expanded"] or trip["failures"]:
+        raise RuntimeError("Expected cached grid and successful detour without HUD")
+
+    base, a = sail("chart", goals, "--heightmap", coast, seconds=1, reached=None)
+    grid, b = sail("chart-grid", goals, "--heightmap", coast, "--boat-grid", "on", seconds=1, reached=None)
+    diff = difference(exe, base, grid, folder / "grid-diff.png", 0, 15)
+    if a != b or diff["changed"] < 100 or not diff["bounds"] or diff["bounds"][2] > diff["width"] * .25:
+        raise RuntimeError(f"Grid overlay must only affect the chart: {diff}")
+    for option in ("--boat-pathfinding", "--boat-grid"):
+        render(exe, boats, f"Use 84 {option}", options=(option, "bad"))
+
+
 def check_boat_avoidance(exe, folder):
     from GltfBoats import fleet
 
@@ -1606,7 +1668,7 @@ def check_boat_avoidance(exe, folder):
         legs = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
         _, log = instrument_shot(exe, boats, name, "--boat-autopilot", "--boat-collisions", "--boat-draft", ".28",
                                  "--water-current", flow, "--water-drag", "1.65", "--boat-side-drag", "8",
-                                 *legs, *args, seconds=seconds, rate=rate, height=height)
+                                 "--boat-pathfinding", "off", *legs, *args, seconds=seconds, rate=rate, height=height)
         lines = re.findall(r"glTF (?:avoidance|autopilot|collisions|route) (\| .*)", log)
         print(name, *(line.strip() for line in lines), flush=True)
         if len(lines) != 4:
@@ -1671,7 +1733,8 @@ def check_boat_autopilot(exe, folder):
 
     stopped(*run("empty", [], "--boat-throttle", "1"), "NO ROUTE")
     ridge = terrain_image(folder, "bank", 2, 17, [0] * 10 + [255, 255] + [0] * 22)
-    stopped(*run("blocked", [(.328, -1.3)], "--boat-avoidance", "off", "--heightmap", ridge, height="1"), "AP UNSAFE")
+    stopped(*run("blocked", [(.328, -1.3)], "--boat-avoidance", "off", "--boat-pathfinding", "off",
+                 "--heightmap", ridge, height="1"), "AP UNSAFE")
     # The tight port turn from the manual route demo cuts across the other hull.
     crossing = [(.28, -.2), (.02, -.35), (-.2, -.17), (-.19, .2)]
     stopped(*run("contact", crossing, "--boat-avoidance", "off", "--boat-collisions", "--water-current", ".03,.04",
@@ -4403,6 +4466,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-pathfinding"]:
+            check_boat_pathfinding(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-avoidance"]:
             check_boat_avoidance(exe, folder)

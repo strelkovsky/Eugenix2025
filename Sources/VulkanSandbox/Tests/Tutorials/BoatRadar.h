@@ -2,6 +2,7 @@
 
 #include "BoatDashboard.h"
 #include "BoatAvoidance.h"
+#include "BoatNavigation.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -13,11 +14,13 @@ namespace Eugenix::Vulkan::Tutorial
         {
             bool visible = true;
             bool northUp{};
+            bool pathfinding = true, showGrid{};
             float range = 2.f;
             float arrival = .08f;
             std::vector<vec2> waypoints;
             static constexpr float minimum = .5f, maximum = 6.f;
         } settings;
+        BoatNavigation navigation;
         bool clicked{};
 
         void shortcuts()
@@ -60,6 +63,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         void report() const
         {
+            if (navigation.plans)
+                std::printf("glTF pathfinding | grids %u | plans %u | expanded %u | detours %u | failures %u\n",
+                            navigation.builds, navigation.plans, navigation.expanded, navigation.detours, navigation.failures);
             if (route.count || notice > 0.f)
                 std::printf("glTF route | points %zu | reached %zu | distance %.5f | total %.5f | bearing %.4f | "
                             "leg %d | position %.5f %.5f | notice %s\n", route.count, route.next, route.distance,
@@ -87,6 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool clearLeg() const { return leg == Clear; }
         bool hasTarget() const { return route.pending(); }
+        bool pathBlocked() const { return navigation.blocked && navigation.current(route); }
 
         void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud,
                   const BoatAvoidance& avoid, bool show, float dt)
@@ -111,6 +118,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto bed = scene.lakeBed(box.center);
             depth = bed ? std::max(0.f, level - *bed) : -1.f;
             prepareChart(scene, box.center, level, level - hull.keel);
+            if (settings.showGrid && settings.pathfinding)
+                navigation.prepare(scene, hull);
 
             const vec2 right = settings.northUp ? vec2(1.f, 0.f) : box.right;
             const vec2 down = Hulls::perpendicular(right);
@@ -159,6 +168,8 @@ namespace Eugenix::Vulkan::Tutorial
                     navigate(scene, hud.boat, box.center, hull.keel);
             }
 
+            if (!navigation.current(route))
+                navigation.reset();
             if (route.count || notice > 0.f)
             {
                 constexpr ImU32 pink = IM_COL32(255, 148, 212, 255);
@@ -175,9 +186,14 @@ namespace Eugenix::Vulkan::Tutorial
                                   unsigned(route.count), int(std::round(bearing)) % 360, route.distance);
                     label(0, -184, pink, caption);
                     const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
-                    if (avoid.avoiding)
+                    if (navigation.blocked)
+                        std::snprintf(caption, sizeof(caption), "NO PATH");
+                    else if (avoid.avoiding)
                         std::snprintf(caption, sizeof(caption), "%s   LEFT %.2f U",
                                       avoid.boatRisk ? "TRAFFIC" : "DEPTH", route.remaining);
+                    else if (navigation.detour())
+                        std::snprintf(caption, sizeof(caption), "A*   BEND %zu/%zu",
+                                      navigation.next + 1, navigation.bends.size());
                     else if (leg != Clear)
                         std::snprintf(caption, sizeof(caption), "%s    LEFT %.2f U",
                                       leg == Unknown ? "NO DATA" : "SHOAL", route.remaining);
@@ -202,7 +218,11 @@ namespace Eugenix::Vulkan::Tutorial
             const auto base = canvas._VtxCurrentIdx;
             const auto uv = ImGui::GetFontTexUvWhitePixel();
             for (const auto& v : samples)
-                canvas.PrimWriteVtx(pixel(project(v.world)), uv, v.color);
+            {
+                const bool excluded = settings.showGrid && settings.pathfinding && navigation.builds &&
+                                      !navigation.grid.open(navigation.grid.cell(v.world));
+                canvas.PrimWriteVtx(pixel(project(v.world)), uv, excluded ? IM_COL32(116, 64, 83, 242) : v.color);
+            }
             for (int z = 0; z < cells; ++z)
                 for (int x = 0; x < cells; ++x)
                 {
@@ -242,6 +262,7 @@ namespace Eugenix::Vulkan::Tutorial
                     canvas.AddLine(pixel(track * (14.f + 10.f * i)), pixel(track * (19.f + 10.f * i)), amber, 2.f * scale);
                 canvas.AddCircleFilled(pixel(track * 75.f), 3.f * scale, amber);
             }
+            drawRoute(canvas, map, scale, pixel, label);
             if (avoid.avoiding)
             {
                 constexpr ImU32 mint = IM_COL32(133, 255, 158, 255);
@@ -257,7 +278,6 @@ namespace Eugenix::Vulkan::Tutorial
                 canvas.AddCircle(risk, 7.f * scale, warning, 16, 2.f * scale);
                 canvas.AddCircleFilled(risk, 2.f * scale, warning);
             }
-            drawRoute(canvas, map, scale, pixel, label);
             const auto marker = [&](vec2 p, vec2 direction, ImU32 color, float r)
             {
                 const vec2 side = Hulls::perpendicular(direction);
@@ -357,13 +377,25 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr ImU32 ink = IM_COL32(12, 16, 33, 244);
             constexpr ImU32 next = IM_COL32(255, 126, 201, 255);
             constexpr ImU32 future = IM_COL32(229, 208, 255, 255);
-            const auto color = leg == Clear ? next : IM_COL32(255, 129, 80, 255);
+            constexpr ImU32 gold = IM_COL32(255, 217, 101, 255);
+            const auto color = navigation.detour() ? gold : leg == Clear ? next : IM_COL32(255, 129, 80, 255);
             vec2 start(0.f);
+            for (size_t i = navigation.next; i < navigation.bends.size(); ++i)
+            {
+                const auto end = map.project(navigation.bends[i]);
+                canvas.AddLine(pixel(start), pixel(end), ink, 5.f * scale);
+                canvas.AddLine(pixel(start), pixel(end), gold, 2.5f * scale);
+                canvas.AddCircleFilled(pixel(end), 4.f * scale, gold);
+                start = end;
+            }
             for (size_t i = route.next; i < route.count; ++i)
             {
                 const auto end = map.project(route.points[i]);
-                canvas.AddLine(pixel(start), pixel(end), ink, 4.f * scale);
-                canvas.AddLine(pixel(start), pixel(end), i == route.next ? color : future, 2.f * scale);
+                if (i != route.next || !navigation.blocked)
+                {
+                    canvas.AddLine(pixel(start), pixel(end), ink, 4.f * scale);
+                    canvas.AddLine(pixel(start), pixel(end), i == route.next ? color : future, 2.f * scale);
+                }
                 start = end;
             }
             for (size_t i = route.count; i-- > route.next;)
@@ -409,12 +441,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImU32 color;
         };
         struct Edge { vec2 a, b; };
-        struct Page
-        {
-            std::weak_ptr<HeightField> field;
-            vec3 origin{};
-        };
-        std::vector<Page> pages;
+        LakePages layout;
         std::vector<Sample> samples;
         std::vector<Edge> shore, limit;
         vec2 origin{}; // Chart centre in grid cells.
@@ -445,17 +472,8 @@ namespace Eugenix::Vulkan::Tutorial
             // Re-centre by whole cells so the overlap samples exactly the same terrain.
             const float step = settings.range / 25.f;
             const vec2 center = glm::round(position / (6.f * step)) * 6.f;
-            bool dirty = origin != center || range != settings.range || water != level ||
-                         draft != keelDepth || pages.size() != scene.pages.size();
-            pages.resize(scene.pages.size());
-            for (size_t i = 0; i < pages.size(); ++i)
-            {
-                const auto& page = scene.pages[i];
-                const vec3 translation(scene.pendingWorld(page.node)[3]);
-                dirty |= pages[i].field.lock() != page.field || pages[i].origin != translation;
-                pages[i] = {page.field, translation};
-            }
-            if (!dirty)
+            const bool changed = layout.update(scene);
+            if (!changed && origin == center && range == settings.range && water == level && draft == keelDepth)
                 return;
             ++charts;
             origin = center;

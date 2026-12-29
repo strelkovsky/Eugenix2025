@@ -1,4 +1,5 @@
 #include "Tutorials/BoatAvoidance.h"
+#include "Tutorials/BoatNavigationGrid.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -89,5 +90,36 @@ int main()
     CHECK(!nav.avoiding);
     nav.plan(pilot, route, own, drive, {}, .08f, [](const Hulls::Box&) { return false; });
     CHECK(nav.stopping && nav.command(own, drive, {}, pilot.cruise).x < 0.f);
+    BoatNavigationGrid grid;
+    std::vector<vec2> bends;
+    const auto island = [](vec2 p) { return std::abs(p.x) > .25f || std::abs(p.y) > .375f; };
+    grid.build({-2, -2}, {2, 2}, .0625f, .15f, island);
+    CHECK(grid.find({-1, 1}, {1, 1}, bends) && bends.empty() && grid.expanded == 0);
+    CHECK(grid.find({-1, 0}, {1, 0}, bends) && !bends.empty() && grid.expanded > 0);
+    const auto first = bends;
+    auto last = grid.cell({-1, 0});
+    for (const auto& p : bends)
+    {
+        CHECK(grid.visible(last, grid.cell(p)));
+        last = grid.cell(p);
+    }
+    CHECK(grid.visible(last, grid.cell({1, 0})));
+    CHECK(grid.find({-1, 0}, {1, 0}, bends) && bends == first);
+    CHECK(!grid.find({-1, 0}, {0, 0}, bends) && bends.empty());
+    CHECK(!grid.find({-3, 0}, {-1, 0}, bends));
+    CHECK(!grid.find({.3125f, 0}, {1, 0}, bends));
+    CHECK(grid.find({.3125f, 0}, {1, 0}, bends, true));
+    CHECK(!grid.find({0, 0}, {1, 0}, bends, true));
+
+    // A diagonal cannot squeeze through two touching blocked cells, even
+    // with a point-sized hull. Smoothing must obey the same restriction.
+    grid.build({0, 0}, {1, 1}, 1.f, 0.f, [](vec2 p) { return p.x == p.y; });
+    CHECK(!grid.visible({0, 0}, {1, 1}));
+    CHECK(!grid.find({0, 0}, {1, 1}, bends));
+    const auto channel = [](vec2 p) { return p.x != 0.f || std::abs(p.y) < .25f; };
+    grid.build({-2, -2}, {2, 2}, .0625f, .08f, channel);
+    CHECK(grid.find({-1, 0}, {1, 0}, bends));
+    grid.build({-2, -2}, {2, 2}, .0625f, .25f, channel);
+    CHECK(!grid.find({-1, 0}, {1, 0}, bends));
     return 0;
 }

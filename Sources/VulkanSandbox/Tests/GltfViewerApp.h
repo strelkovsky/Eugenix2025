@@ -590,12 +590,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_dashboard.enabled(_buoyancy.settings))
                     _dashboard.report();
                 _radar.report();
-            if (_avoid.enabled && _pilot.mode != BoatAutopilot::Off)
-                std::printf("glTF avoidance | maneuvers %d | traffic %d | shoals %d | stops %d\n",
-                            _avoid.maneuvers, _avoid.traffic, _avoid.shoals, _avoid.stops);
-            if (_pilot.mode != BoatAutopilot::Off)
-                std::printf("glTF autopilot | %s | cruise %.4f | throttle %.5f | rudder %.5f\n",
-                            pilotStatus(), _pilot.cruise, _buoyancy.throttle(), _buoyancy.rudder());
+                if (_avoid.enabled && _pilot.mode != BoatAutopilot::Off)
+                    std::printf("glTF avoidance | maneuvers %d | traffic %d | shoals %d | stops %d\n",
+                                _avoid.maneuvers, _avoid.traffic, _avoid.shoals, _avoid.stops);
+                if (_pilot.mode != BoatAutopilot::Off)
+                    std::printf("glTF autopilot | %s | cruise %.4f | throttle %.5f | rudder %.5f\n",
+                                pilotStatus(), _pilot.cruise, _buoyancy.throttle(), _buoyancy.rudder());
                 if (_buoyancy.settings.steering || hits.engine.emitted)
                 {
                     const auto& engine = hits.engine;
@@ -936,6 +936,8 @@ namespace Eugenix::Vulkan::Tutorial
         void releasePilot(BoatAutopilot::Mode reason)
         {
             _avoid.reset();
+            if (reason != BoatAutopilot::NoPath)
+                _radar.navigation.reset();
             _pilot.mode = reason;
             _buoyancy.settings.throttle = _buoyancy.settings.rudder = 0.f;
         }
@@ -950,6 +952,7 @@ namespace Eugenix::Vulkan::Tutorial
                 helm.steering = true;
                 helm.throttle = helm.rudder = 0.f;
                 _avoid.reset();
+                _radar.navigation.reset();
                 _pilot.engage(helm.boat);
             }
         }
@@ -958,6 +961,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_avoid.avoiding)
                 return _avoid.stopping ? "AP STOP" : "AP AVOID";
+            if (_radar.navigation.detour())
+                return "AP A*";
             return _pilot.status();
         }
 
@@ -973,11 +978,22 @@ namespace Eugenix::Vulkan::Tutorial
             if (!hull.wet || !hull.visible || hull.blocked || hull.impact)
                 return releasePilot(BoatAutopilot::Unsafe);
 
-            const auto& route = _radar.updateRoute(_scene, hull, helm.boat);
+            const auto& itinerary = _radar.updateRoute(_scene, hull, helm.boat);
             const auto box = hull.footprint();
             vec2 normal;
-            if ((!_avoid.enabled && !_radar.clearLeg()) || !Buoyancy::navigable(_scene, box, hull.keel, normal))
+            if (!Buoyancy::navigable(_scene, box, hull.keel, normal))
                 return releasePilot(BoatAutopilot::Unsafe);
+
+            const auto* guidance = &itinerary;
+            if (_radar.settings.pathfinding)
+            {
+                guidance = _radar.navigation.follow(_scene, hull, itinerary, dt);
+                if (!guidance)
+                    return releasePilot(BoatAutopilot::NoPath);
+            }
+            else if (!_avoid.enabled && !_radar.clearLeg())
+                return releasePilot(BoatAutopilot::Unsafe);
+            const auto& route = *guidance;
 
             const vec2 flow = _scene.interaction.current;
             const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate};
@@ -1001,7 +1017,10 @@ namespace Eugenix::Vulkan::Tutorial
             vec2 command = _pilot.step(route, box.right, hull.speed, flow, hull.yawRate,
                                        helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt);
             if (!_pilot.active())
+            {
                 _avoid.reset();
+                _radar.navigation.reset();
+            }
             else if (_avoid.avoiding)
                 command = _avoid.command(own, _buoyancy.drive(), flow, _pilot.cruise);
             helm.throttle = command.x;
@@ -1248,6 +1267,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if ((_pilot.mode == BoatAutopilot::Arrived || _pilot.mode == BoatAutopilot::NoRoute) && _radar.hasTarget())
                 _pilot.mode = BoatAutopilot::Manual;
+            if (_pilot.mode == BoatAutopilot::NoPath && !_radar.pathBlocked())
+                _pilot.mode = BoatAutopilot::Manual;
+            if (_pilot.mode == BoatAutopilot::Manual)
+                _radar.navigation.reset();
             if (!_cameraRecorder.playing() && !_lessonCamera)
             {
                 const bool cut = _boatCamera.update(_camera.Pose(), _scene, _buoyancy, delta);
@@ -1969,6 +1992,18 @@ namespace Eugenix::Vulkan::Tutorial
                                     togglePilot();
                                 ImGui::SameLine();
                                 ImGui::TextDisabled("%s", pilotStatus());
+                                if (ImGui::Checkbox("Global pathfinding (A*)", &_radar.settings.pathfinding))
+                                {
+                                    _radar.navigation.reset();
+                                    _avoid.reset();
+                                }
+                                if (_radar.settings.pathfinding)
+                                {
+                                    const auto& nav = _radar.navigation;
+                                    ImGui::Checkbox("Show blocked cells", &_radar.settings.showGrid);
+                                    ImGui::TextDisabled("Grid %d x %d   Plans %u   Expanded %u", nav.grid.size.x,
+                                                        nav.grid.size.y, nav.plans, nav.expanded);
+                                }
                                 if (ImGui::Checkbox("Avoid boats and shoals", &_avoid.enabled))
                                     _avoid.reset();
                                 ImGui::SliderFloat("Cruise speed", &_pilot.cruise, .05f, 1.5f, "%.2f U/s",

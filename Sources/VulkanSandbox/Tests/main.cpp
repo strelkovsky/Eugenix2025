@@ -720,6 +720,17 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--boat-pathfinding" || key == "--boat-grid")
+        {
+            if (!test || test->key != "84" || (value != "on" && value != "off"))
+            {
+                std::cerr << "Use 84 " << key << " on|off.\n";
+                return 2;
+            }
+            auto& radar = TestRunner::viewer.radar;
+            (key == "--boat-grid" ? radar.showGrid : radar.pathfinding) = value == "on";
+            continue;
+        }
         if (key == "--boat-avoidance")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
