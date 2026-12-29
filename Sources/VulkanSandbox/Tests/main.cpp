@@ -656,6 +656,20 @@ int main(int argc, char** argv)
             viewer.terrain->shading.staggerWater = value == "staggered";
             continue;
         }
+        if (key == "--water-resolution")
+        {
+            if (!test || test->key != "84" || (value != "adaptive" && value != "half" && value != "quarter"))
+            {
+                std::cerr << "Use 84 --water-resolution adaptive|half|quarter.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            using Shading = HeightField::Shading;
+            viewer.terrain->shading.waterResolution = value == "adaptive" ? Shading::WaterAdaptive :
+                                                      value == "half" ? Shading::WaterHalf : Shading::WaterQuarter;
+            continue;
+        }
         if (key == "--reflection-interval" || key == "--reflection-reprojection")
         {
             const bool reprojection = key == "--reflection-reprojection";

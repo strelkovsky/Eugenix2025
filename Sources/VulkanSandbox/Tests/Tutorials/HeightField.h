@@ -27,6 +27,8 @@ namespace Eugenix::Vulkan::Tutorial
             bool gpuWater = true;
             bool adaptiveWater = true;
             bool staggerWater = true;
+            enum WaterResolution { WaterAdaptive, WaterHalf, WaterQuarter };
+            int waterResolution = WaterAdaptive;
             int reflectionInterval = 2;
             int reflectionReprojection = 1;
             float reflectionPixels = 2.f;

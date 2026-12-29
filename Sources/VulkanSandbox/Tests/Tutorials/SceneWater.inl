@@ -1,9 +1,58 @@
 // Included by SceneRenderer.
 static constexpr float mirrorScale = .84f;
 
-static VkExtent2D mirrorExtent(VkExtent2D extent)
+static VkExtent2D mirrorExtent(VkExtent2D extent, bool quarter)
 {
-    return {(extent.width + 1) / 2, (extent.height + 1) / 2};
+    const uint32_t divisor = quarter ? 4 : 2;
+    return {(extent.width + divisor - 1) / divisor, (extent.height + divisor - 1) / divisor};
+}
+
+// Estimate the two image weights on a flat interface, without waiting for
+// depth readback. Stable rays deliberately ignore jitter and wave animation.
+static vec2 waterContribution(const Params& p, const mat4& stableVP)
+{
+    const auto corners = Math::Frustum::WorldCorners(stableVP, Math::Frustum::NearNO);
+    if (!corners)
+        return vec2(1.f);
+
+    constexpr int columns = 16, rows = 10;
+    const auto& c = *corners;
+    const float eta = p.waterLight.z;
+    vec2 weight{};
+    for (int y = 0; y < rows; ++y)
+    {
+        const float v = (y + .5f) / rows;
+        const vec3 left = mix(c[4], c[6], v) - p.eye;
+        const vec3 right = mix(c[5], c[7], v) - p.eye;
+        for (int x = 0; x < columns; ++x)
+        {
+            const vec3 ray = mix(left, right, (x + .5f) / columns);
+            if (ray.y <= p.water.x - p.eye.y)
+                continue;
+
+            // Match the dielectric Fresnel term in BistroUnderwater.glsl.
+            // Refraction strength steers the ray, it does not fade the shore.
+            const float ci = normalize(ray).y;
+            const float k = 1.f - eta * eta * (1.f - ci * ci);
+            float reflectance = 1.f;
+            if (k > 0.f)
+            {
+                const float ct = std::sqrt(k);
+                const float rs = (eta * ci - ct) / (eta * ci + ct);
+                const float rp = (ci - eta * ct) / (ci + eta * ct);
+                reflectance = .5f * (rs * rs + rp * rp);
+            }
+            weight += vec2(reflectance * p.waterOptics.x, 1.f - reflectance);
+        }
+    }
+    return weight / float(columns * rows);
+}
+
+static bool quarterCapture(int mode, float weight, bool reduced)
+{
+    if (mode != HeightField::Shading::WaterAdaptive)
+        return mode == HeightField::Shading::WaterQuarter;
+    return weight < (reduced ? .30f : .20f);
 }
 
 static mat4 waterMirror(float level)
@@ -72,7 +121,9 @@ Result<> cullWater(RasterLesson& app, InstancedScene& scene, const Params& p,
     const auto groups = uint32_t(gpu.batches.size());
     const auto candidates = uint32_t(gpu.candidateCount);
     const auto bytes = candidates * sizeof(InstancedScene::Transform);
-    const auto height = mirrorExtent(app.color->extent).height;
+    const auto& targets = scene.waterTargets;
+    const auto& scale = air ? targets.shoreScale : targets.bottomScale;
+    const auto height = mirrorExtent(app.color->extent, scale.quarter).height;
     const float focal = .5f * float(height) * length(vec3(transpose(vp)[1]));
     const bool canSelect = gpu.hasLods && focal > 0.f && bytes <= gpu.maxStorageRange / 3 &&
                            (!scene.stats.bindless || groups <= gpu.maxDraws / 3);
@@ -327,6 +378,16 @@ static uint32_t capturePeriod(const HeightField::Shading& shading, bool animated
     return animated ? std::min(motion, interval) : motion;
 }
 
+// Apply adaptive changes at the next scheduled refresh so a threshold
+// crossing cannot put both passes back in phase. A still view may have
+// no future refresh (e.g. pitch changes do not move the shore camera).
+static bool captureDue(const HeightField::Shading& shading, uint32_t age, bool animated, bool moved, bool resize)
+{
+    if (resize && (shading.waterResolution != HeightField::Shading::WaterAdaptive || (!animated && !moved)))
+        return true;
+    return animated && age + 1 >= uint32_t(shading.reflectionInterval);
+}
+
 Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
                         const Environment* env, bool enabled, uint32_t& bottomPeriod)
 {
@@ -354,6 +415,7 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
     const auto key = captureKey(scene, p, stableVP, t.gpu);
     const auto animation = captureAnimation(scene, p);
     const bool submerged = p.waterLight.z > 0.f;
+    const bool reduced = submerged && quarterCapture(shading.waterResolution, t.contribution.x, t.bottomScale.quarter);
     const bool valid = shading.adaptiveWater && t.valid && t.planar && !app._cameraCut &&
                        !(env && env->refreshed) && _mirrorKey.has_value();
     const bool reset = !valid || _mirrorKey != key;
@@ -372,7 +434,7 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
     const bool caustics = submerged && p.waterLight.x > 0.f && p.water.z > 0.f &&
                           p.sun.y > 0.f && p.probeFrame.w != 2.f;
     const bool animated = animation != _mirrorAnimation || (caustics && _causticTime != p.water.w);
-    const bool due = animated && t.age + 1 >= uint32_t(shading.reflectionInterval);
+    const bool due = captureDue(shading, t.age, animated, moved, reduced != t.bottomScale.quarter);
     const bool warp = moved && !due && !wasHidden && t.age < uint32_t(shading.reflectionReprojection) &&
                       canReprojectMirror(*_mirrorKey, key);
     if (warp || (!reset && (t.hidden || (!wasHidden && !due))))
@@ -396,6 +458,7 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
 
     t.action = MirrorAction::Capture;
     t.valid = false;
+    t.bottomScale.select(reduced, t.planar, t.planarDepth);
     _mirrorKey = key;
     _mirrorAnimation = animation;
     _causticTime = p.water.w;
@@ -444,10 +507,11 @@ Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p
     const auto key = captureKey(scene, p, wideVP, shore.gpu);
     const auto animation = captureAnimation(scene, p);
     const bool animated = animation != _shoreAnimation;
-    const bool due = animated && shore.age + 1 >= uint32_t(shading.reflectionInterval);
+    const bool reduced = quarterCapture(shading.waterResolution, t.contribution.y, t.shoreScale.quarter);
     const bool valid = shading.adaptiveWater && shore.valid && t.air && !app._cameraCut &&
                        !(env && env->refreshed) && _shoreKey.has_value();
     const bool moved = valid && key != *_shoreKey;
+    const bool due = captureDue(shading, shore.age, animated, moved, reduced != t.shoreScale.quarter);
     const bool reusable = valid && !due && (!moved ||
         (shore.age < uint32_t(shading.reflectionReprojection) && canReprojectMirror(*_shoreKey, key)));
 
@@ -468,6 +532,7 @@ Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p
         ++t.pacing.advanced;
     t.shoreAction = MirrorAction::Capture;
     shore.valid = false;
+    t.shoreScale.select(reduced, t.air, t.airDepth);
     _shoreKey = key;
     _shoreAnimation = animation;
     t.airView.model = wideVP;
@@ -490,13 +555,14 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     auto& targets = scene.waterTargets;
     auto& color = air ? targets.air : targets.planar;
     auto& depth = air ? targets.airDepth : targets.planarDepth;
+    const bool reduced = (air ? targets.shoreScale : targets.bottomScale).quarter;
     const bool created = !color;
     const bool gpu = air ? targets.shore.gpu : targets.gpu;
     if (created)
     {
-        const auto half = mirrorExtent(app.color->extent);
-        EX_ASSIGN(color, app.texture(half, hdr));
-        EX_ASSIGN(depth, app.texture(half, VK_FORMAT_D32_SFLOAT));
+        const auto size = mirrorExtent(app.color->extent, reduced);
+        EX_ASSIGN(color, app.texture(size, hdr));
+        EX_ASSIGN(depth, app.texture(size, VK_FORMAT_D32_SFLOAT));
     }
 
     Params reflected = p;
@@ -537,6 +603,12 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     if (!captured)
         return captured;
     app.sample(color);
+    if (p.waterLight.z > 0.f)
+    {
+        auto& stats = air ? targets.shore : static_cast<InstancedScene::CaptureStats&>(targets);
+        stats.reducedCaptures += uint32_t(reduced);
+        stats.capturedPixels += uint64_t(color->extent.width) * color->extent.height;
+    }
     if (air)
     {
         app.sample(depth);

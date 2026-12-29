@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None, underwater=None):
+           reflection_counts=None, updates=None, underwater=None, resolution=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -249,6 +249,20 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if updates[0] == 0 and "glTF planar water |" in log:
                 raise RuntimeError(f"Allocated a skipped mirror ({variant})")
             print(variant, match.group(), flush=True)
+        if resolution is not None:
+            match = re.search(r"glTF water resolution \| bottom half (\d+) quarter (\d+) "
+                              r"\| shore half (\d+) quarter (\d+) \| pixels (\d+)", log)
+            size = re.search(r"Capture PNG \| (\d+) x (\d+)", log)
+            if not match or not size:
+                raise RuntimeError(f"Missing capture resolution statistics ({variant}): {log[-1500:]}")
+            bottom, low_bottom, shore, low_shore, pixels = map(int, match.groups())
+            w, h = ((int(v) * scale + 50) // 100 for v in size.groups())
+            half = ((w + 1) // 2) * ((h + 1) // 2)
+            quarter = ((w + 3) // 4) * ((h + 3) // 4)
+            if pixels != (bottom + shore) * half + (low_bottom + low_shore) * quarter:
+                raise RuntimeError(f"Incorrect raster size ({variant}): {match.group()}")
+            resolution.extend([bottom, low_bottom, shore, low_shore])
+            print(variant, match.group(), flush=True)
         if underwater is not None:
             match = re.search(r"glTF underwater captures \| bottom (\d+) \| reused (\d+) "
                               r"\| shore (\d+) \| reused (\d+)", log)
@@ -288,7 +302,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-refraction", "--water-reflection-mode",
                                                   "--water-reflection-cpu", "--reflection-lod-pixels",
                                                   "--water-reflection-updates", "--water-scheduling",
-                                                  "--reflection-interval",
+                                                  "--water-resolution", "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior"))
         if "--terrain" in options or "--heightmap" in options or streamed:
@@ -1538,7 +1552,7 @@ def check_water(exe, folder, mode):
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
     def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None, frame=27,
-             underwater=None):
+             underwater=None, resolution=None):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
@@ -1547,14 +1561,14 @@ def check_water(exe, folder, mode):
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=frame, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
-                      reflection_counts=counts, updates=updates, underwater=underwater,
+                      reflection_counts=counts, updates=updates, underwater=underwater, resolution=resolution,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
                                "--bush-count", "12" if plants else "0", *extra, *args))
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode in ("--underwater-captures", "--water-pacing"):
+    if mode in ("--underwater-captures", "--water-pacing", "--water-resolution"):
         fixed = folder / "fixed.cam"
         fixed.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 38 0 1\n2 -.28 .13 1.15 -83 38 0 0\n")
         pan = folder / "pan.cam"
@@ -1574,6 +1588,50 @@ def check_water(exe, folder, mode):
                             f"| neither {neither} | advanced {advanced}",)
             image = shot(name, *base, *args, view=view, plants=plants, underwater=counts, expected=expected)
             return image, counts
+
+        if mode == "--water-resolution":
+            def sweep(name, pitches):
+                track = folder / f"{name}.cam"
+                track.write_text(f"EugenixCamera 1 84 {len(pitches)}\n" + "".join(
+                    f"{i * .2} -.28 .13 1.15 -83 {pitch} 0 {int(i == 0)}\n"
+                    for i, pitch in enumerate(pitches)))
+                return track
+
+            low = sweep("low", (10, 10))
+            high = sweep("high", (80, 80))
+            cycle = sweep("cycle", (10, 80, 10))
+
+            def sized(name, view, *args, want=None):
+                sizes = []
+                image = shot(name, *base, *calm, *args, view=view, resolution=sizes)
+                if want is not None and sizes != want:
+                    raise RuntimeError(f"Wrong capture sizes ({name}): {sizes}, expected {want}")
+                return image, sizes
+
+            adaptive, _ = sized("low", low, want=[1, 0, 0, 1])
+            sized("high", high, "--water-resolution", "adaptive", want=[0, 1, 1, 0])
+            sized("ior", low, "--underwater-ior", "1", want=[0, 1, 1, 0])
+            sized("half", low, "--water-resolution", "half", want=[1, 0, 1, 0])
+            sized("quarter", high, "--water-resolution", "quarter", "--tsr", "75", want=[0, 1, 0, 1])
+            sized("disabled", high, "--underwater-view", "tir", want=[0, 0, 0, 0])
+            cpu, _ = sized("cpu", low, "--water-reflection-cpu", want=[1, 0, 0, 1])
+            if delta(adaptive, cpu, "cpu-resolution"):
+                raise RuntimeError("CPU and GPU adaptive captures disagree at LOD0")
+            a, counts = sized("one", cycle, "--frames-in-flight", "1")
+            b, other = sized("two", cycle, "--frames-in-flight", "2")
+            if not all(counts) or counts != other or delta(a, b, "resolution-slots") or delta(a, adaptive, "return"):
+                raise RuntimeError("Capture size transitions depend on old contents or frame slot")
+            # Slow pitch crosses the shore threshold during animated updates.
+            # Both levels must be used without breaking the alternating schedule.
+            tilt = folder / "tilt.cam"
+            tilt.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 23 0 1\n1 -.28 .13 1.15 -83 83 0 0\n")
+            sizes = []
+            shot("tilt", *base, "--wind", view=tilt, plants=True, resolution=sizes,
+                 expected=("glTF water pacing | both 1 | bottom 14 | shore 14 | neither 0 | advanced 1",))
+            if not all(sizes[2:]):
+                raise RuntimeError(f"No shore resolution transition during tilt: {sizes}")
+            render(exe, path, "Use 84 --water-resolution", options=("--water-resolution", "invalid"))
+            return
 
         if mode == "--water-pacing":
             # 29 frames including priming. Both streams keep the same deadlines.
@@ -3321,7 +3379,7 @@ if __name__ == "__main__":
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
-                           ["--underwater-captures"], ["--water-pacing"]):
+                           ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

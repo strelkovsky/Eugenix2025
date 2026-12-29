@@ -166,14 +166,33 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<Object> waterObject;
         VkQueryPool waterQueries{}; // Owned by the viewer, survives render target recreation.
         uint64_t dynamicRevision{};
+        // Each DRS level retains its own two sizes. Swap bindings only, as
+        // earlier frames can still reference either color/depth pair.
+        struct CaptureScale
+        {
+            Texture *spareColor{}, *spareDepth{};
+            bool quarter{};
+
+            void select(bool reduced, Texture*& color, Texture*& depth)
+            {
+                if (quarter == reduced)
+                    return;
+                std::swap(color, spareColor);
+                std::swap(depth, spareDepth);
+                quarter = reduced;
+            }
+        };
         struct WaterImages
         {
+            CaptureScale bottomScale, shoreScale;
             Texture *air{}, *airDepth{};
             Texture *depth{}, *scattered{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
         struct CaptureStats
         {
             uint32_t draws{}, captures{}, reused{}, age{};
+            uint32_t reducedCaptures{};
+            uint64_t capturedPixels{};
             bool gpu{}, feedback{}, reported{}, valid{};
             std::array<uint32_t, 3> levels{};
             uint64_t triangles{};
@@ -184,6 +203,7 @@ namespace Eugenix::Vulkan::Tutorial
             Action action{};
             uint32_t outside{}, occluded{}, reprojections{};
             uint32_t bottomCaptures{}, bottomReused{};
+            vec2 contribution{};
             mat4 bottomVP{1.f};
             CaptureStats shore;
             Action shoreAction{};

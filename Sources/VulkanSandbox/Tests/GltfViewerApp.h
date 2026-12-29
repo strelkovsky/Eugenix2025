@@ -535,6 +535,10 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& pacing = t.pacing;
                 std::printf("glTF water pacing | both %u | bottom %u | shore %u | neither %u | advanced %u\n",
                             pacing.both, pacing.bottomOnly, pacing.shoreOnly, pacing.neither, pacing.advanced);
+                std::printf("glTF water resolution | bottom half %u quarter %u | shore half %u quarter %u | pixels %llu\n",
+                            t.bottomCaptures - t.reducedCaptures, t.reducedCaptures,
+                            t.shore.captures - t.shore.reducedCaptures, t.shore.reducedCaptures,
+                            static_cast<unsigned long long>(t.capturedPixels + t.shore.capturedPixels));
                 vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
                 _scene.waterQueries = VK_NULL_HANDLE;
             }
@@ -656,6 +660,18 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 list.add("glTF underwater air view", _scene.waterTargets.air);
                 list.add("glTF underwater air depth", _scene.waterTargets.airDepth);
+            }
+            const auto& bottom = _scene.waterTargets.bottomScale;
+            const auto& shore = _scene.waterTargets.shoreScale;
+            if (bottom.spareColor)
+            {
+                list.add("glTF cached bottom", bottom.spareColor);
+                list.add("glTF cached bottom depth", bottom.spareDepth);
+            }
+            if (shore.spareColor)
+            {
+                list.add("glTF cached shore", shore.spareColor);
+                list.add("glTF cached shore depth", shore.spareDepth);
             }
             if (_scene.waterTargets.scattered)
                 list.add("glTF underwater scattering", _scene.waterTargets.scattered);
@@ -1641,6 +1657,8 @@ namespace Eugenix::Vulkan::Tutorial
                         const auto& targets = _scene.waterTargets;
                         if (shading.planarWater && (shading.waterOptics.x > 0.f || shading.waterOptics.y > 0.f))
                         {
+                            ImGui::Combo("Underwater capture resolution", &shading.waterResolution,
+                                         "Adaptive\0Half\0Quarter\0");
                             ImGui::Checkbox("Adaptive reflection updates", &shading.adaptiveWater);
                             if (shading.adaptiveWater)
                             {
@@ -1676,6 +1694,11 @@ namespace Eugenix::Vulkan::Tutorial
                                 const auto& shore = targets.shore;
                                 ImGui::Text("Lake bed   Updates %u   Reused %u", targets.bottomCaptures, targets.bottomReused);
                                 ImGui::Text("Shore   Updates %u   Reused %u   Age %u", shore.captures, shore.reused, shore.age);
+                                if (targets.air)
+                                    ImGui::Text("Shore %ux%u", targets.air->extent.width, targets.air->extent.height);
+                                ImGui::Text("Estimated contribution   Bed %.1f%%   Shore %.1f%%",
+                                            targets.contribution.x * 100.f, targets.contribution.y * 100.f);
+                                ImGui::Text("Quarter captures   Bed %u   Shore %u", targets.reducedCaptures, shore.reducedCaptures);
                                 const auto& pacing = targets.pacing;
                                 ImGui::Text("Both %u   Bed only %u   Shore only %u   Neither %u",
                                             pacing.both, pacing.bottomOnly, pacing.shoreOnly, pacing.neither);
