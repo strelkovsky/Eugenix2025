@@ -1576,6 +1576,97 @@ def forest_cameras(folder):
     return static, travel
 
 
+def check_boat_camera(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "boats.glb"
+    boats.write_bytes(fleet())
+    turn = ("--boat-throttle", ".8", "--boat-rudder", ".75")
+    base = [exe, "84", "--scene", boats, "--no-ui", "--water-level", ".15",
+            "--tree-count", "0", "--bush-count", "0", "--water-waves", "0"]
+
+    def capture(tag, mode, *args, fps=60, height="0", playback=None, seconds=2):
+        image = folder / (tag + ".png")
+        path = folder / (tag + ".cam")
+        frames = int(seconds * fps)
+        action = ("--camera-play", playback) if playback else ("--camera-record", path)
+        result = subprocess.run([*base, "--boat-camera", mode, "--terrain-height", height, *args,
+                                 "--fps", str(fps), "--frames", str(frames), *action,
+                                 "--screenshot", image, "--shot-frame", str(frames - 1)],
+                                cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        log = result.stdout.decode(errors="replace")
+        if result.returncode or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
+            raise RuntimeError(f"{tag}: {log[-1500:]}")
+        if playback:
+            return image
+        rows = path.read_text().splitlines()
+        keys = [tuple(map(float, s.split())) for s in rows[1:]]
+        if (len(keys) != frames or sum(k[-1] for k in keys) != 1 or not keys[0][-1] or
+                not all(math.isfinite(x) for k in keys for x in k)):
+            raise RuntimeError(f"Bad tracking keys or unexpected cuts: {tag}")
+        info = re.search(r"boat camera \| mode (\d+) \| avoided (\d+) \| arm ([\d.]+) \| lift ([\d.]+)", log)
+        if not info or int(info[1]) != (1 if mode == "follow" else 2):
+            raise RuntimeError(f"Missing camera telemetry: {log[-1500:]}")
+        print(tag, info.group(), "last key", keys[-1], flush=True)
+        return keys, int(info[2]), path, image
+
+    follow, blocked, _, fixed = capture("fixed", "follow", *turn)
+    if blocked or any(abs(k[4] + 90) > .001 for k in follow) or follow[-1][1] - follow[0][1] < .24:
+        raise RuntimeError("Follow must translate while keeping its world azimuth")
+    chase, blocked, track, live = capture("behind", "chase", *turn)
+    if blocked or not -40 < chase[-1][4] < -14 or fixed.read_bytes() == live.read_bytes():
+        raise RuntimeError("Chase did not lag the 76 degree turn")
+    for rate in (30, 120):
+        keys = capture(f"fps-{rate}", "chase", *turn, fps=rate)[0]
+        if max(abs(x - y) for x, y in zip(chase[-1][1:6], keys[-1][1:6])) > .02:
+            raise RuntimeError("Chase depends on frame rate")
+    fast = capture("fast", "chase", *turn, "--boat-response", "14")[0]
+    if fast[-1][4] < chase[-1][4] + 4:
+        raise RuntimeError("Camera response did not affect turn lag")
+    if any(abs(k[6] - math.hypot(.95, .36)) > .0001 for k in chase):
+        raise RuntimeError("The camera track did not preserve the distance to the boat")
+    replay = capture("replay", "follow", *turn, playback=track)
+    comparison = difference(exe, live, replay, folder / "replay-diff.png", 0, 20)
+    if comparison["changed"]:
+        raise RuntimeError(f"Playback did not reproduce the recorded view: {comparison}")
+
+    # The second boat lies on the -X side. A low boom should retract
+    # towards the pilot. With enough clearance it should stay extended.
+    low, blocks, _, _ = capture("hull", "follow", "--boat-orbit", "90", "--boat-height", ".1", seconds=.5)
+    high, clear, _, _ = capture("high", "follow", "--boat-orbit", "90", "--boat-height", ".8", seconds=.5)
+    if not blocks or clear or low[-1][1] < high[-1][1] + .2:
+        raise RuntimeError("Boom failed to avoid the neighbouring hull")
+    slope = terrain_image(folder, "rising-bank", 2, 2, [0, 0, 255, 255])
+    bank, blocks, _, _ = capture("bank", "follow", "--heightmap", slope, "--boat-height", ".1",
+                                  height="1.6", seconds=.5)
+    if not blocks or bank[-1][3] > .8:
+        raise RuntimeError("Camera crossed the bank")
+
+    port = ("--boat-throttle", ".85", "--boat-rudder", "-.96", "--boat-side-drag", "8",
+            "--water-current", ".03,.04", "--water-drag", "1.65", "--boat-collisions")
+
+    # Regression: crossing behind the neighbouring hull during a port
+    # turn used to change the pitch by 23 degrees in a single frame.
+    for mode in ("follow", "chase"):
+        keys, _, _, _ = capture("impact-" + mode, mode, *port, seconds=5)
+        for previous, current in zip(keys, keys[1:]):
+            if math.dist(previous[1:4], current[1:4]) > .12 or abs(previous[5] - current[5]) > 5:
+                raise RuntimeError(f"Camera jump during {mode} at {current[0]} s")
+
+    def temporal(slot):
+        return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=175,
+                      expected=("glTF collisions | impacts 1",), variant="-slots" + slot,
+                      options=(*port, "--boat-camera", "chase", "--water-level", ".15", "--terrain-height", "0",
+                               "--tree-count", "0", "--bush-count", "0", "--tsr", "75", "--temporal-hiz",
+                               "--fps", "60", "--frames-in-flight", slot))
+    comparison = difference(exe, temporal("1"), temporal("2"), folder / "chase-diff.png", 0, 20)
+    if comparison["changed"]:
+        raise RuntimeError(f"Chase after impact depends on frame slot: {comparison}")
+    for key, value in (("--boat-camera", "bad"), ("--boat-distance", "0"), ("--boat-height", "nan"),
+                       ("--boat-response", "17"), ("--boat-orbit", "-181")):
+        render(exe, boats, "Use 84 " + key, options=(key, value))
+
+
 def check_water(exe, folder, mode):
     path = fixture(folder, "water.gltf")
     static, travel = forest_cameras(folder)
@@ -3932,6 +4023,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-camera"]:
+            check_boat_camera(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:
             check_biomes(exe, folder)

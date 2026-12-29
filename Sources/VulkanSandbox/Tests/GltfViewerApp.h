@@ -3,7 +3,7 @@
 #include "GfxBenchmark/DynamicResolution.h"
 #include "Tutorials/GltfScene.h"
 #include "Tutorials/Terrain.h"
-#include "Tutorials/Buoyancy.h"
+#include "Tutorials/BoatCamera.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -52,6 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<vec2> waterImpact;
             vec2 current{};
             Buoyancy::Settings buoyancy;
+            BoatCamera::Settings boatCamera;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
             SceneRenderer::Bloom::Settings bloom;
@@ -181,6 +182,7 @@ namespace Eugenix::Vulkan::Tutorial
             _initialInteraction.scripted = options.waterImpact;
             _initialInteraction.current = options.current;
             _buoyancy.settings = options.buoyancy;
+            _boatCamera.settings = options.boatCamera;
             _initialInteraction.ripples = options.ripples;
             _initialInteraction.splashes = options.splashes;
             _initialInteraction.trail = options.trail;
@@ -566,6 +568,14 @@ namespace Eugenix::Vulkan::Tutorial
                                 hits.current.x, hits.current.y, _buoyancy.atBank, _buoyancy.bankContacts,
                                 offset.x, offset.y, speed.x, speed.y);
                 }
+                if (_boatCamera.settings.mode != BoatCamera::Free)
+                {
+                    const auto eye = _camera.getCameraPosition();
+                    const auto& view = _camera.Pose();
+                    std::printf("glTF boat camera | mode %d | avoided %u | arm %.6f | lift %.6f | eye %.6f %.6f %.6f | angles %.6f %.6f\n",
+                                _boatCamera.active, _boatCamera.avoided, _boatCamera.arm, _boatCamera.lift,
+                                eye.x, eye.y, eye.z, view.Yaw(), view.Pitch());
+                }
                 const auto& helm = _buoyancy.settings;
                 if (helm.enabled && helm.collisions)
                 {
@@ -902,7 +912,16 @@ namespace Eugenix::Vulkan::Tutorial
                 input[GLFW_KEY_UP] = input[GLFW_KEY_DOWN] = false;
                 input[GLFW_KEY_RIGHT] = input[GLFW_KEY_LEFT] = false;
             }
-            moveCamera(_camera, dt);
+            if (_cameraRecorder.playing())
+                _boatCamera.active = BoatCamera::Free;
+            else if (_boatCamera.active == BoatCamera::Free)
+                moveCamera(_camera, dt);
+            else if (getMouseButtons()[GLFW_MOUSE_BUTTON_RIGHT])
+            {
+                auto& view = _boatCamera.settings;
+                view.orbit = std::remainder(view.orbit + getXChange() * .25f, 360.f);
+                view.height = std::clamp(view.height - getYChange() * .003f, .1f, 2.f);
+            }
             if (_renderer.weather.rain > 0.f || _scene.groundShading.water.y > 0.f)
                 _renderer.weather.seconds += dt;
             if (_scene.groundShading.water.y > 0.f)
@@ -1093,13 +1112,25 @@ namespace Eugenix::Vulkan::Tutorial
                 _spinning = _selected;
             }
 
+            // Playback drives streaming. Recording a tracked camera must
+            // instead wait for this frame's collision and buoyancy solve.
+            float trackedFocus = 0.f;
+            if (_cameraRecorder.playing())
+                _cameraCut = _cameraRecorder.apply(_camera.Pose(), false, &trackedFocus);
             if (_window)
                 EX_TRY(streamTerrain(_camera.getCameraPosition()));
             _buoyancy.update(_scene, _renderer.weather.seconds, delta);
+            if (!_cameraRecorder.playing() && !_lessonCamera)
+            {
+                const bool cut = _boatCamera.update(_camera.Pose(), _scene, _buoyancy, delta);
+                if (_boatCamera.active != BoatCamera::Free)
+                    trackedFocus = _boatCamera.focus;
+                _cameraCut = _cameraRecorder.apply(_camera.Pose(), cut, &trackedFocus);
+            }
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
             const auto camera = _camera.CalculateViewMatrix();
-            // The imported model is fitted around the origin. Focus distances are axial, not radial.
-            _dof.focus = _dof.settings.follow ? std::clamp(-camera[3].z, .1f, cameraFar) : _dof.settings.distance;
+            const float subject = trackedFocus > 0.f ? trackedFocus : -camera[3].z;
+            _dof.focus = _dof.settings.follow ? std::clamp(subject, .1f, cameraFar) : _dof.settings.distance;
             const float focalScale = .5f * std::abs(projection[1][1]);
             const SceneView view{.stableVP = projection * camera,
                                  .eye = _camera.getCameraPosition(),
@@ -1774,7 +1805,9 @@ namespace Eugenix::Vulkan::Tutorial
                                                         _buoyancy.impacts, hits.collisionSplashes, _buoyancy.peakClosing);
                                 }
                                 ImGui::Checkbox("Boat steering", &motion.steering);
-                                if (motion.steering)
+                                auto& view = _boatCamera.settings;
+                                ImGui::Combo("Boat camera", &view.mode, "Free\0Follow\0Chase\0");
+                                if (motion.steering || view.mode != BoatCamera::Free)
                                 {
                                     const int count = int(_buoyancy.bodies.size());
                                     if (count > 1)
@@ -1783,7 +1816,21 @@ namespace Eugenix::Vulkan::Tutorial
                                         if (ImGui::SliderInt("Boat", &boat, 1, count, "%d", ImGuiSliderFlags_AlwaysClamp))
                                             motion.boat = boat - 1;
                                     }
-                                    ImGui::TextDisabled("Arrows override throttle and rudder. WASD moves camera.");
+                                }
+                                if (view.mode != BoatCamera::Free)
+                                {
+                                    ImGui::SliderFloat("Camera distance", &view.distance, .3f, 3.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Camera height", &view.height, .1f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Camera response", &view.response, 1.f, 16.f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Orbit", &view.orbit, -180.f, 180.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                                    if (ImGui::Button("Centre view"))
+                                        view.orbit = 0.f;
+                                    ImGui::TextDisabled("Right mouse to orbit. Obstructed frames %u", _boatCamera.avoided);
+                                }
+                                if (motion.steering)
+                                {
+                                    const int count = int(_buoyancy.bodies.size());
+                                    ImGui::TextDisabled("Arrows override throttle and rudder.");
                                     ImGui::SliderFloat("Throttle", &motion.throttle, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::SliderFloat("Rudder", &motion.rudder, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::SliderFloat("Side drag", &motion.sideDrag, .1f, 20.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -2438,7 +2485,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     if (!sceneView())
                         ImGui::TextDisabled("Depth of field paused in diagnostic views");
-                    if (ImGui::Checkbox("Follow scene center", &dof.follow) && !dof.follow)
+                    if (ImGui::Checkbox("Follow subject", &dof.follow) && !dof.follow)
                         dof.distance = _dof.focus;
                     if (dof.follow)
                         ImGui::TextDisabled("Focus %.2f scene units", _dof.focus);
@@ -2497,11 +2544,13 @@ namespace Eugenix::Vulkan::Tutorial
                     _ao.resetHistory();
                     _gi.resetHistory();
                     _blur.resetHistory();
+                    _boatCamera.settings.mode = BoatCamera::Free;
                     _camera = initialCamera();
                     _meter.reset();
                     _scene.resetHistory();
                 }
-                ImGui::TextDisabled("WASD + right mouse button");
+                if (_boatCamera.active == BoatCamera::Free)
+                    ImGui::TextDisabled("WASD + right mouse button");
             }
             ImGui::End();
             const auto size = cameraExtent();
@@ -2509,6 +2558,10 @@ namespace Eugenix::Vulkan::Tutorial
                 targetsDirty = true;
             if (changed)
                 EX_TRY(layoutGrid());
+            // A switch from Free in the GUI must defer recording on this frame too.
+            if (!_cameraRecorder.playing() && (_boatCamera.active != BoatCamera::Free ||
+                (_buoyancy.settings.enabled && _boatCamera.settings.mode != BoatCamera::Free)))
+                _lessonCamera = nullptr;
             return {};
         }
 
@@ -2556,6 +2609,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<GrassPatch> _grass;
         std::optional<Terrain> _terrain;
         Buoyancy _buoyancy;
+        BoatCamera _boatCamera;
         InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};

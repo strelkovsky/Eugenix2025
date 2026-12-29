@@ -719,6 +719,23 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--boat-camera")
+        {
+            if (!test || test->key != "84" || (value != "free" && value != "follow" && value != "chase"))
+            {
+                std::cerr << "Use 84 --boat-camera free|follow|chase.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            using Rig = Eugenix::Vulkan::Tutorial::BoatCamera;
+            viewer.boatCamera.mode = value == "follow" ? Rig::Follow : value == "chase" ? Rig::Chase : Rig::Free;
+            if (viewer.boatCamera.mode != Rig::Free)
+            {
+                viewer.enableWater();
+                viewer.buoyancy.enabled = true;
+            }
+            continue;
+        }
         {
             auto& viewer = TestRunner::viewer;
             auto& motion = viewer.buoyancy;
@@ -737,6 +754,10 @@ int main(int argc, char** argv)
                 {"--boat-rudder", motion.rudder, -1.f, 1.f, true},
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
+                {"--boat-distance", viewer.boatCamera.distance, .3f, 3.f, false},
+                {"--boat-height", viewer.boatCamera.height, .1f, 2.f, false},
+                {"--boat-response", viewer.boatCamera.response, 1.f, 16.f, false},
+                {"--boat-orbit", viewer.boatCamera.orbit, -180.f, 180.f, false},
             };
             const auto found = std::find_if(std::begin(controls), std::end(controls),
                                             [&](const Control& entry) { return entry.name == key; });
