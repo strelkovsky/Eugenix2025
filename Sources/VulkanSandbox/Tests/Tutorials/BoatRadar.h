@@ -328,14 +328,16 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& zone : traffic.junctions.zones)
             {
                 const vec2 p = project(zone.center);
-                const bool granted = zone.owner == hud.boat;
+                const bool granted = zone.granted(hud.boat);
                 const ImU32 color = granted ? cyan : amber;
                 canvas.AddCircle(pixel(p), zone.radius * unit * scale, color, 32, 2.f * scale);
                 if (std::max(std::abs(p.x), std::abs(p.y)) < 90.f)
                 {
                     char name[24];
-                    if (zone.owner >= 0)
-                        std::snprintf(name, sizeof(name), "GO %02d", zone.owner + 1);
+                    if (zone.grants.size() > 1)
+                        std::snprintf(name, sizeof(name), "GO x%zu", zone.grants.size());
+                    else if (!zone.grants.empty())
+                        std::snprintf(name, sizeof(name), "GO %02zu", zone.grants.front().id + 1);
                     else
                         std::snprintf(name, sizeof(name), "BUSY");
                     const auto pos = p + vec2(0, -zone.radius * unit - 9.f);

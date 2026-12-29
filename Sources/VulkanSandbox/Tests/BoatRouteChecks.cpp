@@ -286,6 +286,55 @@ int main()
     tickets.reset();
     CHECK(tickets.status(1).rank == -1 && tickets.zones.empty() && tickets.releases == 0);
 
+    // Real connectors on the same chart. Opposite starboard tracks
+    // are clear, while crossing, merging and oversize movements are not.
+    CHECK(voyage({0, 1}, {0, -1}));
+    CHECK(sailing.junctions.size() == 1);
+    const auto northbound = sailing.junctions.front();
+    CHECK(voyage({0, -1}, {0, 1}));
+    CHECK(sailing.junctions.size() == 1);
+    const auto southbound = sailing.junctions.front();
+    CHECK(voyage({1, 0}, {-1, 0}));
+    CHECK(sailing.junctions.size() == 1);
+    const auto westbound = sailing.junctions.front();
+    CHECK(voyage({-1, 0}, {1, 0}));
+    CHECK(sailing.junctions.size() == 1);
+    const auto eastbound = sailing.junctions.front();
+    CHECK(northbound.compatible(southbound, .05f, .05f) && westbound.compatible(eastbound, .05f, .05f));
+    CHECK(!northbound.compatible(southbound, .11f, .11f));
+    CHECK(!northbound.compatible(eastbound, .001f, .001f));
+    CHECK(!gate.compatible(northbound, .01f, .01f) && !gate.compatible(eastbound, .01f, .01f));
+
+    tickets.contacts = {{true, {.11f, .45f}, .05f, northbound}, {true, {.45f, -.11f}, .05f, westbound},
+                        {true, {-.11f, -.45f}, .05f, southbound}, {true, {-.45f, .11f}, .05f, eastbound}};
+    tickets.resolve(.01f, true);
+    CHECK(tickets.status(0).rank == 0 && tickets.status(2).rank == 0);
+    CHECK(tickets.status(1).rank == 1 && tickets.status(3).rank == 2);
+    tickets.contacts[0].position.y = .01f;
+    tickets.contacts[2].position.y = -.01f;
+    tickets.resolve(5.f, true);
+    CHECK(tickets.simultaneous == 1 && tickets.uncoordinated == 0 && tickets.expired == 0);
+    tickets.contacts[0].visible = false;
+    tickets.resolve(.01f, true);
+    CHECK(tickets.status(1).waiting() && tickets.status(2).rank == 0);
+    // A compatible latecomer must not extend an existing batch.
+    tickets.contacts[0].visible = true;
+    tickets.contacts[0].position.y = .45f;
+    tickets.resolve(.01f, true);
+    CHECK(tickets.status(0).rank == 3);
+    tickets.contacts[2].visible = false;
+    tickets.resolve(.01f, true);
+    CHECK(tickets.status(1).rank == 0 && tickets.status(3).rank == 0 && tickets.status(0).rank == 1);
+    CHECK(tickets.batches == 2 && tickets.parallel == 2 && tickets.maxBatch == 2);
+    // Replanning to another exit at the same node invalidates the grant.
+    tickets.contacts[3].request = northbound;
+    tickets.resolve(.01f, true);
+    CHECK(tickets.status(3).waiting() && tickets.status(1).rank == 0);
+    tickets.contacts[2] = {true, {0, 0}, .05f, {}};
+    tickets.resolve(.01f, true);
+    CHECK(tickets.zones.front().grants.empty() && tickets.status(1).waiting());
+    tickets.reset();
+
     BoatNavigationGrid grid;
     std::vector<vec2> bends;
     const auto island = [](vec2 p) { return std::abs(p.x) > .25f || std::abs(p.y) > .375f; };

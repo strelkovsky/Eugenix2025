@@ -71,6 +71,57 @@ namespace Eugenix::Vulkan::Tutorial
             Point center{}, outgoing{};
             float radius{};
             size_t exit{};
+            int incomingLink{}, outgoingLink{};
+            // Last approach segment, the four actual steering segments
+            // of the turn, and the first segment on the exit lane.
+            std::array<Point, 7> track{};
+
+            bool sameMovement(const Junction& other) const
+            {
+                return center == other.center && incomingLink == other.incomingLink &&
+                       outgoingLink == other.outgoingLink && track == other.track;
+            }
+
+            static float segmentDistance(Point p, Point a, Point b)
+            {
+                const Point d = b - a;
+                const float t = std::clamp(dot(p - a, d) / std::max(dot(d, d), 1e-12f), 0.f, 1.f);
+                return distance(p, a + t * d);
+            }
+
+            // Reject incomplete tracks on very short links. Do not infer
+            // clearance from headings when the actual connector is unknown.
+            bool covers(float hull) const
+            {
+                return incomingLink && outgoingLink && distance(track.front(), center) > radius + hull &&
+                       distance(track.back(), center) > radius + hull;
+            }
+
+            bool compatible(const Junction& other, float hull, float otherHull) const
+            {
+                if (!covers(hull) || !other.covers(otherHull) ||
+                    incomingLink == other.incomingLink || outgoingLink == other.outgoingLink)
+                    return false;
+
+                const float clearance = hull + otherHull + .01f;
+                const auto side = [](Point a, Point b, Point p)
+                {
+                    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+                };
+                for (size_t i = 1; i < track.size(); ++i)
+                    for (size_t j = 1; j < other.track.size(); ++j)
+                    {
+                        const Point a = track[i - 1], b = track[i];
+                        const Point c = other.track[j - 1], d = other.track[j];
+                        // Interior crossings can be far from all endpoints.
+                        if (side(a, b, c) * side(a, b, d) < 0.f && side(c, d, a) * side(c, d, b) < 0.f)
+                            return false;
+                        if (segmentDistance(a, c, d) <= clearance || segmentDistance(b, c, d) <= clearance ||
+                            segmentDistance(c, a, b) <= clearance || segmentDistance(d, a, b) <= clearance)
+                            return false;
+                    }
+                return true;
+            }
         };
 
         struct Path
@@ -352,7 +403,13 @@ namespace Eugenix::Vulkan::Tutorial
                             radius = std::max(radius, .5f * edge.channel.width);
                         }
                     if (arms >= 3)
-                        path.junctions.push_back({center, normalize(lane.points[1] - lane.points[0]), radius, bends.size()});
+                    {
+                        const auto& in = lanes[lane.parent];
+                        const auto& a = in.points;
+                        const auto& b = lane.points;
+                        path.junctions.push_back({center, normalize(b[1] - b[0]), radius, bends.size(), in.id, lane.id,
+                                                  {a[a.size() - 2], a.back(), join[0], join[1], join[2], b[0], b[1]}});
+                    }
                 }
                 bends.insert(bends.end(), lane.points.begin(), lane.points.end());
             }

@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{}, colregs{}, reservations{};
+            bool enabled{}, colregs{}, reservations{}, sharedPassage{};
             BoatChannel channel;
             BoatNetwork network;
             float speed = .28f;
@@ -99,7 +99,7 @@ namespace Eugenix::Vulkan::Tutorial
                             apply(agent.navigation, settings.speed);
             }
             const auto prior = junctions.status(motion.settings.boat).rank;
-            junctions.resolve(dt);
+            junctions.resolve(dt, settings.sharedPassage);
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)
@@ -121,7 +121,7 @@ namespace Eugenix::Vulkan::Tutorial
             // A new plan can appear between arbitration and steering.
             // Stop for one substep until everybody has seen the request.
             if (id >= junctions.contacts.size() || !junctions.contacts[id].request ||
-                junctions.contacts[id].request->center != gate->center)
+                !junctions.contacts[id].request->sameMovement(*gate))
                 return true;
             return junctions.status(id).waiting();
         }

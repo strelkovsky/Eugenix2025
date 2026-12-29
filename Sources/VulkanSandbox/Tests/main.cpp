@@ -740,16 +740,25 @@ int main(int argc, char** argv)
                 radar.showGrid = value == "on";
             continue;
         }
-        if (key == "--boat-avoidance" || key == "--boat-colregs" || key == "--boat-reservations")
+        if (key == "--boat-reservations")
+        {
+            if (!test || test->key != "84" || (value != "on" && value != "off" && value != "shared"))
+            {
+                std::cerr << "Use 84 --boat-reservations on|off|shared.\n";
+                return 2;
+            }
+            TestRunner::viewer.traffic.reservations = value != "off";
+            TestRunner::viewer.traffic.sharedPassage = value == "shared";
+            continue;
+        }
+        if (key == "--boat-avoidance" || key == "--boat-colregs")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
             {
                 std::cerr << "Use 84 " << key << " on|off.\n";
                 return 2;
             }
-            if (key == "--boat-reservations")
-                TestRunner::viewer.traffic.reservations = value == "on";
-            else if (key == "--boat-colregs")
+            if (key == "--boat-colregs")
                 TestRunner::viewer.traffic.colregs = value == "on";
             else
                 TestRunner::viewer.avoidance = value == "on";

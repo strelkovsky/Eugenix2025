@@ -6,7 +6,7 @@
 
 namespace Eugenix::Vulkan::Tutorial
 {
-    // One exclusive grant per junction. All controllers read the same
+    // One batch of grants per junction. All controllers read the same
     // decisions until the next physics step. Hull indices are stable.
     struct BoatReservations
     {
@@ -18,13 +18,23 @@ namespace Eugenix::Vulkan::Tutorial
             float radius{};
             std::optional<BoatNetwork::Junction> request;
         };
+        struct Grant
+        {
+            size_t id{};
+            BoatNetwork::Junction movement;
+            float radius{}, best{}, idle{};
+        };
         struct Zone
         {
             Point center{};
             float radius{};
             std::vector<size_t> line;
-            int owner = -1;
-            float best{}, idle{};
+            std::vector<Grant> grants;
+
+            bool granted(size_t id) const
+            {
+                return std::any_of(grants.begin(), grants.end(), [id](const Grant& grant) { return grant.id == id; });
+            }
         };
         struct State
         {
@@ -38,6 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Zone> zones;
         std::vector<State> states;
         unsigned releases{}, expired{}, peak{}, simultaneous{};
+        unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
 
         State status(size_t hull) const
         {
@@ -50,9 +61,10 @@ namespace Eugenix::Vulkan::Tutorial
             zones.clear();
             states.clear();
             releases = expired = peak = simultaneous = 0;
+            batches = parallel = maxBatch = uncoordinated = 0;
         }
 
-        void resolve(float dt)
+        void resolve(float dt, bool shared = false)
         {
             states.resize(contacts.size());
             // Only the next junction can be requested. Remove cancelled
@@ -64,11 +76,18 @@ namespace Eugenix::Vulkan::Tutorial
                     return i >= contacts.size() || !contacts[i].visible || !contacts[i].request ||
                            contacts[i].request->center != zone.center;
                 });
-                if (zone.owner >= 0 && (zone.line.empty() || zone.line.front() != size_t(zone.owner)))
+                std::erase_if(zone.grants, [&](const Grant& grant)
                 {
-                    zone.owner = -1;
+                    if (grant.id < contacts.size())
+                    {
+                        const auto& boat = contacts[grant.id];
+                        if (boat.visible && boat.request && boat.request->sameMovement(grant.movement) &&
+                            std::abs(boat.radius - grant.radius) < 1e-5f)
+                            return false;
+                    }
                     ++releases;
-                }
+                    return true;
+                });
             }
             std::erase_if(zones, [](const Zone& zone) { return zone.line.empty(); });
 
@@ -92,75 +111,97 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             for (auto& zone : zones)
-            {
-                const auto range = [&](size_t id) { return distance(contacts[id].position, zone.center); };
-                unsigned inside = 0;
-                int occupant = -1;
-                for (size_t i = 0; i < contacts.size(); ++i)
-                {
-                    if (contacts[i].visible && range(i) <= zone.radius + contacts[i].radius)
-                    {
-                        occupant = int(i);
-                        ++inside;
-                    }
-                }
-                simultaneous += inside > 1;
+                schedule(zone, dt, shared);
+        }
 
-                if (zone.owner >= 0)
+        void schedule(Zone& zone, float dt, bool shared)
+        {
+            const auto range = [&](size_t id) { return distance(contacts[id].position, zone.center); };
+            const auto inside = [&](size_t id) { return range(id) <= zone.radius + contacts[id].radius; };
+            unsigned occupied = 0;
+            size_t occupant = 0;
+            bool blocked = false;
+            for (size_t i = 0; i < contacts.size(); ++i)
+            {
+                if (contacts[i].visible && inside(i))
                 {
-                    const float remaining = range(zone.owner);
-                    const bool entered = remaining <= zone.radius + contacts[zone.owner].radius;
-                    if (entered || remaining + .005f < zone.best)
-                    {
-                        zone.best = remaining;
-                        zone.idle = 0.f;
-                    }
-                    else
-                        zone.idle += dt;
-                    // Rotate a stalled approach, never evict a hull inside.
-                    if (!entered && (inside || (zone.idle >= 4.f && zone.line.size() > 1)))
-                    {
-                        if (!inside)
-                        {
-                            std::rotate(zone.line.begin(), zone.line.begin() + 1, zone.line.end());
-                            ++expired;
-                        }
-                        zone.owner = -1;
-                        ++releases;
-                    }
+                    occupant = i;
+                    ++occupied;
+                    blocked |= !zone.granted(i);
                 }
-                if (zone.owner < 0)
+            }
+            simultaneous += occupied > 1;
+            uncoordinated += occupied > 1 && blocked;
+
+            // An unannounced occupant stops further entries. A grant
+            // already inside remains valid until the hull has cleared.
+            for (auto& grant : zone.grants)
+            {
+                const float remaining = range(grant.id);
+                if (inside(grant.id) || remaining + .005f < grant.best)
                 {
-                    // A vessel already committed must clear the intersection.
-                    // An uncontrolled occupant blocks entry without taking a ticket.
-                    auto candidate = zone.line.begin();
-                    if (inside)
-                        candidate = std::find(zone.line.begin(), zone.line.end(), size_t(occupant));
-                    if (inside <= 1 && candidate != zone.line.end())
-                    {
-                        std::rotate(zone.line.begin(), candidate, candidate + 1);
-                        zone.owner = int(zone.line.front());
-                        zone.best = range(zone.owner);
-                        zone.idle = 0.f;
-                        ++states[zone.owner].grants;
-                    }
+                    grant.best = remaining;
+                    grant.idle = 0.f;
                 }
-                int rank = zone.owner < 0 ? 1 : 0;
+                else
+                    grant.idle += dt;
+            }
+            std::erase_if(zone.grants, [&](const Grant& grant)
+            {
+                if (inside(grant.id))
+                    return false;
+                if (!blocked && grant.idle >= 4.f && zone.line.size() > 1)
+                {
+                    const auto it = std::find(zone.line.begin(), zone.line.end(), grant.id);
+                    std::rotate(it, it + 1, zone.line.end());
+                    ++expired;
+                }
+                else if (!blocked)
+                    return false;
+                ++releases;
+                return true;
+            });
+
+            // A closed batch prevents an endless stream of compatible
+            // newcomers from starving the oldest conflicting approach.
+            if (zone.grants.empty())
+            {
                 for (size_t id : zone.line)
                 {
-                    auto& state = states[id];
-                    const bool queued = state.waiting();
-                    state.rank = rank++;
-                    // Never park an intruder in the conflict area. Leave
-                    // already overlapping approaches to local avoidance.
-                    if (inside > 1 && state.waiting() && range(id) <= zone.radius + contacts[id].radius)
-                        state.rank = -1;
-                    if (state.waiting())
-                    {
-                        state.waits += !queued;
-                        state.seconds += dt;
-                        peak = std::max(peak, unsigned(state.rank));
-                    }
+                    if (occupied && (occupied > 1 || id != occupant))
+                        continue;
+                    const auto& boat = contacts[id];
+                    const auto& movement = *boat.request;
+                    if (std::any_of(zone.grants.begin(), zone.grants.end(), [&](const Grant& other)
+                        {
+                            return !movement.compatible(other.movement, boat.radius, other.radius);
+                        }))
+                        continue;
+                    zone.grants.push_back({id, movement, boat.radius, range(id)});
+                    ++states[id].grants;
+                    if (!shared || occupied)
+                        break;
+                }
+                if (!zone.grants.empty())
+                {
+                    ++batches;
+                    parallel += zone.grants.size() > 1;
+                    maxBatch = std::max(maxBatch, unsigned(zone.grants.size()));
+                }
+            }
+
+            int waiting = 0;
+            for (size_t id : zone.line)
+            {
+                auto& state = states[id];
+                const bool queued = state.waiting();
+                // Do not brake an intruder in the conflict area.
+                state.rank = zone.granted(id) ? 0 : inside(id) ? -1 : ++waiting;
+                if (state.waiting())
+                {
+                    state.waits += !queued;
+                    state.seconds += dt;
+                    peak = std::max(peak, unsigned(state.rank));
                 }
             }
         }
@@ -169,6 +210,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             std::printf("glTF junctions | peak %u | releases %u | expired %u | simultaneous %u\n",
                         peak, releases, expired, simultaneous);
+            std::printf("glTF scheduling | batches %u | parallel %u | largest %u | uncoordinated %u\n",
+                        batches, parallel, maxBatch, uncoordinated);
             for (size_t i = 0; i < states.size(); ++i)
             {
                 const auto& state = states[i];

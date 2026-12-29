@@ -2115,7 +2115,10 @@ namespace Eugenix::Vulkan::Tutorial
                                     {
                                         if (!_traffic.settings.enabled)
                                             ImGui::TextDisabled("Enable AI boat traffic for coordination");
+                                        chartChanged |= ImGui::Checkbox("Share compatible crossings", &_traffic.settings.sharedPassage);
                                         const auto& traffic = _traffic.junctions;
+                                        ImGui::TextDisabled("Shared batches %u / %u   Largest %u   Uncoordinated steps %u",
+                                                            traffic.parallel, traffic.batches, traffic.maxBatch, traffic.uncoordinated);
                                         ImGui::TextDisabled("Queue peak %u   Releases %u   Timeouts %u",
                                                             traffic.peak, traffic.releases, traffic.expired);
                                         for (const auto& zone : traffic.zones)
@@ -2125,7 +2128,8 @@ namespace Eugenix::Vulkan::Tutorial
                                             {
                                                 const auto state = traffic.status(id);
                                                 ImGui::TextDisabled("Boat %02zu   %s   Total wait %.2f s", id + 1,
-                                                                    state.waiting() ? "Queued" : "Passing", state.seconds);
+                                                                    state.waiting() ? "Queued" : state.rank == 0 ? "Passing" : "Clearing",
+                                                                    state.seconds);
                                             }
                                         }
                                     }

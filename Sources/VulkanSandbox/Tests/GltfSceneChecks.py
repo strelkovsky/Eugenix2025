@@ -1603,7 +1603,7 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
-def check_boat_reservations(exe, folder):
+def check_boat_reservations(exe, folder, scheduling=False):
     from GltfBoats import fleet
 
     boats = folder / "junction.glb"
@@ -1611,16 +1611,23 @@ def check_boat_reservations(exe, folder):
     agents = ("--boat-ai-waypoint", "2,-1.27,-.07", "--boat-ai-waypoint", "3,-.07,1.27",
               "--boat-ai-waypoint", "4,1.27,.07")
 
-    def run(name, seconds, *, flow="0,0", pilot=".3", rate=20):
-        _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", "on",
-                                 "--boat-waypoint", ".07,-1.27", *agents, "--boat-autopilot", "--boat-colregs", "on",
+    def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False):
+        goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
+                 "--boat-ai-waypoint", "4,-.07,1.27") if turns else (".07,-1.27", *agents)
+        _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", mode,
+                                 "--boat-waypoint", *goals, "--boat-autopilot", "--boat-colregs", "on",
                                  "--boat-cruise", pilot, "--boat-ai-speed", ".3", "--boat-draft", ".28",
                                  "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
                                  rate=rate, seconds=seconds, height="0")
-        print(name, *re.findall(r"glTF (?:junctions|reservation) (.*)", log), flush=True)
+        print(name, *re.findall(r"glTF (?:junctions|reservation|scheduling) (.*)", log), flush=True)
         if ("| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log or
-                "glTF junctions | peak 3 " not in log or "| expired 0 | simultaneous 0" not in log):
+                "| expired 0 " not in log or "| uncoordinated 0" not in log):
             raise RuntimeError(f"Uncoordinated passage in {name}")
+        if mode == "on":
+            if "glTF junctions | peak 3 " not in log or "| simultaneous 0" not in log:
+                raise RuntimeError(f"Exclusive grant violated in {name}")
+        elif (f"| largest {4 if turns else 2} " not in log or not re.search(r"\| simultaneous [1-9]", log)):
+            raise RuntimeError(f"No physical overlap in time for compatible movements in {name}")
         states = {}
         for text in re.findall(r"glTF reservation (.*)", log):
             row = {k: float(v) for k, v in re.findall(r"\| (\w+) ([-.\d]+)", text)}
@@ -1628,6 +1635,44 @@ def check_boat_reservations(exe, folder):
         if sorted(states) != [1, 2, 3, 4]:
             raise RuntimeError(f"Missing tickets in {name}")
         return log, [int(states[i]["rank"]) for i in range(1, 5)]
+
+    def check_round_trip(log):
+        # Four first passages plus three returns. Faster agents may already
+        # have started their second lap by the time the last one gets back.
+        released = re.search(r"glTF junctions .*?\| releases (\d+)", log)
+        laps = re.findall(r"glTF AI .*?\| laps (\d+) \| retries (\d+)", log)
+        if ("glTF autopilot | ARRIVED" not in log or not released or int(released[1]) < 7 or len(laps) != 3 or
+                any(int(count) < 1 or int(retries) for count, retries in laps)):
+            raise RuntimeError("AI traffic did not complete its first round trip")
+
+    if scheduling:
+        _, ranks = run("shared-entry", 1, mode="shared")
+        if ranks != [0, 1, 0, 2]:
+            raise RuntimeError("Only opposite, separated lanes should be granted together")
+        _, ranks = run("shared-handoff", 3, mode="shared", rate=30)
+        if ranks != [-1, 0, -1, 0]:
+            raise RuntimeError("The second pair did not take over together")
+
+        # Same eight-second window, after all first passages but before any returns.
+        def first_wave(mode):
+            log, ranks = run("wave-" + mode, 8, mode=mode)
+            if ranks != [-1] * 4 or "| releases 4 " not in log:
+                raise RuntimeError(f"Incomplete first wave in {mode}")
+            return sum(map(float, re.findall(r"glTF reservation .*?\| seconds ([.\d]+)", log)))
+
+        single, paired = first_wave("on"), first_wave("shared")
+        print(f"Total wait: exclusive {single:.3f} s, shared {paired:.3f} s", flush=True)
+        if not 0 < paired < single * .5:
+            raise RuntimeError("Sharing did not reduce the total wait by half")
+        log, ranks = run("right-turns", 3, mode="shared", turns=True)
+        if ranks != [-1] * 4 or "| peak 0 | releases 4 " not in log or "| batches 1 | parallel 1 " not in log:
+            raise RuntimeError("The four right turns should clear together without queuing")
+        log, _ = run("shared-current", 12, mode="shared", flow=".015,0")
+        if "glTF autopilot | ARRIVED" not in log:
+            raise RuntimeError("Shared passage did not complete in current")
+        log, _ = run("shared-return", 25, mode="shared")
+        check_round_trip(log)
+        return
 
     log, ranks = run("first", 1)
     if ranks != [0, 1, 2, 3] or boat_position(log, "route")[1] >= .15 or boat_position(log, "AI")[0] < .27:
@@ -1639,13 +1684,7 @@ def check_boat_reservations(exe, folder):
     if ranks != [-1, -1, -1, 0]:
         raise RuntimeError("The fourth vessel did not receive a grant")
     log, _ = run("return", 25)
-    # Four first passages plus three returns. Faster agents may already
-    # have started their second lap by the time the last one gets back.
-    released = re.search(r"glTF junctions .*?\| releases (\d+)", log)
-    laps = re.findall(r"glTF AI .*?\| laps (\d+) \| retries (\d+)", log)
-    if ("glTF autopilot | ARRIVED" not in log or not released or int(released[1]) < 7 or len(laps) != 3 or
-            any(int(count) < 1 or int(retries) for count, retries in laps)):
-        raise RuntimeError("AI traffic did not complete its first round trip")
+    check_round_trip(log)
     log, _ = run("drift", 12, flow=".015,0")
     if "glTF autopilot | ARRIVED" not in log or "| releases 4 " not in log:
         raise RuntimeError("Incomplete crossing in current")
@@ -4795,8 +4834,8 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] == ["--boat-reservations"]:
-            check_boat_reservations(exe, folder)
+        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"]):
+            check_boat_reservations(exe, folder, scheduling=sys.argv[2] == "--boat-scheduling")
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:
             check_boat_network(exe, folder)
