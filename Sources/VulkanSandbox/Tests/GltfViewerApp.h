@@ -4,7 +4,7 @@
 #include "Tutorials/GltfScene.h"
 #include "Tutorials/Terrain.h"
 #include "Tutorials/BoatCamera.h"
-#include "Tutorials/BoatDashboard.h"
+#include "Tutorials/BoatRadar.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -56,6 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
             BoatCamera::Settings boatCamera;
             int boatHud = BoatDashboard::Auto;
             bool instrumentsOnly{};
+            BoatRadar::Settings radar;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
             float wash = 1.f, engineSpray = 1.f;
@@ -188,6 +189,7 @@ namespace Eugenix::Vulkan::Tutorial
             _buoyancy.settings = options.buoyancy;
             _boatCamera.settings = options.boatCamera;
             _dashboard.mode = options.boatHud;
+            _radar.settings = options.radar;
             _dashboard.hideViewer = options.instrumentsOnly;
             if (options.instrumentsOnly)
                 _config.debug.showRenderStats = false;
@@ -580,6 +582,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 if (_dashboard.enabled(_buoyancy.settings))
                     _dashboard.report();
+                _radar.report();
                 if (_buoyancy.settings.steering || hits.engine.emitted)
                 {
                     const auto& engine = hits.engine;
@@ -1147,8 +1150,10 @@ namespace Eugenix::Vulkan::Tutorial
                 _cameraCut = _cameraRecorder.apply(_camera.Pose(), cut, &_trackedFocus);
             }
             _dashboard.update(_buoyancy, _scene, delta);
-            if (_ui.visible && _dashboard.enabled(_buoyancy.settings))
+            const bool showHud = _ui.visible && _dashboard.enabled(_buoyancy.settings);
+            if (showHud)
                 _dashboard.draw();
+            _radar.draw(_scene, _buoyancy, _dashboard, showHud);
             return {};
         }
 
@@ -1770,12 +1775,17 @@ namespace Eugenix::Vulkan::Tutorial
             hud.viewerSize = {};
             const auto& io = ImGui::GetIO();
             if (_ui.visible && (_buoyancy.settings.enabled || hud.hideViewer) && !io.WantTextInput &&
-                !io.KeyCtrl && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_H, false))
+                !io.KeyCtrl && !io.KeyAlt)
             {
-                if (io.KeyShift)
-                    hud.hideViewer = !hud.hideViewer;
-                else if (_buoyancy.settings.enabled)
-                    hud.mode = hud.enabled(_buoyancy.settings) ? BoatDashboard::Off : BoatDashboard::On;
+                if (ImGui::IsKeyPressed(ImGuiKey_H, false))
+                {
+                    if (io.KeyShift)
+                        hud.hideViewer = !hud.hideViewer;
+                    else if (_buoyancy.settings.enabled)
+                        hud.mode = hud.enabled(_buoyancy.settings) ? BoatDashboard::Off : BoatDashboard::On;
+                }
+                if (_buoyancy.settings.enabled && hud.enabled(_buoyancy.settings))
+                    _radar.shortcuts();
             }
             if (!hud.hideViewer)
                 ImGui::SetNextWindowPos({16, 16}, ImGuiCond_FirstUseEver);
@@ -1850,6 +1860,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::Combo("Boat camera", &view.mode, "Free\0Follow\0Chase\0");
                                 ImGui::Combo("Boat HUD (H)", &hud.mode, "Auto\0Off\0On\0");
                                 ImGui::TextDisabled("Shift+H: viewer   F3: stats");
+                                if (hud.enabled(motion))
+                                    _radar.controls();
                                 if (motion.steering || view.mode != BoatCamera::Free || hud.enabled(motion))
                                 {
                                     const int count = int(_buoyancy.bodies.size());
@@ -2661,6 +2673,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buoyancy _buoyancy;
         BoatCamera _boatCamera;
         BoatDashboard _dashboard;
+        BoatRadar _radar;
         float _trackedFocus{};
         InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;

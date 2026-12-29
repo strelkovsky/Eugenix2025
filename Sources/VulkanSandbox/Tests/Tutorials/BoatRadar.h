@@ -1,0 +1,305 @@
+#pragma once
+
+#include "BoatDashboard.h"
+
+namespace Eugenix::Vulkan::Tutorial
+{
+    // A local depth chart in world XZ. The radar and the compass use the
+    // selected hull's reference frame, independent of camera orbit and lag.
+    struct BoatRadar
+    {
+        struct Settings
+        {
+            bool visible = true;
+            bool northUp{};
+            float range = 2.f;
+            static constexpr float minimum = .5f, maximum = 6.f;
+        } settings;
+
+        void shortcuts()
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_M, false))
+                settings.visible = !settings.visible;
+            if (!settings.visible)
+                return;
+            if (ImGui::IsKeyPressed(ImGuiKey_N, false))
+                settings.northUp = !settings.northUp;
+            if (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))
+                settings.range = std::max(Settings::minimum, settings.range * .8f);
+            if (ImGui::IsKeyPressed(ImGuiKey_Minus) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract))
+                settings.range = std::min(Settings::maximum, settings.range * 1.25f);
+        }
+
+        void controls()
+        {
+            ImGui::Checkbox("Navigation radar (M)", &settings.visible);
+            if (settings.visible)
+            {
+                ImGui::SameLine();
+                ImGui::Checkbox("North up (N)", &settings.northUp);
+                ImGui::SliderFloat("Radar range", &settings.range, Settings::minimum, Settings::maximum,
+                                   "%.2f U", ImGuiSliderFlags_AlwaysClamp);
+                ImGui::TextDisabled("+/- zoom   Sand: shore   Amber: draft limit");
+            }
+        }
+
+        void report() const
+        {
+            if (active)
+                std::printf("glTF radar | north %d | range %.4f | contacts %u | nearest %.5f | "
+                            "bow %.5f %.5f | track %.5f %.5f | depth %.5f | shore %zu | limit %zu | "
+                            "unknown %u | charts %u\n", int(settings.northUp), settings.range, contacts, nearest,
+                            bow.x, bow.y, track.x, track.y, depth, shore.size(), limit.size(), unknown, charts);
+        }
+
+        void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud, bool show)
+        {
+            const auto size = ImGui::GetIO().DisplaySize;
+            active = show && settings.visible && hud.boat >= 0 && size.x > 0.f && size.y > 0.f;
+            if (!active)
+                return;
+
+            const auto& hull = motion.bodies[hud.boat];
+            const auto box = hull.footprint();
+            const float level = scene.groundShading.water.x;
+            const auto bed = scene.lakeBed(box.center);
+            depth = bed ? std::max(0.f, level - *bed) : -1.f;
+            prepareChart(scene, box.center, level, level - hull.keel);
+
+            const vec2 right = settings.northUp ? vec2(1.f, 0.f) : box.right;
+            const vec2 down = Hulls::perpendicular(right);
+            const auto rotate = [&](vec2 v) { return vec2(dot(v, right), dot(v, down)); };
+            bow = rotate(-Hulls::perpendicular(box.right));
+            track = hud.course >= 0.f ? rotate(hull.speed / hud.groundSpeed) : vec2(0.f);
+
+            // Keep the right-hand stats column free when the editor occupies the left.
+            const bool editor = hud.viewerSize.x > 0.f;
+            const bool left = !editor || hud.viewerPos.x >= size.x * .5f;
+            const float start = left ? 0.f : hud.viewerPos.x + hud.viewerSize.x;
+            const float end = left ? size.x : std::max(start + 180.f, size.x - 300.f);
+            const float scale = std::min({size.x / 690.f, size.y / 560.f, (end - start) / 280.f,
+                                          std::clamp(size.y / 900.f, 1.f, 1.65f)});
+            const float cx = left ? 140.f * scale : std::min(end, size.x) - 140.f * scale;
+            const float gap = editor || size.x < 1220.f * scale ? 164.f * std::clamp(size.y / 900.f, 1.f, 1.65f) : 0.f;
+            const float cy = size.y - 171.f * scale - gap;
+            const auto point = [&](float x, float y) { return ImVec2(cx + x * scale, cy + y * scale); };
+            auto& canvas = *ImGui::GetBackgroundDrawList();
+            const auto label = [&](float x, float y, ImU32 color, const char* text)
+            {
+                const auto p = point(x, y);
+                const float fontSize = 13.f * scale;
+                auto* font = ImGui::GetFont();
+                const auto width = font->CalcTextSizeA(fontSize, FLT_MAX, 0.f, text).x;
+                canvas.AddText(font, fontSize, {std::round(p.x - width * .5f), std::round(p.y - fontSize * .5f)}, color, text);
+            };
+            constexpr ImU32 white = IM_COL32(241, 252, 255, 255), cyan = IM_COL32(83, 239, 218, 255);
+            constexpr ImU32 amber = IM_COL32(255, 193, 95, 255), ink = IM_COL32(4, 17, 29, 246);
+            constexpr ImU32 grid = IM_COL32(193, 236, 249, 114);
+            constexpr float radius = 101.f;
+            const float unit = radius / settings.range;
+            const auto project = [&](vec2 world) { return rotate(world - box.center) * unit; };
+            const auto pixel = [&](vec2 v) { return point(v.x, v.y); };
+
+            canvas.AddRectFilled(point(-124, -146), point(124, 146), ink, 15.f * scale);
+            label(-70, -129, cyan, settings.northUp ? "NORTH UP" : "HEAD UP");
+            char text[48];
+            std::snprintf(text, sizeof(text), "RNG %.2f U", settings.range);
+            label(68, -129, white, text);
+            canvas.PushClipRect(point(-114, -114), point(114, 114), true);
+
+            // Share grid vertices so the chart fits in a single ImGui batch.
+            canvas.PrimReserve(6 * cells * cells, stride * stride);
+            const auto base = canvas._VtxCurrentIdx;
+            const auto uv = ImGui::GetFontTexUvWhitePixel();
+            for (const auto& v : samples)
+                canvas.PrimWriteVtx(pixel(project(v.world)), uv, v.color);
+            for (int z = 0; z < cells; ++z)
+                for (int x = 0; x < cells; ++x)
+                {
+                    const auto a = base + z * stride + x;
+                    for (int offset : {0, 1, stride, stride, 1, stride + 1})
+                        canvas.PrimWriteIdx(ImDrawIdx(a + offset));
+                }
+
+            for (const auto& edge : limit)
+                canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), amber, scale);
+            for (const auto& edge : shore)
+                canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), IM_COL32(252, 231, 173, 255), 1.6f * scale);
+
+            const auto center = point(0, 0);
+            canvas.AddCircle(center, radius * scale, grid, 96, 1.5f * scale);
+            canvas.AddCircle(center, .5f * radius * scale, grid, 64);
+            for (int i = 0; i < 36; ++i)
+            {
+                const float angle = glm::radians(10.f * i);
+                const auto d = rotate(vec2(std::sin(angle), -std::cos(angle)));
+                const bool major = i % 9 == 0;
+                canvas.AddLine(pixel(d * (major ? 91.f : 97.f)), pixel(d * radius), major ? white : grid, scale);
+                if (major)
+                {
+                    const auto p = d * 106.f;
+                    constexpr const char* compass[] = {"N", "E", "S", "W"};
+                    canvas.AddCircleFilled(pixel(p), 7.f * scale, ink);
+                    label(p.x, p.y, i ? white : cyan, compass[i / 9]);
+                }
+            }
+
+            // Cyan is the bow. Amber is course over ground, including drift and reverse.
+            canvas.AddLine(center, pixel(bow * 44.f), cyan, 1.7f * scale);
+            if (hud.course >= 0.f)
+            {
+                for (int i = 0; i < 6; ++i)
+                    canvas.AddLine(pixel(track * (14.f + 10.f * i)), pixel(track * (19.f + 10.f * i)), amber, 2.f * scale);
+                canvas.AddCircleFilled(pixel(track * 75.f), 3.f * scale, amber);
+            }
+            const auto marker = [&](vec2 p, vec2 direction, ImU32 color, float r)
+            {
+                const vec2 side = Hulls::perpendicular(direction);
+                canvas.AddCircleFilled(pixel(p), (r + 2.f) * scale, ink);
+                canvas.AddTriangleFilled(pixel(p + direction * r), pixel(p + (side * .65f - direction * .7f) * r),
+                                         pixel(p - (side * .65f + direction * .7f) * r), color);
+            };
+            contacts = 0;
+            nearest = -1.f;
+            for (size_t i = 0; i < motion.bodies.size(); ++i)
+            {
+                const auto& other = motion.bodies[i];
+                if (i == size_t(hud.boat) || !other.visible || !other.wet)
+                    continue;
+                const auto target = other.footprint();
+                const float distance = length(target.center - box.center);
+                if (distance > settings.range)
+                    continue;
+                ++contacts;
+                nearest = nearest < 0.f ? distance : std::min(nearest, distance);
+                auto p = project(target.center);
+                // At close quarters lead the symbol away from our bow.
+                if (length(p) < 23.f)
+                {
+                    const vec2 anchor = p;
+                    p = length(p) > .001f ? normalize(p) * 23.f : vec2(23.f, 0.f);
+                    canvas.AddLine(pixel(anchor), pixel(p), white, scale);
+                }
+                marker(p, rotate(-Hulls::perpendicular(target.right)), white, 7.f);
+                std::snprintf(text, sizeof(text), "%02zu", i + 1);
+                const float side = p.x < 0.f ? -1.f : 1.f;
+                const float x = p.x + side * (std::abs(p.x) < 84.f ? 19.f : -19.f);
+                canvas.AddRectFilled(point(x - 9, p.y - 7), point(x + 9, p.y + 7), ink, 3 * scale);
+                label(x, p.y, white, text);
+            }
+            marker(vec2(0.f), bow, cyan, 10.f);
+            canvas.PopClipRect();
+            std::snprintf(text, sizeof(text), "DEP %.3f U", depth);
+            label(-68, 129, cyan, depth >= 0.f ? text : "DEP ---");
+            std::snprintf(text, sizeof(text), "NEAR %.2f U", nearest);
+            label(62, 129, white, contacts ? text : "NO CONTACT");
+        }
+
+      private:
+        // Half-width 1.8 radii covers the rotated square (114/101 * sqrt(2))
+        // plus up to 0.125 radii of motion from the snapped chart centre.
+        static constexpr int cells = 90, stride = cells + 1;
+        struct Sample
+        {
+            vec2 world;
+            float depth;
+            ImU32 color;
+        };
+        struct Edge { vec2 a, b; };
+        struct Page
+        {
+            std::weak_ptr<HeightField> field;
+            vec3 origin{};
+        };
+        std::vector<Page> pages;
+        std::vector<Sample> samples;
+        std::vector<Edge> shore, limit;
+        vec2 origin{}; // Chart centre in grid cells.
+        vec2 bow{}, track{};
+        float range{}, water{}, draft{}, nearest{}, depth{};
+        uint32_t charts{}, contacts{}, unknown{};
+        bool active{};
+
+        static void isoline(std::vector<Edge>& lines, const Sample& a, const Sample& b, const Sample& c, float value)
+        {
+            const bool x = a.depth < value, y = b.depth < value, z = c.depth < value;
+            if (x == y && y == z)
+                return;
+            const auto crossing = [&](const Sample& p, const Sample& q)
+            {
+                return mix(p.world, q.world, (value - p.depth) / (q.depth - p.depth));
+            };
+            if (x == y)
+                lines.push_back({crossing(c, a), crossing(c, b)});
+            else if (x == z)
+                lines.push_back({crossing(b, a), crossing(b, c)});
+            else
+                lines.push_back({crossing(a, b), crossing(a, c)});
+        }
+
+        void prepareChart(const InstancedScene& scene, vec2 position, float level, float keelDepth)
+        {
+            // Re-centre by whole cells so the overlap samples exactly the same terrain.
+            const float step = settings.range / 25.f;
+            const vec2 center = glm::round(position / (6.f * step)) * 6.f;
+            bool dirty = origin != center || range != settings.range || water != level ||
+                         draft != keelDepth || pages.size() != scene.pages.size();
+            pages.resize(scene.pages.size());
+            for (size_t i = 0; i < pages.size(); ++i)
+            {
+                const auto& page = scene.pages[i];
+                const vec3 translation(scene.pendingWorld(page.node)[3]);
+                dirty |= pages[i].field.lock() != page.field || pages[i].origin != translation;
+                pages[i] = {page.field, translation};
+            }
+            if (!dirty)
+                return;
+            ++charts;
+            origin = center;
+            range = settings.range;
+            water = level;
+            draft = keelDepth;
+            shore.clear();
+            limit.clear();
+            unknown = 0;
+            samples.resize(stride * stride);
+            const auto shade = [&](float d)
+            {
+                if (d <= 0.f)
+                    return IM_COL32(95, 114, 78, 255);
+                if (d <= draft)
+                    return IM_COL32(150, 100, 54, 255);
+                const float t = std::clamp((d - draft) / .16f, 0.f, 1.f);
+                return IM_COL32(21, int(134 - t * 88), int(146 - t * 72), 255);
+            };
+            for (int z = 0; z < stride; ++z)
+                for (int x = 0; x < stride; ++x)
+                {
+                    const vec2 p = (origin + vec2(x - cells / 2, z - cells / 2)) * step;
+                    const auto bed = scene.lakeBed(p);
+                    auto& sample = samples[z * stride + x];
+                    if (bed)
+                        sample = {p, water - *bed, shade(water - *bed)};
+                    else
+                    {
+                        sample = {p, NAN, IM_COL32(54, 60, 69, 255)};
+                        ++unknown;
+                    }
+                }
+            const auto triangle = [&](const Sample& a, const Sample& b, const Sample& c)
+            {
+                if (!std::isfinite(a.depth) || !std::isfinite(b.depth) || !std::isfinite(c.depth))
+                    return;
+                isoline(shore, a, b, c, 0.f);
+                isoline(limit, a, b, c, draft);
+            };
+            for (int z = 0; z < cells; ++z)
+                for (int x = 0; x < cells; ++x)
+                {
+                    const auto i = z * stride + x;
+                    triangle(samples[i], samples[i + 1], samples[i + stride]);
+                    triangle(samples[i + stride + 1], samples[i + 1], samples[i + stride]);
+                }
+        }
+    };
+} // namespace Eugenix::Vulkan::Tutorial

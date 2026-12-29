@@ -1583,22 +1583,90 @@ def forest_cameras(folder):
     return static, travel
 
 
+def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", hud="only"):
+    image = boats.with_name(name + ".png")
+    command = [exe, "84", "--scene", boats, "--terrain-height", height, "--water-level", level,
+               "--water-waves", "0", "--tree-count", "0", "--bush-count", "0",
+               "--boat-camera", "chase", "--boat-hud", hud, "--fps", str(rate), "--visual-test",
+               "--frames", str(rate), "--shot-frame", str(rate - 2), "--screenshot", image, *args]
+    result = subprocess.run(command, cwd=boats.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+    log = result.stdout.decode(errors="replace")
+    if result.returncode or not image.exists() or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
+        raise RuntimeError(f"{name}: {log[-1500:]}")
+    return image, log
+
+
+def check_boat_radar(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "boats.glb"
+    boats.write_bytes(fleet())
+
+    def shot(name, *args, visible=True, **kwargs):
+        image, log = instrument_shot(exe, boats, name, *args, **kwargs)
+        line = re.search(r"glTF radar (.*)", log)
+        if bool(line) != visible:
+            raise RuntimeError(f"Unexpected radar visibility for {name}")
+        if not visible:
+            return image, {}
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) ([-.\d]+)", line[1])}
+        values["bowY"], values["trackY"] = map(float, re.findall(r"\| (?:bow|track) [-.\d]+ ([-.\d]+)", line[1]))
+        print(name, values, flush=True)
+        return image, values
+
+    still, idle = shot("idle")
+    if (idle["contacts"] != 1 or not .5 < idle["nearest"] <= idle["range"] or idle["charts"] != 1 or
+            idle["shore"] or idle["limit"] or abs(idle["depth"] - .15) > .0001 or idle["track"] or idle["trackY"]):
+        raise RuntimeError("Unexpected flat chart or stationary contact")
+    off, _ = shot("off", "--boat-map", "off", visible=False)
+    diff = difference(exe, still, off, folder / "radar.png", 0, 15)
+    bounds = diff["bounds"]
+    if (diff["changed"] < 10000 or not bounds or bounds[2] > diff["width"] * .25 or bounds[1] < diff["height"] * .5):
+        raise RuntimeError(f"Map should change only the lower left: {diff}")
+    shot("hidden", "--no-ui", visible=False)
+    shot("no-hud", "--boat-map", "north", hud="off", visible=False)
+    _, close = shot("close", "--boat-map-range", ".5")
+    if close["contacts"] or close["nearest"] != -1:
+        raise RuntimeError("Contact beyond radar range")
+    _, wide = shot("wide", "--boat-map-range", "6")
+    if not wide["unknown"] or wide["shore"] or wide["limit"]:
+        raise RuntimeError("Unloaded terrain generated a false coast")
+    _, coast = shot("coast", height=".3", level=".125")
+    if not (coast["shore"] and coast["limit"]):
+        raise RuntimeError("Missing shoreline or draft contour")
+    _, astern = shot("astern", "--boat-throttle", "-.8")
+    if astern["bowY"] != -1 or astern["trackY"] != 1:
+        raise RuntimeError("Reverse should not rotate the bow")
+    _, drift = shot("drift", "--water-current", ".15,0")
+    if drift["track"] != 1 or drift["bowY"] != -1:
+        raise RuntimeError("Missing sideways drift")
+
+    turn = ("--boat-throttle", ".85", "--boat-rudder", "-.96")
+    head, h = shot("head", *turn, "--boat-map", "heading")
+    north, n = shot("north", *turn, "--boat-map", "north")
+    if (h["bow"] or h["bowY"] != -1 or n["bow"] > -.2 or n["nearest"] != h["nearest"] or
+            abs(n["track"] - (-h["trackY"] * n["bow"] - h["track"] * n["bowY"])) > .0001):
+        raise RuntimeError("Inconsistent heading-up and north-up transforms")
+    if not difference(exe, head, north, folder / "orientation.png", 0, 15)["changed"]:
+        raise RuntimeError("Map did not rotate")
+    temporal = (*turn, "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+    one, _ = shot("one", *temporal, "1")
+    two, _ = shot("two", *temporal, "2")
+    if difference(exe, one, two, folder / "slots.png", 0, 15)["changed"]:
+        raise RuntimeError("Radar depends on frame slot")
+    for option, value in (("--boat-map", "bad"), ("--boat-map-range", ".4"), ("--boat-map-range", "nan"),
+                          ("--boat-map-range", "7")):
+        render(exe, boats, "Use 84 " + option, options=(option, value))
+
+
 def check_boat_hud(exe, folder):
     from GltfBoats import fleet
 
     boats = folder / "boats.glb"
     boats.write_bytes(fleet())
 
-    def shot(name, *args, rate=60, level=".15", hud="only"):
-        image = folder / (name + ".png")
-        command = [exe, "84", "--scene", boats, "--terrain-height", "0", "--water-level", level,
-                   "--water-waves", "0", "--tree-count", "0", "--bush-count", "0",
-                   "--boat-camera", "chase", "--boat-hud", hud, "--fps", str(rate), "--visual-test",
-                   "--frames", str(rate), "--shot-frame", str(rate - 2), "--screenshot", image, *args]
-        result = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
-        log = result.stdout.decode(errors="replace")
-        if result.returncode or not image.exists() or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
-            raise RuntimeError(f"{name}: {log[-1500:]}")
+    def shot(name, *args, hud="only", **kwargs):
+        image, log = instrument_shot(exe, boats, name, "--boat-map", "off", *args, hud=hud, **kwargs)
         line = re.search(r"glTF dashboard (.*)", log)
         if hud == "off":
             if line:
@@ -4160,6 +4228,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-radar"]:
+            check_boat_radar(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-hud"]:
             check_boat_hud(exe, folder)

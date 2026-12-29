@@ -719,6 +719,25 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--boat-map")
+        {
+            if (!test || test->key != "84" || (value != "off" && value != "north" && value != "heading"))
+            {
+                std::cerr << "Use 84 --boat-map off|north|heading.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.radar.visible = value != "off";
+            viewer.radar.northUp = value == "north";
+            if (viewer.radar.visible)
+            {
+                viewer.enableWater();
+                viewer.buoyancy.enabled = true;
+                if (viewer.boatHud == Eugenix::Vulkan::Tutorial::BoatDashboard::Auto)
+                    viewer.boatHud = Eugenix::Vulkan::Tutorial::BoatDashboard::On;
+            }
+            continue;
+        }
         if (key == "--boat-hud")
         {
             if (!test || test->key != "84" || (value != "off" && value != "on" && value != "only"))
@@ -757,6 +776,7 @@ int main(int argc, char** argv)
         {
             auto& viewer = TestRunner::viewer;
             auto& motion = viewer.buoyancy;
+            using Radar = Eugenix::Vulkan::Tutorial::BoatRadar::Settings;
             struct Control
             {
                 std::string_view name;
@@ -772,6 +792,7 @@ int main(int argc, char** argv)
                 {"--boat-rudder", motion.rudder, -1.f, 1.f, true},
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
+                {"--boat-map-range", viewer.radar.range, Radar::minimum, Radar::maximum, false},
                 {"--boat-distance", viewer.boatCamera.distance, .3f, 3.f, false},
                 {"--boat-height", viewer.boatCamera.height, .1f, 2.f, false},
                 {"--boat-response", viewer.boatCamera.response, 1.f, 16.f, false},
