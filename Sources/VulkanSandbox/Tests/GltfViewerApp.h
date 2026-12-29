@@ -1300,6 +1300,10 @@ namespace Eugenix::Vulkan::Tutorial
                             _draws.draws, stats.visible, stats.shadowDraws, stats.shadowCasters);
                 _reported = true;
             }
+            // Playback has applied this frame's pose and forward() has resolved
+            // camera cuts. Advance the lens even while a debug view is selected.
+            _droplets.updateLens(_scene.groundShading, view.eye.y, vec4(vec3(camera[1]), 1.f / projection[1][1]),
+                                 delta, _cameraCut);
             return prepareDisplay(focalScale * height());
         }
 
@@ -1665,6 +1669,13 @@ namespace Eugenix::Vulkan::Tutorial
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Waterline radius", &shading.waterlineRadius, 0.f, .12f, "%.3f",
                                            ImGuiSliderFlags_AlwaysClamp);
+                        auto& lens = _droplets.settings;
+                        ImGui::SliderFloat("Water exit droplets", &lens.exitDrops, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Lens drainage", &lens.drainSeconds, .25f, 15.f, "%.2f s",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        if (_droplets.drain.age < 1.f)
+                            ImGui::Text("Draining %.2f s", (1.f - _droplets.drain.age) * lens.drainSeconds);
                         ImGui::SliderFloat("Underwater light shafts", &shading.waterShafts, 0.f, 3.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Suspended particles", &shading.particleDensity, 0.f, 1.f, "%.2f",
@@ -2028,13 +2039,13 @@ namespace Eugenix::Vulkan::Tutorial
                     ImGui::SliderFloat("Wetness", &w.wetness, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::SliderFloat("Rain intensity", &w.rain, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                     auto& drops = _droplets.settings;
-                    ImGui::Checkbox("Lens droplets", &drops.enabled);
+                    ImGui::Checkbox("Rain droplets", &drops.enabled);
                     if (drops.enabled)
                     {
                         ImGui::SliderFloat("Drop density", &drops.density, 0.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Refraction", &drops.refraction, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         if (w.rain == 0.f)
-                            ImGui::TextDisabled("Lens droplets require rain.");
+                            ImGui::TextDisabled("Rain droplets require rainfall.");
                     }
                     if (_room && !_openRoof)
                         ImGui::TextDisabled("The ceiling shelters the floor. Try --open-roof.");

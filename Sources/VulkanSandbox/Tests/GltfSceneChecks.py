@@ -306,7 +306,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior",
                                                   "--water-particles", "--water-particle-speed", "--water-shafts",
-                                                  "--waterline-radius"))
+                                                  "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1554,7 +1554,7 @@ def check_water(exe, folder, mode):
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
     def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None, frame=27,
-             underwater=None, resolution=None):
+             underwater=None, resolution=None, meter=None):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
@@ -1563,7 +1563,7 @@ def check_water(exe, folder, mode):
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=frame, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
-                      reflection_counts=counts, updates=updates, underwater=underwater, resolution=resolution,
+                      reflection_counts=counts, updates=updates, underwater=underwater, resolution=resolution, meter=meter,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
                                "--bush-count", "12" if plants else "0", *extra, *args))
 
@@ -1690,7 +1690,7 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline"):
+    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline", "--water-exit"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1698,6 +1698,62 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--water-exit":
+            def route(name, keys):
+                track = folder / f"{name}.cam"
+                track.write_text(f"EugenixCamera 1 84 {len(keys)}\n" + "".join(
+                    f"{time} -.28 {level} 1.15 -83 -6 0 {cut}\n" for time, level, cut in keys))
+                return track
+
+            start = [(0, .13, 1), (.20, .37, 0)]
+            exit_view = route("surface", start + [(3, .37, 0)])
+            repeat = route("twice", start + [(.45, .13, 0), (.7, .37, 0), (3, .37, 0)])
+            cut = route("cut", [(0, .13, 1), (.2, .37, 1), (3, .37, 0)])
+            jitter = route("jitter", [(0, .2499, 1), (.2, .2501, 0), (3, .37, 0)])
+            off = ("--water-exit-drops", "0")
+            on = ("--water-exit-drops", "1")
+            base = (*flat, "--cloud-no-shadows", "--water-particles", "0")
+
+            def pair(name, camera, frame, *args, expected=()):
+                plain = shot(name + "-off", *base, *args, *off, view=camera, frame=frame)
+                drops = shot(name + "-on", *base, *args, *on, view=camera, frame=frame, expected=expected)
+                return delta(plain, drops, name)
+
+            early = pair("fresh", exit_view, 20, expected=("glTF water exit | event 1 | drain 4.00 s",))
+            late = pair("drained", exit_view, 46, "--lens-drain-seconds", ".8")
+            if not 100 < late < early:
+                raise RuntimeError(f"Unexpected water film drainage: {early} -> {late}")
+            if pair("dry", exit_view, 45, "--lens-drain-seconds", ".5"):
+                raise RuntimeError("Water remained after the drainage interval")
+            for name, camera in (("start", pose("land", .37, -6)), ("submerged", pose("lake", .13, -6)),
+                                 ("jump", cut), ("jitter", jitter), ("reentry", repeat)):
+                if pair(name, camera, 27):
+                    raise RuntimeError(f"Unexpected exit droplets: {name}")
+            if pair("again", repeat, 55, expected=("glTF water exit | event 2",)) < 100:
+                raise RuntimeError("A second dip did not rewet the lens")
+            if pair("rain", exit_view, 25, "--rain", "--droplets", "--lens-drain-seconds", ".5") < 100:
+                raise RuntimeError("Rain suppressed the exit film")
+            if pair("rain-dry", exit_view, 45, "--rain", "--droplets", "--lens-drain-seconds", ".5"):
+                raise RuntimeError("The rain field changed after drainage")
+            if pair("preview", exit_view, 24, "--bloom-view") or pair("mask", exit_view, 24, "--underwater-view", "tir"):
+                raise RuntimeError("Exit water contaminated a diagnostic view")
+            automatic = (*base, "--auto-exposure", "--exposure-trace", "--taa")
+            clean, covered = [], []
+            shot("meter", *automatic, *off, view=exit_view, meter=clean)
+            shot("meter-on", *automatic, *on, view=exit_view, meter=covered)
+            if not clean or clean != covered:
+                raise RuntimeError("Water on the lens changed exposure metering")
+            temporal = (*base, *on, "--tsr", "75", "--temporal-hiz", "--csm", "--frames-in-flight")
+            a = shot("single", *temporal, "1", view=exit_view)
+            b = shot("double", *temporal, "2", view=exit_view)
+            if delta(a, b, "slots"):
+                raise RuntimeError("Exit droplets depend on the frame slot")
+            for key, value in (("--water-exit-drops", "-.1"), ("--water-exit-drops", "1.1"),
+                               ("--lens-drain-seconds", "nan"), ("--lens-drain-seconds", ".2"),
+                               ("--lens-drain-seconds", "16")):
+                render(exe, path, "Use 84 " + key, options=(key, value))
+            return
+
         if mode == "--waterline":
             off = ("--waterline-radius", "0")
             on = ("--waterline-radius", ".045")
@@ -3531,7 +3587,7 @@ if __name__ == "__main__":
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
-                           ["--water-particles"], ["--water-shafts"], ["--waterline"]):
+                           ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

@@ -3,6 +3,10 @@
 layout(std140, binding = 0) uniform DropletFrame
 {
     vec4 lens; // Weather time, coverage, refraction, HDR input.
+#ifdef GLTF_DROPLETS
+    vec4 drainage; // Normalized age, amount, exit index, height in port radii.
+    vec4 port;     // World up in camera space, tan(vertical FOV / 2).
+#endif
 };
 layout(binding = 5) uniform sampler2D hdr;
 #ifdef GLTF_DROPLETS
@@ -83,6 +87,74 @@ vec4 rivulet(vec2 p, float time, out float wiped)
     return mergeDrops(drop, mergeDrops(film, pearl));
 }
 
+#ifdef GLTF_DROPLETS
+// One finite event, with a different pattern per immersion. Unlike rain
+// the beads never respawn. Small pinned beads outlast the mobile film.
+vec4 pinnedDrops(vec2 p, float pitch)
+{
+    vec2 grid = p / pitch;
+    vec3 seed = random3(floor(grid) + vec2(drainage.z, pitch));
+    float lifetime = .48 + .52 * seed.x;
+    float remaining = 1.0 - smoothstep(.16, lifetime, drainage.x);
+    float radius = pitch * (.044 + .134 * seed.z * seed.z) * sqrt(remaining);
+    vec2 center = .25 + .50 * seed.xy;
+    center.y += .055 * drainage.x * seed.z;
+    vec4 drop = bead((fract(grid) - center) * pitch, radius, 1.13, .16 * seed.y - .08);
+    drop.w *= remaining * smoothstep(0.0, .18, drainage.y - .8 * seed.y);
+    return drop;
+}
+
+vec4 drainTrack(vec2 p, out float swept)
+{
+    const float pitch = 116.0;
+    float column = floor(p.x / pitch);
+    vec3 seed = random3(vec2(column, drainage.z + 53.0));
+    float t = max(0.0, drainage.x - .10 * seed.x);
+    float head = 40.0 + 630.0 * seed.y + (1600.0 + 1900.0 * seed.z) * t * t;
+    float phase = p.y * .017 + seed.z * 41.0;
+    float x = p.x - (column + .28 + .44 * seed.x) * pitch
+              + 6.0 * sin(phase) + 1.5 * sin(phase * 2.7);
+    float y = head - p.y;
+    float radius = 9.0 + 9.0 * seed.z;
+    float width = radius * (.26 + .08 * sin(phase * 1.9));
+    float strength = smoothstep(0.0, .2, drainage.y - .78 * seed.z);
+    float trail = smoothstep(0.0, 20.0, y) * (1.0 - smoothstep(40.0, 320.0, y));
+    trail *= smoothstep(0.0, 60.0, p.y - (40.0 + 630.0 * seed.y));
+    swept = strength * smoothstep(0.0, 18.0, y) * (1.0 - smoothstep(.5, 1.6, abs(x) / radius)) *
+            smoothstep(0.0, 24.0, p.y - (40.0 + 630.0 * seed.y));
+    vec4 cap = bead(vec2(x, -y), radius, 1.28 + .55 * t, 0.0);
+    vec4 film = vec4(x / width, 0, width, .56 * trail * (1.0 - smoothstep(.25, 1.1, abs(x) / width)));
+    vec4 drop = mergeDrops(cap, film);
+    drop.w *= strength;
+    return drop;
+}
+
+// The sheet first clears at the top. Its receding edge refracts more
+// strongly than the film, then breaks up into streaks and isolated beads.
+vec4 exitWater(vec2 p)
+{
+    float t = drainage.x;
+    float phase = .023 * p.x + 5.0 * drainage.z;
+    float flow = phase + 1.8 * sin(.27 * phase + t * 9.0);
+    float edge = -130.0 + 5550.0 * t + 42.0 * sin(flow) + 14.0 * sin(2.4 * phase);
+    edge += 60.0 * sin(.34 * phase) * smoothstep(0.0, .13, t);
+    float gap = p.y - edge;
+    float sheet = smoothstep(-8.0, 12.0, gap) * (1.0 - smoothstep(.04, .26, t));
+    float rim = 1.0 - smoothstep(0.0, 23.0, abs(gap));
+    vec2 slope = .17 * vec2(sin(flow + .012 * gap), cos(.019 * gap + sin(phase)));
+    slope += rim * vec2(.23 * cos(flow), .52);
+
+    float swept;
+    vec4 track = drainTrack(p, swept);
+    vec4 beads = mergeDrops(pinnedDrops(p, 76.0), pinnedDrops(p + 29.0, 32.0));
+    beads.w *= (1.0 - swept) * (1.0 - sheet);
+    vec4 drop = mergeDrops(track, beads);
+    drop = mergeDrops(drop, vec4(slope, 12.0, .42 * sheet + .41 * rim));
+    drop.w *= sqrt(drainage.y) * smoothstep(0.0, .022, t) * (1.0 - smoothstep(.86, 1.0, t));
+    return drop;
+}
+#endif
+
 vec3 readLens(vec2 st, vec2 pixel)
 {
     st = clamp(st, .5 * pixel, 1.0 - .5 * pixel);
@@ -99,12 +171,28 @@ void main()
 {
     vec2 size = vec2(textureSize(hdr, 0));
     vec2 p = vec2(uv.x, 1.0 - uv.y) * size * (1080.0 / size.y);
-    float wiped;
-    vec4 moving = rivulet(p, lens.x, wiped);
-    vec4 still = mergeDrops(spray(p, 64.0, lens.x), spray(p + 83.0, 23.0, lens.x));
-    still.w *= 1.0 - wiped;
-    vec4 drop = mergeDrops(still, moving);
     color = texelFetch(hdr, ivec2(gl_FragCoord.xy), 0);
+    vec4 drop = vec4(0);
+    if (lens.y > 0.0)
+    {
+        float wiped;
+        vec4 moving = rivulet(p, lens.x, wiped);
+        vec4 still = mergeDrops(spray(p, 64.0, lens.x), spray(p + 83.0, 23.0, lens.x));
+        still.w *= 1.0 - wiped;
+        drop = mergeDrops(still, moving);
+    }
+#ifdef GLTF_DROPLETS
+    if (drainage.x < 1.0)
+        drop = mergeDrops(drop, exitWater(p));
+    if (drainage.w < 1.0)
+    {
+        // Only expose the dry part of a half-submerged lens. Allow room
+        // for the wave crests in lakePortDistance, even with TSR enabled.
+        vec2 ndc = (uv * 2.0 - 1.0) * vec2(size.x / size.y, 1.0) * port.w;
+        float up = dot(normalize(vec3(ndc, -1.0)), port.xyz);
+        drop.w *= smoothstep(.11, .17, drainage.w + .82 * up);
+    }
+#endif
     if (drop.w <= 0.0)
         return;
 

@@ -714,6 +714,24 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--water-exit-drops" || key == "--lens-drain-seconds")
+        {
+            const bool duration = key == "--lens-drain-seconds";
+            const float low = duration ? .25f : 0.f;
+            const float high = duration ? 15.f : 1.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= low && number <= high))
+            {
+                std::cerr << "Use 84 " << key << " " << low << ".." << high << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            (duration ? viewer.droplets.drainSeconds : viewer.droplets.exitDrops) = number;
+            continue;
+        }
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
             key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels" ||
             key == "--water-caustics" || key == "--water-scattering" || key == "--underwater-ior" ||
