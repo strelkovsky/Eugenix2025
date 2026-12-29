@@ -2137,6 +2137,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     }
                                     chartChanged |= ImGui::SliderFloat("Minimum turn radius", &network.turnRadius, 0.f, 2.f,
                                                                        "%.3f U", ImGuiSliderFlags_AlwaysClamp);
+                                    chartChanged |= ImGui::Checkbox("Adaptive pursuit and cross-track correction", &network.pursuit);
                                     if (network.turnRadius > 0.f)
                                     {
                                         const auto& path = _radar.navigation.sailing;
@@ -2144,7 +2145,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                             BoatFairwayCurve::radius(network.turnRadius, _pilot.cruise),
                                                             path.curves, path.rejected, path.peakCurvature);
                                     }
-                                    else
+                                    else if (!network.pursuit)
                                         chartChanged |= ImGui::Checkbox("Curvature-aware turn control", &network.turnControl);
                                     if (network.steers())
                                     {
@@ -2153,6 +2154,10 @@ namespace Eugenix::Vulkan::Tutorial
                                             if (pilot.active())
                                                 ImGui::TextDisabled("Boat %02zu   Cruise %.2f   Limit %.2f   Curvature %.2f",
                                                                     id + 1, pilot.cruise, pilot.turn.speed, pilot.turn.curvature);
+                                            if (pilot.mode == BoatAutopilot::Following && pilot.turn.lookahead > 0.f)
+                                                ImGui::TextDisabled("Lookahead %.3f U   XTE %+.4f U   Correction %+.1f deg",
+                                                                    pilot.turn.lookahead, pilot.turn.lateral,
+                                                                    -glm::degrees(pilot.turn.correction));
                                         };
                                         showPlan(_buoyancy.settings.boat, _pilot);
                                         for (const auto& agent : _traffic.agents)

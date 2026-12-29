@@ -262,17 +262,32 @@ namespace Eugenix::Vulkan::Tutorial
                 return &route;
 
             guide.clear();
+            // Keep a short prefix for cross-track projection, including in
+            // avoidance forecasts. These points are never steering targets.
+            const bool adaptive = turns && network.pursuit;
+            const size_t start = adaptive ? next - std::min<size_t>(next, 8) : next;
+            if (adaptive && !start)
+                guide.add(origin);
+            for (size_t i = start; i < next; ++i)
+                guide.add(bends[i]);
+            const size_t prefix = guide.count;
             for (size_t i = next; i < bends.size() && guide.count < BoatRoute::capacity; ++i)
                 guide.add(bends[i]);
             for (size_t i = route.next; i < route.count && guide.count < BoatRoute::capacity; ++i)
                 guide.add(route.points[i]);
             if (turns)
             {
-                const size_t end = std::min(guide.count, bends.size() - next + 1);
+                guide.pursuit = adaptive;
+                if (adaptive && next >= sailing.first && next < sailing.end)
+                    guide.turnRadius = sailing.minimum;
+                guide.next = prefix;
+                const size_t target = prefix + bends.size() - next;
+                const size_t end = std::min(guide.count, target + 1);
                 const auto at = grid.cell(route.position);
-                guide.preview = 1;
+                guide.preview = prefix + 1;
                 while (guide.preview < end && grid.visible(at, grid.cell(guide.points[guide.preview])))
                     ++guide.preview;
+                guide.terminal = adaptive && guide.preview > target;
             }
             guide.advance(route.boat, route.position, 0.f);
             return &guide;

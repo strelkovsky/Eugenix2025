@@ -114,6 +114,64 @@ int main()
     arc.clear();
     CHECK(arc.preview == 0);
 
+    // A positive XTE is to starboard in the direction of travel.
+    // The projected segment can be behind the next steering target.
+    BoatRoute lane;
+    lane.add({0, .4f});
+    lane.add({0, -.1f});
+    lane.add({0, -.1f});
+    lane.add({0, -.2f});
+    lane.add({0, -1.f});
+    lane.pursuit = true;
+    lane.next = 3;
+    lane.preview = lane.count;
+    const auto pursuit = [&](float offset, float surge)
+    {
+        lane.advance(0, {offset, 0}, 0.f);
+        return BoatTurnPlan::preview(lane, .3f, surge, .45f);
+    };
+    const auto slowPlan = pursuit(0, .1f), fastPlan = pursuit(0, .4f);
+    CHECK(slowPlan.lookahead < fastPlan.lookahead && slowPlan.correction == 0.f);
+    CHECK(std::abs(fastPlan.lookahead + fastPlan.aim.y) < 1e-5f);
+    const auto portPlan = pursuit(-.08f, .4f), starboard = pursuit(.08f, .4f);
+    CHECK(std::abs(starboard.lateral - .08f) < 1e-6f && portPlan.lateral == -starboard.lateral);
+    CHECK(portPlan.correction < 0.f && portPlan.correction == -starboard.correction);
+    CHECK(portPlan.lookahead == starboard.lookahead && portPlan.lookahead < fastPlan.lookahead);
+    CHECK(pursuit(2.f, .2f).correction <= .22f);
+    lane.points[4] = {.4f, -.2f};
+    CHECK(pursuit(0, .4f).lookahead < fastPlan.lookahead);
+    lane.preview = 4;
+    const auto clipped = pursuit(0, .4f);
+    CHECK(clipped.lookahead == fastPlan.lookahead && clipped.aim == lane.points[3]);
+
+    // A visible side exit needs an earlier approach. The same geometry
+    // inside a longer itinerary is still an ordinary corner.
+    lane.preview = lane.count;
+    lane.points[4] = {.14f, -.2f};
+    const auto middle = pursuit(.04f, .2f);
+    lane.terminal = true;
+    const auto exitPlan = pursuit(.04f, .2f);
+    CHECK(middle.correction > 0.f && exitPlan.correction == 0.f);
+    CHECK(exitPlan.lookahead > middle.lookahead && exitPlan.aim == lane.points[4]);
+
+    lane.points[4] = {0, -1.f};
+    lane.preview = lane.count;
+    lane.turnRadius = .35f;
+    for (float sign : {-1.f, 1.f})
+    {
+        lane.advance(0, {sign * .12f, 0}, 0.f);
+        for (float gear : {-1.f, 1.f})
+        {
+            BoatAutopilot tracking;
+            tracking.engage(0);
+            const auto helm = tracking.step(lane, {gear, 0}, {}, {}, 0.f, 1.8f, .5f, .08f, .01f);
+            CHECK(gear * helm.x > 0.f && gear * sign * helm.y < 0.f);
+            CHECK(std::abs(helm.y) * Hulls::Drive::steering <= 1.f / lane.turnRadius);
+        }
+    }
+    lane.clear();
+    CHECK(!lane.pursuit && !lane.terminal && lane.turnRadius == 0.f && lane.preview == 0);
+
     // A lateral first sample on the opposite lane must not force a
     // forward U-turn when the visible return leg runs astern.
     arc.add({.14f, .03f});

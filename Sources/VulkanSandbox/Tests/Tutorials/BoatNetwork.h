@@ -61,9 +61,9 @@ namespace Eugenix::Vulkan::Tutorial
             }
         };
 
-        bool enabled{}, turnControl{};
+        bool enabled{}, turnControl{}, pursuit{};
         float turnRadius{};
-        bool steers() const { return turnControl || turnRadius > 0.f; }
+        bool steers() const { return pursuit || turnControl || turnRadius > 0.f; }
         std::vector<Link> links;
 
         void demo()

@@ -752,7 +752,7 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--boat-avoidance" || key == "--boat-colregs" || key == "--boat-turn-control" ||
-            key == "--boat-debug")
+            key == "--boat-debug" || key == "--boat-pursuit")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
             {
@@ -761,6 +761,8 @@ int main(int argc, char** argv)
             }
             if (key == "--boat-debug")
                 TestRunner::viewer.navigationDebug = value == "on";
+            else if (key == "--boat-pursuit")
+                TestRunner::viewer.traffic.network.pursuit = value == "on";
             else if (key == "--boat-turn-control")
                 TestRunner::viewer.traffic.network.turnControl = value == "on";
             else if (key == "--boat-colregs")

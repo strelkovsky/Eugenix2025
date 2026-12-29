@@ -1648,14 +1648,14 @@ def check_boat_reservations(exe, folder, scenario):
                 any(int(count) < 1 or int(retries) for count, retries in laps)):
             raise RuntimeError("AI traffic did not complete its first round trip")
 
-    if scenario == "--boat-debug":
-        def capture(name, seconds, *options):
+    if scenario in ("--boat-debug", "--boat-pursuit"):
+        def capture(name, seconds, *options, flow="0,0"):
             return instrument_shot(exe, boats, name, "--boat-network", "intersection",
                                    "--boat-reservations", "shared", "--boat-turn-radius", ".30",
                                    "--boat-waypoint", "1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27",
                                    "--boat-ai-waypoint", "3,-1.27,-.07", "--boat-ai-waypoint", "4,-.07,1.27",
                                    "--boat-autopilot", "--boat-colregs", "on", "--boat-cruise", ".3",
-                                   "--boat-ai-speed", ".3", "--boat-draft", ".28", "--water-current", "0,0",
+                                   "--boat-ai-speed", ".3", "--boat-draft", ".28", "--water-current", flow,
                                    "--boat-side-drag", "8", "--water-drag", "1.65", *options,
                                    rate=20, seconds=seconds)
 
@@ -1667,6 +1667,42 @@ def check_boat_reservations(exe, folder, scenario):
             if sorted(rows) != [1, 2, 3, 4]:
                 raise RuntimeError(f"Missing trajectory data: {rows}")
             return rows
+
+        if scenario == "--boat-pursuit":
+            def measure(mode, flow):
+                _, log = capture(f"pursuit-{mode}-{flow}", 12, "--boat-debug", "on", "--no-ui",
+                                 "--boat-pursuit", mode, flow=flow)
+                if ("glTF autopilot | ARRIVED" not in log or "| overlaps 0" not in log or
+                        "glTF collisions | impacts 0 " not in log or "| uncoordinated 0" not in log):
+                    raise RuntimeError(f"Unfinished or unsafe pursuit run: {mode}, {flow}")
+                data = re.findall(r"glTF pursuit \| hull (\d+) \| steps (\d+) \| lookMin ([.\d]+) "
+                                  r"\| lookMax ([.\d]+) \| peakXTE ([.\d]+)", log)
+                if mode == "on":
+                    if (sorted(int(row[0]) for row in data) != [1, 2, 3, 4] or
+                            any(int(n) < 10 or not .22 <= float(lo) < float(hi) <= .65 or float(xte) <= 0
+                                for _, n, lo, hi, xte in data)):
+                        raise RuntimeError(f"Missing adaptive steering on fleet: {data}")
+                elif data:
+                    raise RuntimeError("Pursuit still active when disabled")
+                first = traces(log)[1]
+                print("Pursuit", mode, flow, first, flush=True)
+                return first
+
+            for current in ("0,0", ".015,0"):
+                before = measure("off", current)
+                after = measure("on", current)
+                if not (after["plan"] == before["plan"] == 1 and after["planned"] == before["planned"] and
+                        after["samples"] > 45 and 0 < after["rms"] < before["rms"] * .9 and
+                        after["max"] < before["max"]):
+                    raise RuntimeError(f"No tracking improvement at current {current}")
+                if current == "0,0" and after["tightest"] < after["limit"]:
+                    raise RuntimeError("Excessive curvature on the first calm-water turn")
+
+            log, _ = run("pursuit-return", 38, mode="shared", turns=True,
+                         control=("--boat-turn-radius", ".30", "--boat-pursuit", "on"))
+            check_round_trip(log)
+            render(exe, boats, "Use 84 --boat-pursuit", options=("--boat-pursuit", "maybe"))
+            return
 
         baseline, plain = capture("plain", 3)
         overlay, debug = capture("debug", 3, "--boat-debug", "on")
@@ -4928,7 +4964,7 @@ if __name__ == "__main__":
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
-                           ["--boat-radius"], ["--boat-debug"]):
+                           ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"]):
             check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:

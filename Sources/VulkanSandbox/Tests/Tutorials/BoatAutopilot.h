@@ -19,13 +19,17 @@ namespace Eugenix::Vulkan::Tutorial
         size_t cursor{};
         bool aligning{};
         BoatTurnPlan turn{};
-        unsigned limited{};
+        unsigned limited{}, tracking{};
+        float shortest = std::numeric_limits<float>::max(), longest{}, peakError{};
         float lowest = std::numeric_limits<float>::max();
 
         void reportTurns(size_t hull) const
         {
             std::printf("glTF turns | hull %zu | limited %u | minimum %.4f | cruise %.4f\n",
                         hull + 1, limited, limited ? lowest : cruise, cruise);
+            if (tracking)
+                std::printf("glTF pursuit | hull %zu | steps %u | lookMin %.5f | lookMax %.5f | peakXTE %.5f\n",
+                            hull + 1, tracking, shortest, longest, peakError);
         }
 
         bool astern() const { return reverse; }
@@ -156,8 +160,21 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 // Pure pursuit. The rudder acts on signed through-water
                 // speed, so its sign must reverse when travelling astern.
-                const float curve = 2.f * std::sin(std::clamp(angle, -1.57f, 1.57f)) / std::max(chord, .14f);
-                const float rudder = std::clamp(gear * curve / Hulls::Drive::steering, -1.f, 1.f);
+                if (turn.lookahead > 0.f)
+                {
+                    ++tracking;
+                    shortest = std::min(shortest, turn.lookahead);
+                    longest = std::max(longest, turn.lookahead);
+                    peakError = std::max(peakError, std::abs(turn.lateral));
+                    turn.correction *= glm::smoothstep(.08f, .22f, chord);
+                }
+                const float heading = angle - turn.correction;
+                const float curve = 2.f * std::sin(std::clamp(heading, -1.57f, 1.57f)) / std::max(chord, .14f);
+                // Reserve 5% for yaw lag on radius-constrained fairways.
+                // This limits nominal curvature through water, not drift.
+                const float limit = route.turnRadius > 0.f
+                                      ? std::min(1.f, .95f / (route.turnRadius * Hulls::Drive::steering)) : 1.f;
+                const float rudder = std::clamp(gear * curve / Hulls::Drive::steering, -limit, limit);
                 const float target = std::min(fullSpeed, glm::length(desired));
                 return {throttle(gear * target, surge, drag, fullSpeed), rudder};
             }
