@@ -793,6 +793,7 @@ int main(int argc, char** argv)
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
                 {"--boat-map-range", viewer.radar.range, Radar::minimum, Radar::maximum, false},
+                {"--boat-arrival", viewer.radar.arrival, .02f, .5f, false},
                 {"--boat-distance", viewer.boatCamera.distance, .3f, 3.f, false},
                 {"--boat-height", viewer.boatCamera.height, .1f, 2.f, false},
                 {"--boat-response", viewer.boatCamera.response, 1.f, 16.f, false},
@@ -819,7 +820,7 @@ int main(int argc, char** argv)
                 continue;
             }
         }
-        if (key == "--water-impact" || key == "--water-current")
+        if (key == "--water-impact" || key == "--water-current" || key == "--boat-waypoint")
         {
             const auto parse = [](std::string_view text, float& number)
             {
@@ -837,7 +838,20 @@ int main(int argc, char** argv)
             }
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
-            if (key == "--water-current")
+            if (key == "--boat-waypoint")
+            {
+                using namespace Eugenix::Vulkan::Tutorial;
+                if (viewer.radar.waypoints.size() >= BoatRoute::capacity)
+                {
+                    std::cerr << "Use at most " << BoatRoute::capacity << " waypoints.\n";
+                    return 2;
+                }
+                viewer.radar.waypoints.push_back(point);
+                viewer.buoyancy.enabled = true;
+                if (viewer.boatHud == BoatDashboard::Auto)
+                    viewer.boatHud = BoatDashboard::On;
+            }
+            else if (key == "--water-current")
                 viewer.current = point;
             else
                 viewer.waterImpact = point;

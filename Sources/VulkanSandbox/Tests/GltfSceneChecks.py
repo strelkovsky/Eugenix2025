@@ -1596,6 +1596,76 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_route(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "boats.glb"
+    boats.write_bytes(fleet())
+
+    def shot(name, points, *args, **kwargs):
+        options = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        image, log = instrument_shot(exe, boats, name, *options, *args, **kwargs)
+        line = re.search(r"glTF route (\| points .*)", log)
+        if not line:
+            raise RuntimeError(f"No route telemetry for {name}: {log[-1200:]}")
+        print(name, line[1], flush=True)
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", line[1])}
+        values["z"] = float(re.search(r"position [-.\d]+ ([-.\d]+)", line[1])[1])
+        values["notice"] = line[1].split("notice ")[1].strip()
+        return image, values
+
+    plan = [(.7, -.85), (1.1, -.55)]
+    still, start = shot("start", plan)
+    x, z = start["position"], start["z"]
+    distance = math.hypot(.7 - x, -.85 - z)
+    bearing = math.degrees(math.atan2(.7 - x, .85 + z)) % 360
+    if (start["points"] != 2 or start["reached"] or start["leg"] or abs(distance - start["distance"]) > .0001 or
+            abs(distance + .5 - start["total"]) > .0001 or abs(bearing - start["bearing"]) > .001):
+        raise RuntimeError("Incorrect bearing or remaining route length")
+    plain, _ = instrument_shot(exe, boats, "plain")
+    diff = difference(exe, still, plain, folder / "route-diff.png", 0, 15)
+    if diff["changed"] < 1000 or not diff["bounds"] or diff["bounds"][2] > diff["width"] * .25:
+        raise RuntimeError(f"Expected guidance on the chart only: {diff}")
+
+    advance = [(x, z - .12), (x, z - .22), (x, z - 1.1)]
+    for rate in (30, 60, 120):
+        _, run = shot(f"run-{rate}", advance, "--boat-throttle", ".8", "--boat-arrival", ".035", rate=rate)
+        if run["reached"] != 2 or abs(run["distance"] - (run["z"] - z + 1.1)) > .0001:
+            raise RuntimeError("Waypoint progression depends on frame rate")
+    _, complete = shot("finish", advance[:2], "--boat-throttle", ".8", "--no-ui")
+    if complete["reached"] != 2 or complete["total"] or complete["distance"]:
+        raise RuntimeError("Route should finish even without the HUD")
+    _, hidden = shot("hidden", advance, "--boat-throttle", ".8", "--boat-map", "off")
+    if hidden["reached"] != 2:
+        raise RuntimeError("Map visibility affected navigation")
+    _, rejected = shot("outside", [plan[0], (100, 100)])
+    if rejected["points"] or rejected["notice"] != "NO DEPTH DATA":
+        raise RuntimeError("Partially accepted an invalid route")
+    _, grounded = shot("shoal", plan, level=".01")
+    if grounded["points"] or grounded["notice"] != "TOO SHALLOW":
+        raise RuntimeError("Accepted a waypoint above the keel")
+
+    # Both endpoints are in deep water, but a narrow shoal crosses the active leg.
+    ridge = terrain_image(folder, "ridge", 2, 17, [0] * 10 + [255, 255] + [0] * 22)
+    _, blocked = shot("ridge-leg", [(x, -1.3)], "--heightmap", ridge, height="1")
+    if blocked["points"] != 1 or blocked["leg"] != 1:
+        raise RuntimeError("Missed shoal between two navigable points")
+    turn = ("--boat-throttle", ".8", "--boat-rudder", "-.75", "--boat-map-range", ".5")
+    head, h = shot("head", plan, *turn)
+    north, n = shot("north", plan, *turn, "--boat-map", "north", "--boat-orbit", "90")
+    if h != n or h["distance"] <= .5:
+        raise RuntimeError("Map orientation, zoom or camera changed an off-screen destination")
+    temporal = (*turn, "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+    one, _ = shot("one", plan, *temporal, "1")
+    two, _ = shot("two", plan, *temporal, "2")
+    if difference(exe, one, two, folder / "slots.png", 0, 15)["changed"]:
+        raise RuntimeError("Route depends on frame slot")
+    for option, value in (("--boat-waypoint", "nan,0"), ("--boat-waypoint", "1"), ("--boat-arrival", "0"),
+                          ("--boat-arrival", ".6")):
+        render(exe, boats, "Use 84 " + option, options=(option, value))
+    render(exe, boats, "Use at most 32 waypoints", options=("--boat-waypoint", "0,0") * 33)
+
+
 def check_boat_radar(exe, folder):
     from GltfBoats import fleet
 
@@ -4228,6 +4298,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-route"]:
+            check_boat_route(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-radar"]:
             check_boat_radar(exe, folder)

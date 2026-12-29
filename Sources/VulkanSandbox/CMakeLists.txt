@@ -296,6 +296,11 @@ if(BUILD_TESTING)
     target_include_directories(PropellerWashChecks PRIVATE ${deps}/glm)
     add_test(NAME PropellerWash COMMAND PropellerWashChecks)
 
+    add_executable(BoatRouteChecks Tests/BoatRouteChecks.cpp)
+    target_compile_features(BoatRouteChecks PRIVATE cxx_std_23)
+    target_include_directories(BoatRouteChecks PRIVATE ${deps}/glm)
+    add_test(NAME BoatRoute COMMAND BoatRouteChecks)
+
     add_executable(HullCollisionChecks Tests/HullCollisionChecks.cpp)
     target_compile_features(HullCollisionChecks PRIVATE cxx_std_23)
     target_include_directories(HullCollisionChecks PRIVATE ${deps}/glm)
@@ -1538,6 +1543,12 @@ if(BUILD_TESTING)
             add_test(NAME GltfBoatRadar COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --boat-radar)
             set_tests_properties(GltfBoatRadar PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
+            add_test(NAME GltfBoatRoute COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --boat-route)
+            set_tests_properties(GltfBoatRoute PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 

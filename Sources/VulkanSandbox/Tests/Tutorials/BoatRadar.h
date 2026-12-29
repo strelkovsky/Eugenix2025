@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BoatDashboard.h"
+#include "BoatRoute.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -13,8 +14,11 @@ namespace Eugenix::Vulkan::Tutorial
             bool visible = true;
             bool northUp{};
             float range = 2.f;
+            float arrival = .08f;
+            std::vector<vec2> waypoints;
             static constexpr float minimum = .5f, maximum = 6.f;
         } settings;
+        bool clicked{};
 
         void shortcuts()
         {
@@ -22,6 +26,10 @@ namespace Eugenix::Vulkan::Tutorial
                 settings.visible = !settings.visible;
             if (!settings.visible)
                 return;
+            if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false))
+                route.undo();
+            if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+                route.clear();
             if (ImGui::IsKeyPressed(ImGuiKey_N, false))
                 settings.northUp = !settings.northUp;
             if (ImGui::IsKeyPressed(ImGuiKey_Equal) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd))
@@ -40,11 +48,22 @@ namespace Eugenix::Vulkan::Tutorial
                 ImGui::SliderFloat("Radar range", &settings.range, Settings::minimum, Settings::maximum,
                                    "%.2f U", ImGuiSliderFlags_AlwaysClamp);
                 ImGui::TextDisabled("+/- zoom   Sand: shore   Amber: draft limit");
+                ImGui::TextDisabled("Click map to append   Shift+click to replace");
+                ImGui::SliderFloat("Arrival radius", &settings.arrival, .02f, .5f, "%.2f U", ImGuiSliderFlags_AlwaysClamp);
+                if (ImGui::Button("Undo (Backspace)"))
+                    route.undo();
+                ImGui::SameLine();
+                if (ImGui::Button("Clear route (Del)"))
+                    route.clear();
             }
         }
 
         void report() const
         {
+            if (route.count || notice > 0.f)
+                std::printf("glTF route | points %zu | reached %zu | distance %.5f | total %.5f | bearing %.4f | "
+                            "leg %d | position %.5f %.5f | notice %s\n", route.count, route.next, route.distance,
+                            route.remaining, bearing, int(leg), route.position.x, route.position.y, notice > 0.f ? message : "-");
             if (active)
                 std::printf("glTF radar | north %d | range %.4f | contacts %u | nearest %.5f | "
                             "bow %.5f %.5f | track %.5f %.5f | depth %.5f | shore %zu | limit %zu | "
@@ -52,15 +71,32 @@ namespace Eugenix::Vulkan::Tutorial
                             bow.x, bow.y, track.x, track.y, depth, shore.size(), limit.size(), unknown, charts);
         }
 
-        void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud, bool show)
+        void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud, bool show, float dt)
         {
-            const auto size = ImGui::GetIO().DisplaySize;
-            active = show && settings.visible && hud.boat >= 0 && size.x > 0.f && size.y > 0.f;
-            if (!active)
+            clicked = active = false;
+            notice = std::max(0.f, notice - dt);
+            if (hud.boat < 0)
+            {
+                route.boat = -1;
                 return;
+            }
 
             const auto& hull = motion.bodies[hud.boat];
             const auto box = hull.footprint();
+            for (const auto& p : settings.waypoints)
+                if (!addPoint(scene, p, hull.keel, false))
+                {
+                    std::printf("glTF route rejected | waypoint %zu | %s\n", route.count + 1, message);
+                    route.clear();
+                    break;
+                }
+            settings.waypoints.clear();
+            navigate(scene, hud.boat, box.center, hull.keel);
+
+            const auto size = ImGui::GetIO().DisplaySize;
+            active = show && settings.visible && size.x > 0.f && size.y > 0.f;
+            if (!active)
+                return;
             const float level = scene.groundShading.water.x;
             const auto bed = scene.lakeBed(box.center);
             depth = bed ? std::max(0.f, level - *bed) : -1.f;
@@ -97,8 +133,49 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr ImU32 grid = IM_COL32(193, 236, 249, 114);
             constexpr float radius = 101.f;
             const float unit = radius / settings.range;
-            const auto project = [&](vec2 world) { return rotate(world - box.center) * unit; };
+            const BoatRoute::Map map{box.center, right, down, unit};
+            const auto project = [&](vec2 world) { return map.project(world); };
             const auto pixel = [&](vec2 v) { return point(v.x, v.y); };
+
+            const auto& io = ImGui::GetIO();
+            const float header = route.count || notice > 0.f ? -198.f : -146.f;
+            if (!io.WantCaptureMouse && ImGui::IsMouseClicked(0) &&
+                ImGui::IsMouseHoveringRect(point(-124, header), point(124, 146), false))
+            {
+                clicked = true;
+                const vec2 mouse = vec2(io.MousePos.x - cx, io.MousePos.y - cy) / scale;
+                if (std::abs(mouse.x) <= 114.f && std::abs(mouse.y) <= 114.f &&
+                    addPoint(scene, map.unproject(mouse), hull.keel, io.KeyShift))
+                    navigate(scene, hud.boat, box.center, hull.keel);
+            }
+
+            if (route.count || notice > 0.f)
+            {
+                constexpr ImU32 pink = IM_COL32(255, 148, 212, 255);
+                canvas.AddRectFilled(point(-124, -198), point(124, -150), ink, 10.f * scale);
+                char caption[64];
+                if (notice > 0.f)
+                {
+                    label(0, -184, amber, message);
+                    label(0, -165, white, "Point not added");
+                }
+                else if (route.pending())
+                {
+                    std::snprintf(caption, sizeof(caption), "WP %02u/%02u   BRG %03d   %.2f U", unsigned(route.next + 1),
+                                  unsigned(route.count), int(std::round(bearing)) % 360, route.distance);
+                    label(0, -184, pink, caption);
+                    const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
+                    if (leg != Clear)
+                        std::snprintf(caption, sizeof(caption), "%s    LEFT %.2f U",
+                                      leg == Unknown ? "NO DATA" : "SHOAL", route.remaining);
+                    else
+                        std::snprintf(caption, sizeof(caption), "%s %03d    LEFT %.2f U",
+                                      turn < 0 ? "PORT" : turn > 0 ? "STBD" : "AHEAD", std::abs(turn), route.remaining);
+                    label(0, -165, leg == Clear ? white : amber, caption);
+                }
+                else
+                    label(0, -174, cyan, "ROUTE COMPLETE");
+            }
 
             canvas.AddRectFilled(point(-124, -146), point(124, 146), ink, 15.f * scale);
             label(-70, -129, cyan, settings.northUp ? "NORTH UP" : "HEAD UP");
@@ -152,6 +229,7 @@ namespace Eugenix::Vulkan::Tutorial
                     canvas.AddLine(pixel(track * (14.f + 10.f * i)), pixel(track * (19.f + 10.f * i)), amber, 2.f * scale);
                 canvas.AddCircleFilled(pixel(track * 75.f), 3.f * scale, amber);
             }
+            drawRoute(canvas, map, scale, pixel, label);
             const auto marker = [&](vec2 p, vec2 direction, ImU32 color, float r)
             {
                 const vec2 side = Hulls::perpendicular(direction);
@@ -196,6 +274,103 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        BoatRoute route;
+        const char* message{};
+        float notice{};
+        float bearing{};
+        enum Water { Clear, Shoal, Unknown } leg = Clear;
+
+        static Water checkDepth(const InstancedScene& scene, vec2 p, float keel)
+        {
+            const auto bed = scene.lakeBed(p);
+            if (!bed)
+                return Unknown;
+            return *bed >= keel ? Shoal : Clear;
+        }
+
+        bool addPoint(const InstancedScene& scene, vec2 p, float keel, bool replace)
+        {
+            const auto status = checkDepth(scene, p, keel);
+            if (status == Clear && route.add(p, replace))
+            {
+                notice = 0.f;
+                return true;
+            }
+            message = status == Unknown ? "NO DEPTH DATA" : status == Shoal ? "TOO SHALLOW" : "ROUTE FULL";
+            notice = 2.f;
+            return false;
+        }
+
+        void navigate(const InstancedScene& scene, int boat, vec2 center, float keel)
+        {
+            route.advance(boat, center, settings.arrival);
+            bearing = 0.f;
+            leg = Clear;
+            if (!route.pending())
+                return;
+            const vec2 destination = route.points[route.next];
+            bearing = BoatDashboard::bearing(destination - center);
+            // Advisory centreline only. Keep the physics solver authoritative.
+            const int steps = std::clamp(int(std::ceil(route.distance * HeightField::scale)), 1, 256);
+            for (int i = 0; i <= steps; ++i)
+            {
+                const auto p = mix(center, destination, float(i) / float(steps));
+                leg = checkDepth(scene, p, keel);
+                if (leg != Clear)
+                    break;
+            }
+        }
+
+        template <class Pixel, class Label>
+        void drawRoute(ImDrawList& canvas, const BoatRoute::Map& map, float scale, Pixel pixel, Label label) const
+        {
+            if (!route.pending())
+                return;
+            constexpr ImU32 ink = IM_COL32(12, 16, 33, 244);
+            constexpr ImU32 next = IM_COL32(255, 126, 201, 255);
+            constexpr ImU32 future = IM_COL32(229, 208, 255, 255);
+            const auto color = leg == Clear ? next : IM_COL32(255, 129, 80, 255);
+            vec2 start(0.f);
+            for (size_t i = route.next; i < route.count; ++i)
+            {
+                const auto end = map.project(route.points[i]);
+                canvas.AddLine(pixel(start), pixel(end), ink, 4.f * scale);
+                canvas.AddLine(pixel(start), pixel(end), i == route.next ? color : future, 2.f * scale);
+                start = end;
+            }
+            for (size_t i = route.count; i-- > route.next;)
+            {
+                const auto p = map.project(route.points[i]);
+                if (std::max(std::abs(p.x), std::abs(p.y)) > 104.f)
+                {
+                    if (i == route.next)
+                    {
+                        const vec2 axis = normalize(p), side = Hulls::perpendicular(axis);
+                        const vec2 tip = axis * 99.f;
+                        canvas.AddTriangleFilled(pixel(tip), pixel(tip - axis * 14.f + side * 7.f),
+                                                 pixel(tip - axis * 14.f - side * 7.f), color);
+                    }
+                    continue;
+                }
+                const bool current = i == route.next;
+                if (current)
+                    canvas.AddCircle(pixel(p), settings.arrival * map.pixelsPerUnit * scale, color, 48, scale);
+                // Keep the true centre of the arrival circle fixed when the
+                // boat would otherwise obscure the waypoint number.
+                vec2 badge = p;
+                if (length(p) < 24.f)
+                {
+                    badge = length(p) > .001f ? normalize(p) * 24.f : vec2(0.f, -24.f);
+                    canvas.AddLine(pixel(p), pixel(badge), current ? color : future, 2.f * scale);
+                }
+                canvas.AddCircleFilled(pixel(badge), 10.f * scale, ink);
+                canvas.AddCircleFilled(pixel(badge), 9.f * scale, current ? color : future);
+                char number[8];
+                std::snprintf(number, sizeof(number), "%u", unsigned(i + 1));
+                label(badge.x, badge.y, ink, number);
+            }
+        }
+
         // Half-width 1.8 radii covers the rotated square (114/101 * sqrt(2))
         // plus up to 0.125 radii of motion from the snapped chart centre.
         static constexpr int cells = 90, stride = cells + 1;

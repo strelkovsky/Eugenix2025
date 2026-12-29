@@ -1153,7 +1153,7 @@ namespace Eugenix::Vulkan::Tutorial
             const bool showHud = _ui.visible && _dashboard.enabled(_buoyancy.settings);
             if (showHud)
                 _dashboard.draw();
-            _radar.draw(_scene, _buoyancy, _dashboard, showHud);
+            _radar.draw(_scene, _buoyancy, _dashboard, showHud, delta);
             return {};
         }
 
@@ -1170,7 +1170,7 @@ namespace Eugenix::Vulkan::Tutorial
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
             const auto& io = ImGui::GetIO();
             const auto water = _scene.groundShading.water;
-            if (water.y > 0.f && !io.WantCaptureMouse && ImGui::IsMouseClicked(0) &&
+            if (water.y > 0.f && !_radar.clicked && !io.WantCaptureMouse && ImGui::IsMouseClicked(0) &&
                 io.DisplaySize.x > 0.f && io.DisplaySize.y > 0.f)
             {
                 // Pick against the stable water plane, independent of TSR and jitter.
