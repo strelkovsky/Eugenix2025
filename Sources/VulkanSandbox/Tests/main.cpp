@@ -714,6 +714,41 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--water-impact")
+        {
+            const auto parse = [](std::string_view text, float& number)
+            {
+                const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
+                return error == std::errc{} && end == text.data() + text.size() && std::isfinite(number);
+            };
+            const auto split = value.find(',');
+            glm::vec2 point{};
+            if (!test || test->key != "84" || split == std::string_view::npos ||
+                !parse(value.substr(0, split), point.x) || !parse(value.substr(split + 1), point.y))
+            {
+                std::cerr << "Use 84 --water-impact X,Z.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.waterImpact = point;
+            continue;
+        }
+        if (key == "--water-ripples" || key == "--water-splashes")
+        {
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= 0.f && number <= 2.f))
+            {
+                std::cerr << "Use 84 " << key << " 0..2.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            (key == "--water-ripples" ? viewer.ripples : viewer.splashes) = number;
+            continue;
+        }
         if (key == "--water-exit-drops" || key == "--lens-drain-seconds")
         {
             const bool duration = key == "--lens-drain-seconds";

@@ -28,7 +28,7 @@ void applyWeather(Params& p, bool capture) const
 Pass<Params> streaks{{"BistroRain.vert", "BistroGltfRain.frag"}};
 
 Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* lighting,
-                     TemporalAA* taa, Texture* motion, Params p, vec2 matter)
+                     TemporalAA* taa, Texture* motion, Params p, vec2 matter, bool splash)
 {
     const auto size = app.result->extent;
     Inputs grains{};
@@ -37,6 +37,15 @@ Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture*
         app.sampleTogether({depth, lighting});
         grains.textures = {depth, depth, lighting};
         EX_ASSIGN(grains.constants, app.writeUniforms(&p, sizeof(p)));
+    }
+
+    Inputs spray{};
+    if (splash)
+    {
+        Params frame = p;
+        frame.settings.w = float(taa != nullptr);
+        EX_ASSIGN(spray.constants, app.writeUniforms(&frame, sizeof(frame)));
+        spray.textures[1] = taa ? motion : lighting;
     }
 
     if (taa)
@@ -74,6 +83,19 @@ Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture*
     Result<> drawn{};
     if (taa && matter.x > 0.f)
         drawn = drawWaterParticles(app, grains, matter, size, taa->targets.jitter);
+    if (drawn && splash)
+    {
+        // Newest first. Older rings can persist long after every drop landed.
+        uint32_t active = 0;
+        while (active < uint32_t(p.waterResponse.x) && p.impacts[active].z < .68f)
+            ++active;
+        Program program{"BistroSplash.vert", "BistroSplash.frag"};
+        program.blend = Blend::Premultiplied;
+        program.depthWrite = false;
+        Push push{};
+        push.color = vec4(1.f / size.width, 1.f / size.height, taa ? taa->targets.jitter : vec2(0.f));
+        drawn = app.draw(program, spray, push, 6, 128 * active);
+    }
     if (drawn && atlas)
     {
         p.settings = {float(size.width), float(size.height), .22f, float(taa != nullptr)};

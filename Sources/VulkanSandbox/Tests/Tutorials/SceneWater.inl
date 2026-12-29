@@ -1,3 +1,130 @@
+// Sample the same detailed page as the water mesh. The distant horizon
+// has no resident collision data and must not accept screen-space clicks.
+static bool lakeAt(const InstancedScene& scene, vec2 xz, float level)
+{
+    for (const auto& page : scene.pages)
+    {
+        const auto origin = scene.graph[page.node].world[3];
+        const vec2 local = xz - vec2(origin.x, origin.z);
+        if (page.field && glm::all(glm::lessThanEqual(abs(local), vec2(HeightField::extent))))
+            return origin.y + page.field->sample(local).x < level;
+    }
+    return false;
+}
+
+static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool cut, bool composite)
+{
+    auto& water = scene.interaction;
+    const bool enabled = composite && !scene.showGroundLod && p.ground.x != 3.f &&
+                         p.climate.w != 2.f && p.settings.w == 0.f &&
+                         scene.groundShading.underwaterView != HeightField::Shading::UnderwaterTIR &&
+                         (water.ripples > 0.f || water.splashes > 0.f);
+    if (cut || !enabled)
+    {
+        water.count = 0;
+        water.camera = {};
+        for (auto& object : water.objects)
+            object.valid = false;
+    }
+    if (!enabled)
+    {
+        water.click.reset();
+        return;
+    }
+
+    for (uint32_t i = 0; i < water.count; ++i)
+        water.hits[i].z += dt;
+    while (water.count && water.hits[water.count - 1].z >= 2.6f)
+        --water.count;
+
+    const float level = p.water.x;
+    const auto emit = [&](vec2 xz, float power, uint32_t& counter)
+    {
+        if (!lakeAt(scene, xz, level))
+        {
+            ++water.rejected;
+            return;
+        }
+        // Adjacent submeshes can hit the same spot in a single frame.
+        for (uint32_t i = 0; i < water.count && water.hits[i].z < .055f; ++i)
+        {
+            auto& hit = water.hits[i];
+            if (length(vec2(hit) - xz) < .07f)
+            {
+                hit.w = std::max(hit.w, power);
+                return;
+            }
+        }
+        water.count = std::min(water.count + 1, uint32_t(water.hits.size()));
+        std::move_backward(water.hits.begin(), water.hits.begin() + water.count - 1, water.hits.begin() + water.count);
+        water.hits[0] = vec4(xz, 0.f, power);
+        ++counter;
+    };
+
+    // Sweep the vertical interval of each transformed mesh, including a
+    // complete crossing between frames. Distance-based spacing keeps a
+    // slow horizontal wake independent of frame rate.
+    const auto trace = [&](InstancedScene::WaterInteraction::Contact& track, vec3 point, float half)
+    {
+        const vec2 xz(point.x, point.z);
+        if (!track.valid)
+            track.last = xz;
+        else
+        {
+            const float a = track.previous.y - level;
+            const float b = point.y - level;
+            const bool down = a > track.halfHeight && b <= half;
+            const bool up = a < -track.halfHeight && b >= -half;
+            if (down || up)
+            {
+                const float from = down ? a - track.halfHeight : a + track.halfHeight;
+                const float to = down ? b - half : b + half;
+                const vec3 contact = mix(track.previous, point, from / (from - to));
+                track.last = vec2(contact.x, contact.z);
+                const float speed = std::abs(from - to) / std::max(dt, .001f);
+                emit(track.last, std::clamp(.24f + .7f * speed, .24f, 1.5f), water.crossings);
+            }
+            else if (std::abs(b) > half)
+                track.last = xz;
+            else if (length(xz - track.last) >= .12f)
+            {
+                emit(xz, .33f, water.strokes);
+                track.last = xz;
+            }
+        }
+        track.previous = point;
+        track.halfHeight = half;
+        track.valid = true;
+    };
+    trace(water.camera, p.eye, .012f);
+    for (size_t i = 0; i < water.objects.size(); ++i)
+    {
+        const auto& object = scene.objects[i];
+        const auto& node = scene.graph[object.node];
+        if (!node.worldVisible)
+        {
+            water.objects[i].valid = false;
+            continue;
+        }
+        const auto& box = scene.ranges[object.mesh].bounds;
+        const vec3 center = vec3(node.world * vec4(box.center, 1.f));
+        const float half = Math::Frustum::ProjectedRadius(box, vec3(transpose(node.world)[1]));
+        trace(water.objects[i], center, half);
+    }
+    if (water.scripted && p.water.w >= .5f)
+    {
+        emit(*water.scripted, 1.f, water.clicks);
+        water.scripted.reset();
+    }
+    if (water.click)
+    {
+        emit(*water.click, 1.f, water.clicks);
+        water.click.reset();
+    }
+    p.waterResponse = vec4(float(water.count), water.ripples, water.splashes, 0.f);
+    std::copy_n(water.hits.begin(), water.count, p.impacts.begin());
+}
+
 // Included by SceneRenderer.
 static constexpr float mirrorScale = .84f;
 

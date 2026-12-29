@@ -306,7 +306,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior",
                                                   "--water-particles", "--water-particle-speed", "--water-shafts",
-                                                  "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds"))
+                                                  "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds",
+                                                  "--water-impact", "--water-ripples", "--water-splashes"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1690,7 +1691,7 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline", "--water-exit"):
+    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline", "--water-exit", "--water-impacts"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1698,6 +1699,63 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--water-impacts":
+            above = pose("bank", .68, -21)
+            base = (*flat, "--water-caustics", "0", "--cloud-no-shadows")
+            hit = ("--water-impact", "-.14,.20")
+            no_spray = ("--water-splashes", "0")
+            no_wave = ("--water-ripples", "0")
+
+            def lake(tag, *args, frame=41, **kwargs):
+                return shot(tag, *base, *args, view=above, frame=frame, **kwargs)
+
+            clear = lake("clear")
+            updates = []
+            waves = lake("rings", *hit, *no_spray, updates=updates, expected=("glTF water impacts | placed 1",))
+            if delta(clear, waves, "rings") < 1000 or updates[0] != 1:
+                raise RuntimeError(f"Missing ripples or capture churn: {updates}")
+            splash = lake("splash", *hit, *no_wave)
+            if delta(clear, splash, "spray") < 100:
+                raise RuntimeError("Splash particles did not render")
+            if delta(clear, lake("disabled", *hit, *no_spray, *no_wave), "disabled"):
+                raise RuntimeError("Disabled impacts changed the scene")
+            if delta(waves, lake("settled", *hit, frame=80), "travel") < 1000:
+                raise RuntimeError("Wave front did not travel")
+            if delta(lake("late", frame=80), lake("landed", *hit, *no_wave, frame=80), "landed"):
+                raise RuntimeError("Airborne particles persisted after landing")
+            expired = lake("expired", *hit, frame=195, expected=("| active 0",))
+            if delta(lake("rest", frame=195), expired, "rest"):
+                raise RuntimeError("Ripples did not decay")
+
+            dry = ("--terrain-height", "0", "--water-level", "-.1")
+            if delta(shot("land", *dry, view=above),
+                     shot("reject", *dry, *hit, view=above, frame=41, expected=("| rejected 1 |",)), "dry"):
+                raise RuntimeError("Splash appeared on dry terrain")
+            temporal = (*hit, "--tsr", "75", "--temporal-hiz", "--rain", "--csm", "--frames-in-flight")
+            if delta(lake("one", *temporal, "1"), lake("two", *temporal, "2"), "slots"):
+                raise RuntimeError("Impact depends on frame slot")
+            under = pose("under", .10, 32)
+            if delta(shot("under-clear", *base, view=under, frame=45),
+                     shot("under-wave", *base, *hit, view=under, frame=45), "under") < 100:
+                raise RuntimeError("Ripples missing from underside")
+
+            # The imported fixture has two off-axis meshes. Rotating the
+            # parent sweeps their bounds through a shallow layer of water.
+            moving = ("--terrain-height", "0", "--water-level", ".08", "--spin", "--water-waves", "0")
+            a = shot("turn", *moving, view=above, frame=58)
+            b = shot("turn-off", *moving, *no_spray, *no_wave, view=above, frame=58)
+            if delta(a, b, "turn") < 100:
+                raise RuntimeError("Moving meshes left no wake")
+
+            cross = folder / "impact.cam"
+            cross.write_text("EugenixCamera 1 84 3\n0 -.28 .39 1.15 -83 -10 0 1\n"
+                             ".2 -.28 .13 1.15 -83 10 0 0\n.6 -.28 .38 1.15 -83 -20 0 0\n")
+            shot("cross", *base, view=cross, frame=51, expected=("| crossings 2 |",))
+            for key, value in (("--water-impact", "1"), ("--water-impact", "nan,0"), ("--water-impact", "1,2,3"),
+                               ("--water-ripples", "-.1"), ("--water-splashes", "2.1")):
+                render(exe, path, "Use 84 " + key, options=(key, value))
+            return
+
         if mode == "--water-exit":
             def route(name, keys):
                 track = folder / f"{name}.cam"
@@ -3587,7 +3645,7 @@ if __name__ == "__main__":
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
-                           ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"]):
+                           ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"], ["--water-impacts"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

@@ -96,10 +96,13 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 weather, clouds, wind, shafts;
             // Extra glTF material parameters after the shared Frame prefix.
             vec4 ground, groundDetail, climate, water, waterLight, waterOptics;
+            vec4 waterResponse;
+            std::array<vec4, 8> impacts;
 
             bool operator==(const Params&) const = default;
         };
-        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && sizeof(Params) == 864);
+        static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && offsetof(Params, impacts) == 880 &&
+                      sizeof(Params) == 1008);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -1120,6 +1123,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (instances->waterTargets.action == MirrorAction::Outside)
                     waterOptics = false;
             }
+            // Surface impulses are view-independent, but never part of a
+            // planar capture. Publish them only after computing the cache keys.
+            if (lake)
+                updateWaterImpacts(*instances, p, app.delta, app._cameraCut, composite);
+            const bool splash = lake && !submerged && p.waterResponse.z > 0.f && p.waterResponse.x > 0.f &&
+                                p.impacts[0].z < .68f;
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
             const bool waterScatter = lake && composite && (p.waterLight.y > 0.f || p.waterLight.z > 0.f) &&
                                       (submerged || waterline > 0.f || instances->waterTargets.action != MirrorAction::Outside);
@@ -1215,7 +1224,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
             beginCamera(temporal);
             const bool rain = instances && weather.rain > 0.f;
-            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter || waterline > 0.f;
+            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter ||
+                                  waterline > 0.f || splash;
             auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
             if (!rendered || !separate)
@@ -1329,11 +1339,11 @@ namespace Eugenix::Vulkan::Tutorial
                     blur->targets.source = taa->targets.displayMotion;
             }
             const bool streaksVisible = rain && !(volume && volume->debug()) && !sun.showCascades;
-            if (streaksVisible || (taa && matter.x > 0.f))
+            if (streaksVisible || (taa && matter.x > 0.f) || splash)
             {
                 p.vp = view.stableVP;
                 auto* shelter = streaksVisible ? instances->localShadowAtlas() : nullptr;
-                EX_TRY(drawWeather(app, depth, shelter, lightingMap, taa, motion, p, matter));
+                EX_TRY(drawWeather(app, depth, shelter, lightingMap, taa, motion, p, matter, splash));
             }
             return {};
         }

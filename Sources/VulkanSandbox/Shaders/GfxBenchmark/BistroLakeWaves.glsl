@@ -21,6 +21,35 @@ vec2 lakeSlope(vec2 p, float t, uint seed, float detail)
     return slope;
 }
 
+// Radial wave packets. Differentiate the height envelope as well as
+// the carrier, so each crest bends the reflected and transmitted rays.
+vec3 impactSlope(vec2 p, float detail)
+{
+    vec3 sum = vec3(0);
+    if (waterResponse.y <= 0.0 || detail <= 0.0)
+        return sum;
+
+    for (int i = 0; i < int(waterResponse.x); ++i)
+    {
+        vec4 hit = impacts[i];
+        vec2 delta = p - hit.xy;
+        float r = length(delta);
+        float age = hit.z;
+        float front = .025 + .66 * age;
+        float width = .085 + .095 * age;
+        float q = (r - front) / width;
+        if (abs(q) > 3.0)
+            continue;
+        float phase = (r - front) * 76.0;
+        float spread = exp(-q * q) * exp(-1.35 * age) * (1.0 - smoothstep(1.9, 2.6, age));
+        float gain = spread * hit.w * waterResponse.y * detail;
+        float slope = sin(phase) + 2.0 * q / (76.0 * width) * cos(phase);
+        sum.xy += .27 * gain * slope * delta / max(.018, r);
+        sum.z += gain * smoothstep(.32, 1.0, cos(phase)) * (1.0 - smoothstep(.05, .72, age));
+    }
+    return sum;
+}
+
 // A finite camera port cuts the lake at a different height for each
 // view ray. Sample the same moving wave fronts as the surface shading.
 // Positive values lie on the wet side, in units of the port radius.

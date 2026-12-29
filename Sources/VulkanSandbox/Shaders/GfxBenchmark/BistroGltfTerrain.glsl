@@ -37,7 +37,9 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     float fade = 1.0 - smoothstep(3.0, 18.0, distance(world, eye.xyz));
     float detail = 1.0 - smoothstep(.015, .11, max(length(dFdx(p)), length(dFdy(p))));
     vec2 slope = lakeSlope(p, t, seed, detail);
-    vec3 n = normalize(vec3(slope.x * terrainWater.z * fade, 1, slope.y * terrainWater.z * fade));
+    vec3 impact = impactSlope(p, detail);
+    vec2 tilt = (slope * terrainWater.z + impact.xy) * fade;
+    vec3 n = normalize(vec3(tilt.x, 1, tilt.y));
     float ndv = clamp(dot(n, v), 0.0, 1.0);
     float fresnel = .02 + .98 * pow(1.0 - ndv, 5.0);
     float path = depth / max(ndv, .24);
@@ -45,6 +47,8 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     vec3 scatter = mix(vec3(.036, .235, .195), vec3(.005, .051, .082), absorption);
     float foam = 1.0 - smoothstep(.008, .065, depth / terrainWater.y);
     foam *= .29 + .54 * biomeNoise(p * 12.0 + slope * terrainWater.z, seed);
+    if (impact.z > 0.0)
+        foam = min(1.0, foam + impact.z * (.38 + .48 * biomeNoise(p * 91.0, seed)));
     colour.rgb = mix(scatter, vec3(.64, .81, .77), foam);
     // With volume transport the HDR background already includes the water
     // column. Only the interface and the foam contribute extra coverage.

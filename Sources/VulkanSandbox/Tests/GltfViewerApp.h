@@ -48,6 +48,8 @@ namespace Eugenix::Vulkan::Tutorial
             SceneRenderer::Exposure::Settings exposure;
             SceneRenderer::MotionBlur::Settings blur;
             SceneRenderer::RainDroplets::Settings droplets;
+            std::optional<vec2> waterImpact;
+            float ripples = 1.f, splashes = 1.f;
             SceneRenderer::Bloom::Settings bloom;
             Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
@@ -172,6 +174,9 @@ namespace Eugenix::Vulkan::Tutorial
             _meter.settings = options.exposure;
             _blur.settings = options.blur;
             _droplets.settings = options.droplets;
+            _initialInteraction.scripted = options.waterImpact;
+            _initialInteraction.ripples = options.ripples;
+            _initialInteraction.splashes = options.splashes;
             _bloom.settings = options.bloom;
             _dof.settings = options.dof;
             _grade = options.grade;
@@ -315,6 +320,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_ASSIGN(relief, loadRelief(*scene, _depthMaterial, _depthMap));
             }
 
+            const auto importedObjects = scene->instances.size();
             // Fit only in the viewer. The importer keeps original units, node transforms and pivots.
             std::optional<Geometry::MeshBounds> bounds;
             for (const auto& instance : scene->instances)
@@ -401,6 +407,11 @@ namespace Eugenix::Vulkan::Tutorial
                     std::vector<uint8_t>().swap(_terrain->splat.pixels);
                 _scene.showGroundLod = _terrain->showLod;
                 _scene.groundShading = _terrain->shading;
+                if (_scene.groundShading.water.y > 0.f)
+                {
+                    _scene.interaction = _initialInteraction;
+                    _scene.interaction.objects.resize(importedObjects);
+                }
                 const auto& shading = _scene.groundShading;
                 if (shading.water.y > 0.f)
                     std::printf("glTF water lighting | caustics %.2f | scattering %.2f\n",
@@ -532,6 +543,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_scene.waterQueries)
             {
+                const auto& hits = _scene.interaction;
+                std::printf("glTF water impacts | placed %u | crossings %u | wake %u | rejected %u | active %u\n",
+                            hits.clicks, hits.crossings, hits.strokes, hits.rejected, hits.count);
                 const auto& t = _scene.waterTargets;
                 std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u | reprojected %u\n",
                             t.captures, t.reused, t.outside, t.occluded, t.reprojections);
@@ -1034,6 +1048,25 @@ namespace Eugenix::Vulkan::Tutorial
                                  .eye = _camera.getCameraPosition(),
                                  .focalPixels = focalScale * color->extent.height,
                                  .pixelBudget = _lod ? _lodPixels : 0.f};
+            const auto& io = ImGui::GetIO();
+            const auto water = _scene.groundShading.water;
+            if (water.y > 0.f && !io.WantCaptureMouse && ImGui::IsMouseClicked(0) &&
+                io.DisplaySize.x > 0.f && io.DisplaySize.y > 0.f)
+            {
+                // Pick against the stable water plane, independent of TSR and jitter.
+                const vec2 ndc(2.f * io.MousePos.x / io.DisplaySize.x - 1.f, 1.f - 2.f * io.MousePos.y / io.DisplaySize.y);
+                const vec4 farPoint = inverse(view.stableVP) * vec4(ndc, 1.f, 1.f);
+                const vec3 ray = vec3(farPoint) - view.eye * farPoint.w;
+                if (std::abs(ray.y) > 1e-5f)
+                {
+                    const float distance = (water.x - view.eye.y) / ray.y;
+                    if (distance > 0.f)
+                    {
+                        const vec3 point = view.eye + ray * distance;
+                        _scene.interaction.click = vec2(point.x, point.z);
+                    }
+                }
+            }
             const auto sun = sunDirection();
             const float radius = _window ? 9.5f : _terrain ? 3.4f : 2.2f;
             const auto anchor = _window ? _window->origin() : vec3(0);
@@ -1660,6 +1693,10 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         ImGui::Text("Water level %.3f   Shore height %.3f", shading.water.x, shading.water.y);
                         ImGui::SliderFloat("Lake ripples", &shading.water.z, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        auto& hits = _scene.interaction;
+                        ImGui::SliderFloat("Impact ripples", &hits.ripples, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Splash intensity", &hits.splashes, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled("Click the lake to splash. Active impacts %u / 8", hits.count);
                         ImGui::SliderFloat("Water caustics", &shading.waterLight.x, 0.f, 3.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Underwater scattering", &shading.waterLight.y, 0.f, 4.f, "%.2f",
@@ -2409,6 +2446,7 @@ namespace Eugenix::Vulkan::Tutorial
         int _foliageMaterial = -1;
         std::optional<GrassPatch> _grass;
         std::optional<Terrain> _terrain;
+        InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};
         SceneRenderer::Environment _environment;

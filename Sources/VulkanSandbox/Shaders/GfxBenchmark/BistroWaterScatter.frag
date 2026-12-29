@@ -72,6 +72,7 @@ void main()
         float detail = 1.0 - smoothstep(.015, .11, footprint);
         vec2 slope = lakeSlope(surface.xz, terrainWater.w, uint(terrainClimate.x), detail);
         slope *= terrainWater.z * (1.0 - smoothstep(3.0, 18.0, toPlane));
+        slope += impactSlope(surface.xz, detail).xy;
         vec3 normal = -normalize(vec3(slope.x, 1, slope.y));
         result = vec4(underwaterInterface(surface, viewDir, normal), 1);
     }

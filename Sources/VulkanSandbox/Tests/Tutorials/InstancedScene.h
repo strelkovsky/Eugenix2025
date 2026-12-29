@@ -164,6 +164,26 @@ namespace Eugenix::Vulkan::Tutorial
 
         HeightField::Shading groundShading, submittedGroundShading;
         float particleSeconds{};
+        struct WaterInteraction
+        {
+            struct Contact
+            {
+                vec3 previous{};
+                float halfHeight{};
+                vec2 last{};
+                bool valid{};
+            };
+
+            // Only the imported subject participates. Streamed terrain and
+            // vegetation pages can move in the graph without touching water.
+            std::vector<Contact> objects;
+            Contact camera;
+            std::optional<vec2> click, scripted;
+            float ripples = 1.f, splashes = 1.f;
+            std::array<vec4, 8> hits{};
+            uint32_t count{}, clicks{}, crossings{}, strokes{}, rejected{};
+        } interaction;
+
         std::optional<Object> waterObject;
         VkQueryPool waterQueries{}; // Owned by the viewer, survives render target recreation.
         uint64_t dynamicRevision{};

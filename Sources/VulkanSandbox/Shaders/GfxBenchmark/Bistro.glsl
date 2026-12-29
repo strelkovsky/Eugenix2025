@@ -48,11 +48,11 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainClimate;  // Stream seed, moisture, region scale, mode (off, shaded, map).
     vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
     vec4 waterLight;     // Caustic gain, density, submerged IOR (zero disables), TIR mask or negative port radius in BLEND.
-#ifdef WATER_OPTICS
     vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
+    vec4 waterResponse; // Active count, ripple gain, splash gain, reserved.
+    vec4 impacts[8];    // World XZ, elapsed seconds, impulse.
 #ifdef UNDERWATER
     mat4 bottomVP;    // Actual raster camera (including jitter) of the last lake bed capture.
-#endif
 #endif
 #endif
 };
