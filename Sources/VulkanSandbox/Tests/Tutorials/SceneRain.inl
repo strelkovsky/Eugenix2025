@@ -94,7 +94,7 @@ Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture*
         program.depthWrite = false;
         Push push{};
         push.color = vec4(1.f / size.width, 1.f / size.height, taa ? taa->targets.jitter : vec2(0.f));
-        drawn = app.draw(program, spray, push, 6, 128 * active);
+        drawn = app.draw(program, spray, push, 6, 128 * active + 32 * uint32_t(p.washSettings.w));
     }
     if (drawn && atlas)
     {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Grove.h"
+#include "PropellerWash.h"
 #include <bit>
 #include <optional>
 #include "Render/Vulkan/RenderScene.h"
@@ -205,6 +206,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec3, 8> collisions{}; // Contact XZ and power for this frame.
             uint32_t collisionCount{}, collisionSplashes{};
             vec2 current{}, displacement{};
+            PropellerWash engine;
 
             // Move existing disturbances before sampling the water for
             // buoyancy. Integrate changes of current without phase jumps.

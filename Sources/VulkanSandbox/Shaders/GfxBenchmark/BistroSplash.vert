@@ -27,17 +27,41 @@ void main()
     const vec2 corners[6] = vec2[](vec2(-1, -1), vec2(1, -1), vec2(-1, 1),
                                   vec2(-1, 1), vec2(1, -1), vec2(1, 1));
     disk = corners[gl_VertexIndex];
-    const uint count = 128u;
-    vec4 hit = impacts[uint(gl_InstanceIndex) / count];
-    uint id = uint(gl_InstanceIndex) % count;
-    // The slot changes when older impacts expire. Seed by position instead.
+    // A single instanced draw contains directed engine mist followed by
+    // the existing radial splashes. Neither consumes slots from the other.
+    uint index = uint(gl_InstanceIndex);
+    uint mist = 32u * uint(washSettings.w);
+    bool engine = index < mist;
+    uint id = engine ? index % 32u : (index - mist) % 128u;
+    vec4 hit;
+    if (engine)
+        hit = wash[index / 32u].source;
+    else
+        hit = impacts[(index - mist) / 128u];
     vec3 seed = randomSplash(id + floatBitsToUint(hit.x) + 31u * floatBitsToUint(hit.y));
-    float angle = 6.2831853 * seed.x;
-    vec2 radial = vec2(cos(angle), sin(angle));
     float speed = sqrt(hit.w);
-    vec3 velocity = vec3(radial.x, 0, radial.y) * (.22 + .59 * seed.y) * speed;
-    velocity.y = (.75 + 1.55 * seed.z) * speed;
+    vec3 velocity;
+    float gain = 1.0;
     float t = hit.z - .042 * seed.y;
+    if (engine)
+    {
+        vec4 jet = wash[index / 32u].jet;
+        vec2 side = vec2(jet.y, -jet.x);
+        // Fling more water towards the outside of a hard turn.
+        float lateral = 2.0 * seed.x - 1.0 - jet.w;
+        float corner = abs(jet.w);
+        vec2 horizontal = jet.xy * (.42 + .48 * seed.y) + side * lateral * (.22 + .34 * corner);
+        velocity = vec3(horizontal.x, (.38 + .72 * seed.z) * (1.0 + .5 * corner), horizontal.y) * speed;
+        hit.xy += side * lateral * jet.z;
+        gain = washSettings.z * (.46 + .50 * corner);
+    }
+    else
+    {
+        float angle = 6.2831853 * seed.x;
+        vec2 radial = vec2(cos(angle), sin(angle));
+        velocity = vec3(radial.x, 0, radial.y) * (.22 + .59 * seed.y) * speed;
+        velocity.y = (.75 + 1.55 * seed.z) * speed;
+    }
     vec3 point = vec3(hit.x, terrainWater.x, hit.y) + velocity * t;
     point.y -= 4.905 * t * t;
     vec4 clip = vp * vec4(point, 1);
@@ -61,5 +85,5 @@ void main()
     clip.z = .5 * (clip.z + clip.w);
     gl_Position = clip;
     strength = smoothstep(.0, .018, h) * smoothstep(.025, .16, clip.w) *
-               min(pixels * pixels, 1.0) * waterResponse.z;
+               min(pixels * pixels, 1.0) * waterResponse.z * gain;
 }

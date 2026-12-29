@@ -21,6 +21,12 @@ struct ReflectionProbe
 };
 
 #ifdef GLTF_MATERIAL
+struct PropellerPacket
+{
+    vec4 source; // XZ, age and load. The splash pass receives the original XZ.
+    vec4 jet;    // Exhaust direction XZ, radius and signed turn.
+};
+
 struct BoatWake
 {
     vec4 bounds; // Minimum and maximum XZ including the spreading wake.
@@ -64,6 +70,9 @@ layout(std140, binding = 0) uniform Frame
     vec4 wakeSettings; // Trail, bow wave and foam gains.
     BoatWake boatWakes[3];
     vec4 lakeFlow; // Accumulated current displacement XZ, world units.
+    vec4 washSettings; // Count, wash gain, spray gain, airborne count.
+    vec4 washBounds;
+    PropellerPacket wash[12];
 #ifdef UNDERWATER
     mat4 bottomVP;    // Actual raster camera (including jitter) of the last lake bed capture.
 #endif

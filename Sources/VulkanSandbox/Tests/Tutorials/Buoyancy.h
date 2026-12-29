@@ -136,6 +136,36 @@ namespace Eugenix::Vulkan::Tutorial
             return {c * axis.x - s * axis.y, s * axis.x + c * axis.y};
         }
 
+        float throttle() const { return keyboard.x != 0.f ? keyboard.x : settings.throttle; }
+        float rudder() const { return keyboard.y != 0.f ? keyboard.y : settings.rudder; }
+        float cruise() const { return throttle() * std::min(1.5f, .9f / settings.drag); }
+
+        void runEngine(InstancedScene& scene, float dt) const
+        {
+            auto& water = scene.interaction;
+            auto& wash = water.engine;
+            if (!wash.advance(dt, water.current) || !settings.steering || size_t(settings.boat) >= bodies.size() ||
+                std::abs(throttle()) < .001f || (wash.strength == 0.f && wash.spray == 0.f))
+                return;
+
+            const auto& boat = bodies[settings.boat];
+            if (!boat.visible || !boat.wet)
+                return;
+
+            // The propeller stays at the physical stern even in reverse.
+            // A grounded keel or a dry propeller cannot generate a jet.
+            const auto box = boat.footprint();
+            const auto aft = Hulls::perpendicular(box.right);
+            const auto stern = box.center + aft * box.half.y;
+            vec2 normal;
+            const auto bed = scene.lakeBed(stern);
+            if (!bed || *bed >= scene.groundShading.water.x || !navigable(scene, box, boat.keel, normal))
+                return;
+
+            const float surge = dot(boat.speed - water.current, -aft);
+            wash.emit(stern, box.right, box.half.x, throttle(), rudder(), cruise(), surge, boat.yawRate);
+        }
+
         // Resolve velocity relative to the water into surge and sway. For
         // each fixed heading, integrate constant thrust and linear drag
         // exactly. Passive hulls keep the isotropic drift model.
@@ -156,20 +186,18 @@ namespace Eugenix::Vulkan::Tutorial
             // LakeTenders uses local -Z for the bow. Bound top speed when
             // experimenting with very low water resistance.
             const vec2 forward(right.y, -right.x);
-            const float throttle = keyboard.x != 0.f ? keyboard.x : settings.throttle;
-            const float rudder = keyboard.y != 0.f ? keyboard.y : settings.rudder;
-            const float cruise = throttle * std::min(1.5f, .9f / settings.drag);
+            const float targetSpeed = cruise();
             const float surge = dot(relative, forward);
             const float sway = dot(relative, right);
             const float lateral = -std::expm1(-settings.sideDrag * dt);
-            const float change = (cruise - surge) * gain;
+            const float change = (targetSpeed - surge) * gain;
             body.speed += forward * change - right * (sway * lateral);
 
             // The rudder loses authority at rest and reverses when backing.
             const float through = surge + .5f * change;
-            const float target = rudder * std::clamp(through * 3.5f, -2.f, 2.f);
+            const float target = rudder() * std::clamp(through * 3.5f, -2.f, 2.f);
             body.yawRate += (target - body.yawRate) * -std::expm1(-6.f * dt);
-            return flow * dt + forward * (cruise * dt - change / settings.drag)
+            return flow * dt + forward * (targetSpeed * dt - change / settings.drag)
                  + right * (sway * lateral / settings.sideDrag);
         }
 
@@ -485,6 +513,7 @@ namespace Eugenix::Vulkan::Tutorial
                             drift(scene, bodies[i], elapsed / steps, settings.steering && i == size_t(settings.boat));
                     if (candidates.size() > 1)
                         contacts(scene);
+                    runEngine(scene, elapsed / steps);
                 }
             }
 
@@ -502,6 +531,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             if (!settings.enabled)
             {
+                water.engine.clear();
                 water.hulls.clear();
                 bodies.clear();
                 peakTilt = peakHeave = 0.f;

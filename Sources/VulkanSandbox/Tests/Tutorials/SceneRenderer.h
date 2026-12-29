@@ -107,11 +107,14 @@ namespace Eugenix::Vulkan::Tutorial
             };
             std::array<Wake, 3> wakes;
             vec4 lakeFlow;
+            vec4 washSettings, washBounds;
+            std::array<PropellerWash::Packet, PropellerWash::capacity> wash;
 
             bool operator==(const Params&) const = default;
         };
         static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && offsetof(Params, impacts) == 880 &&
-                      offsetof(Params, wakes) == 1024 && offsetof(Params, lakeFlow) == 1504 && sizeof(Params) == 1520);
+                      offsetof(Params, wakes) == 1024 && offsetof(Params, lakeFlow) == 1504 &&
+                      offsetof(Params, wash) == 1552 && sizeof(Params) == 1936);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};
@@ -1137,8 +1140,8 @@ namespace Eugenix::Vulkan::Tutorial
             // planar capture. Publish them only after computing the cache keys.
             if (lake)
                 updateWaterImpacts(*instances, p, app.delta, app._cameraCut, composite);
-            const bool splash = lake && !submerged && p.waterResponse.z > 0.f && p.waterResponse.x > 0.f &&
-                                p.impacts[0].z < .68f;
+            const bool splash = lake && !submerged && p.waterResponse.z > 0.f &&
+                                ((p.waterResponse.x > 0.f && p.impacts[0].z < .68f) || p.washSettings.w > 0.f);
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
             const bool waterScatter = lake && composite && (p.waterLight.y > 0.f || p.waterLight.z > 0.f) &&
                                       (submerged || waterline > 0.f || instances->waterTargets.action != MirrorAction::Outside);
@@ -1361,6 +1364,11 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         p.impacts[i].x = water.launch[i].x;
                         p.impacts[i].y = water.launch[i].y;
+                    }
+                    for (uint32_t i = 0; i < uint32_t(p.washSettings.w); ++i)
+                    {
+                        p.wash[i].source.x = water.engine.launch[i].x;
+                        p.wash[i].source.y = water.engine.launch[i].y;
                     }
                 }
                 auto* shelter = streaksVisible ? instances->localShadowAtlas() : nullptr;

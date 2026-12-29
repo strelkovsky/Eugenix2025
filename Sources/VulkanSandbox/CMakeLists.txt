@@ -291,6 +291,11 @@ if(BUILD_TESTING)
     target_compile_features(GpuFrameHistoryChecks PRIVATE cxx_std_23)
     add_test(NAME GpuFrameHistory COMMAND GpuFrameHistoryChecks)
 
+    add_executable(PropellerWashChecks Tests/PropellerWashChecks.cpp)
+    target_compile_features(PropellerWashChecks PRIVATE cxx_std_23)
+    target_include_directories(PropellerWashChecks PRIVATE ${deps}/glm)
+    add_test(NAME PropellerWash COMMAND PropellerWashChecks)
+
     add_executable(HullCollisionChecks Tests/HullCollisionChecks.cpp)
     target_compile_features(HullCollisionChecks PRIVATE cxx_std_23)
     target_include_directories(HullCollisionChecks PRIVATE ${deps}/glm)
@@ -1515,6 +1520,12 @@ if(BUILD_TESTING)
             add_test(NAME GltfBoatCamera COMMAND Python3::Interpreter
                 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --boat-camera)
             set_tests_properties(GltfBoatCamera PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
+                ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+                FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
+
+            add_test(NAME GltfEngineEffects COMMAND Python3::Interpreter
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/GltfSceneChecks.py" "$<TARGET_FILE:VulkanSandbox>" --engine-effects)
+            set_tests_properties(GltfEngineEffects PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 

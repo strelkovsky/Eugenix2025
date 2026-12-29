@@ -805,7 +805,8 @@ int main(int argc, char** argv)
             continue;
         }
         if (key == "--water-ripples" || key == "--water-splashes" || key == "--boat-wakes" ||
-            key == "--bow-waves" || key == "--wake-foam")
+            key == "--bow-waves" || key == "--wake-foam" ||
+            key == "--propeller-wash" || key == "--engine-spray")
         {
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
@@ -823,6 +824,10 @@ int main(int argc, char** argv)
                 viewer.bow = number;
             else if (key == "--wake-foam")
                 viewer.foam = number;
+            else if (key == "--propeller-wash")
+                viewer.wash = number;
+            else if (key == "--engine-spray")
+                viewer.engineSpray = number;
             else if (key == "--water-ripples")
                 viewer.ripples = number;
             else

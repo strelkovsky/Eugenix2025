@@ -55,6 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
             BoatCamera::Settings boatCamera;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
+            float wash = 1.f, engineSpray = 1.f;
             SceneRenderer::Bloom::Settings bloom;
             Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
@@ -188,6 +189,8 @@ namespace Eugenix::Vulkan::Tutorial
             _initialInteraction.trail = options.trail;
             _initialInteraction.bow = options.bow;
             _initialInteraction.foam = options.foam;
+            _initialInteraction.engine.strength = options.wash;
+            _initialInteraction.engine.spray = options.engineSpray;
             _bloom.settings = options.bloom;
             _dof.settings = options.dof;
             _grade = options.grade;
@@ -567,6 +570,13 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF current | flow %.4f %.4f | bank %u | blocked frames %u | first drift %.6f %.6f | speed %.6f %.6f\n",
                                 hits.current.x, hits.current.y, _buoyancy.atBank, _buoyancy.bankContacts,
                                 offset.x, offset.y, speed.x, speed.y);
+                }
+                if (_buoyancy.settings.steering || hits.engine.emitted)
+                {
+                    const auto& engine = hits.engine;
+                    const auto head = engine.count ? engine.packets[0] : PropellerWash::Packet{};
+                    std::printf("glTF engine | emitted %u | active %u | load %.6f | jet %.6f %.6f | turn %.6f\n",
+                                engine.emitted, engine.count, head.source.w, head.jet.x, head.jet.y, head.jet.w);
                 }
                 if (_boatCamera.settings.mode != BoatCamera::Free)
                 {
@@ -1834,6 +1844,12 @@ namespace Eugenix::Vulkan::Tutorial
                                     ImGui::SliderFloat("Throttle", &motion.throttle, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::SliderFloat("Rudder", &motion.rudder, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::SliderFloat("Side drag", &motion.sideDrag, .1f, 20.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Propeller wash", &hits.engine.strength, 0.f, 2.f, "%.2f",
+                                                       ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Engine spray", &hits.engine.spray, 0.f, 2.f, "%.2f",
+                                                       ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::TextDisabled("Propeller load %.2f   Active jets %u",
+                                                        hits.engine.count ? hits.engine.packets[0].source.w : 0.f, hits.engine.count);
                                     if (ImGui::Button("Neutral"))
                                         motion.throttle = motion.rudder = 0.f;
                                     if (motion.boat < count)

@@ -90,7 +90,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
            reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None,
-           collisions=None, helm=None):
+           collisions=None, helm=None, engine=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -150,6 +150,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if not response or not hull:
                 raise RuntimeError(f"Missing collision telemetry ({variant}): {log[-1500:]}")
             collisions.append(tuple(map(float, response.groups() + hull.groups())))
+        if engine is not None:
+            result = re.search(r"glTF engine \| emitted (\d+) \| active (\d+) \| load ([\d.]+) "
+                               r"\| jet ([-\d.]+) ([-\d.]+) \| turn ([-\d.]+)", log)
+            if not result:
+                raise RuntimeError(f"Missing engine telemetry ({variant}): {log[-1500:]}")
+            engine.append(tuple(map(float, result.groups())))
         if helm is not None:
             result = re.search(r"glTF helm \| boat 1 \| turn ([-\d.]+) deg \| yaw ([-\d.]+) deg/s", log)
             if not result:
@@ -334,7 +340,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--boat-wakes", "--bow-waves", "--wake-foam", "--buoyancy",
                                                   "--boat-draft", "--wave-response", "--water-current", "--water-drag",
                                                   "--boat-throttle", "--boat-rudder", "--boat-side-drag",
-                                                  "--boat-collisions", "--boat-restitution"))
+                                                  "--boat-collisions", "--boat-restitution", "--propeller-wash",
+                                                  "--engine-spray"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1689,7 +1696,7 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode in ("--buoyancy", "--water-current", "--boat-steering", "--boat-collisions"):
+    if mode in ("--buoyancy", "--water-current", "--boat-steering", "--boat-collisions", "--engine-effects"):
         from GltfBoats import CAMERA, fleet
 
         boats = folder / "boats.glb"
@@ -1701,12 +1708,74 @@ def check_water(exe, folder, mode):
         flat = "peak heave 0.000000 | tilt 0.0000 deg"
 
         def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None,
-                       rate=60, drift=None, height="0", helm=None, collisions=None):
+                       rate=60, drift=None, height="0", helm=None, collisions=None, engine=None):
             return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=frame,
-                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift, helm=helm, collisions=collisions,
+                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift, helm=helm,
+                          collisions=collisions, engine=engine,
                           options=("--camera-play", route, "--fps", str(rate), "--terrain-height", height,
                                    "--tree-count", "0", "--bush-count", "0", "--water-level", level,
                                    "--water-waves", waves, *args))
+
+        if mode == "--engine-effects":
+            readings = []
+            muted = ("--propeller-wash", "0", "--engine-spray", "0")
+            # Isolate propulsion from displacement waves and horizontal rings.
+            quiet = ("--boat-wakes", "0", "--bow-waves", "0", "--water-ripples", "0")
+            ahead = ("--boat-throttle", ".8")
+
+            def powered(tag, *args, rate=60, seconds=1, **kwargs):
+                image = float_shot(tag, *args, rate=rate, frame=round(seconds * rate) - 2,
+                                   engine=readings, **kwargs)
+                print(tag, readings[-1], flush=True)
+                return image
+
+            idle = powered("idle", "--boat-throttle", "0", "--water-current", ".15,0")
+            if any(readings[-1]) or delta(idle, powered("idle-off", "--boat-throttle", "0",
+                                                       "--water-current", ".15,0", *muted), "idle"):
+                raise RuntimeError("The current started a stopped engine")
+            powered("grounded", *ahead, level=".01")
+            if any(readings[-1]):
+                raise RuntimeError("Grounded boat generated wash")
+            off = powered("off", *ahead, *quiet, *muted)
+            if any(readings[-1]):
+                raise RuntimeError("Disabled engine effects still emit")
+            foam = powered("foam", *ahead, *quiet, "--engine-spray", "0")
+            steady = readings[-1]
+            if steady[:2] != (20, 12) or steady[4] < .99 or abs(steady[5]) > .0001:
+                raise RuntimeError("Expected a straight aft jet at 20 Hz")
+            if not delta(off, foam, "foam"):
+                raise RuntimeError("No visible propeller wash")
+            # Hold the hull's radial splashes off in both images.
+            dry = (*ahead, *quiet, "--water-splashes", "0")
+            if delta(powered("dry", *dry), powered("dry-off", *dry, "--engine-spray", "0"), "dry"):
+                raise RuntimeError("Global splash switch did not suppress the engine mist")
+            spray = powered("spray", *ahead, *quiet, "--propeller-wash", "0")
+            if not delta(off, spray, "spray"):
+                raise RuntimeError("No visible directed spray")
+            powered("start", *ahead, seconds=.1)
+            if readings[-1][2] <= steady[2]:
+                raise RuntimeError("Starting load did not exceed cruising load")
+            powered("low", "--boat-throttle", ".2")
+            if not 0 < readings[-1][2] < steady[2]:
+                raise RuntimeError("Load did not respond to throttle")
+            powered("reverse", "--boat-throttle", "-.8")
+            if readings[-1][4] > -.99:
+                raise RuntimeError("Reverse did not redirect the jet")
+            turn = (*ahead, "--boat-rudder", ".9")
+            powered("turn", *turn)
+            angular = readings[-1]
+            if angular[5] < .1:
+                raise RuntimeError("Missing turn spray")
+            for rate in (30, 120):
+                powered(f"turn-{rate}", *turn, rate=rate)
+                if max(abs(x - y) for x, y in zip(angular, readings[-1])) > .0001:
+                    raise RuntimeError("Propeller emission depends on frame rate")
+            temporal = (*turn, "--water-impact", ".27,0", "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+            if delta(powered("one", *temporal, "1"), powered("two", *temporal, "2"), "slots"):
+                raise RuntimeError("Engine spray and impact depend on frame slot")
+            for key, value in (("--propeller-wash", "-1"), ("--engine-spray", "2.1"), ("--engine-spray", "nan")):
+                render(exe, boats, "Use 84 " + key, options=(key, value))
+            return
 
         if mode == "--boat-collisions":
             def collision(tag, *args, rate=60, seconds=1, **kwargs):
@@ -4021,7 +4090,7 @@ if __name__ == "__main__":
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
                            ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
-                           ["--boat-collisions"]):
+                           ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-camera"]:

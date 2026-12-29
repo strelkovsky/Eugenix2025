@@ -150,6 +150,38 @@ vec3 boatSlope(vec2 p, float detail)
     return sum * detail;
 }
 
+// Separate shaft-driven turbulence from the speed-driven V wake. The
+// packet centres move with the stream and retain the original jet axes.
+vec3 propellerSlope(vec2 p, float detail)
+{
+    if (washSettings.x == 0.0 || washSettings.y <= 0.0 || detail <= 0.0 ||
+        any(lessThan(p, washBounds.xy)) || any(greaterThan(p, washBounds.zw)))
+        return vec3(0);
+
+    vec3 sum = vec3(0);
+    for (int i = 0; i < int(washSettings.x); ++i)
+    {
+        vec4 source = wash[i].source;
+        vec4 jet = wash[i].jet;
+        float age = source.z;
+        float width = jet.z + .16 * age;
+        vec2 d = p - source.xy;
+        if (dot(d, d) > 6.25 * width * width)
+            continue;
+
+        vec2 side = vec2(jet.y, -jet.x);
+        vec2 q = vec2(dot(d, jet.xy), dot(d, side)) / width;
+        float phase = 4.5 * q.x - 26.0 * age;
+        q.y += .13 * sin(phase + 2.0 * q.y) - .18 * jet.w;
+        float weight = source.w * (1.0 - smoothstep(.08, .60, age));
+        float core = exp(-.52 * q.x * q.x - 1.65 * q.y * q.y);
+        float swirl = sin(5.0 * q.y + phase) * cos(phase - 3.0 * q.y);
+        sum.xy += weight * core * (.21 * jet.xy * sin(phase) + .32 * side * swirl);
+        sum.z += weight * core * (.95 + .48 * swirl);
+    }
+    return sum * detail * washSettings.y;
+}
+
 // A finite camera port cuts the lake at a different height for each
 // view ray. Sample the same moving wave fronts as the surface shading.
 // Positive values lie on the wet side, in units of the port radius.

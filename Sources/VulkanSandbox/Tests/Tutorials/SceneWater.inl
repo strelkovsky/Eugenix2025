@@ -79,6 +79,27 @@ static void publishWakes(InstancedScene::WaterInteraction& water, Params& p)
     p.waterResponse.w = float(water.activeWakes);
 }
 
+static void publishEngine(const PropellerWash& engine, Params& p)
+{
+    if (!engine.count || (engine.strength == 0.f && engine.spray == 0.f))
+        return;
+
+    vec2 lo(engine.packets[0].source), hi = lo;
+    uint32_t airborne = 0;
+    for (uint32_t i = 0; i < engine.count; ++i)
+    {
+        const auto& packet = engine.packets[i];
+        p.wash[i] = packet;
+        const float reach = 2.5f * (packet.jet.z + .16f * packet.source.z);
+        lo = glm::min(lo, vec2(packet.source) - reach);
+        hi = glm::max(hi, vec2(packet.source) + reach);
+        if (engine.spray > 0.f && packet.source.z < .46f)
+            ++airborne;
+    }
+    p.washSettings = vec4(float(engine.count), engine.strength, engine.spray, float(airborne));
+    p.washBounds = vec4(lo, hi);
+}
+
 static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool cut, bool composite)
 {
     auto& water = scene.interaction;
@@ -87,7 +108,7 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
     const bool enabled = composite && !scene.showGroundLod && p.ground.x != 3.f &&
                          p.climate.w != 2.f && p.settings.w == 0.f &&
                          scene.groundShading.underwaterView != HeightField::Shading::UnderwaterTIR &&
-                         (impacts || boats);
+                         (impacts || boats || water.engine.count);
     water.activeWakes = 0;
     for (auto& w : water.wakes)
     {
@@ -242,6 +263,7 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
     std::copy_n(water.hits.begin(), water.count, p.impacts.begin());
     if (boats)
         publishWakes(water, p);
+    publishEngine(water.engine, p);
 }
 
 // Included by SceneRenderer.

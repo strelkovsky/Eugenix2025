@@ -39,7 +39,8 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
     vec2 slope = lakeSlope(p, t, seed, detail);
     vec3 impact = impactSlope(p, detail);
     vec3 wake = boatSlope(p, detail);
-    vec2 tilt = (slope * terrainWater.z + impact.xy + wake.xy) * fade;
+    vec3 washFlow = propellerSlope(p, detail);
+    vec2 tilt = (slope * terrainWater.z + impact.xy + wake.xy + washFlow.xy) * fade;
     vec3 n = normalize(vec3(tilt.x, 1, tilt.y));
     float ndv = clamp(dot(n, v), 0.0, 1.0);
     float fresnel = .02 + .98 * pow(1.0 - ndv, 5.0);
@@ -55,6 +56,12 @@ vec3 lakeSurface(vec3 v, out vec4 colour, out vec2 rm)
         vec2 foamUV = p - lakeFlow.xy;
         float froth = biomeNoise(foamUV * 66.0 + slope, seed) * .63 + biomeNoise(foamUV * 153.0, seed) * .37;
         foam = min(1.0, foam + wake.z * wakeSettings.z * fade * smoothstep(-.21, .22, froth));
+    }
+    if (washFlow.z > .001)
+    {
+        vec2 bubbles = (p - lakeFlow.xy) * 112.0 + washFlow.xy * 2.0;
+        float froth = biomeNoise(bubbles, seed) + .45 * biomeNoise(2.2 * bubbles, seed);
+        foam = min(1.0, foam + washFlow.z * fade * (.3 + .7 * smoothstep(-.4, .36, froth)));
     }
     colour.rgb = mix(scatter, vec3(.64, .81, .77), foam);
     // With volume transport the HDR background already includes the water
