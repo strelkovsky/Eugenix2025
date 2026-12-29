@@ -1,5 +1,5 @@
 #include "Tutorials/BoatAvoidance.h"
-#include "Tutorials/BoatNavigationGrid.h"
+#include "Tutorials/BoatChannel.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -117,7 +117,10 @@ int main()
     };
     CHECK(role(north, south) == Rules::HeadOn && role(south, north) == Rules::HeadOn);
     CHECK(role(north, west) == Rules::GiveWay && role(west, north) == Rules::StandOn);
-    south.box.center.x = .55f;
+    // Close parallel lanes must not assign STAND ON to both hulls.
+    south.box.center = {-.20f, -.4f};
+    CHECK(role(north, south) == Rules::Clear && role(south, north) == Rules::Clear);
+    south.box.center = {.55f, -1.f};
     CHECK(role(north, south) == Rules::Clear);
     south.box.center = {0, 1};
     CHECK(role(north, south) == Rules::Clear);
@@ -152,6 +155,41 @@ int main()
     crossing.advance(0, west.box.center, .08f);
     priority.plan(skipper, crossing, west, lake, {}, .08f, deep);
     CHECK(priority.avoiding && priority.rules.emergency && !priority.maintaining);
+
+    // Channel guidance is expressed in chart space, independent of heading.
+    BoatChannel fairway{true, {0, 1}, {0, -1}, .6f, .08f};
+    CHECK(fairway.valid());
+    const vec2 a(0, 1.6f), b(0, -1.6f);
+    const auto outbound = fairway.plan(a, b, .04f);
+    const auto inbound = fairway.plan(b, a, .04f);
+    CHECK(outbound.mode == BoatChannel::Forward && inbound.mode == BoatChannel::Return);
+    CHECK(outbound.entry.x > .1f && inbound.entry.x < -.1f);
+    CHECK(outbound.entry.y == 1.f && inbound.entry.y == -1.f);
+    CHECK(outbound.passed(outbound.entry, {.05f, .8f}) && !outbound.passed(outbound.exit, {.05f, .8f}));
+    CHECK(!outbound.passed(a, b) && !inbound.passed(inbound.entry, b));
+    CHECK(fairway.plan({1, 0}, {1, 2}, .04f).mode == BoatChannel::Outside);
+    CHECK(fairway.plan({1, -2}, {-1, -2}, .04f).mode == BoatChannel::Outside);
+    CHECK(fairway.plan(a, b, .14f).mode == BoatChannel::TooNarrow);
+    const auto cross = fairway.plan({1, .2f}, {-1, -.4f}, .04f);
+    CHECK(cross.mode == BoatChannel::Crossing && cross.entry.y == cross.exit.y);
+    CHECK(cross.entry.x > .3f && cross.exit.x < -.3f);
+    const auto merge = fairway.plan({.45f, .95f}, {.17f, -1.5f}, .04f);
+    CHECK(merge.mode == BoatChannel::Forward && merge.entry.y < .8f && merge.exit.y == -1.f);
+    BoatChannel diagonal{true, {-1, -1}, {1, 1}, .6f, 0};
+    const auto leg = diagonal.plan({-2, -2}, {2, 2}, .04f);
+    CHECK(leg.mode == BoatChannel::Forward && leg.entry.x < leg.entry.y);
+    diagonal.b = diagonal.a;
+    CHECK(!diagonal.valid());
+
+    BoatNavigationGrid chart;
+    std::vector<vec2> gates;
+    unsigned expanded{};
+    chart.build({-2, -2}, {2, 2}, .05f, .04f, [](vec2) { return true; });
+    CHECK(outbound.find(chart, a, b, false, gates, expanded));
+    CHECK(gates.size() == 2 && gates.front() == outbound.entry && gates.back() == outbound.exit);
+    chart.build({-2, -2}, {2, 2}, .05f, .04f, [](vec2 p) { return distance(p, vec2(.17f, 0.f)) > .1f; });
+    CHECK(!outbound.find(chart, a, b, false, gates, expanded) && gates.empty());
+    CHECK(inbound.find(chart, b, a, false, gates, expanded));
 
     BoatNavigationGrid grid;
     std::vector<vec2> bends;

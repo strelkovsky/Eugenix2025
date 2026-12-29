@@ -600,6 +600,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_dashboard.enabled(_buoyancy.settings))
                     _dashboard.report();
                 _radar.report();
+                _radar.navigation.reportChannel(_buoyancy.settings.boat);
                 _traffic.report(_buoyancy);
                 if (_pilot.boat >= 0)
                     _avoid.rules.report(size_t(_pilot.boat));
@@ -1027,7 +1028,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto previous = nav.hybrid.revision;
                 guidance = nav.follow(_scene, hull, itinerary, dt, _radar.settings.hybrid || docking,
                                       _pilot.cruise, _radar.settings.arrival,
-                                      docking ? _radar.settings.dockHeading : -1.f);
+                                      docking ? _radar.settings.dockHeading : -1.f, _traffic.settings.channel);
                 if (nav.hybrid.revision != previous)
                     _avoid.reset();
                 if (!guidance)
@@ -2081,6 +2082,33 @@ namespace Eugenix::Vulkan::Tutorial
                                     togglePilot();
                                 ImGui::SameLine();
                                 ImGui::TextDisabled("%s", pilotStatus());
+                                auto& channel = _traffic.settings.channel;
+                                bool chartChanged = ImGui::Checkbox("Navigation channel", &channel.enabled);
+                                if (channel.enabled)
+                                {
+                                    chartChanged |= ImGui::DragFloat2("Channel A (XZ)", &channel.a.x, .01f);
+                                    chartChanged |= ImGui::DragFloat2("Channel B (XZ)", &channel.b.x, .01f);
+                                    chartChanged |= ImGui::SliderFloat("Channel width", &channel.width, .2f, 10.f, "%.2f U",
+                                                                      ImGuiSliderFlags_AlwaysClamp);
+                                    channel.gap = std::clamp(channel.gap, 0.f, channel.width - .16f);
+                                    chartChanged |= ImGui::SliderFloat("Separation zone", &channel.gap, 0.f,
+                                                                       channel.width - .16f, "%.2f U", ImGuiSliderFlags_AlwaysClamp);
+                                    if (!channel.valid())
+                                        ImGui::TextDisabled("Invalid channel. Separate A and B by at least 0.4 U.");
+                                    else
+                                        ImGui::TextDisabled("A* guidance   %s   %s", channel.gap > 0.f ? "TSS" : "Fairway",
+                                                            _radar.navigation.passage.label());
+                                }
+                                if (chartChanged)
+                                {
+                                    _radar.navigation.reset();
+                                    _avoid.reset();
+                                    for (auto& agent : _traffic.agents)
+                                    {
+                                        agent.navigation.reset();
+                                        agent.avoid.reset();
+                                    }
+                                }
                                 if (ImGui::Checkbox("Global pathfinding (A*)", &_radar.settings.pathfinding))
                                 {
                                     _radar.navigation.reset();

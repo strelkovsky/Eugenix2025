@@ -127,9 +127,10 @@ def fleet(*, head_on=False, traffic=False, encounter=None):
         q = math.sqrt(.5)
         nodes = [dict(mesh=0, translation=[0, 0, 3.2]),
                  dict(mesh=1, translation=[3.2, 0, 0], rotation=[0, q, 0, q])]
-    elif encounter in ("head-on", "overtaking"):
-        nodes = [dict(mesh=0, translation=[0, 0, 2.5]), dict(mesh=1, translation=[0, 0, -2.5])]
-        if encounter == "head-on":
+    elif encounter in ("head-on", "overtaking", "channel"):
+        side = .55 if encounter == "channel" else 0
+        nodes = [dict(mesh=0, translation=[side, 0, 2.5]), dict(mesh=1, translation=[-side, 0, -2.5])]
+        if encounter != "overtaking":
             nodes[1]["rotation"] = [0, 1, 0, 0]
     elif head_on:
         for node in nodes:
@@ -157,8 +158,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     formation = parser.add_mutually_exclusive_group()
-    formation.add_argument("--encounter", choices=("head-on", "crossing", "overtaking"),
-                           help="Lay out two powerboats for the COLREGs demo.")
+    formation.add_argument("--encounter", choices=("head-on", "crossing", "overtaking", "channel"),
+                           help="Lay out two powerboats for the traffic demos.")
     formation.add_argument("--traffic", action="store_true", help="Generate four boats on intersecting courses.")
     formation.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
     parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")

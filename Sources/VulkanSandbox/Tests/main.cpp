@@ -859,13 +859,35 @@ int main(int argc, char** argv)
             }
         }
         if (key == "--water-impact" || key == "--water-current" || key == "--boat-waypoint" ||
-            key == "--boat-ai-waypoint")
+            key == "--boat-ai-waypoint" || key == "--boat-channel")
         {
             const auto parse = [](std::string_view text, float& number)
             {
                 const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
                 return error == std::errc{} && end == text.data() + text.size() && std::isfinite(number);
             };
+            if (key == "--boat-channel")
+            {
+                Eugenix::Vulkan::Tutorial::BoatChannel channel;
+                bool valid = test && test->key == "84";
+                for (auto part : {&channel.a.x, &channel.a.y, &channel.b.x, &channel.b.y, &channel.width, &channel.gap})
+                {
+                    const auto comma = value.find(',');
+                    valid &= (comma == std::string_view::npos) == (part == &channel.gap);
+                    valid &= parse(value.substr(0, comma), *part);
+                    if (comma != std::string_view::npos)
+                        value.remove_prefix(comma + 1);
+                }
+                if (!valid || !channel.valid())
+                {
+                    std::cerr << "Use 84 --boat-channel Ax,Az,Bx,Bz,width,gap with length >= 0.4, "
+                                 "width 0.2..10 and gap 0..width-0.16.\n";
+                    return 2;
+                }
+                channel.enabled = true;
+                TestRunner::viewer.traffic.channel = channel;
+                continue;
+            }
             size_t vessel{};
             if (key == "--boat-ai-waypoint")
             {

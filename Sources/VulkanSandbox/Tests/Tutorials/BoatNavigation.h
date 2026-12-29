@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BoatChannel.h"
 #include "BoatHybridPath.h"
 #include "BoatRoute.h"
 #include "Buoyancy.h"
@@ -42,6 +43,15 @@ namespace Eugenix::Vulkan::Tutorial
         size_t next{};
         unsigned builds{}, plans{}, expanded{}, detours{}, failures{};
         bool blocked{};
+        BoatChannel::Passage passage;
+        unsigned forward{}, returning{}, crossings{}, narrow{};
+
+        void reportChannel(size_t hull) const
+        {
+            if (forward || returning || crossings || narrow)
+                std::printf("glTF channel | hull %zu | forward %u | return %u | cross %u | narrow %u\n",
+                            hull + 1, forward, returning, crossings, narrow);
+        }
 
         bool detour() const { return next < bends.size(); }
 
@@ -54,6 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             waypoint = BoatRoute::capacity;
             blocked = false;
+            passage = {};
             hybrid.samples.clear();
             cursor = 0;
             bends.clear();
@@ -92,7 +103,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Steer on a separate window of bends so A* never consumes a user slot.
         const BoatRoute* follow(const InstancedScene& scene, const Buoyancy::Body& hull,
                                 const BoatRoute& route, float dt, bool useHybrid, float speed, float arrival,
-                                float dockHeading)
+                                float dockHeading, const BoatChannel& channel)
         {
             if (!route.pending())
             {
@@ -108,6 +119,7 @@ namespace Eugenix::Vulkan::Tutorial
             check -= dt;
             if (useHybrid)
             {
+                passage = {};
                 if (!replan && check <= 0.f && !hybrid.samples.empty())
                 {
                     check = .4f;
@@ -145,7 +157,7 @@ namespace Eugenix::Vulkan::Tutorial
                     // A bend is guidance, not a mandatory arrival circle.
                     // After a wide turn, steer to the farthest visible bend
                     // instead of circling back to a point already abeam.
-                    for (size_t i = bends.size(); i > next; --i)
+                    for (size_t i = bends.size(); passage.mode == BoatChannel::Outside && i > next; --i)
                         if (grid.visible(at, grid.cell(i == bends.size() ? goal : bends[i])))
                         {
                             next = i;
@@ -164,8 +176,12 @@ namespace Eugenix::Vulkan::Tutorial
                 next = 0;
                 check = .25f;
                 ++plans;
-                blocked = !grid.find(route.position, goal, bends, departing);
-                expanded += grid.expanded;
+                passage = channel.plan(route.position, goal, hull.footprint().half.x);
+                blocked = !passage.find(grid, route.position, goal, departing, bends, expanded);
+                forward += passage.mode == BoatChannel::Forward;
+                returning += passage.mode == BoatChannel::Return;
+                crossings += passage.mode == BoatChannel::Crossing;
+                narrow += passage.mode == BoatChannel::TooNarrow;
                 if (blocked)
                     ++failures;
                 else if (detour())
@@ -174,8 +190,19 @@ namespace Eugenix::Vulkan::Tutorial
             if (blocked)
                 return nullptr;
 
-            while (detour() && distance(route.position, bends[next]) <= .16f)
+            const float reach = passage.mode == BoatChannel::Outside ? .16f : .085f;
+            while (detour())
+            {
+                if (distance(route.position, bends[next]) > reach)
+                {
+                    if (!passage.passed(bends[next], route.position))
+                        break;
+                    const auto aim = next + 1 < bends.size() ? bends[next + 1] : goal;
+                    if (!grid.visible(grid.cell(route.position), grid.cell(aim)))
+                        break;
+                }
                 ++next;
+            }
             if (!detour())
                 return &route;
 

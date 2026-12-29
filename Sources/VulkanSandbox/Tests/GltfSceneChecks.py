@@ -1596,6 +1596,58 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def boat_position(log, kind):
+    match = re.search(r"glTF " + kind + r" .*?\| position ([-.\d]+) ([-.\d]+)", log)
+    if not match:
+        raise RuntimeError(f"Missing {kind} position")
+    return tuple(map(float, match.groups()))
+
+
+def check_boat_channel(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "channel.glb"
+
+    def run(name, seconds, channel="0,.32,0,-.96,.6,.08", *, encounter="channel", flow="0,0", arrived=False):
+        boats.write_bytes(fleet(encounter=encounter))
+        crossing = encounter == "crossing"
+        goal, target = ("-.304,-1.4", "2,-1.6,-.304") if crossing else ("0,-1.45", "2,0,1.42")
+        _, log = instrument_shot(exe, boats, name, "--boat-channel", channel, "--boat-waypoint", goal,
+                                 "--boat-ai-waypoint", target, "--boat-autopilot", "--boat-colregs", "on",
+                                 "--boat-cruise", ".3", "--boat-ai-speed", ".3", "--boat-draft", ".28",
+                                 "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
+                                 rate=20, seconds=seconds, height="0")
+        print(name, *re.findall(r"glTF channel (.*)", log), flush=True)
+        if "| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log:
+            raise RuntimeError(f"Channel collision in {name}")
+        if "glTF channel | hull 1 | forward 1 " not in log:
+            raise RuntimeError(f"Missing outbound lane in {name}")
+        if not arrived and "glTF channel | hull 2 | forward 0 | return 1 | cross 0 " not in log:
+            raise RuntimeError(f"Wrong second boat lane in {name}")
+        if crossing and not re.search(r"glTF channel \| hull 2 .*?\| cross [1-9]", log):
+            raise RuntimeError("Crossing was not planned")
+        if arrived:
+            if "glTF autopilot | ARRIVED" not in log or "| points 1 | reached 1 " not in log:
+                raise RuntimeError(f"Channel guidance did not return to the original itinerary in {name}")
+            if not re.search(r"glTF AI \| hull 2 \| powered 1 \| reached [1-9].*?\| retries 0 ", log):
+                raise RuntimeError(f"Second boat missed its destination in {name}")
+            return
+
+        player, ai = (boat_position(log, kind) for kind in ("route", "AI"))
+        if not (.07 < player[0] < .26 and -.26 < ai[0] < -.07 and player[1] < 0 < ai[1]):
+            raise RuntimeError(f"Vessels outside their lanes in {name}: {player}, {ai}")
+
+    run("lanes", 2)
+    run("fairway", 3, "0,.33,0,-.94,.52,0")
+    run("current", 3, flow=".035,0")
+    run("channel-clear", 8, arrived=True)
+    run("current-clear", 9, flow=".035,0", arrived=True)
+    run("gate-recovery", 14, encounter="head-on", arrived=True)
+    run("channel-cross", 10, "-.304,.4,-.304,-.94,.60,.08", encounter="crossing", arrived=True)
+    for value in ("0,0,0,0,.6,.1", "0,1,0,-1,.6,.6", "0,1,0,-1,.6", "0,1,0,-1,nan,0"):
+        render(exe, boats, "Use 84 --boat-channel", options=("--boat-channel", value))
+
+
 def check_boat_colregs(exe, folder):
     from GltfBoats import fleet
 
@@ -1623,13 +1675,7 @@ def check_boat_colregs(exe, folder):
             stats = {key: int(value) for key, value in re.findall(r"\| (\w+) (\d+)", line)}
             roles[stats["hull"]] = stats
 
-        def position(kind):
-            match = re.search(r"glTF " + kind + r" .*?\| position ([-.\d]+) ([-.\d]+)", log)
-            if not match:
-                raise RuntimeError(f"Missing {kind} position")
-            return tuple(map(float, match.groups()))
-
-        return roles[1], roles[2], position("route"), position("AI")
+        return roles[1], roles[2], boat_position(log, "route"), boat_position(log, "AI")
 
     a, b, player, ai = run("meeting", "head-on", 4)
     if not all(s["head"] and s["starboard"] for s in (a, b)) or not (player[0] > .05 and ai[0] < -.05):
@@ -4642,6 +4688,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-channel"]:
+            check_boat_channel(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-colregs"]:
             check_boat_colregs(exe, folder)

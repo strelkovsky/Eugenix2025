@@ -14,6 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct Settings
         {
             bool enabled{}, colregs{};
+            BoatChannel channel;
             float speed = .28f;
             std::map<size_t, BoatRoute> routes;
         } settings;
@@ -159,6 +160,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& agent : agents)
             {
                 agent.avoid.rules.report(agent.index);
+                agent.navigation.reportChannel(agent.index);
                 const auto pos = motion.bodies[agent.index].footprint().center;
                 std::printf("glTF AI | hull %zu | powered %d | reached %u | laps %u | retries %u | plans %u | "
                             "detours %u | conflicts %d | maneuvers %d | start %.5f %.5f | position %.5f %.5f\n",
@@ -206,7 +208,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (!pilot.active())
                 pilot.engage(int(agent.index));
             pilot.cruise = settings.speed;
-            const auto* guide = agent.navigation.follow(scene, hull, route, dt, false, pilot.cruise, arrival, -1.f);
+            const auto* guide = agent.navigation.follow(scene, hull, route, dt, false, pilot.cruise, arrival, -1.f,
+                                                        settings.channel);
             if (!guide)
                 return agent.retry(true);
 

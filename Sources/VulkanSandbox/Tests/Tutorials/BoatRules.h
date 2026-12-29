@@ -112,7 +112,15 @@ namespace Eugenix::Vulkan::Tutorial
             else if (ahead > .9659f && opposite > .9659f && dot(own.bow(), other.bow()) < -.94f)
                 result.role = HeadOn;
             else
-                result.role = dot(bearing, own.box.right) > 0.f ? GiveWay : StandOn;
+            {
+                // In adjacent lanes the hulls can pass port to port even
+                // inside the conservative CPA margin. A crossing ahead
+                // requires opposite bearing sides for the two vessels.
+                const bool onRight = dot(bearing, own.box.right) > 0.f;
+                const bool otherRight = dot(-bearing, other.box.right) > 0.f;
+                if (onRight != otherRight)
+                    result.role = onRight ? GiveWay : StandOn;
+            }
             return result;
         }
 

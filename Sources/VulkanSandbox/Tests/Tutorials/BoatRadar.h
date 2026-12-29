@@ -220,6 +220,9 @@ namespace Eugenix::Vulkan::Tutorial
                         std::snprintf(caption, sizeof(caption), "HYBRID %s   LEFT %.2f U",
                                       navigation.hybrid.samples[navigation.cursor + 1].gear < 0 ? "REV" : "FWD",
                                       route.remaining);
+                    else if (navigation.detour() && navigation.passage.mode != BoatChannel::Outside)
+                        std::snprintf(caption, sizeof(caption), "%s    LEFT %.2f U",
+                                      navigation.passage.label(), route.remaining);
                     else if (navigation.detour())
                         std::snprintf(caption, sizeof(caption), "A*   BEND %zu/%zu",
                                       navigation.next + 1, navigation.bends.size());
@@ -280,6 +283,41 @@ namespace Eugenix::Vulkan::Tutorial
                 canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), amber, scale);
             for (const auto& edge : shore)
                 canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), IM_COL32(252, 231, 173, 255), 1.6f * scale);
+
+            const auto& channel = traffic.settings.channel;
+            if (channel.enabled && channel.valid())
+            {
+                const vec2 axis = channel.axis(), side = channel.right();
+                const auto at = [&](vec2 p, float lateral) { return pixel(project(p + side * lateral)); };
+                const float gap = .5f * channel.gap;
+                if (gap > 0.f)
+                    canvas.AddQuadFilled(at(channel.a, -gap), at(channel.b, -gap), at(channel.b, gap),
+                                         at(channel.a, gap), IM_COL32(255, 131, 201, 115));
+                else
+                    canvas.AddLine(at(channel.a, 0.f), at(channel.b, 0.f), grid, scale);
+
+                const float length = glm::distance(channel.a, channel.b);
+                for (float sign : {1.f, -1.f})
+                {
+                    const float edge = sign * .5f * channel.width;
+                    const ImU32 tint = sign > 0.f ? IM_COL32(127, 255, 177, 235) : IM_COL32(255, 222, 130, 235);
+                    canvas.AddLine(at(channel.a, edge), at(channel.b, edge), tint, 1.8f * scale);
+                    // Repeat arrows only over the visible part of long channels.
+                    const float along = dot(box.center - channel.a, axis);
+                    const float step = std::min(length, 44.f / unit);
+                    const float first = std::max(0.f, std::floor((along - 2.f * settings.range) / step));
+                    for (int i = 0; i < 12; ++i)
+                    {
+                        const float distance = (first + i + .5f) * step;
+                        if (distance > length)
+                            break;
+                        const vec2 p = project(channel.a + axis * distance + side * (sign * channel.offset()));
+                        const vec2 d = rotate(axis) * sign, n = rotate(side);
+                        canvas.AddTriangleFilled(pixel(p + d * 5.f), pixel(p - d * 4.f + n * 3.f),
+                                                 pixel(p - d * 4.f - n * 3.f), tint);
+                    }
+                }
+            }
 
             const auto center = point(0, 0);
             canvas.AddCircle(center, radius * scale, grid, 96, 1.5f * scale);
