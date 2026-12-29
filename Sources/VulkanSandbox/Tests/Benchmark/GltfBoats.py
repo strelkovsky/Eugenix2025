@@ -1,0 +1,105 @@
+"""Generate the glTF boats and camera route for the sample 84 wake demo."""
+
+import argparse
+import json
+import struct
+from collections import defaultdict
+from pathlib import Path
+
+
+COLOURS = [
+    (.84, .045, .014), (.02, .30, .63), (.96, .91, .72), (.025, .056, .069),
+    (.024, .20, .27), (.51, .21, .066), (1, .58, .035),
+]
+
+CAMERA = """EugenixCamera 1 84 4
+0 -.28 .50 1.1 -78 -21 0 1
+2 -.07 .34 .96 -86 -15 0 0
+4 .10 .43 1.04 -96 -19 0 0
+6 .23 .52 1.13 -101 -21 0 0
+"""
+
+
+def boat(paint):
+    triangles = defaultdict(list)
+
+    def face(material, *points):
+        for i in range(1, len(points) - 1):
+            triangles[material].extend((points[0], points[i], points[i + 1]))
+
+    def loft(material, lower, upper):
+        for i in range(len(upper)):
+            face(material, lower[i - 1], upper[i - 1], upper[i], lower[i])
+        face(material, *lower)
+        face(material, *reversed(upper))
+
+    def box(material, x, y, z, width, height, depth):
+        def ring(level):
+            return [(x + u * width * .5, level, z + v * depth * .5)
+                    for u, v in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+
+        loft(material, ring(y), ring(y + height))
+
+    def hull(y, scale=1):
+        outline = [(0, -.55), (.106, -.433), (.166, -.25), (.182, -.056), (.18, .28), (.155, .43),
+                   (-.155, .43), (-.18, .28), (-.182, -.056), (-.166, -.25), (-.106, -.433)]
+        return [(x * scale, y + (max(0, -z - .12) * .15 if y > .1 else 0), z * scale) for x, z in outline]
+
+    loft(3, hull(0, .64), hull(.108, .91))
+    loft(paint, hull(.108, .91), hull(.19))
+    loft(2, hull(.19), hull(.205, 1.015))
+    loft(5, hull(.205, .93), hull(.211, .93))
+
+    # Wheelhouse, roof, mast, outboard and fenders.
+    box(2, 0, .207, .04, .282, .076, .395)
+    box(4, 0, .282, .042, .261, .084, .33)
+    for x in (-.122, .122):
+        for z in (-.117, .02, .203):
+            box(2, x, .28, z, .021, .1, .021)
+    box(2, 0, .369, .04, .297, .022, .39)
+    box(paint, 0, .391, .04, .245, .016, .344)
+    box(3, 0, .405, .1, .018, .137, .018)
+    box(6, 0, .529, .1, .035, .038, .035)
+    box(3, 0, .135, .467, .112, .129, .087)
+    box(2, 0, .264, .467, .112, .012, .087)
+    for x in (-.17, .17):
+        for z in (.12, .28, -.175):
+            box(3, x, .153, z, .05, .058, .081)
+    return triangles
+
+
+def fleet():
+    data = bytearray()
+    views, accessors, meshes = [], [], []
+    for paint in (0, 1):
+        primitives = []
+        for material, positions in boat(paint).items():
+            index = len(views)
+            axes = list(zip(*positions))
+            views.append(dict(buffer=0, byteOffset=len(data), byteLength=12 * len(positions)))
+            accessors.append(dict(bufferView=index, componentType=5126, count=len(positions), type="VEC3",
+                                  min=list(map(min, axes)), max=list(map(max, axes))))
+            for point in positions:
+                data.extend(struct.pack("<fff", *point))
+            primitives.append(dict(attributes=dict(POSITION=index), material=material))
+        meshes.append(dict(primitives=primitives))
+
+    # Rotating the common parent moves the two hulls on opposite sides of the lake.
+    nodes = [dict(mesh=0, translation=[.81, 0, 0]), dict(mesh=1, translation=[-.81, 0, 0], rotation=[0, 1, 0, 0])]
+    materials = [dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*rgb, 1],
+                      roughnessFactor=.28, metallicFactor=.15)) for rgb in COLOURS]
+    gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0, 1])], nodes=nodes, meshes=meshes,
+                buffers=[dict(byteLength=len(data))], bufferViews=views, accessors=accessors, materials=materials)
+    description = json.dumps(gltf).encode()
+    description += b" " * (-len(description) % 4)
+    header = struct.pack("<4sIIII", b"glTF", 2, len(data) + len(description) + 28, len(description), 0x4e4f534a)
+    return header + description + struct.pack("<II", len(data), 0x004e4942) + data
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("folder", type=Path)
+    folder = parser.parse_args().folder
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "LakeTenders.glb").write_bytes(fleet())
+    (folder / "LakeTenders.cam").write_text(CAMERA, encoding="ascii")

@@ -12,13 +12,98 @@ static bool lakeAt(const InstancedScene& scene, vec2 xz, float level)
     return false;
 }
 
+// The head follows the stern every frame. The remaining samples are
+// deposited in world space at 300 ms intervals, even on a curved course.
+static void followHull(InstancedScene::WaterInteraction& water, size_t index, vec2 center,
+                       vec2 forward, float speed, float halfLength, float beam)
+{
+    auto& wakes = water.wakes;
+    auto it = std::find_if(wakes.begin(), wakes.end(), [index](const auto& w) { return w.count && w.object == index; });
+    const vec2 stern = center - forward * halfLength;
+    if (it == wakes.end())
+    {
+        // Several glTF material primitives may describe the same hull.
+        for (const auto& w : wakes)
+            if (w.count && dot(forward, w.forward) > .85f &&
+                length(center - vec2(w.path[0]) - w.forward * w.length) < std::max(beam, w.beam))
+                return;
+        it = std::find_if(wakes.begin(), wakes.end(), [](const auto& w) { return !w.count; });
+        if (it == wakes.end())
+            return;
+    }
+
+    auto& w = *it;
+    // A transform edit or an abrupt reversal should not draw a line
+    // across the lake between unrelated stern positions.
+    if (!w.count || w.path[0].z > .3f || dot(w.forward, forward) < .5f ||
+        length(stern - vec2(w.path[0])) > .08f + 2.f * speed * w.path[0].z)
+    {
+        w.object = index;
+        w.count = 2;
+        w.path[1] = vec4(stern, 0.f, speed);
+        ++water.wakeSamples;
+    }
+    else if (w.path[1].z >= .3f)
+    {
+        const float age = w.path[1].z - .3f;
+        const auto anchor = mix(w.path[0], vec4(stern, 0.f, speed),
+                                std::clamp(1.f - age / std::max(.0001f, w.path[0].z), 0.f, 1.f));
+        w.count = std::min(w.count + 1, uint32_t(w.path.size()));
+        std::move_backward(w.path.begin() + 1, w.path.begin() + w.count - 1, w.path.begin() + w.count);
+        w.path[1] = anchor;
+        ++water.wakeSamples;
+    }
+    w.forward = forward;
+    w.length = halfLength;
+    w.beam = beam;
+    w.path[0] = vec4(stern, 0.f, speed);
+}
+
+static void publishWakes(InstancedScene::WaterInteraction& water, Params& p)
+{
+    p.wakeSettings = vec4(water.trail, water.bow, water.foam, 0.f);
+    for (const auto& w : water.wakes)
+    {
+        if (!w.count)
+            continue;
+        auto& dst = p.wakes[water.activeWakes++];
+        dst.hull = vec4(vec2(w.path[0]), w.forward);
+        dst.shape = vec4(w.length, w.beam, w.path[0].w, float(w.count));
+        const vec2 bow = vec2(w.path[0]) + w.forward * (2.f * w.length);
+        vec2 lo = bow, hi = bow;
+        float spread = 0.f;
+        for (uint32_t j = 0; j < w.count; ++j)
+        {
+            dst.path[j] = w.path[j];
+            lo = glm::min(lo, vec2(w.path[j]));
+            hi = glm::max(hi, vec2(w.path[j]));
+            spread = std::max(spread, w.path[j].z * w.path[j].w);
+        }
+        const float pad = 2.5f * w.beam + .5f * spread + .07f;
+        dst.bounds = vec4(lo - pad, hi + pad);
+    }
+    p.waterResponse.w = float(water.activeWakes);
+}
+
 static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool cut, bool composite)
 {
     auto& water = scene.interaction;
+    const bool impacts = water.ripples > 0.f || water.splashes > 0.f;
+    const bool boats = water.trail > 0.f || water.bow > 0.f;
     const bool enabled = composite && !scene.showGroundLod && p.ground.x != 3.f &&
                          p.climate.w != 2.f && p.settings.w == 0.f &&
                          scene.groundShading.underwaterView != HeightField::Shading::UnderwaterTIR &&
-                         (water.ripples > 0.f || water.splashes > 0.f);
+                         (impacts || boats);
+    water.activeWakes = 0;
+    for (auto& w : water.wakes)
+    {
+        for (uint32_t j = 0; j < w.count; ++j)
+            w.path[j].z += dt;
+        if (cut || !enabled || !boats || (w.count && w.path[0].z >= 1.5f))
+            w.count = 0;
+    }
+    if (!impacts)
+        water.count = 0;
     if (cut || !enabled)
     {
         water.count = 0;
@@ -40,6 +125,8 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
     const float level = p.water.x;
     const auto emit = [&](vec2 xz, float power, uint32_t& counter)
     {
+        if (!impacts)
+            return;
         if (!lakeAt(scene, xz, level))
         {
             ++water.rejected;
@@ -109,7 +196,26 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
         const auto& box = scene.ranges[object.mesh].bounds;
         const vec3 center = vec3(node.world * vec4(box.center, 1.f));
         const float half = Math::Frustum::ProjectedRadius(box, vec3(transpose(node.world)[1]));
-        trace(water.objects[i], center, half);
+        auto& track = water.objects[i];
+        if (boats && track.valid && dt > 0.f && std::abs(center.y - level) <= half &&
+            std::abs(track.previous.y - level) <= track.halfHeight)
+        {
+            const vec2 xz(center.x, center.z);
+            const vec2 delta = xz - vec2(track.previous.x, track.previous.z);
+            const float distance = length(delta);
+            if (distance > .025f * dt && distance <= 3.f * dt && lakeAt(scene, xz, level))
+            {
+                const vec2 forward = delta / distance;
+                const auto radius = [&](vec2 axis)
+                {
+                    const auto local = transpose(mat3(node.world)) * vec3(axis.x, 0.f, axis.y);
+                    return std::clamp(Math::Frustum::ProjectedRadius(box, local), .035f, .6f);
+                };
+                followHull(water, i, xz, forward, std::min(distance / dt, 1.5f),
+                           radius(forward), radius(vec2(-forward.y, forward.x)));
+            }
+        }
+        trace(track, center, half);
     }
     if (water.scripted && p.water.w >= .5f)
     {
@@ -123,6 +229,8 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
     }
     p.waterResponse = vec4(float(water.count), water.ripples, water.splashes, 0.f);
     std::copy_n(water.hits.begin(), water.count, p.impacts.begin());
+    if (boats)
+        publishWakes(water, p);
 }
 
 // Included by SceneRenderer.

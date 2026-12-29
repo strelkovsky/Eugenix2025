@@ -177,6 +177,17 @@ namespace Eugenix::Vulkan::Tutorial
             // Only the imported subject participates. Streamed terrain and
             // vegetation pages can move in the graph without touching water.
             std::vector<Contact> objects;
+            struct Wake
+            {
+                size_t object{};
+                vec2 forward{};
+                float length{}, beam{};
+                std::array<vec4, 7> path{}; // Stern XZ, age and speed at emission.
+                uint32_t count{};
+            };
+            std::array<Wake, 3> wakes{};
+            float trail = 1.f, bow = 1.f, foam = 1.f;
+            uint32_t activeWakes{}, wakeSamples{};
             Contact camera;
             std::optional<vec2> click, scripted;
             float ripples = 1.f, splashes = 1.f;

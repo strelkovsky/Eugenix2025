@@ -50,6 +50,7 @@ namespace Eugenix::Vulkan::Tutorial
             SceneRenderer::RainDroplets::Settings droplets;
             std::optional<vec2> waterImpact;
             float ripples = 1.f, splashes = 1.f;
+            float trail = 1.f, bow = 1.f, foam = 1.f;
             SceneRenderer::Bloom::Settings bloom;
             Bistro::DepthOfField dof = SceneRenderer::DepthOfField::defaults;
             Bistro::ColorGrading grade{.enabled = false};
@@ -177,6 +178,9 @@ namespace Eugenix::Vulkan::Tutorial
             _initialInteraction.scripted = options.waterImpact;
             _initialInteraction.ripples = options.ripples;
             _initialInteraction.splashes = options.splashes;
+            _initialInteraction.trail = options.trail;
+            _initialInteraction.bow = options.bow;
+            _initialInteraction.foam = options.foam;
             _bloom.settings = options.bloom;
             _dof.settings = options.dof;
             _grade = options.grade;
@@ -546,6 +550,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& hits = _scene.interaction;
                 std::printf("glTF water impacts | placed %u | crossings %u | wake %u | rejected %u | active %u\n",
                             hits.clicks, hits.crossings, hits.strokes, hits.rejected, hits.count);
+                std::printf("glTF boat wakes | active %u | samples %u\n", hits.activeWakes, hits.wakeSamples);
                 const auto& t = _scene.waterTargets;
                 std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u | reprojected %u\n",
                             t.captures, t.reused, t.outside, t.occluded, t.reprojections);
@@ -1697,6 +1702,10 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::SliderFloat("Impact ripples", &hits.ripples, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Splash intensity", &hits.splashes, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                         ImGui::TextDisabled("Click the lake to splash. Active impacts %u / 8", hits.count);
+                        ImGui::SliderFloat("Boat wakes", &hits.trail, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Bow waves", &hits.bow, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Wake foam", &hits.foam, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::TextDisabled("Active wakes %u / 3", hits.activeWakes);
                         ImGui::SliderFloat("Water caustics", &shading.waterLight.x, 0.f, 3.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Underwater scattering", &shading.waterLight.y, 0.f, 4.f, "%.2f",

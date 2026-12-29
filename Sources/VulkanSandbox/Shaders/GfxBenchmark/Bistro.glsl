@@ -20,6 +20,16 @@ struct ReflectionProbe
     vec4 upper;
 };
 
+#ifdef GLTF_MATERIAL
+struct BoatWake
+{
+    vec4 bounds; // Minimum and maximum XZ including the spreading wake.
+    vec4 hull;   // Current stern XZ and forward direction.
+    vec4 shape;  // Half length, half beam, current speed, path size.
+    vec4 path[7]; // Stern XZ, age, speed at emission.
+};
+#endif
+
 layout(std140, binding = 0) uniform Frame
 {
     mat4 vp;
@@ -49,8 +59,10 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
     vec4 waterLight;     // Caustic gain, density, submerged IOR (zero disables), TIR mask or negative port radius in BLEND.
     vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
-    vec4 waterResponse; // Active count, ripple gain, splash gain, reserved.
+    vec4 waterResponse; // Active count, ripple gain, splash gain, wake count.
     vec4 impacts[8];    // World XZ, elapsed seconds, impulse.
+    vec4 wakeSettings; // Trail, bow wave and foam gains.
+    BoatWake boatWakes[3];
 #ifdef UNDERWATER
     mat4 bottomVP;    // Actual raster camera (including jitter) of the last lake bed capture.
 #endif

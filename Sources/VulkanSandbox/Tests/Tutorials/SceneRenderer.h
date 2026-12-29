@@ -98,11 +98,19 @@ namespace Eugenix::Vulkan::Tutorial
             vec4 ground, groundDetail, climate, water, waterLight, waterOptics;
             vec4 waterResponse;
             std::array<vec4, 8> impacts;
+            vec4 wakeSettings;
+            struct Wake
+            {
+                vec4 bounds, hull, shape;
+                std::array<vec4, 7> path;
+                bool operator==(const Wake&) const = default;
+            };
+            std::array<Wake, 3> wakes;
 
             bool operator==(const Params&) const = default;
         };
         static_assert(offsetof(Params, specularAA) == 204 && offsetof(Params, ground) == 768 && offsetof(Params, impacts) == 880 &&
-                      sizeof(Params) == 1008);
+                      offsetof(Params, wakes) == 1024 && sizeof(Params) == 1504);
 
         Pass<Params> surface{{"Bistro.vert", "Bistro.frag"}};
         Pass<Params> shadow{{"BistroShadow.vert", "BistroShadow.frag"}};

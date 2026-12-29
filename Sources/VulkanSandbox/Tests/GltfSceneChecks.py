@@ -307,7 +307,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-scattering", "--underwater-view", "--underwater-ior",
                                                   "--water-particles", "--water-particle-speed", "--water-shafts",
                                                   "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds",
-                                                  "--water-impact", "--water-ripples", "--water-splashes"))
+                                                  "--water-impact", "--water-ripples", "--water-splashes",
+                                                  "--boat-wakes", "--bow-waves", "--wake-foam"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1691,7 +1692,8 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline", "--water-exit", "--water-impacts"):
+    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline", "--water-exit",
+                "--water-impacts", "--boat-wakes"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1699,6 +1701,41 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--boat-wakes":
+            above = pose("harbor", .68, -21)
+            base = ("--terrain-height", "0", "--water-waves", "0", "--water-ripples", "0",
+                    "--water-splashes", "0", "--cloud-no-shadows")
+            off = ("--boat-wakes", "0", "--bow-waves", "0")
+            none = ("glTF boat wakes | active 0 | samples 0",)
+            pair = ("glTF boat wakes | active 2 | samples 8",)
+
+            def harbor(tag, *args, view=above, level=".08", spin=True, expected=pair):
+                motion = ("--spin",) if spin else ()
+                return shot(tag, *base, "--water-level", level, *motion, *args, view=view, frame=61, expected=expected)
+
+            quiet = harbor("quiet", *off, expected=none)
+            for tag, key in (("trail", "--bow-waves"), ("bow", "--boat-wakes")):
+                if delta(quiet, harbor(tag, key, "0"), tag) < 100:
+                    raise RuntimeError(f"Missing {tag} with circular ripples disabled")
+            full = harbor("full")
+            if delta(full, harbor("foam", "--wake-foam", "0"), "foam") < 100:
+                raise RuntimeError("Wake foam control has no effect")
+            for tag, setup in (("moored", dict(spin=False)), ("dry", dict(level="-.1"))):
+                if delta(harbor(tag, expected=none, **setup), harbor(tag + "-off", *off, expected=none, **setup), tag):
+                    raise RuntimeError(f"Unexpected wake on {tag} mesh")
+            below = folder / "below.cam"
+            key = "-.25 .045 .41 -90 40 0"
+            below.write_text(f"EugenixCamera 1 84 2\n0 {key} 1\n2 {key} 0\n")
+            under = dict(view=below, level=".21")
+            if delta(harbor("below", **under), harbor("below-off", *off, expected=none, **under), "below") < 100:
+                raise RuntimeError("Wake slope missing below the lake")
+            temporal = ("--tsr", "75", "--rain", "--temporal-hiz", "--frames-in-flight")
+            if delta(harbor("one", *temporal, "1"), harbor("two", *temporal, "2"), "slots"):
+                raise RuntimeError("Wake path depends on frame slot")
+            for key, value in (("--boat-wakes", "-1"), ("--wake-foam", "nan"), ("--bow-waves", "2.1")):
+                render(exe, path, "Use 84 " + key, options=(key, value))
+            return
+
         if mode == "--water-impacts":
             above = pose("bank", .68, -21)
             base = (*flat, "--water-caustics", "0", "--cloud-no-shadows")
@@ -1742,6 +1779,7 @@ def check_water(exe, folder, mode):
             # The imported fixture has two off-axis meshes. Rotating the
             # parent sweeps their bounds through a shallow layer of water.
             moving = ("--terrain-height", "0", "--water-level", ".08", "--spin", "--water-waves", "0")
+            moving += ("--boat-wakes", "0", "--bow-waves", "0")
             a = shot("turn", *moving, view=above, frame=58)
             b = shot("turn-off", *moving, *no_spray, *no_wave, view=above, frame=58)
             if delta(a, b, "turn") < 100:
@@ -3645,7 +3683,8 @@ if __name__ == "__main__":
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
-                           ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"], ["--water-impacts"]):
+                           ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
+                           ["--water-impacts"], ["--boat-wakes"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

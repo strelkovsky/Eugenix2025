@@ -734,7 +734,8 @@ int main(int argc, char** argv)
             viewer.waterImpact = point;
             continue;
         }
-        if (key == "--water-ripples" || key == "--water-splashes")
+        if (key == "--water-ripples" || key == "--water-splashes" || key == "--boat-wakes" ||
+            key == "--bow-waves" || key == "--wake-foam")
         {
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
@@ -746,7 +747,16 @@ int main(int argc, char** argv)
             }
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
-            (key == "--water-ripples" ? viewer.ripples : viewer.splashes) = number;
+            if (key == "--boat-wakes")
+                viewer.trail = number;
+            else if (key == "--bow-waves")
+                viewer.bow = number;
+            else if (key == "--wake-foam")
+                viewer.foam = number;
+            else if (key == "--water-ripples")
+                viewer.ripples = number;
+            else
+                viewer.splashes = number;
             continue;
         }
         if (key == "--water-exit-drops" || key == "--lens-drain-seconds")
