@@ -419,7 +419,7 @@ int main(int argc, char** argv)
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" || key == "--forest" ||
             key == "--biomes" || key == "--biome-view" || key == "--water" || key == "--water-reflection-cpu" ||
-            key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot" ||
+            key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot" || key == "--boat-traffic" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -474,6 +474,8 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
+            if (key == "--boat-traffic")
+                TestRunner::viewer.enableTraffic();
             if (key == "--water" || key == "--water-reflection-cpu" ||
                 key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot")
             {
@@ -822,6 +824,7 @@ int main(int argc, char** argv)
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
                 {"--boat-map-range", viewer.radar.range, Radar::minimum, Radar::maximum, false},
+                {"--boat-ai-speed", viewer.traffic.speed, .05f, .6f, false},
                 {"--boat-cruise", viewer.pilotSpeed, .05f, 1.5f, false},
                 {"--boat-dock-heading", viewer.radar.dockHeading, 0.f, 360.f, false},
                 {"--boat-arrival", viewer.radar.arrival, .02f, .5f, false},
@@ -852,13 +855,27 @@ int main(int argc, char** argv)
                 continue;
             }
         }
-        if (key == "--water-impact" || key == "--water-current" || key == "--boat-waypoint")
+        if (key == "--water-impact" || key == "--water-current" || key == "--boat-waypoint" ||
+            key == "--boat-ai-waypoint")
         {
             const auto parse = [](std::string_view text, float& number)
             {
                 const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
                 return error == std::errc{} && end == text.data() + text.size() && std::isfinite(number);
             };
+            size_t vessel{};
+            if (key == "--boat-ai-waypoint")
+            {
+                const auto comma = value.find(',');
+                const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), vessel);
+                if (!test || test->key != "84" || comma == std::string_view::npos || error != std::errc{} ||
+                    end != value.data() + comma || !vessel)
+                {
+                    std::cerr << "Use 84 --boat-ai-waypoint N,X,Z with a 1-based hull number.\n";
+                    return 2;
+                }
+                value.remove_prefix(comma + 1);
+            }
             const auto split = value.find(',');
             glm::vec2 point{};
             if (!test || test->key != "84" || split == std::string_view::npos ||
@@ -870,7 +887,20 @@ int main(int argc, char** argv)
             }
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
-            if (key == "--boat-waypoint")
+            if (vessel)
+            {
+                using namespace Eugenix::Vulkan::Tutorial;
+                auto& routes = viewer.traffic.routes;
+                if ((!routes.contains(vessel - 1) && routes.size() >= BoatTraffic::capacity) ||
+                    !routes[vessel - 1].add(point))
+                {
+                    std::cerr << "Use at most " << BoatTraffic::capacity << " AI routes of "
+                              << BoatRoute::capacity << " points each.\n";
+                    return 2;
+                }
+                viewer.enableTraffic();
+            }
+            else if (key == "--boat-waypoint")
             {
                 using namespace Eugenix::Vulkan::Tutorial;
                 if (viewer.radar.waypoints.size() >= BoatRoute::capacity)

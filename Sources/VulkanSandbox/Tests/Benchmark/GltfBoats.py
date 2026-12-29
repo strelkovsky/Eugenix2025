@@ -104,10 +104,11 @@ def island():
     return b"P5\n129 129\n255\n" + pixels
 
 
-def fleet(*, head_on=False):
+def fleet(*, head_on=False, traffic=False):
     data = bytearray()
     views, accessors, meshes = [], [], []
-    for paint in (0, 1):
+    paints = (0, 1, 7, 8) if traffic else (0, 1)
+    for paint in paints:
         primitives = []
         for material, positions in boat(paint).items():
             index = len(views)
@@ -125,9 +126,18 @@ def fleet(*, head_on=False):
     if head_on:
         for node in nodes:
             node["translation"] = [0, 0, node["translation"][0]]
+    colours = COLOURS
+    if traffic:
+        colours = COLOURS + [(.035, .66, .32), (.99, .53, .02)]
+        # First pair head-on. The green boat crosses their course from the east.
+        q = math.sqrt(.5)
+        nodes = [dict(mesh=0, translation=[-1.1, 0, 1.55]),
+                 dict(mesh=1, translation=[-1.1, 0, -1.55], rotation=[0, 1, 0, 0]),
+                 dict(mesh=2, translation=[1.55, 0, 0], rotation=[0, q, 0, q]),
+                 dict(mesh=3, translation=[1.55, 0, 1.55])]
     materials = [dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*rgb, 1],
-                      roughnessFactor=.28, metallicFactor=.15)) for rgb in COLOURS]
-    gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0, 1])], nodes=nodes, meshes=meshes,
+                      roughnessFactor=.28, metallicFactor=.15)) for rgb in colours]
+    gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))], nodes=nodes, meshes=meshes,
                 buffers=[dict(byteLength=len(data))], bufferViews=views, accessors=accessors, materials=materials)
     description = json.dumps(gltf).encode()
     description += b" " * (-len(description) % 4)
@@ -138,7 +148,9 @@ def fleet(*, head_on=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
+    formation = parser.add_mutually_exclusive_group()
+    formation.add_argument("--traffic", action="store_true", help="Generate four boats on intersecting courses.")
+    formation.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
     parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")
     parser.add_argument("--ledge", action="store_true", help="Generate the Hybrid A* reversing demo.")
     parser.add_argument("--harbor", action="store_true", help="Generate the automatic docking demo.")
@@ -151,5 +163,5 @@ if __name__ == "__main__":
         (folder / "Ledge.pgm").write_bytes(ledge())
     if args.island:
         (folder / "Island.pgm").write_bytes(island())
-    (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on))
+    (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on, traffic=args.traffic))
     (folder / "LakeTenders.cam").write_text(CAMERA, encoding="ascii")

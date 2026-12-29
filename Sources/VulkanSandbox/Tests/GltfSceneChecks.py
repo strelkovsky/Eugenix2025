@@ -1596,6 +1596,64 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_traffic(exe, folder):
+    from GltfBoats import fleet, island
+
+    boats = folder / "fleet.glb"
+
+    def run(name, *args, formation=None, seconds=12, rate=20, height="0", hulls=(2, 3, 4)):
+        boats.write_bytes(formation or fleet(traffic=True))
+        _, log = instrument_shot(exe, boats, name, "--boat-draft", ".28", "--water-drag", "1.65",
+                                 "--boat-side-drag", "8", *args, rate=rate, seconds=seconds, height=height)
+        lines = re.findall(r"glTF (?:traffic|AI|collisions|autopilot|avoidance) (\| .*)", log)
+        print(name, *(line.strip() for line in lines), flush=True)
+        if "glTF collisions | impacts 0 " not in log or f"glTF traffic | agents {len(hulls)} " not in log:
+            raise RuntimeError(f"Missing traffic or impact in {name}")
+        if "| player 1 | overlaps 0" not in log:
+            raise RuntimeError(f"Unexpected selected hull or hull intersection in {name}")
+        agents = {}
+        for line in re.findall(r"glTF AI (\| .*)", log):
+            values = {k: int(v) for k, v in re.findall(r"\| (\w+) (\d+)", line.split(" | start")[0])}
+            agents[values["hull"]] = values
+        if sorted(agents) != list(hulls):
+            raise RuntimeError(f"Traffic took over the wrong boats in {name}")
+        return agents, log
+
+    pair, log = run("head-on", "--boat-traffic", "--boat-autopilot", "--boat-waypoint", "0,-1.52",
+                    formation=fleet(head_on=True), hulls=(2,))
+    if not pair[2]["conflicts"] or not pair[2]["reached"] or "glTF autopilot | ARRIVED" not in log:
+        raise RuntimeError("The autonomous boat and the player must pass and continue")
+
+    group, log = run("crossing", "--boat-traffic", "--boat-autopilot", "--boat-waypoint", "-.25,-1.4")
+    if ("glTF autopilot | ARRIVED" not in log or
+            any(not a["powered"] or not a["reached"] or a["retries"] for a in group.values())):
+        raise RuntimeError("Incomplete crossing or lost player guidance")
+
+    # Allow for yielding and reversing during the first circuit. Compare
+    # actual positions as well as route progress with and without the HUD.
+    patrol, hidden = run("patrol", "--boat-traffic", "--no-ui", seconds=32, rate=12)
+    _, shown = run("patrol-hud", "--boat-traffic", seconds=32, rate=12)
+    if not all(a["laps"] and a["powered"] and not a["retries"] for a in patrol.values()):
+        raise RuntimeError("Autonomous patrols must finish a full circuit")
+    if re.findall(r"glTF AI .*", hidden) != re.findall(r"glTF AI .*", shown):
+        raise RuntimeError("HUD altered autonomous navigation")
+
+    coast = folder / "coast.pgm"
+    coast.write_bytes(island())
+    detour, _ = run("around", "--boat-ai-waypoint", "2,.328,-1.62", "--heightmap", coast,
+                    height=".54", formation=fleet(), hulls=(2,), seconds=18)
+    if not detour[2]["detours"] or not detour[2]["reached"]:
+        raise RuntimeError("AI must route around the island")
+
+    waiting, _ = run("unreachable", "--boat-ai-waypoint", "2,15,15", "--boat-ai-waypoint", "2,14,14",
+                     hulls=(2,), seconds=2)
+    if waiting[2]["reached"] or waiting[2]["powered"] or not 1 <= waiting[2]["retries"] <= 3:
+        raise RuntimeError("Unreachable patrol points must not trigger per-frame searches")
+    for option, value in (("--boat-ai-speed", "nan"), ("--boat-ai-waypoint", "0,0,1"),
+                          ("--boat-ai-waypoint", "2,0"), ("--boat-ai-waypoint", "2,inf,0")):
+        render(exe, boats, f"Use 84 {option}", options=(option, value))
+
+
 def check_boat_docking(exe, folder):
     from GltfBoats import fleet, harbor
 
@@ -4534,6 +4592,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-traffic"]:
+            check_boat_traffic(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-docking"]:
             check_boat_docking(exe, folder)

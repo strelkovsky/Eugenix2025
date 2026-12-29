@@ -16,6 +16,7 @@ namespace Eugenix::Vulkan::Tutorial
             Hulls::Box box;
             vec2 speed;
             float yaw;
+            enum Motion { Drifting, Powered, Moored } motion = Drifting;
         };
 
         static constexpr int steps = 60, recheck = 3;
@@ -49,8 +50,9 @@ namespace Eugenix::Vulkan::Tutorial
             return route.pending() && (delay <= 1e-5f || route.next != waypoint || route.points[route.next] != goal);
         }
 
-        // Passive hulls relax toward the current. Predict their translation
-        // and residual rotation once, shared by every candidate for this tick.
+        // Use the same snapshot for every candidate. Only passive hulls
+        // relax towards the current. Extrapolate powered hulls at their
+        // measured ground speed, allowing the observed turn to decay.
         void predict(vec2 flow, float drag)
         {
             contacts.resize(others.size());
@@ -62,8 +64,14 @@ namespace Eugenix::Vulkan::Tutorial
                     const float t = (i + 1) * interval;
                     auto& box = contacts[j][i];
                     box = other.box;
-                    box.center += flow * t + (other.speed - flow) * (-std::expm1(-drag * t) / drag);
-                    box.right = Hulls::turn(box.right, other.yaw * (-std::expm1(-2.f * t) * .5f));
+                    if (other.motion == Vessel::Moored)
+                        continue;
+                    const float turn = other.yaw * (-std::expm1(-2.f * t) * .5f);
+                    if (other.motion == Vessel::Powered)
+                        box.center += flow * t + Hulls::turn(other.speed - flow, .5f * turn) * t;
+                    else
+                        box.center += flow * t + (other.speed - flow) * (-std::expm1(-drag * t) / drag);
+                    box.right = Hulls::turn(box.right, turn);
                 }
             }
         }
@@ -168,7 +176,10 @@ namespace Eugenix::Vulkan::Tutorial
                         if (trial.count < steps)
                             continue;
                         const float change = previous ? std::abs(turn.rudder - rudder) * .035f : 0.f;
-                        const float cost = trial.score + change + duration * .001f;
+                        // Prefer starboard when two powered vessels meet.
+                        // A safe port turn remains available in confined water.
+                        const float port = boatRisk && start.motion == Vessel::Powered && rudder < 0.f ? .18f : 0.f;
+                        const float cost = trial.score + change + duration * .001f + port;
                         if (cost < best)
                         {
                             best = cost;

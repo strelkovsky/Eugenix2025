@@ -90,6 +90,22 @@ int main()
     CHECK(!nav.avoiding);
     nav.plan(pilot, route, own, drive, {}, .08f, [](const Hulls::Box&) { return false; });
     CHECK(nav.stopping && nav.command(own, drive, {}, pilot.cruise).x < 0.f);
+    // An oncoming powerboat can cross our course long after a passive
+    // boat at the same initial speed would have stopped.
+    using Vessel = BoatAvoidance::Vessel;
+    BoatAvoidance encounter;
+    encounter.others.push_back({{{-.64f, -.55f}, {0, 1}, {.06f, .12f}}, {.4f, 0.f}, 0.f});
+    const Hulls::Drive lake{1.65f, 8.f};
+    encounter.plan(pilot, route, own, lake, {}, .08f, deep);
+    CHECK(!encounter.avoiding);
+    encounter.others.front().motion = Vessel::Powered;
+    encounter.plan(pilot, route, own, lake, {}, .08f, deep);
+    CHECK(encounter.avoiding && encounter.boatRisk && !encounter.stopping);
+    encounter.reset();
+    encounter.others.front().motion = Vessel::Moored;
+    encounter.plan(pilot, route, own, lake, {}, .08f, deep);
+    CHECK(!encounter.avoiding);
+
     BoatNavigationGrid grid;
     std::vector<vec2> bends;
     const auto island = [](vec2 p) { return std::abs(p.x) > .25f || std::abs(p.y) > .375f; };

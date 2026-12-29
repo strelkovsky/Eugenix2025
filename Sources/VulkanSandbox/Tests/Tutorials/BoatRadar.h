@@ -1,8 +1,7 @@
 #pragma once
 
 #include "BoatDashboard.h"
-#include "BoatAvoidance.h"
-#include "BoatNavigation.h"
+#include "BoatTraffic.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -114,7 +113,7 @@ namespace Eugenix::Vulkan::Tutorial
         bool pathBlocked() const { return navigation.blocked && navigation.current(route); }
 
         void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud,
-                  const BoatAvoidance& avoid, bool show, float dt)
+                  const BoatAvoidance& avoid, const BoatTraffic& traffic, bool show, float dt)
         {
             clicked = active = false;
             notice = std::max(0.f, notice - dt);
@@ -243,6 +242,12 @@ namespace Eugenix::Vulkan::Tutorial
 
             canvas.AddRectFilled(point(-124, -146), point(124, 146), ink, 15.f * scale);
             label(-70, -129, cyan, settings.northUp ? "NORTH UP" : "HEAD UP");
+            if (traffic.settings.enabled)
+            {
+                char count[16];
+                std::snprintf(count, sizeof(count), "AI %02u", traffic.active);
+                label(0, -129, amber, count);
+            }
             char text[48];
             std::snprintf(text, sizeof(text), "RNG %.2f U", settings.range);
             label(68, -129, white, text);
@@ -343,7 +348,17 @@ namespace Eugenix::Vulkan::Tutorial
                     p = length(p) > .001f ? normalize(p) * 23.f : vec2(23.f, 0.f);
                     canvas.AddLine(pixel(anchor), pixel(p), white, scale);
                 }
-                marker(p, rotate(-Hulls::perpendicular(target.right)), white, 7.f);
+                ImU32 tint = white;
+                if (const auto* agent = traffic.find(i); agent && agent->command && agent->route.pending())
+                {
+                    tint = agent->avoid.avoiding ? amber : IM_COL32(133, 255, 158, 255);
+                    const auto& nav = agent->navigation;
+                    const auto goal = nav.detour() ? nav.bends[nav.next] : agent->route.points[agent->route.next];
+                    const vec2 destination = project(goal);
+                    canvas.AddLine(pixel(project(target.center)), pixel(destination), tint, 1.2f * scale);
+                    canvas.AddCircle(pixel(destination), 3.f * scale, tint, 12, 1.5f * scale);
+                }
+                marker(p, rotate(-Hulls::perpendicular(target.right)), tint, 7.f);
                 std::snprintf(text, sizeof(text), "%02zu", i + 1);
                 const float side = p.x < 0.f ? -1.f : 1.f;
                 const float x = p.x + side * (std::abs(p.x) < 84.f ? 19.f : -19.f);

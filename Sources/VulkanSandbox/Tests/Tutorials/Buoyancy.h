@@ -3,6 +3,7 @@
 #include "BoatDrive.h"
 #include "InstancedScene.h"
 #include "Terrain.h"
+#include <optional>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -43,6 +44,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 rest{1.f}, applied{1.f};
             vec3 state{}, velocity{}; // Keel elevation and two world-space slopes.
             vec2 offset{}, speed{}; // World XZ, independent of parent rotation.
+            std::optional<vec2> aiHelm;
             float heading{}, yawRate{}; // Clockwise radians about the waterline pivot.
             bool active{};
 
@@ -74,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t afloat{}, grounded{}, atBank{}, bankContacts{};
         float peakTilt{}, peakHeave{};
         std::vector<size_t> candidates;
-        uint32_t impacts{};
+        uint32_t impacts{}, hullOverlaps{};
         float peakClosing{};
 
         void prepare(const InstancedScene& scene)
@@ -171,6 +173,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (pilot)
                 return drive().advance(body.speed, body.yawRate, flow, right, dt, {throttle(), rudder()});
 
+            if (body.aiHelm)
+                return drive().advance(body.speed, body.yawRate, flow, right, dt, *body.aiHelm);
+
             const vec2 relative = body.speed - flow;
             const float gain = -std::expm1(-settings.drag * dt);
             if (settings.collisions)
@@ -216,9 +221,9 @@ namespace Eugenix::Vulkan::Tutorial
                 body.yawRate = 0.f;
                 return;
             }
-            if (!pilot && !settings.collisions)
+            if (!pilot && !body.aiHelm && !settings.collisions)
                 body.yawRate = 0.f;
-            if (!pilot && flow == vec2(0.f) && body.speed == vec2(0.f) && body.yawRate == 0.f)
+            if (!pilot && !body.aiHelm && flow == vec2(0.f) && body.speed == vec2(0.f) && body.yawRate == 0.f)
                 return;
 
             const auto box = body.footprint();
@@ -274,6 +279,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (!hit)
                 return false;
 
+            // Count all positive intersection tests, including gentle
+            // contacts that do not meet the splash velocity threshold.
+            ++hullOverlaps;
             // Grounded hulls and hulls pinned to a bank cannot accept their
             // share of the separation. Recheck the other hull at full travel.
             const auto movable = [&](Body& body, Hulls::Box box, vec2 delta)
@@ -531,7 +539,7 @@ namespace Eugenix::Vulkan::Tutorial
                 water.hulls.clear();
                 bodies.clear();
                 peakTilt = peakHeave = 0.f;
-                bankContacts = impacts = water.collisionSplashes = 0;
+                bankContacts = impacts = hullOverlaps = water.collisionSplashes = 0;
                 peakClosing = 0.f;
             }
         }
