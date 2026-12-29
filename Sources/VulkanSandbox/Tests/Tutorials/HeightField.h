@@ -37,6 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
             int underwaterView = UnderwaterScene;
             float underwaterIOR = 1.333f;
             float waterShafts = 1.f;
+            float waterlineRadius = .045f;
             float particleDensity = .55f;
             float particleSpeed = 1.f;
             vec2 waterOptics{1.f, 1.f}; // Reflection and refraction weights.

@@ -47,7 +47,7 @@ layout(std140, binding = 0) uniform Frame
     vec4 terrainDetail;   // Microdetail strength, tiles per unit, fade end and distance fog density.
     vec4 terrainClimate;  // Stream seed, moisture, region scale, mode (off, shaded, map).
     vec4 terrainWater;    // Level, shore height (zero disables water), wave strength, seconds.
-    vec4 waterLight;     // Caustic gain, density, submerged IOR (zero disables), TIR mask.
+    vec4 waterLight;     // Caustic gain, density, submerged IOR (zero disables), TIR mask or negative port radius in BLEND.
 #ifdef WATER_OPTICS
     vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
 #ifdef UNDERWATER

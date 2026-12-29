@@ -1085,12 +1085,16 @@ namespace Eugenix::Vulkan::Tutorial
             const bool debugView = (gi && gi->show) || (ao && ao->show) || (contacts && contacts->show) ||
                                    (ssr && (ssr->showConfidence || (ssr->usesMotion() && ssr->showMotion)));
             const bool composite = !debugView && (!volume || !volume->debug());
-            if (submerged && composite && !instances->showGroundLod && p.ground.x != 3.f &&
+            float waterline = 0.f;
+            if (lake && composite && !instances->showGroundLod && p.ground.x != 3.f &&
                 p.climate.w != 2.f && p.settings.w == 0.f)
             {
                 const auto& shading = instances->groundShading;
                 const bool mask = shading.underwaterView == HeightField::Shading::UnderwaterTIR;
-                if (mask || (optics && shading.underwaterView == HeightField::Shading::UnderwaterScene))
+                const bool sceneView = optics && shading.underwaterView == HeightField::Shading::UnderwaterScene;
+                if (sceneView && std::abs(p.eye.y - p.water.x) < shading.waterlineRadius)
+                    waterline = shading.waterlineRadius;
+                if (submerged && (mask || sceneView))
                 {
                     p.waterLight.z = shading.underwaterIOR;
                     p.waterLight.w = float(mask);
@@ -1118,8 +1122,8 @@ namespace Eugenix::Vulkan::Tutorial
             }
             const bool waterSnapshot = waterOptics && (!planarWater || p.waterOptics.y > 0.f);
             const bool waterScatter = lake && composite && (p.waterLight.y > 0.f || p.waterLight.z > 0.f) &&
-                                      (submerged || instances->waterTargets.action != MirrorAction::Outside);
-            const bool waterDepth = waterSnapshot || waterScatter;
+                                      (submerged || waterline > 0.f || instances->waterTargets.action != MirrorAction::Outside);
+            const bool waterDepth = waterSnapshot || waterScatter || waterline > 0.f;
             if (waterDepth && depth == app.depth)
             {
                 auto& sampled = instances->waterTargets.depth;
@@ -1211,7 +1215,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             beginCamera(temporal);
             const bool rain = instances && weather.rain > 0.f;
-            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter;
+            const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter || waterline > 0.f;
             auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0);
             app.end();
             if (!rendered || !separate)
@@ -1244,6 +1248,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (debugView)
                 return {};
 
+            auto* opaqueWaterSource = app.result;
             vec2 matter{};
             if (waterScatter)
             {
@@ -1259,8 +1264,13 @@ namespace Eugenix::Vulkan::Tutorial
                     bindLighting();
                     EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, true));
                 }
-                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p, matter, taa != nullptr));
+                // Fade the eye-local medium before crossing into the air.
+                if (waterline > 0.f)
+                    matter.x *= glm::smoothstep(0.f, .5f * waterline, p.water.x - p.eye.y);
+                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p, matter, taa != nullptr, waterline));
             }
+            if (waterline > 0.f)
+                EX_TRY(resolveWaterline(app, *instances, opaqueWaterSource, depth, p, waterline));
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite
             // the sorted tail in HDR, then resolve coverage before sky and tone mapping.
@@ -1285,6 +1295,10 @@ namespace Eugenix::Vulkan::Tutorial
                     surface.program.fragment = environment ? "BistroGltfWaterIBL.frag" : "BistroGltfWater.frag";
                 }
                 surface.params = p;
+                // Only the transparent lake needs the port radius. Keep it
+                // out of the capture keys and the TIR diagnostic.
+                if (waterline > 0.f && !submerged)
+                    surface.params.waterLight.w = -waterline;
                 bindLighting();
                 if (waterOptics)
                 {

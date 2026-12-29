@@ -21,6 +21,22 @@ vec2 lakeSlope(vec2 p, float t, uint seed, float detail)
     return slope;
 }
 
+// A finite camera port cuts the lake at a different height for each
+// view ray. Sample the same moving wave fronts as the surface shading.
+// Positive values lie on the wet side, in units of the port radius.
+float lakePortDistance(vec3 ray, float radius)
+{
+    vec2 p = eye.xz + radius * ray.xz;
+    vec4 phase = lakePhases(p, terrainWater.w, uint(terrainClimate.x));
+    float wave = dot(cos(phase), vec4(.024, .018, .008, .005));
+    return (terrainWater.x - eye.y) / radius - .82 * ray.y + terrainWater.z * wave;
+}
+
+float lakePortCoverage(float line)
+{
+    return smoothstep(-.012, .012, line);
+}
+
 // The same wave curvature focuses light on solid receivers and in the water column.
 float lakeFocus(vec4 curvature, float spread)
 {

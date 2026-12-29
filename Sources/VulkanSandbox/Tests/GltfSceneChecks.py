@@ -305,7 +305,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-resolution", "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior",
-                                                  "--water-particles", "--water-particle-speed", "--water-shafts"))
+                                                  "--water-particles", "--water-particle-speed", "--water-shafts",
+                                                  "--waterline-radius"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1689,7 +1690,7 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode in ("--underwater", "--water-particles", "--water-shafts"):
+    if mode in ("--underwater", "--water-particles", "--water-shafts", "--waterline"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1697,6 +1698,61 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--waterline":
+            off = ("--waterline-radius", "0")
+            on = ("--waterline-radius", ".045")
+            calm = (*flat, "--water-particles", "0", "--cloud-no-shadows")
+            center = pose("center", .25, 0)
+            above = pose("above", .25001, 0)
+            below = pose("below", .24999, 0)
+            a = shot("dry", *calm, *off, view=above)
+            b = shot("wet", *calm, *off, view=below)
+            dry = shot("enter", *calm, *on, view=above, expected=("glTF waterline | radius 0.045",))
+            wet = shot("leave", *calm, *on, view=below)
+            before = difference(exe, a, b, folder / "step.png", 0, 15)
+            after = difference(exe, dry, wet, folder / "split.png", 0, 15)
+            if before["mae"] < 1 or after["mae"] > before["mae"] * .25:
+                raise RuntimeError(f"Discontinuous surface crossing: {before} -> {after}")
+
+            # A wave crest can straddle the flat plane used by the capture
+            # cameras. The switch must not reveal a strip of untreated bed.
+            waves = ("--water-level", ".25", "--water-waves", "1.15", "--taa", "--cloud-no-shadows")
+            x = shot("crest-above", *waves, *on, view=above)
+            y = shot("crest-below", *waves, *on, view=below)
+            crest = difference(exe, x, y, folder / "crest.png", 0, 15)
+            if crest["mae"] > 1.0:
+                raise RuntimeError(f"Wave crest discontinuity: {crest}")
+
+            # With a horizontal view only the bottom of the port is wet.
+            split = shot("split", *calm, *on, view=center)
+            straight = shot("straight", *calm, *on, "--water-refraction", "0", view=center)
+            bend = difference(exe, split, straight, folder / "bend.png", 0, 15)
+            if bend["changed"] < 1000 or bend["bounds"][1] < .44 * bend["height"]:
+                raise RuntimeError(f"Refraction missing or leaked into the dry half: {bend}")
+
+            for name, camera, flags in (("sky", pose("sky", .45, -25), ()),
+                                        ("deep", pose("deep", .13, 36), ()),
+                                        ("disabled", below, ("--underwater-view", "off")),
+                                        ("mask", below, ("--underwater-view", "tir"))):
+                x = shot(name + "-on", *calm, *flags, *on, view=camera)
+                y = shot(name + "-off", *calm, *flags, *off, view=camera)
+                if delta(x, y, name):
+                    raise RuntimeError(f"Waterline changed {name}")
+
+            cross = folder / "dive.cam"
+            cross.write_text("EugenixCamera 1 84 3\n0 -.28 .32 1.15 -83 -4 0 1\n"
+                             ".2 -.28 .22 1.15 -83 5 0 0\n.7 -.28 .28 1.15 -83 1 0 0\n")
+            opts = (*on, "--water-level", ".25", "--temporal-hiz", "--tsr", "75", "--csm", "--frames-in-flight")
+            single = shot("single", *opts, "1", view=cross)
+            double = shot("double", *opts, "2", view=cross)
+            if delta(single, double, "cross"):
+                raise RuntimeError("Waterline depends on the frame slot")
+            shot("screen", *calm, *on, "--water-scattering", "0", "--water-reflection-mode", "screen",
+                 "--cpu-culling", view=above)
+            for value in ("-.01", ".121", "nan"):
+                render(exe, path, "Use 84 --waterline-radius", options=("--waterline-radius", value))
+            return
+
         if mode == "--water-shafts":
             view = pose("beams", .12, 14)
             above = pose("air", .55, -30)
@@ -3475,7 +3531,7 @@ if __name__ == "__main__":
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
-                           ["--water-particles"], ["--water-shafts"]):
+                           ["--water-particles"], ["--water-shafts"], ["--waterline"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

@@ -717,16 +717,17 @@ int main(int argc, char** argv)
         if (key == "--water-level" || key == "--shore-height" || key == "--water-waves" ||
             key == "--water-reflections" || key == "--water-refraction" || key == "--reflection-lod-pixels" ||
             key == "--water-caustics" || key == "--water-scattering" || key == "--underwater-ior" ||
-            key == "--water-particles" || key == "--water-particle-speed" || key == "--water-shafts")
+            key == "--water-particles" || key == "--water-particle-speed" || key == "--water-shafts" ||
+            key == "--waterline-radius")
         {
             const int index = key == "--water-level" ? 0 : key == "--shore-height" ? 1 :
                               key == "--water-waves" ? 2 : key == "--water-reflections" ? 3 :
                               key == "--water-refraction" ? 4 : key == "--reflection-lod-pixels" ? 5 :
                               key == "--water-caustics" ? 6 : key == "--water-scattering" ? 7 :
                               key == "--underwater-ior" ? 8 : key == "--water-particles" ? 9 :
-                              key == "--water-particle-speed" ? 10 : 11;
-            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f};
-            constexpr float high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f, 3.f, 4.f, 1.6f, 1.f, 4.f, 3.f};
+                              key == "--water-particle-speed" ? 10 : key == "--water-shafts" ? 11 : 12;
+            constexpr float low[] = {-2.f, .01f, 0.f, 0.f, 0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 0.f, 0.f};
+            constexpr float high[] = {2.f, .5f, 2.f, 1.f, 1.f, 64.f, 3.f, 4.f, 1.6f, 1.f, 4.f, 3.f, .12f};
             float number{};
             const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
             if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
@@ -751,8 +752,10 @@ int main(int argc, char** argv)
                 viewer.terrain->shading.particleDensity = number;
             else if (index == 10)
                 viewer.terrain->shading.particleSpeed = number;
-            else
+            else if (index == 11)
                 viewer.terrain->shading.waterShafts = number;
+            else
+                viewer.terrain->shading.waterlineRadius = number;
             continue;
         }
         if (key == "--moisture" || key == "--biome-scale")

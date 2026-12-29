@@ -408,6 +408,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (shading.water.y > 0.f)
                 {
                     std::printf("glTF underwater | IOR %.3f | view %d\n", shading.underwaterIOR, shading.underwaterView);
+                    std::printf("glTF waterline | radius %.3f\n", shading.waterlineRadius);
                     std::printf("glTF underwater shafts | strength %.2f\n", shading.waterShafts);
                     std::printf("glTF water particles | density %.2f | speed %.2f\n", shading.particleDensity, shading.particleSpeed);
                 }
@@ -677,6 +678,8 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("glTF cached shore", shore.spareColor);
                 list.add("glTF cached shore depth", shore.spareDepth);
             }
+            if (_scene.waterTargets.waterline)
+                list.add("glTF waterline refraction", _scene.waterTargets.waterline);
             if (_scene.waterTargets.shafts)
                 list.add("glTF underwater light shafts", _scene.waterTargets.shafts);
             if (_scene.waterTargets.scattered)
@@ -1659,6 +1662,8 @@ namespace Eugenix::Vulkan::Tutorial
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Combo("Underwater view", &shading.underwaterView, "Off\0Scene\0TIR mask\0");
                         ImGui::SliderFloat("Underwater IOR", &shading.underwaterIOR, 1.f, 1.6f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Waterline radius", &shading.waterlineRadius, 0.f, .12f, "%.3f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::SliderFloat("Underwater light shafts", &shading.waterShafts, 0.f, 3.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);

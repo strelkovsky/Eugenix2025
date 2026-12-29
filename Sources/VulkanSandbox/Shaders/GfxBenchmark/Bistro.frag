@@ -450,6 +450,12 @@ void main()
         refractWater(v, n, radiance.rgb, base.a);
 #endif
 #ifdef GLTF_MATERIAL
+    // The wet part already looks directly into the water. Composite
+    // the air-facing interface only over the dry part of the port.
+    if ((gltf.flags.y & 128u) != 0u && waterLight.w < 0.0)
+        base.a *= 1.0 - lakePortCoverage(lakePortDistance(-v, -waterLight.w));
+#endif
+#ifdef GLTF_MATERIAL
     if (settings.w > 0.0 && cascades[0].z > 0.0)
     {
         vec3 weights = cascadeWeights(world);

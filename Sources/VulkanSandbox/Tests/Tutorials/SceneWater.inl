@@ -650,7 +650,8 @@ static Result<> drawWaterParticles(RasterLesson& app, const Inputs& inputs, vec2
 // Read opaque HDR before both the refracted snapshot and the undistorted
 // BLEND fallback. Never feed this view-dependent result into the mirror cache.
 static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
-                             Texture* lighting, const Environment* env, Params p, vec2 matter, bool temporal)
+                             Texture* lighting, const Environment* env, Params p, vec2 matter, bool temporal,
+                             float waterline)
 {
     auto& t = scene.waterTargets;
     auto& target = t.scattered;
@@ -667,7 +668,8 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
         const bool shafts = scene.groundShading.waterShafts > 0.f && p.waterLight.w == 0.f &&
                             p.waterLight.y > 0.f && p.waterLight.z > 1.f && p.water.z > 0.f &&
                             p.sun.y > 0.f && p.probeFrame.w != 2.f;
-        air.color = vec4(matter, shafts ? scene.groundShading.waterShafts : 0.f, 0.f);
+        const float immersed = waterline > 0.f ? glm::smoothstep(0.f, .5f * waterline, p.water.x - p.eye.y) : 1.f;
+        air.color = vec4(matter, shafts ? scene.groundShading.waterShafts * immersed : 0.f, 0.f);
         const bool planar = t.action == MirrorAction::Capture || t.action == MirrorAction::Reuse;
         air.mode.y = int(t.action == MirrorAction::Reuse && t.bottomVP != p.vp);
         if (planar)
@@ -715,6 +717,28 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
     auto drawn = app.fullscreen(shader, inputs, air);
     if (drawn && !temporal && matter.x > 0.f)
         drawn = drawWaterParticles(app, inputs, matter, target->extent, vec2(0.f));
+    app.end();
+    if (!drawn)
+        return drawn;
+    app.result = target;
+    return {};
+}
+
+// Keep the dry HDR view and its coverage until the lens has crossed the
+// interface. The split is resolved before the transparent lake and TAA.
+static Result<> resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture* opaque,
+                                 Texture* depth, const Params& p, float radius)
+{
+    auto& target = scene.waterTargets.waterline;
+    if (!target)
+        EX_ASSIGN(target, app.texture(app.color->extent, hdr));
+    app.sampleTogether({app.result, depth});
+    Inputs inputs{.textures = {opaque, depth, app.result}};
+    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    Push lens{};
+    lens.color = vec4(radius, scene.groundShading.underwaterIOR, p.waterOptics.y, 0.f);
+    app.begin({target});
+    auto drawn = app.fullscreen("BistroWaterline.frag", inputs, lens);
     app.end();
     if (!drawn)
         return drawn;
