@@ -740,14 +740,16 @@ int main(int argc, char** argv)
                 radar.showGrid = value == "on";
             continue;
         }
-        if (key == "--boat-avoidance" || key == "--boat-colregs")
+        if (key == "--boat-avoidance" || key == "--boat-colregs" || key == "--boat-reservations")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
             {
                 std::cerr << "Use 84 " << key << " on|off.\n";
                 return 2;
             }
-            if (key == "--boat-colregs")
+            if (key == "--boat-reservations")
+                TestRunner::viewer.traffic.reservations = value == "on";
+            else if (key == "--boat-colregs")
                 TestRunner::viewer.traffic.colregs = value == "on";
             else
                 TestRunner::viewer.avoidance = value == "on";
@@ -869,12 +871,16 @@ int main(int argc, char** argv)
             auto& traffic = TestRunner::viewer.traffic;
             if (key == "--boat-network")
             {
-                if (!test || test->key != "84" || value != "demo" || traffic.channel.enabled || traffic.network.enabled)
+                if (!test || test->key != "84" || (value != "demo" && value != "intersection") ||
+                    traffic.channel.enabled || traffic.network.enabled)
                 {
-                    std::cerr << "Use 84 --boat-network demo without other channel or network options.\n";
+                    std::cerr << "Use 84 --boat-network demo|intersection without other channel or network options.\n";
                     return 2;
                 }
-                traffic.network.demo();
+                if (value == "intersection")
+                    traffic.network.intersection();
+                else
+                    traffic.network.demo();
                 traffic.network.enabled = true;
                 continue;
             }

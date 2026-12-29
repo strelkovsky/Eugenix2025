@@ -983,6 +983,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         const char* pilotStatus() const
         {
+            if (_pilot.active() && _traffic.junctions.status(_buoyancy.settings.boat).waiting())
+                return "AP WAIT";
             if (_avoid.avoiding)
                 return _avoid.stopping ? "AP STOP" : "AP AVOID";
             if (_pilot.active() && _pilot.aligning)
@@ -1037,6 +1039,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else if (!_avoid.enabled && !_radar.clearLeg())
                 return releasePilot(BoatAutopilot::Unsafe);
+            if (_traffic.waitAtJunction(helm.boat, _radar.navigation, box, _pilot.cruise))
+            {
+                const auto command = BoatTraffic::brake(box, hull.speed, _scene.interaction.current, _buoyancy.drive());
+                helm.throttle = command.x;
+                helm.rudder = command.y;
+                return;
+            }
             const auto& route = *guidance;
             auto& navigation = _radar.navigation;
             const auto* path = navigation.hybrid.samples.empty() ? nullptr : &navigation.hybrid;
@@ -1321,6 +1330,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _avoid.rules.enabled = _traffic.settings.colregs;
                 _traffic.playerCruise = _pilot.active() ? _pilot.cruise : 0.f;
+                _traffic.coordinate(_buoyancy, _radar.navigation, _avoid, step);
                 steerPilot(step);
                 _buoyancy.moored = _pilot.mode == BoatAutopilot::Docked;
                 _traffic.update(_scene, _buoyancy, step);
@@ -2094,6 +2104,31 @@ namespace Eugenix::Vulkan::Tutorial
                                         network.demo();
                                         chartChanged = true;
                                     }
+                                    ImGui::SameLine();
+                                    if (ImGui::Button("Load intersection"))
+                                    {
+                                        network.intersection();
+                                        chartChanged = true;
+                                    }
+                                    chartChanged |= ImGui::Checkbox("Intersection reservations", &_traffic.settings.reservations);
+                                    if (_traffic.settings.reservations)
+                                    {
+                                        if (!_traffic.settings.enabled)
+                                            ImGui::TextDisabled("Enable AI boat traffic for coordination");
+                                        const auto& traffic = _traffic.junctions;
+                                        ImGui::TextDisabled("Queue peak %u   Releases %u   Timeouts %u",
+                                                            traffic.peak, traffic.releases, traffic.expired);
+                                        for (const auto& zone : traffic.zones)
+                                        {
+                                            ImGui::Text("Node %.2f %.2f", zone.center.x, zone.center.y);
+                                            for (auto id : zone.line)
+                                            {
+                                                const auto state = traffic.status(id);
+                                                ImGui::TextDisabled("Boat %02zu   %s   Total wait %.2f s", id + 1,
+                                                                    state.waiting() ? "Queued" : "Passing", state.seconds);
+                                            }
+                                        }
+                                    }
                                     const auto& route = _radar.navigation.sailing;
                                     ImGui::TextDisabled("A*   %zu fairways   %zu on route", network.links.size(), route.links.size());
                                     for (size_t i = 0; i < network.links.size(); ++i)
@@ -2145,6 +2180,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 }
                                 if (chartChanged)
                                 {
+                                    _traffic.junctions.reset();
                                     _radar.navigation.reset();
                                     _avoid.reset();
                                     for (auto& agent : _traffic.agents)

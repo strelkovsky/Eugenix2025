@@ -1603,6 +1603,58 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
+def check_boat_reservations(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "junction.glb"
+    boats.write_bytes(fleet(encounter="intersection"))
+    agents = ("--boat-ai-waypoint", "2,-1.27,-.07", "--boat-ai-waypoint", "3,-.07,1.27",
+              "--boat-ai-waypoint", "4,1.27,.07")
+
+    def run(name, seconds, *, flow="0,0", pilot=".3", rate=20):
+        _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", "on",
+                                 "--boat-waypoint", ".07,-1.27", *agents, "--boat-autopilot", "--boat-colregs", "on",
+                                 "--boat-cruise", pilot, "--boat-ai-speed", ".3", "--boat-draft", ".28",
+                                 "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
+                                 rate=rate, seconds=seconds, height="0")
+        print(name, *re.findall(r"glTF (?:junctions|reservation) (.*)", log), flush=True)
+        if ("| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log or
+                "glTF junctions | peak 3 " not in log or "| expired 0 | simultaneous 0" not in log):
+            raise RuntimeError(f"Uncoordinated passage in {name}")
+        states = {}
+        for text in re.findall(r"glTF reservation (.*)", log):
+            row = {k: float(v) for k, v in re.findall(r"\| (\w+) ([-.\d]+)", text)}
+            states[int(row["hull"])] = row
+        if sorted(states) != [1, 2, 3, 4]:
+            raise RuntimeError(f"Missing tickets in {name}")
+        return log, [int(states[i]["rank"]) for i in range(1, 5)]
+
+    log, ranks = run("first", 1)
+    if ranks != [0, 1, 2, 3] or boat_position(log, "route")[1] >= .15 or boat_position(log, "AI")[0] < .27:
+        raise RuntimeError("The first vessel should enter alone")
+    _, ranks = run("handoff", 3, rate=30)
+    if ranks != [-1, 0, 1, 2]:
+        raise RuntimeError("The oldest waiting vessel should enter next")
+    _, ranks = run("last", 7)
+    if ranks != [-1, -1, -1, 0]:
+        raise RuntimeError("The fourth vessel did not receive a grant")
+    log, _ = run("return", 25)
+    # Four first passages plus three returns. Faster agents may already
+    # have started their second lap by the time the last one gets back.
+    released = re.search(r"glTF junctions .*?\| releases (\d+)", log)
+    laps = re.findall(r"glTF AI .*?\| laps (\d+) \| retries (\d+)", log)
+    if ("glTF autopilot | ARRIVED" not in log or not released or int(released[1]) < 7 or len(laps) != 3 or
+            any(int(count) < 1 or int(retries) for count, retries in laps)):
+        raise RuntimeError("AI traffic did not complete its first round trip")
+    log, _ = run("drift", 12, flow=".015,0")
+    if "glTF autopilot | ARRIVED" not in log or "| releases 4 " not in log:
+        raise RuntimeError("Incomplete crossing in current")
+    log, ranks = run("queued-player", 3, pilot=".08")
+    if ranks[0] <= 0 or "glTF autopilot | AP WAIT" not in log:
+        raise RuntimeError("The selected boat ignored the queue")
+    render(exe, boats, "Use 84 --boat-reservations", options=("--boat-reservations", "bad"))
+
+
 def check_boat_network(exe, folder):
     from GltfBoats import fleet
 
@@ -4742,6 +4794,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-reservations"]:
+            check_boat_reservations(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:
             check_boat_network(exe, folder)

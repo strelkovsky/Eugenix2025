@@ -1,5 +1,5 @@
 #include "Tutorials/BoatAvoidance.h"
-#include "Tutorials/BoatNetwork.h"
+#include "Tutorials/BoatReservations.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -244,6 +244,47 @@ int main()
         graph.links.push_back({{true, {0, 0}, arm, .4f, .04f}, arm * .5f});
     CHECK(voyage({0, 1}, {1, 0}));
     CHECK(sailing.links.size() == 2 && sailing.links[0] == -1 && sailing.links[1] == 4);
+
+    CHECK(sailing.junctions.size() == 1);
+    const auto gate = sailing.junctions.front();
+    CHECK(gate.center == vec2(0, 0) && gate.radius == .2f);
+    CHECK(!sailing.approach(0, {0, 1}, .05f, .3f));
+    CHECK(sailing.approach(0, {0, .45f}, .05f, .3f));
+    CHECK(sailing.approach(gate.exit, {.21f, 0}, .05f, .3f));
+    CHECK(!sailing.approach(gate.exit, {.31f, 0}, .05f, .3f));
+
+    // Equal arrival times are deterministic. Late boats cannot jump
+    // the queue, and a manual occupant blocks entry even without a route.
+    BoatReservations tickets;
+    tickets.contacts = {{true, {0, .45f}, .05f, gate}, {true, {.45f, 0}, .05f, gate},
+                        {true, {0, -.45f}, .05f, {}}, {true, {0, 0}, .05f, {}}};
+    tickets.resolve(.01f);
+    CHECK(tickets.status(0).rank == 1 && tickets.status(1).rank == 2);
+    tickets.contacts[3].visible = false;
+    tickets.resolve(.01f);
+    CHECK(tickets.status(0).rank == 0 && tickets.status(1).waiting());
+    tickets.contacts[0].position = {.08f, .1f};
+    tickets.contacts[2].request = gate;
+    tickets.resolve(5.f);
+    CHECK(tickets.status(0).rank == 0 && tickets.expired == 0 && tickets.peak == 2);
+    tickets.contacts[0].request.reset();
+    tickets.resolve(.01f);
+    CHECK(tickets.status(1).waiting() && tickets.status(0).rank == -1);
+    tickets.contacts[0].visible = false;
+    tickets.resolve(.01f);
+    CHECK(tickets.status(1).rank == 0 && tickets.status(2).rank == 1);
+    tickets.resolve(4.1f);
+    CHECK(tickets.expired == 1 && tickets.status(2).rank == 0 && tickets.status(1).rank == 1);
+    tickets.contacts[2].visible = false;
+    tickets.resolve(.01f);
+    CHECK(tickets.status(1).rank == 0 && tickets.status(1).grants == 2);
+    auto remote = gate;
+    remote.center = {1, 1};
+    tickets.contacts[0] = {true, {1, .6f}, .05f, remote};
+    tickets.resolve(.01f);
+    CHECK(tickets.zones.size() == 2 && tickets.status(0).rank == 0 && tickets.status(1).rank == 0);
+    tickets.reset();
+    CHECK(tickets.status(1).rank == -1 && tickets.zones.empty() && tickets.releases == 0);
 
     BoatNavigationGrid grid;
     std::vector<vec2> bends;

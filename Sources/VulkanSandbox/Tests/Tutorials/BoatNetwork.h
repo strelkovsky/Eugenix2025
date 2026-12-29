@@ -59,10 +59,45 @@ namespace Eugenix::Vulkan::Tutorial
             };
         }
 
+        void intersection()
+        {
+            links.clear();
+            for (Point arm : {Point(0, 1.35f), Point(0, -1.35f), Point(1.35f, 0), Point(-1.35f, 0)})
+                links.push_back({{true, {0, 0}, arm, .26f, .02f}, arm * .5f});
+        }
+
+        struct Junction
+        {
+            Point center{}, outgoing{};
+            float radius{};
+            size_t exit{};
+        };
+
         struct Path
         {
             size_t first{}, end{};
+            std::vector<Junction> junctions;
+            size_t cleared{};
             std::vector<int> links; // Signed, one-based indices in sailing order.
+
+            const Junction* approach(size_t next, Point hull, float radius, float cruise)
+            {
+                while (cleared < junctions.size())
+                {
+                    const auto& gate = junctions[cleared];
+                    const Point offset = hull - gate.center;
+                    const float boundary = gate.radius + radius;
+                    if (next >= gate.exit && dot(offset, gate.outgoing) > boundary + .025f)
+                    {
+                        ++cleared;
+                        continue;
+                    }
+                    // Request before the braking point, including room for
+                    // the bow and a margin for the fixed-step controller.
+                    return glm::length(offset) <= boundary + .055f + .85f * cruise ? &gate : nullptr;
+                }
+                return nullptr;
+            }
 
             bool passed(const std::vector<Point>& points, size_t i, Point hull) const
             {
@@ -307,6 +342,17 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     const auto join = turn(lanes[lane.parent], lane);
                     bends.insert(bends.end(), join.begin(), join.end() - 1);
+                    const auto center = nodes[lane.from];
+                    unsigned arms = 0;
+                    float radius = 0.f;
+                    for (const auto& edge : links)
+                        if (edge.channel.a == center || edge.channel.b == center)
+                        {
+                            ++arms;
+                            radius = std::max(radius, .5f * edge.channel.width);
+                        }
+                    if (arms >= 3)
+                        path.junctions.push_back({center, normalize(lane.points[1] - lane.points[0]), radius, bends.size()});
                 }
                 bends.insert(bends.end(), lane.points.begin(), lane.points.end());
             }

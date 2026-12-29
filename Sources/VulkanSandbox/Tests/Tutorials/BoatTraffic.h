@@ -2,6 +2,7 @@
 
 #include "BoatAvoidance.h"
 #include "BoatNavigation.h"
+#include "BoatReservations.h"
 #include <map>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -13,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{}, colregs{};
+            bool enabled{}, colregs{}, reservations{};
             BoatChannel channel;
             BoatNetwork network;
             float speed = .28f;
@@ -29,6 +30,7 @@ namespace Eugenix::Vulkan::Tutorial
             BoatAvoidance avoid;
             std::optional<vec2> command;
             unsigned reached{}, laps{}, retries{};
+            int rank = -1;
             bool missed{};
             float cooldown{};
             vec2 start{};
@@ -58,6 +60,81 @@ namespace Eugenix::Vulkan::Tutorial
         unsigned active{};
 
         float playerCruise{};
+        BoatReservations junctions;
+
+        // Sample all hulls before either the player or an AI changes its
+        // controls. New routes enter arbitration on the next physics step.
+        void coordinate(const Buoyancy& motion, BoatNavigation& player, BoatAvoidance& avoid, float dt)
+        {
+            if (!settings.reservations || !settings.enabled || !settings.network.enabled)
+            {
+                junctions.reset();
+                return;
+            }
+
+            junctions.contacts.assign(motion.bodies.size(), {});
+            for (size_t i = 0; i < motion.bodies.size(); ++i)
+            {
+                const auto& hull = motion.bodies[i];
+                if (!hull.wet || !hull.visible)
+                    continue;
+                const auto box = hull.footprint();
+                auto& contact = junctions.contacts[i];
+                contact.visible = true;
+                contact.position = box.center;
+                contact.radius = length(box.half);
+                const auto apply = [&](BoatNavigation& nav, float cruise)
+                {
+                    if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
+                        contact.request = *gate;
+                };
+                if (i == size_t(motion.settings.boat))
+                {
+                    if (playerCruise > 0.f)
+                        apply(player, playerCruise);
+                }
+                else
+                    for (auto& agent : agents)
+                        if (agent.index == i && agent.command)
+                            apply(agent.navigation, settings.speed);
+            }
+            const auto prior = junctions.status(motion.settings.boat).rank;
+            junctions.resolve(dt);
+            if (prior != junctions.status(motion.settings.boat).rank)
+                avoid.reset();
+            for (auto& agent : agents)
+            {
+                const int rank = junctions.status(agent.index).rank;
+                if (rank != agent.rank)
+                    agent.avoid.reset();
+                agent.rank = rank;
+            }
+        }
+
+        bool waitAtJunction(size_t id, BoatNavigation& nav, const Hulls::Box& hull, float cruise) const
+        {
+            if (!settings.reservations || !settings.enabled || !settings.network.enabled)
+                return false;
+            const auto* gate = nav.sailing.approach(nav.next, hull.center, length(hull.half), cruise);
+            if (!gate)
+                return false;
+            // A new plan can appear between arbitration and steering.
+            // Stop for one substep until everybody has seen the request.
+            if (id >= junctions.contacts.size() || !junctions.contacts[id].request ||
+                junctions.contacts[id].request->center != gate->center)
+                return true;
+            return junctions.status(id).waiting();
+        }
+
+        // Hold ground speed along the keel without teleporting the hull.
+        // Cross-current, yaw damping and contact response remain physical.
+        static vec2 brake(const Hulls::Box& box, vec2 speed, vec2 flow, Hulls::Drive drive)
+        {
+            const vec2 bow = -Hulls::perpendicular(box.right);
+            const float thrust = BoatAutopilot::throttle(-dot(flow, bow), dot(speed - flow, bow),
+                                                         drive.drag, drive.fullSpeed());
+            return {thrust, 0.f};
+        }
 
         void observe(BoatAvoidance& avoid, const Buoyancy& motion, const Buoyancy::Body& own) const
         {
@@ -74,7 +151,8 @@ namespace Eugenix::Vulkan::Tutorial
                                       (settings.routes.empty() || settings.routes.contains(i)) &&
                                       (agents.empty() || (agent && !agent->command && agent->cooldown <= 0.f));
                 const bool powered = player ? motion.settings.steering : other.aiHelm.has_value() || starting;
-                const auto kind = player && motion.moored ? Vessel::Moored :
+                const bool held = junctions.status(i).waiting() && length(other.speed) < .02f;
+                const auto kind = (player && motion.moored) || held ? Vessel::Moored :
                                   powered ? Vessel::Powered : Vessel::Drifting;
                 const float launch = player ? playerCruise : starting ? settings.speed : 0.f;
                 avoid.others.push_back({other.footprint(), other.speed, other.yawRate, kind, i, launch});
@@ -83,6 +161,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void reset(Buoyancy& motion)
         {
+            junctions.reset();
             if (agents.empty())
                 return;
             for (auto& hull : motion.bodies)
@@ -156,6 +235,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (!settings.enabled)
                 return;
+            if (settings.reservations && settings.network.enabled)
+                junctions.report();
             std::printf("glTF traffic | agents %zu | active %u | player %d | overlaps %u\n",
                         agents.size(), active, motion.settings.boat + 1, motion.hullOverlaps);
             for (const auto& agent : agents)
@@ -217,6 +298,11 @@ namespace Eugenix::Vulkan::Tutorial
             auto& avoid = agent.avoid;
             const auto flow = scene.interaction.current;
             const auto drive = motion.drive();
+            if (waitAtJunction(agent.index, agent.navigation, box, pilot.cruise))
+            {
+                agent.command = brake(box, hull.speed, flow, drive);
+                return;
+            }
             avoid.rules.enabled = settings.colregs;
             const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate, BoatAvoidance::Vessel::Powered,
                                            agent.index, pilot.cruise};

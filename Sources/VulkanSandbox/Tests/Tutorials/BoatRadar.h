@@ -203,7 +203,12 @@ namespace Eugenix::Vulkan::Tutorial
                                   unsigned(route.count), int(std::round(bearing)) % 360, route.distance);
                     label(0, -184, pink, caption);
                     const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
-                    if (navigation.blocked)
+                    const auto ticket = traffic.junctions.status(hud.boat);
+                    if (ticket.waiting())
+                        std::snprintf(caption, sizeof(caption), "WAIT %02d    %.1f S", ticket.rank, ticket.seconds);
+                    else if (ticket.rank == 0)
+                        std::snprintf(caption, sizeof(caption), "JUNCTION CLEAR");
+                    else if (navigation.blocked)
                         std::snprintf(caption, sizeof(caption), "%s",
                                       settings.hybrid && navigation.hybrid.limited ? "SEARCH LIMIT" : "NO PATH");
                     else if (avoid.rules.focus.role != BoatRules::Clear && (!avoid.avoiding || avoid.boatRisk))
@@ -317,6 +322,25 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     canvas.AddCircle(at(0, 0), scale * 4.f, white, 12, 1.5f * scale);
                     canvas.AddCircle(at(1, 0), scale * 4.f, white, 12, 1.5f * scale);
+                }
+            }
+
+            for (const auto& zone : traffic.junctions.zones)
+            {
+                const vec2 p = project(zone.center);
+                const bool granted = zone.owner == hud.boat;
+                const ImU32 color = granted ? cyan : amber;
+                canvas.AddCircle(pixel(p), zone.radius * unit * scale, color, 32, 2.f * scale);
+                if (std::max(std::abs(p.x), std::abs(p.y)) < 90.f)
+                {
+                    char name[24];
+                    if (zone.owner >= 0)
+                        std::snprintf(name, sizeof(name), "GO %02d", zone.owner + 1);
+                    else
+                        std::snprintf(name, sizeof(name), "BUSY");
+                    const auto pos = p + vec2(0, -zone.radius * unit - 9.f);
+                    canvas.AddRectFilled(pixel(pos - vec2(22, 8)), pixel(pos + vec2(22, 8)), ink, 4.f * scale);
+                    label(pos.x, pos.y, color, name);
                 }
             }
 
