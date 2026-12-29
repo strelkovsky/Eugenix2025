@@ -1104,10 +1104,13 @@ namespace Eugenix::Vulkan::Tutorial
                                      (!submerged || (p.waterLight.z > 0.f && p.waterLight.w == 0.f));
             if (instances)
             {
-                EX_TRY(scheduleMirror(app, *instances, p, view.stableVP, environment, planarWater && composite));
+                uint32_t bottomPeriod{};
+                EX_TRY(scheduleMirror(app, *instances, p, view.stableVP, environment, planarWater && composite, bottomPeriod));
                 const bool shore = p.waterLight.z > 0.f && p.waterLight.w == 0.f &&
                                    instances->groundShading.planarWater && p.waterOptics.y > 0.f;
-                EX_TRY(scheduleShore(app, *instances, p, view.stableVP, environment, shore));
+                EX_TRY(scheduleShore(app, *instances, p, view.stableVP, environment, shore, bottomPeriod));
+                auto& targets = instances->waterTargets;
+                targets.pacing.record(targets.action, targets.shoreAction);
                 if (instances->waterTargets.action == MirrorAction::Outside)
                     waterOptics = false;
             }

@@ -644,6 +644,18 @@ int main(int argc, char** argv)
             viewer.terrain->shading.adaptiveWater = value == "adaptive";
             continue;
         }
+        if (key == "--water-scheduling")
+        {
+            if (!test || test->key != "84" || (value != "staggered" && value != "independent"))
+            {
+                std::cerr << "Use 84 --water-scheduling staggered|independent.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.terrain->shading.staggerWater = value == "staggered";
+            continue;
+        }
         if (key == "--reflection-interval" || key == "--reflection-reprojection")
         {
             const bool reprojection = key == "--reflection-reprojection";

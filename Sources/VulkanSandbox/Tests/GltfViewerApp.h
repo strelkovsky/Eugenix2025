@@ -532,6 +532,9 @@ namespace Eugenix::Vulkan::Tutorial
                             t.captures, t.reused, t.outside, t.occluded, t.reprojections);
                 std::printf("glTF underwater captures | bottom %u | reused %u | shore %u | reused %u\n",
                             t.bottomCaptures, t.bottomReused, t.shore.captures, t.shore.reused);
+                const auto& pacing = t.pacing;
+                std::printf("glTF water pacing | both %u | bottom %u | shore %u | neither %u | advanced %u\n",
+                            pacing.both, pacing.bottomOnly, pacing.shoreOnly, pacing.neither, pacing.advanced);
                 vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
                 _scene.waterQueries = VK_NULL_HANDLE;
             }
@@ -1641,6 +1644,7 @@ namespace Eugenix::Vulkan::Tutorial
                             ImGui::Checkbox("Adaptive reflection updates", &shading.adaptiveWater);
                             if (shading.adaptiveWater)
                             {
+                                ImGui::Checkbox("Stagger underwater captures", &shading.staggerWater);
                                 ImGui::SliderInt("Animated mirror interval", &shading.reflectionInterval, 1, 16,
                                                  "%d frames", ImGuiSliderFlags_AlwaysClamp);
                                 ImGui::SliderInt("Mirror reprojection frames", &shading.reflectionReprojection, 0, 3,
@@ -1672,6 +1676,10 @@ namespace Eugenix::Vulkan::Tutorial
                                 const auto& shore = targets.shore;
                                 ImGui::Text("Lake bed   Updates %u   Reused %u", targets.bottomCaptures, targets.bottomReused);
                                 ImGui::Text("Shore   Updates %u   Reused %u   Age %u", shore.captures, shore.reused, shore.age);
+                                const auto& pacing = targets.pacing;
+                                ImGui::Text("Both %u   Bed only %u   Shore only %u   Neither %u",
+                                            pacing.both, pacing.bottomOnly, pacing.shoreOnly, pacing.neither);
+                                ImGui::Text("Shore updates advanced %u", pacing.advanced);
                                 if (targets.shoreAction == Action::Capture || targets.shoreAction == Action::Reuse)
                                     ImGui::Text("Shore %s   %s   Draws %u", shore.gpu ? "GPU" : "CPU",
                                                 targets.shoreAction == Action::Capture ? "Updated" : "Cached", shore.draws);

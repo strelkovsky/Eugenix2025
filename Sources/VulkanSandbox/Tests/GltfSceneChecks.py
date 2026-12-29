@@ -287,7 +287,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--shore-height", "--water-waves", "--water-reflections",
                                                   "--water-refraction", "--water-reflection-mode",
                                                   "--water-reflection-cpu", "--reflection-lod-pixels",
-                                                  "--water-reflection-updates", "--reflection-interval",
+                                                  "--water-reflection-updates", "--water-scheduling",
+                                                  "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior"))
         if "--terrain" in options or "--heightmap" in options or streamed:
@@ -1553,7 +1554,7 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode == "--underwater-captures":
+    if mode in ("--underwater-captures", "--water-pacing"):
         fixed = folder / "fixed.cam"
         fixed.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 38 0 1\n2 -.28 .13 1.15 -83 38 0 0\n")
         pan = folder / "pan.cam"
@@ -1564,10 +1565,39 @@ def check_water(exe, folder, mode):
         full = ("--water-reflection-updates", "always")
         calm = ("--water-waves", "0", "--reflection-lod-pixels", "0")
 
-        def measured(name, *args, view=fixed, plants=False):
+        def measured(name, *args, view=fixed, plants=False, pacing=None):
             counts = []
-            image = shot(name, *base, *args, view=view, plants=plants, underwater=counts)
+            expected = ()
+            if pacing is not None:
+                both, bottom, shore, neither, advanced = pacing
+                expected = (f"glTF water pacing | both {both} | bottom {bottom} | shore {shore} "
+                            f"| neither {neither} | advanced {advanced}",)
+            image = shot(name, *base, *args, view=view, plants=plants, underwater=counts, expected=expected)
             return image, counts
+
+        if mode == "--water-pacing":
+            # 29 frames including priming. Both streams keep the same deadlines.
+            moving = ("--temporal-hiz", "--taa", "--csm", "--wind")
+            _, original = measured("independent", *moving, "--water-scheduling", "independent",
+                                   view=pan, plants=True, pacing=(15, 0, 0, 14, 0))
+            phased = (1, 14, 14, 0, 1)
+            a, single = measured("one", *moving, "--frames-in-flight", "1",
+                                 view=pan, plants=True, pacing=phased)
+            b, double = measured("two", *moving, "--frames-in-flight", "2", "--water-scheduling", "staggered",
+                                 view=pan, plants=True, pacing=phased)
+            if original != [15, 14, 15, 14] or single != original or double != original or delta(a, b, "phase"):
+                raise RuntimeError("Water pacing changed the capture rate or depends on the frame slot")
+            measured("cpu", *calm, "--water-reflection-cpu", view=pan, pacing=phased)
+            measured("four", "--wind", "--reflection-interval", "4", plants=True, pacing=(1, 7, 7, 14, 1))
+            measured("idle", *calm, pacing=(1, 0, 0, 28, 0))
+            measured("caustics", pacing=(1, 14, 0, 14, 0))
+            measured("bed-only", "--water-refraction", "0", pacing=(0, 0, 0, 0, 0))
+            immediate = (29, 0, 0, 0, 0)
+            measured("jump", *calm, view=jump, pacing=immediate)
+            measured("always", *full, view=pan, pacing=immediate)
+            measured("fresh", "--reflection-reprojection", "0", view=pan, pacing=immediate)
+            render(exe, path, "Use 84 --water-scheduling", options=("--water-scheduling", "invalid"))
+            return
 
         ref, every = measured("every", *calm, *full)
         cached, once = measured("once", *calm)
@@ -3290,7 +3320,8 @@ if __name__ == "__main__":
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
-                           ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"], ["--underwater-captures"]):
+                           ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
+                           ["--underwater-captures"], ["--water-pacing"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

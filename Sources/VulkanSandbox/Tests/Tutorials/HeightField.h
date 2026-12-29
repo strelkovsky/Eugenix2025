@@ -26,6 +26,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool planarWater = true;
             bool gpuWater = true;
             bool adaptiveWater = true;
+            bool staggerWater = true;
             int reflectionInterval = 2;
             int reflectionReprojection = 1;
             float reflectionPixels = 2.f;

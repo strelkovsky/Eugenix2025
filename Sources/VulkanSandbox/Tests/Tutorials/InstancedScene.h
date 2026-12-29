@@ -187,6 +187,22 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 bottomVP{1.f};
             CaptureStats shore;
             Action shoreAction{};
+            struct CapturePacing
+            {
+                uint32_t both{}, bottomOnly{}, shoreOnly{}, neither{}, advanced{};
+
+                void record(Action bottom, Action shore)
+                {
+                    if ((bottom != Action::Capture && bottom != Action::Reuse) ||
+                        (shore != Action::Capture && shore != Action::Reuse))
+                        return;
+
+                    if (bottom == Action::Capture)
+                        ++(shore == Action::Capture ? both : bottomOnly);
+                    else
+                        ++(shore == Action::Capture ? shoreOnly : neither);
+                }
+            } pacing;
             Push airView{};
             Texture* reflection() const { return action == Action::Reproject ? reprojected : planar; }
             bool query{}, hidden{};

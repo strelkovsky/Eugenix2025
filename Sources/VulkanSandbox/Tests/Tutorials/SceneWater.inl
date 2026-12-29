@@ -316,8 +316,19 @@ Result<> finishCaptureSlot(RasterLesson& app, InstancedScene& scene, bool air)
     return {};
 }
 
+// A still capture has no deadline. With both sources of change the
+// tighter of the animation and camera reprojection limits wins.
+static uint32_t capturePeriod(const HeightField::Shading& shading, bool animated, bool moving)
+{
+    const auto motion = uint32_t(shading.reflectionReprojection) + 1;
+    const auto interval = uint32_t(shading.reflectionInterval);
+    if (!moving)
+        return animated ? interval : 0;
+    return animated ? std::min(motion, interval) : motion;
+}
+
 Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
-                        const Environment* env, bool enabled)
+                        const Environment* env, bool enabled, uint32_t& bottomPeriod)
 {
     auto& t = scene.waterTargets;
     const auto& shading = scene.groundShading;
@@ -375,7 +386,10 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
         else if (t.action == MirrorAction::Reuse)
             ++t.reused;
         if (submerged)
+        {
             ++t.bottomReused;
+            bottomPeriod = capturePeriod(shading, animated, warp);
+        }
         ++t.age;
         return finishCaptureSlot(app, scene, false);
     }
@@ -405,7 +419,7 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
 // alone do not rotate this camera. Depth correction in traceShore also
 // compensates for small translations since the last actual capture.
 Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
-                       const Environment* env, bool enabled)
+                       const Environment* env, bool enabled, uint32_t bottomPeriod)
 {
     auto& t = scene.waterTargets;
     auto& shore = t.shore;
@@ -429,11 +443,20 @@ Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p
     const auto wideVP = projection * lookAtRH(p.eye, p.eye + forward + .25f * up, up);
     const auto key = captureKey(scene, p, wideVP, shore.gpu);
     const auto animation = captureAnimation(scene, p);
-    const bool due = animation != _shoreAnimation && shore.age + 1 >= uint32_t(shading.reflectionInterval);
+    const bool animated = animation != _shoreAnimation;
+    const bool due = animated && shore.age + 1 >= uint32_t(shading.reflectionInterval);
     const bool valid = shading.adaptiveWater && shore.valid && t.air && !app._cameraCut &&
                        !(env && env->refreshed) && _shoreKey.has_value();
-    if (valid && !due && (key == *_shoreKey ||
-        (shore.age < uint32_t(shading.reflectionReprojection) && canReprojectMirror(*_shoreKey, key))))
+    const bool moved = valid && key != *_shoreKey;
+    const bool reusable = valid && !due && (!moved ||
+        (shore.age < uint32_t(shading.reflectionReprojection) && canReprojectMirror(*_shoreKey, key)));
+
+    // After a joint refresh, bring the shore forward once, never postpone a
+    // required capture. The bottom age already includes this frame's reuse.
+    const bool advance = reusable && shading.staggerWater && bottomPeriod >= 2 &&
+                         t.age == shore.age + 1 && t.age == bottomPeriod / 2 &&
+                         bottomPeriod == capturePeriod(shading, animated, moved);
+    if (reusable && !advance)
     {
         t.shoreAction = MirrorAction::Reuse;
         ++shore.age;
@@ -441,6 +464,8 @@ Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p
         return finishCaptureSlot(app, scene, true);
     }
 
+    if (advance)
+        ++t.pacing.advanced;
     t.shoreAction = MirrorAction::Capture;
     shore.valid = false;
     _shoreKey = key;
