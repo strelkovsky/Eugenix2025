@@ -1596,8 +1596,8 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
-def check_boat_pathfinding(exe, folder):
-    from GltfBoats import fleet, island
+def check_boat_pathfinding(exe, folder, hybrid=False):
+    from GltfBoats import fleet, island, ledge
 
     boats = folder / "fleet.glb"
     boats.write_bytes(fleet())
@@ -1606,12 +1606,14 @@ def check_boat_pathfinding(exe, folder):
 
     def sail(name, points, *args, rate=20, seconds=15, height=".54", reached=True):
         legs = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        if hybrid:
+            legs.extend(("--boat-pathfinding", "hybrid"))
         image, log = instrument_shot(exe, boats, name, "--boat-autopilot", "--boat-collisions", "--boat-draft", ".28",
                                      "--water-drag", "1.65", "--boat-side-drag", "8", *legs, *args,
                                      rate=rate, seconds=seconds, height=height)
-        lines = re.findall(r"glTF (?:pathfinding|autopilot|collisions|route) (\| .*)", log)
+        lines = re.findall(r"glTF (?:hybrid|avoidance|pathfinding|autopilot|collisions|route) (\| .*)", log)
         print(name, *(line.strip() for line in lines), flush=True)
-        if len(lines) != 4:
+        if len(lines) != (6 if hybrid else 5):
             raise RuntimeError(f"No pathfinding telemetry for {name}")
         values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", " ".join(lines))}
         if values["points"] != len(points) or values["impacts"]:
@@ -1623,9 +1625,10 @@ def check_boat_pathfinding(exe, folder):
                 raise RuntimeError(f"Expected {state} and neutral helm in {name}")
         return image, values
 
-    _, direct = sail("clear", [(.328, -.65)], "--boat-pathfinding", "on", seconds=4, height="0")
-    if direct["expanded"] or direct["plans"] != 1 or direct["failures"]:
-        raise RuntimeError("Clear line of sight should bypass A*")
+    if not hybrid:
+        _, direct = sail("clear", [(.328, -.65)], "--boat-pathfinding", "on", seconds=4, height="0")
+        if direct["expanded"] or direct["plans"] != 1 or direct["failures"]:
+            raise RuntimeError("Clear line of sight should bypass A*")
 
     # The streaming terrain blends the outer rim of each page. A closed
     # ring around the goal removes even the path through adjacent pages.
@@ -1635,6 +1638,28 @@ def check_boat_pathfinding(exe, folder):
     _, blocked = sail("blocked", [(.328, -1.1)], "--heightmap", pool, seconds=1, height="1", reached=False)
     if blocked["failures"] != 1 or blocked["plans"] != 1:
         raise RuntimeError("Do not continually replan an unreachable target")
+
+    if hybrid:
+        if blocked["limited"] or blocked["expanded"]:
+            raise RuntimeError("The isolated pool should be rejected before expanding any arcs")
+        bank = folder / "ledge.pgm"
+        bank.write_bytes(ledge())
+        _, turn = sail("hybrid-turn", [(.95, -.8)], "--heightmap", bank, height="1", seconds=10)
+        if not turn["shifts"] or not turn["astern"] or turn["failures"] or turn["searches"] != 1:
+            raise RuntimeError("The ledge requires backing out and shifting to forward")
+
+        _, trip = sail("hybrid-trip", [(.328, -1.62), (-.65, -1.55)], "--heightmap", coast,
+                       "--boat-grid", "on", seconds=19)
+        if trip["grids"] > trip["searches"] or trip["searches"] < 2 or not trip["expanded"] or trip["failures"]:
+            raise RuntimeError("Expected curved island detour and a second waypoint")
+
+        boats.write_bytes(fleet(head_on=True))
+        _, passing = sail("hybrid-traffic", [(0, -1.52)], "--water-current", ".03,.04", height="0", seconds=12)
+        if not passing["traffic"] or not passing["maneuvers"] or passing["failures"]:
+            raise RuntimeError("Hybrid guidance should yield to oncoming traffic")
+
+        render(exe, boats, "Use 84 --boat-grid", options=("--boat-grid", "hybrid"))
+        return
 
     # The only gap is on a page boundary. The chase camera recycles
     # terrain slots while the boat is inside the turning clearance.
@@ -4467,8 +4492,8 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] == ["--boat-pathfinding"]:
-            check_boat_pathfinding(exe, folder)
+        if sys.argv[2:] in (["--boat-pathfinding"], ["--boat-hybrid"]):
+            check_boat_pathfinding(exe, folder, hybrid=sys.argv[2] == "--boat-hybrid")
             sys.exit(0)
         if sys.argv[2:] == ["--boat-avoidance"]:
             check_boat_avoidance(exe, folder)

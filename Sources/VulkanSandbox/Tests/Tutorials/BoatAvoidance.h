@@ -76,7 +76,8 @@ namespace Eugenix::Vulkan::Tutorial
         };
 
         void plan(const BoatAutopilot& pilot, const BoatRoute& route, Vessel start, Hulls::Drive drive,
-                  vec2 flow, float radius, const auto& navigable)
+                  vec2 flow, float radius, const auto& navigable,
+                  const BoatHybridPath* hybrid = nullptr)
         {
             if (!route.pending())
                 return reset();
@@ -96,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     auto& box = self.box;
                     vec2 command = test.step(tour, box.right, self.speed, flow, self.yaw, drive.drag,
-                                             drive.fullSpeed(), radius, interval);
+                                             drive.fullSpeed(), radius, interval, hybrid);
                     if (i < action.duration && tour.next == route.next)
                         command = control(action, self, drive, flow, pilot.cruise, i);
 

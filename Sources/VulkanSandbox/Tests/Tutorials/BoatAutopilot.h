@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BoatRoute.h"
+#include "BoatHybridPath.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -14,6 +15,8 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr float defaultSpeed = .36f;
         float cruise = defaultSpeed;
 
+        size_t cursor{};
+        bool astern() const { return reverse; }
         bool active() const { return mode == Following || mode == Braking; }
 
         const char* status() const
@@ -38,6 +41,8 @@ namespace Eugenix::Vulkan::Tutorial
             boat = selected;
             waypoint = BoatRoute::capacity;
             reverse = false;
+            revision = 0;
+            cursor = 0;
         }
 
         // Invert the linear drag model with bounded speed correction.
@@ -47,7 +52,8 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         glm::vec2 step(const BoatRoute& route, glm::vec2 right, glm::vec2 velocity, glm::vec2 flow,
-                       float yawRate, float drag, float fullSpeed, float radius, float dt)
+                       float yawRate, float drag, float fullSpeed, float radius, float dt,
+                       const BoatHybridPath* path = nullptr)
         {
             if (!active())
                 return {};
@@ -73,6 +79,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             const auto goal = route.points[route.next];
+            if (path && path->goal == goal && path->samples.size() > 1)
+                return track(*path, route, right, flow, surge, drag, fullSpeed, radius, dt);
+            if (revision)
+            {
+                revision = 0;
+                waypoint = BoatRoute::capacity;
+            }
             const auto delta = goal - route.position;
             if (waypoint != route.next || goal != destination)
             {
@@ -117,6 +130,77 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        // Pure pursuit on a single gear segment. Never look through a
+        // direction change, even if a later arc passes near the boat.
+        glm::vec2 track(const BoatHybridPath& path, const BoatRoute& route, glm::vec2 right,
+                        glm::vec2 flow, float surge, float drag, float fullSpeed, float radius, float dt)
+        {
+            const auto& points = path.samples;
+            if (revision != path.revision)
+            {
+                revision = path.revision;
+                cursor = 0;
+                best = points.back().length;
+                stalled = 0.f;
+            }
+            const auto here = route.position;
+            size_t end = cursor + 1;
+            const int direction = points[end].gear;
+            while (end + 1 < points.size() && points[end + 1].gear == direction)
+                ++end;
+            while (cursor + 1 < end && distance(here, points[cursor + 1].pose.center) <=
+                                       distance(here, points[cursor].pose.center))
+                ++cursor;
+
+            const bool shift = end + 1 < points.size();
+            const auto stop = shift ? points[end].pose.center : path.goal;
+            const float remaining = points.back().length - points[cursor].length +
+                                    distance(here, points[cursor].pose.center);
+            if (remaining < best - .005f)
+            {
+                best = remaining;
+                stalled = 0.f;
+            }
+            else if ((stalled += dt) >= 6.f)
+            {
+                mode = Stalled;
+                return {};
+            }
+
+            reverse = direction < 0;
+            const float range = distance(here, stop);
+            if (shift && points[end].length - points[cursor].length < .1f && range < .05f)
+            {
+                if (std::abs(surge) < .02f)
+                    cursor = end;
+                return {throttle(0.f, surge, drag, fullSpeed), 0.f};
+            }
+
+            size_t look = cursor + 1;
+            const float ahead = .15f + .2f * std::abs(surge);
+            while (look < end && points[look].length < points[cursor].length + ahead)
+                ++look;
+            const auto delta = (look == end ? stop : points[look].pose.center) - here;
+            const float chord = std::max(glm::length(delta), .001f);
+            float speed = std::min(cruise, reverse ? .24f : .45f);
+            if (look == end && (shift || route.next + 1 == route.count))
+            {
+                const float runway = std::max(.003f, range - (shift ? .035f : radius * .75f));
+                speed = std::min(speed, std::sqrt(drag * fullSpeed * runway));
+            }
+            // Leave time for the rudder and lateral drag to respond on tight bends.
+            if (std::abs(dot(points[look].pose.right, Hulls::perpendicular(right))) > .32f)
+                speed = std::min(speed, .26f);
+            const auto aim = delta * (speed / chord) - flow;
+            const float gear = float(direction);
+            const float angle = std::atan2(gear * dot(aim, right), -gear * dot(aim, Hulls::perpendicular(right)));
+            const float curvature = 2.f * std::sin(std::clamp(angle, -1.57f, 1.57f)) / std::max(chord, .12f);
+            const float rudder = std::clamp(gear * curvature / Hulls::Drive::steering, -1.f, 1.f);
+            const float target = std::clamp(glm::length(aim), .04f, fullSpeed);
+            return {throttle(gear * target, surge, drag, fullSpeed), rudder};
+        }
+
+        unsigned revision{};
         size_t waypoint = BoatRoute::capacity;
         glm::vec2 destination{};
         bool reverse{};

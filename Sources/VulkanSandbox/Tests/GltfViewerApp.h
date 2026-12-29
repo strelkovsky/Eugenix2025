@@ -961,6 +961,10 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_avoid.avoiding)
                 return _avoid.stopping ? "AP STOP" : "AP AVOID";
+            if (_radar.pathBlocked() && _radar.settings.hybrid && _radar.navigation.hybrid.limited)
+                return "AP LIMIT";
+            if (!_radar.navigation.hybrid.samples.empty())
+                return _pilot.astern() ? "AP REV" : "AP HYBRID";
             if (_radar.navigation.detour())
                 return "AP A*";
             return _pilot.status();
@@ -987,13 +991,20 @@ namespace Eugenix::Vulkan::Tutorial
             const auto* guidance = &itinerary;
             if (_radar.settings.pathfinding)
             {
-                guidance = _radar.navigation.follow(_scene, hull, itinerary, dt);
+                auto& nav = _radar.navigation;
+                const auto previous = nav.hybrid.revision;
+                guidance = nav.follow(_scene, hull, itinerary, dt, _radar.settings.hybrid,
+                                      _pilot.cruise, _radar.settings.arrival);
+                if (nav.hybrid.revision != previous)
+                    _avoid.reset();
                 if (!guidance)
                     return releasePilot(BoatAutopilot::NoPath);
             }
             else if (!_avoid.enabled && !_radar.clearLeg())
                 return releasePilot(BoatAutopilot::Unsafe);
             const auto& route = *guidance;
+            auto& navigation = _radar.navigation;
+            const auto* path = navigation.hybrid.samples.empty() ? nullptr : &navigation.hybrid;
 
             const vec2 flow = _scene.interaction.current;
             const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate};
@@ -1011,11 +1022,17 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     return Buoyancy::navigable(_scene, candidate, hull.keel, normal);
                 };
-                _avoid.plan(_pilot, route, own, _buoyancy.drive(), flow, _radar.settings.arrival, safe);
+                _avoid.plan(_pilot, route, own, _buoyancy.drive(), flow, _radar.settings.arrival, safe, path);
             }
 
             vec2 command = _pilot.step(route, box.right, hull.speed, flow, hull.yawRate,
-                                       helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt);
+                                       helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt, path);
+            if (path)
+            {
+                navigation.cursor = _pilot.cursor;
+                if (dot(hull.speed - flow, Hulls::perpendicular(box.right)) > .02f)
+                    ++navigation.asternFrames;
+            }
             if (!_pilot.active())
             {
                 _avoid.reset();
@@ -1999,7 +2016,15 @@ namespace Eugenix::Vulkan::Tutorial
                                 }
                                 if (_radar.settings.pathfinding)
                                 {
+                                    if (ImGui::Checkbox("Hybrid A* (turn radius and reverse)", &_radar.settings.hybrid))
+                                    {
+                                        _radar.navigation.reset();
+                                        _avoid.reset();
+                                    }
                                     const auto& nav = _radar.navigation;
+                                    if (_radar.settings.hybrid)
+                                        ImGui::TextDisabled("Radius %.3f U   Gear changes %u",
+                                                            BoatHybridPath::turnRadius(_pilot.cruise), nav.hybrid.switches);
                                     ImGui::Checkbox("Show blocked cells", &_radar.settings.showGrid);
                                     ImGui::TextDisabled("Grid %d x %d   Plans %u   Expanded %u", nav.grid.size.x,
                                                         nav.grid.size.y, nav.plans, nav.expanded);

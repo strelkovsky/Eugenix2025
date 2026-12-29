@@ -722,13 +722,20 @@ int main(int argc, char** argv)
         }
         if (key == "--boat-pathfinding" || key == "--boat-grid")
         {
-            if (!test || test->key != "84" || (value != "on" && value != "off"))
+            const bool planner = key == "--boat-pathfinding";
+            if (!test || test->key != "84" || (value != "on" && value != "off" && !(planner && value == "hybrid")))
             {
-                std::cerr << "Use 84 " << key << " on|off.\n";
+                std::cerr << "Use 84 " << key << (planner ? " on|off|hybrid.\n" : " on|off.\n");
                 return 2;
             }
             auto& radar = TestRunner::viewer.radar;
-            (key == "--boat-grid" ? radar.showGrid : radar.pathfinding) = value == "on";
+            if (planner)
+            {
+                radar.pathfinding = value != "off";
+                radar.hybrid = value == "hybrid";
+            }
+            else
+                radar.showGrid = value == "on";
             continue;
         }
         if (key == "--boat-avoidance")

@@ -14,6 +14,7 @@ namespace Eugenix::Vulkan::Tutorial::Hulls
     // surge and sway at a fixed heading, then turn using the mean yaw rate.
     struct Drive
     {
+        static constexpr float steering = 3.5f, maxYaw = 2.f;
         float drag, sideDrag;
         float fullSpeed() const { return std::min(1.5f, .9f / drag); }
 
@@ -31,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial::Hulls
 
             // The rudder loses authority at rest and reverses when backing.
             const float through = surge + .5f * change;
-            const float target = command.y * std::clamp(through * 3.5f, -2.f, 2.f);
+            const float target = command.y * std::clamp(through * steering, -maxYaw, maxYaw);
             yawRate += (target - yawRate) * -std::expm1(-6.f * dt);
             return flow * dt + forward * (targetSpeed * dt - change / drag)
                  + right * (sway * lateral / sideDrag);

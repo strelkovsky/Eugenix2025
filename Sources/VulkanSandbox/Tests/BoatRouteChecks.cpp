@@ -121,5 +121,61 @@ int main()
     CHECK(grid.find({-1, 0}, {1, 0}, bends));
     grid.build({-2, -2}, {2, 2}, .0625f, .25f, channel);
     CHECK(!grid.find({-1, 0}, {1, 0}, bends));
+    // The same narrow channel admits the bow but not the broadside.
+    BoatHybridPath path;
+    Hulls::Box boat{{.32836f, -.00968f}, {1, 0}, {.079f, .225f}};
+    grid.build({-2, -2}, {2, 2}, .03125f, length(boat.half),
+               [](vec2 p) { return std::abs(p.x - .328f) < .20f; });
+    CHECK(!grid.open(grid.cell(boat.center)));
+    CHECK(path.fits(grid, {boat.center, boat.right}, boat.half));
+    CHECK(!path.fits(grid, {boat.center, {0, 1}}, boat.half));
+    CHECK(path.find(grid, boat, {.328f, -.95f}, .36f, .08f, 0.f));
+    CHECK(path.samples[1].gear == 1 && path.switches == 0);
+    CHECK(path.find(grid, boat, {.328f, .95f}, .36f, .08f, 0.f));
+    CHECK(path.samples[1].gear == -1 && path.switches == 0);
+    CHECK(!path.find(grid, boat, {1, 0}, .36f, .08f, 0.f) && path.samples.empty());
+    CHECK(path.turnRadius(.9f) > path.turnRadius(.36f));
+
+    grid.build({-2, -2}, {2, 2}, .03125f, length(boat.half),
+               [](vec2 p) { return std::abs(p.y + .5f) > .05f; });
+    CHECK(!path.find(grid, boat, {.328f, -.95f}, .36f, .08f, 0.f));
+    CHECK(!path.limited && path.expanded == 0);
+
+    // The bow faces a ledge. Back out before taking the right turn.
+    grid.build({-3, -3}, {3, 3}, .03125f, length(boat.half),
+               [](vec2 p) { return p.x > .55f || std::abs(p.y + .40f) > .05f; });
+    const vec2 goal(.95f, -.8f);
+    CHECK(path.find(grid, boat, goal, .36f, .08f, 0.f));
+    CHECK(path.switches == 1 && path.samples[1].gear == -1 && path.samples.back().gear == 1);
+    CHECK(distance(path.samples.back().pose.center, goal) < .08f);
+    for (size_t i = 1; i < path.samples.size(); ++i)
+    {
+        const auto& a = path.samples[i - 1];
+        const auto& b = path.samples[i];
+        CHECK(path.fits(grid, b.pose, boat.half));
+        CHECK(distance(a.pose.center, b.pose.center) <= .51f * grid.spacing);
+        CHECK(distance(a.pose.right, b.pose.right) * path.radius <= b.length - a.length + .0001f);
+        CHECK(dot(b.pose.center - a.pose.center, -Hulls::perpendicular(a.pose.right)) * b.gear > 0.f);
+    }
+
+    route.add(goal, true);
+    pilot.engage(0);
+    const Hulls::Drive engine{1.65f, 8.f};
+    vec2 speed{};
+    float yaw = 0.f;
+    bool astern = false, ahead = false;
+    for (int i = 0; i < 720 && pilot.active(); ++i)
+    {
+        constexpr float dt = 1.f / 60.f;
+        route.advance(0, boat.center, .08f);
+        auto cmd = pilot.step(route, boat.right, speed, {}, yaw, engine.drag, engine.fullSpeed(), .08f, dt, &path);
+        const float surge = dot(speed, -Hulls::perpendicular(boat.right));
+        astern |= surge < -.05f;
+        ahead |= astern && surge > .05f;
+        const float previous = yaw;
+        boat.center += engine.advance(speed, yaw, {}, boat.right, dt, cmd);
+        boat.right = Hulls::turn(boat.right, dt * .5f * (previous + yaw));
+    }
+    CHECK(astern && ahead && route.next == 1 && pilot.mode == BoatAutopilot::Arrived);
     return 0;
 }

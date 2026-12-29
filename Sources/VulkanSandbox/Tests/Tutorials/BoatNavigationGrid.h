@@ -25,6 +25,12 @@ namespace Eugenix::Vulkan::Tutorial
         bool inside(Cell p) const { return p.x >= 0 && p.y >= 0 && p.x < size.x && p.y < size.y; }
         bool open(Cell p) const { return inside(p) && clearance[index(p)] > limit; }
 
+        bool room(Point p, float radius) const
+        {
+            const Cell at = cell(p);
+            return inside(at) && clearance[index(at)] > (radius / spacing + .71f) * 10.8f;
+        }
+
         void build(Point low, Point high, float step, float radius, const auto& deep)
         {
             origin = low;
@@ -85,6 +91,42 @@ namespace Eugenix::Vulkan::Tutorial
                     return false;
             }
             return true;
+        }
+
+        // Cheap necessary condition for a curved path. Flood from the goal
+        // so an enclosed pool is rejected quickly. Ignore hull size and allow
+        // diagonal contact here. Only the motion planner may accept a route.
+        bool connected(Point from, Point to) const
+        {
+            const Cell start = cell(from), end = cell(to);
+            if (!inside(start) || !inside(end) || !clearance[index(start)] || !clearance[index(end)])
+                return false;
+            if (visible(start, end))
+                return true;
+
+            std::vector<unsigned char> seen(clearance.size());
+            std::vector<Cell> pending{end};
+            seen[index(end)] = 1;
+            for (size_t i = 0; i < pending.size(); ++i)
+            {
+                const Cell p = pending[i];
+                if (p == start)
+                    return true;
+                for (int y = -1; y <= 1; ++y)
+                    for (int x = -1; x <= 1; ++x)
+                    {
+                        const Cell q = p + Cell(x, y);
+                        if (!inside(q))
+                            continue;
+                        const int id = index(q);
+                        if (clearance[id] && !seen[id])
+                        {
+                            seen[id] = 1;
+                            pending.push_back(q);
+                        }
+                    }
+            }
+            return false;
         }
 
         // Return only intermediate bends. The caller retains the exact user

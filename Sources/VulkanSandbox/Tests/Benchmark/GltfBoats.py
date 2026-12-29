@@ -69,6 +69,13 @@ def boat(paint):
     return triangles
 
 
+def ledge():
+    """A shallow ridge close enough to require backing out before turning."""
+    pixels = bytes(255 if x / 32 - 2 <= .55 and abs(z / 32 - 1.6) <= .05 else 0
+                   for z in range(129) for x in range(129))
+    return b"P5\n129 129\n255\n" + pixels
+
+
 def island():
     """A long, low island between the orange boat and the far waypoint."""
     def sample(x, z):
@@ -118,9 +125,12 @@ if __name__ == "__main__":
     parser.add_argument("folder", type=Path)
     parser.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
     parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")
+    parser.add_argument("--ledge", action="store_true", help="Generate the Hybrid A* reversing demo.")
     args = parser.parse_args()
     folder = args.folder
     folder.mkdir(parents=True, exist_ok=True)
+    if args.ledge:
+        (folder / "Ledge.pgm").write_bytes(ledge())
     if args.island:
         (folder / "Island.pgm").write_bytes(island())
     (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on))

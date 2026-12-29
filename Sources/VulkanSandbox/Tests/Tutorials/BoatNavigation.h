@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BoatNavigationGrid.h"
+#include "BoatHybridPath.h"
 #include "BoatRoute.h"
 #include "Buoyancy.h"
 
@@ -35,6 +35,9 @@ namespace Eugenix::Vulkan::Tutorial
     struct BoatNavigation
     {
         BoatNavigationGrid grid;
+        BoatHybridPath hybrid;
+        size_t cursor{};
+        unsigned shifts{}, asternFrames{};
         std::vector<vec2> bends;
         size_t next{};
         unsigned builds{}, plans{}, expanded{}, detours{}, failures{};
@@ -51,6 +54,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             waypoint = BoatRoute::capacity;
             blocked = false;
+            hybrid.samples.clear();
+            cursor = 0;
             bends.clear();
             next = 0;
         }
@@ -86,7 +91,7 @@ namespace Eugenix::Vulkan::Tutorial
         // The real itinerary advances only from the actual hull position.
         // Steer on a separate window of bends so A* never consumes a user slot.
         const BoatRoute* follow(const InstancedScene& scene, const Buoyancy::Body& hull,
-                                const BoatRoute& route, float dt)
+                                const BoatRoute& route, float dt, bool useHybrid, float speed, float arrival)
         {
             if (!route.pending())
             {
@@ -100,6 +105,34 @@ namespace Eugenix::Vulkan::Tutorial
                 return nullptr;
             bool replan = dirty || !current(route);
             check -= dt;
+            if (useHybrid)
+            {
+                if (!replan && check <= 0.f && !hybrid.samples.empty())
+                {
+                    check = .4f;
+                    replan = distance(route.position, hybrid.samples[cursor].pose.center) > .25f;
+                }
+                if (replan || speed != cruise || arrival != tolerance)
+                {
+                    dirty = false;
+                    goal = target;
+                    waypoint = route.next;
+                    cursor = 0;
+                    check = .4f;
+                    cruise = speed;
+                    tolerance = arrival;
+                    const auto box = hull.footprint();
+                    const float surge = dot(hull.speed - scene.interaction.current, -Hulls::perpendicular(box.right));
+                    ++plans;
+                    blocked = !hybrid.find(grid, box, goal, speed, arrival, surge);
+                    expanded += hybrid.expanded;
+                    shifts += hybrid.switches;
+                    if (blocked)
+                        ++failures;
+                }
+                return blocked ? nullptr : &route;
+            }
+
             // Traffic can push the hull off the planned leg. Recheck sight to
             // the next bend without rebuilding the field or planning each frame.
             if (!replan && check <= 0.f)
@@ -157,7 +190,7 @@ namespace Eugenix::Vulkan::Tutorial
       private:
         LakePages layout;
         bool dirty{};
-        float keel{}, clearance{}, check{};
+        float keel{}, clearance{}, check{}, cruise{}, tolerance{};
         vec2 goal{};
         size_t waypoint = BoatRoute::capacity;
         BoatRoute guide;

@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             bool visible = true;
             bool northUp{};
-            bool pathfinding = true, showGrid{};
+            bool pathfinding = true, showGrid{}, hybrid{};
             float range = 2.f;
             float arrival = .08f;
             std::vector<vec2> waypoints;
@@ -63,6 +63,10 @@ namespace Eugenix::Vulkan::Tutorial
 
         void report() const
         {
+            if (navigation.hybrid.revision)
+                std::printf("glTF hybrid | searches %u | shifts %u | astern %u | radius %.5f | limited %d\n",
+                            navigation.hybrid.revision, navigation.shifts, navigation.asternFrames,
+                            navigation.hybrid.radius, int(navigation.hybrid.limited));
             if (navigation.plans)
                 std::printf("glTF pathfinding | grids %u | plans %u | expanded %u | detours %u | failures %u\n",
                             navigation.builds, navigation.plans, navigation.expanded, navigation.detours, navigation.failures);
@@ -187,10 +191,15 @@ namespace Eugenix::Vulkan::Tutorial
                     label(0, -184, pink, caption);
                     const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
                     if (navigation.blocked)
-                        std::snprintf(caption, sizeof(caption), "NO PATH");
+                        std::snprintf(caption, sizeof(caption), "%s",
+                                      settings.hybrid && navigation.hybrid.limited ? "SEARCH LIMIT" : "NO PATH");
                     else if (avoid.avoiding)
                         std::snprintf(caption, sizeof(caption), "%s   LEFT %.2f U",
                                       avoid.boatRisk ? "TRAFFIC" : "DEPTH", route.remaining);
+                    else if (navigation.cursor + 1 < navigation.hybrid.samples.size())
+                        std::snprintf(caption, sizeof(caption), "HYBRID %s   LEFT %.2f U",
+                                      navigation.hybrid.samples[navigation.cursor + 1].gear < 0 ? "REV" : "FWD",
+                                      route.remaining);
                     else if (navigation.detour())
                         std::snprintf(caption, sizeof(caption), "A*   BEND %zu/%zu",
                                       navigation.next + 1, navigation.bends.size());
@@ -220,7 +229,8 @@ namespace Eugenix::Vulkan::Tutorial
             for (const auto& v : samples)
             {
                 const bool excluded = settings.showGrid && settings.pathfinding && navigation.builds &&
-                                      !navigation.grid.open(navigation.grid.cell(v.world));
+                                      (settings.hybrid ? !BoatHybridPath::fits(navigation.grid, {v.world, box.right}, box.half)
+                                                       : !navigation.grid.open(navigation.grid.cell(v.world)));
                 canvas.PrimWriteVtx(pixel(project(v.world)), uv, excluded ? IM_COL32(116, 64, 83, 242) : v.color);
             }
             for (int z = 0; z < cells; ++z)
@@ -378,8 +388,22 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr ImU32 next = IM_COL32(255, 126, 201, 255);
             constexpr ImU32 future = IM_COL32(229, 208, 255, 255);
             constexpr ImU32 gold = IM_COL32(255, 217, 101, 255);
-            const auto color = navigation.detour() ? gold : leg == Clear ? next : IM_COL32(255, 129, 80, 255);
+            const auto& path = navigation.hybrid.samples;
+            const auto color = !path.empty() ? (path.back().gear < 0 ? next : gold)
+                             : navigation.detour() ? gold : leg == Clear ? next : IM_COL32(255, 129, 80, 255);
             vec2 start(0.f);
+            for (size_t i = navigation.cursor + 1; i < path.size(); ++i)
+            {
+                const bool shift = i + 1 < path.size() && path[i].gear != path[i + 1].gear;
+                if (!shift && i + 1 < path.size() && i % 3)
+                    continue;
+                const auto end = map.project(path[i].pose.center);
+                canvas.AddLine(pixel(start), pixel(end), ink, 5.f * scale);
+                canvas.AddLine(pixel(start), pixel(end), path[i].gear < 0 ? next : gold, 2.5f * scale);
+                if (shift)
+                    canvas.AddCircleFilled(pixel(end), 4.f * scale, IM_COL32_WHITE);
+                start = end;
+            }
             for (size_t i = navigation.next; i < navigation.bends.size(); ++i)
             {
                 const auto end = map.project(navigation.bends[i]);
