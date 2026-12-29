@@ -1,6 +1,6 @@
 #pragma once
 
-#include "BoatChannel.h"
+#include "BoatNetwork.h"
 #include "BoatHybridPath.h"
 #include "BoatRoute.h"
 #include "Buoyancy.h"
@@ -44,10 +44,20 @@ namespace Eugenix::Vulkan::Tutorial
         unsigned builds{}, plans{}, expanded{}, detours{}, failures{};
         bool blocked{};
         BoatChannel::Passage passage;
+        BoatNetwork::Path sailing;
+        unsigned journeys{}, disconnected{};
+        std::vector<int> lastLinks;
         unsigned forward{}, returning{}, crossings{}, narrow{};
 
         void reportChannel(size_t hull) const
         {
+            if (journeys || disconnected)
+            {
+                std::printf("glTF network | hull %zu | plans %u | blocked %u | links", hull + 1, journeys, disconnected);
+                for (int id : lastLinks)
+                    std::printf(" %d", id);
+                std::printf("\n");
+            }
             if (forward || returning || crossings || narrow)
                 std::printf("glTF channel | hull %zu | forward %u | return %u | cross %u | narrow %u\n",
                             hull + 1, forward, returning, crossings, narrow);
@@ -65,6 +75,7 @@ namespace Eugenix::Vulkan::Tutorial
             waypoint = BoatRoute::capacity;
             blocked = false;
             passage = {};
+            sailing = {};
             hybrid.samples.clear();
             cursor = 0;
             bends.clear();
@@ -103,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Steer on a separate window of bends so A* never consumes a user slot.
         const BoatRoute* follow(const InstancedScene& scene, const Buoyancy::Body& hull,
                                 const BoatRoute& route, float dt, bool useHybrid, float speed, float arrival,
-                                float dockHeading, const BoatChannel& channel)
+                                float dockHeading, const BoatChannel& channel, const BoatNetwork& network)
         {
             if (!route.pending())
             {
@@ -120,6 +131,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (useHybrid)
             {
                 passage = {};
+                sailing = {};
                 if (!replan && check <= 0.f && !hybrid.samples.empty())
                 {
                     check = .4f;
@@ -157,7 +169,8 @@ namespace Eugenix::Vulkan::Tutorial
                     // A bend is guidance, not a mandatory arrival circle.
                     // After a wide turn, steer to the farthest visible bend
                     // instead of circling back to a point already abeam.
-                    for (size_t i = bends.size(); passage.mode == BoatChannel::Outside && i > next; --i)
+                    const bool freeRoute = passage.mode == BoatChannel::Outside && sailing.links.empty();
+                    for (size_t i = bends.size(); freeRoute && i > next; --i)
                         if (grid.visible(at, grid.cell(i == bends.size() ? goal : bends[i])))
                         {
                             next = i;
@@ -176,8 +189,21 @@ namespace Eugenix::Vulkan::Tutorial
                 next = 0;
                 check = .25f;
                 ++plans;
-                passage = channel.plan(route.position, goal, hull.footprint().half.x);
-                blocked = !passage.find(grid, route.position, goal, departing, bends, expanded);
+                if (network.enabled)
+                {
+                    passage = {};
+                    blocked = !network.find(grid, route.position, goal, hull.footprint().half.x,
+                                            departing, bends, sailing, expanded);
+                    ++journeys;
+                    disconnected += blocked;
+                    lastLinks = sailing.links;
+                }
+                else
+                {
+                    sailing = {};
+                    passage = channel.plan(route.position, goal, hull.footprint().half.x);
+                    blocked = !passage.find(grid, route.position, goal, departing, bends, expanded);
+                }
                 forward += passage.mode == BoatChannel::Forward;
                 returning += passage.mode == BoatChannel::Return;
                 crossings += passage.mode == BoatChannel::Crossing;
@@ -193,10 +219,14 @@ namespace Eugenix::Vulkan::Tutorial
             const float reach = passage.mode == BoatChannel::Outside ? .16f : .085f;
             while (detour())
             {
-                if (distance(route.position, bends[next]) > reach)
+                const bool onLane = next >= sailing.first && next < sailing.end;
+                const bool nearBend = distance(route.position, bends[next]) <= reach;
+                if (!nearBend && !passage.passed(bends[next], route.position) &&
+                    !sailing.passed(bends, next, route.position))
+                    break;
+                if (!nearBend || onLane)
                 {
-                    if (!passage.passed(bends[next], route.position))
-                        break;
+                    // Do not skip a bend into shallow water, even inside the lookahead radius.
                     const auto aim = next + 1 < bends.size() ? bends[next + 1] : goal;
                     if (!grid.visible(grid.cell(route.position), grid.cell(aim)))
                         break;

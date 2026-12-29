@@ -1,5 +1,5 @@
 #include "Tutorials/BoatAvoidance.h"
-#include "Tutorials/BoatChannel.h"
+#include "Tutorials/BoatNetwork.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -190,6 +190,60 @@ int main()
     chart.build({-2, -2}, {2, 2}, .05f, .04f, [](vec2 p) { return distance(p, vec2(.17f, 0.f)) > .1f; });
     CHECK(!outbound.find(chart, a, b, false, gates, expanded) && gates.empty());
     CHECK(inbound.find(chart, b, a, false, gates, expanded));
+
+    // The shortest usable route depends on lane depth, beam and direction.
+    BoatNetwork graph;
+    graph.enabled = true;
+    const vec2 port(0, 1.3f), harbour(0, -1.3f), fork(.95f, 0);
+    graph.links = {
+        {{true, port, harbour, .4f, .04f}, {0, 0}},
+        {{true, port, fork, .5f, .04f}, {.8f, 1.f}},
+        {{true, fork, harbour, .5f, .04f}, {.8f, -1.f}},
+    };
+    BoatNetwork::Path sailing;
+    const auto voyage = [&](vec2 from, vec2 to, float beam = .04f)
+    {
+        return graph.find(chart, from, to, beam, false, gates, sailing, expanded);
+    };
+    chart.build({-2, -2}, {2, 2}, .04f, .06f, [](vec2) { return true; });
+    CHECK(voyage(port, harbour) && sailing.links == std::vector<int>{1});
+    CHECK(gates.front().x > .1f && gates.back().x > .1f);
+    CHECK(voyage(harbour, port) && sailing.links == std::vector<int>{-1});
+    CHECK(gates.front().x < -.1f && gates.back().x < -.1f);
+    CHECK(voyage({0, .6f}, {0, -.7f}) && sailing.links == std::vector<int>{1});
+    CHECK(gates.front().y < .7f && gates.back().y > -.8f);
+    const std::vector<int> bypass{2, 3};
+    CHECK(voyage(port, harbour, .09f) && sailing.links == bypass);
+    CHECK(!voyage(port, harbour, .15f) && gates.empty() && sailing.links.empty());
+    chart.build({-2, -2}, {2, 2}, .04f, .06f, [](vec2 p) { return distance(p, vec2(.11f, 0)) > .14f; });
+    CHECK(voyage(port, harbour) && sailing.links == bypass);
+    CHECK(sailing.end > 10 && gates[sailing.end / 2].x > .8f);
+    for (size_t i = 1; i < gates.size(); ++i)
+        CHECK(chart.visible(chart.cell(gates[i - 1]), chart.cell(gates[i])));
+    graph.links.pop_back();
+    CHECK(!voyage(port, harbour) && gates.empty());
+    graph.links[0].control = vec2(0, 2);
+    CHECK(!graph.links[0].valid());
+
+    graph.demo();
+    chart.build({-2, -2}, {2, 2}, .04f, .06f, [](vec2) { return true; });
+    CHECK(voyage({0, .38f}, {.86f, -1.38f}));
+    CHECK(sailing.links.size() == 2 && sailing.links[0] == 1 && sailing.links[1] == 2);
+    CHECK(voyage({0, .38f}, {-.86f, -1.38f}));
+    CHECK(sailing.links.size() == 2 && sailing.links[1] == 3);
+    CHECK(voyage({0, -.38f}, {-.86f, 1.38f}) && sailing.links[0] == -1 && sailing.links[1] == 4);
+
+    // A crossing of polylines alone must not create a junction.
+    graph.links = {
+        {{true, {0, 1}, {0, -1}, .4f, .04f}, {0, 0}},
+        {{true, {-1, 0}, {1, 0}, .4f, .04f}, {0, 0}},
+    };
+    CHECK(!voyage({0, 1}, {1, 0}));
+    graph.links.clear();
+    for (vec2 arm : {vec2(0, 1), vec2(0, -1), vec2(-1, 0), vec2(1, 0)})
+        graph.links.push_back({{true, {0, 0}, arm, .4f, .04f}, arm * .5f});
+    CHECK(voyage({0, 1}, {1, 0}));
+    CHECK(sailing.links.size() == 2 && sailing.links[0] == -1 && sailing.links[1] == 4);
 
     BoatNavigationGrid grid;
     std::vector<vec2> bends;

@@ -1603,6 +1603,60 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
+def check_boat_network(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "network.glb"
+    boats.write_bytes(fleet(encounter="channel"))
+    trunk = "0,.38,0,-.38,.4,.04,0,0"
+    east = "0,-.38,.86,-1.38,.4,.04,0,-1.22"
+    south = "0,.38,-.86,1.38,.4,.04,0,1.22"
+
+    def run(name, *, west=False, seconds=5, flow="0,0", links=(), disconnected=False):
+        options = [opt for link in links for opt in ("--boat-fairway", link)] if links else ["--boat-network", "demo"]
+        goal = "-1.24,-1.47" if west else "1.24,-1.47"
+        _, log = instrument_shot(exe, boats, name, *options, "--boat-waypoint", goal,
+                                 "--boat-ai-waypoint", "2,-1.24,1.47", "--boat-autopilot", "--boat-colregs", "on",
+                                 "--boat-cruise", ".3", "--boat-ai-speed", ".3", "--boat-draft", ".28",
+                                 "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
+                                 rate=20, seconds=seconds, height="0")
+        print(name, *re.findall(r"glTF network (.*)", log), flush=True)
+        if "| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log:
+            raise RuntimeError(f"Network collision in {name}")
+        if disconnected:
+            if "glTF autopilot | NO PATH" not in log or "| hull 1 | plans 1 | blocked 1" not in log:
+                raise RuntimeError("The planner bridged disconnected fairways")
+            return
+
+        branch = 3 if west else 2
+        if f"glTF network | hull 1 | plans 1 | blocked 0 | links 1 {branch}" not in log:
+            raise RuntimeError(f"Unexpected fork in {name}")
+        if seconds == 5:
+            reverse = 3 if links else 4
+            if f"glTF network | hull 2 | plans 1 | blocked 0 | links -1 {reverse}" not in log:
+                raise RuntimeError("Missing opposite lane")
+            x, z = boat_position(log, "route")
+            ai_x, ai_z = boat_position(log, "AI")
+            if not (z < -.85 and ai_z > .85 and ai_x < -.2 and (x < 0 if west else x > .2)):
+                raise RuntimeError(f"Boats did not follow the bend in {name}")
+        else:
+            passed = "reached 2 | laps 1" if seconds == 23 else "reached 1 | laps 0"
+            if ("glTF autopilot | ARRIVED" not in log or "| points 1 | reached 1 " not in log or
+                    f"glTF AI | hull 2 | powered 1 | {passed} | retries 0" not in log):
+                raise RuntimeError(f"Missed original destination or return leg in {name}")
+
+    run("east")
+    run("west", west=True)
+    run("custom", links=(trunk, east, south))
+    run("disconnected", links=(trunk, east.replace("0,-.38", "0,-.55"), south), seconds=2, disconnected=True)
+    run("east-arrival", seconds=11)
+    run("round-trip", seconds=23)
+    run("west-current", west=True, seconds=11, flow="-.03,0")
+    for value in ("0,1,0,-1,.4,.04,0", "0,1,0,-1,.4,.04,0,2", "0,1,0,-1,.4,.04,nan,0"):
+        render(exe, boats, "Use 84 --boat-fairway", options=("--boat-fairway", value))
+    render(exe, boats, "Use 84 --boat-network", options=("--boat-network", "bad"))
+
+
 def check_boat_channel(exe, folder):
     from GltfBoats import fleet
 
@@ -4688,6 +4742,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-network"]:
+            check_boat_network(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-channel"]:
             check_boat_channel(exe, folder)

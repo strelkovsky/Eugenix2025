@@ -15,6 +15,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             bool enabled{}, colregs{};
             BoatChannel channel;
+            BoatNetwork network;
             float speed = .28f;
             std::map<size_t, BoatRoute> routes;
         } settings;
@@ -209,7 +210,7 @@ namespace Eugenix::Vulkan::Tutorial
                 pilot.engage(int(agent.index));
             pilot.cruise = settings.speed;
             const auto* guide = agent.navigation.follow(scene, hull, route, dt, false, pilot.cruise, arrival, -1.f,
-                                                        settings.channel);
+                                                        settings.channel, settings.network);
             if (!guide)
                 return agent.retry(true);
 

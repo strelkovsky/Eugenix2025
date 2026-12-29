@@ -1028,7 +1028,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto previous = nav.hybrid.revision;
                 guidance = nav.follow(_scene, hull, itinerary, dt, _radar.settings.hybrid || docking,
                                       _pilot.cruise, _radar.settings.arrival,
-                                      docking ? _radar.settings.dockHeading : -1.f, _traffic.settings.channel);
+                                      docking ? _radar.settings.dockHeading : -1.f, _traffic.settings.channel,
+                                      _traffic.settings.network);
                 if (nav.hybrid.revision != previous)
                     _avoid.reset();
                 if (!guidance)
@@ -2083,7 +2084,50 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::SameLine();
                                 ImGui::TextDisabled("%s", pilotStatus());
                                 auto& channel = _traffic.settings.channel;
-                                bool chartChanged = ImGui::Checkbox("Navigation channel", &channel.enabled);
+                                auto& network = _traffic.settings.network;
+                                bool chartChanged = ImGui::Checkbox("Navigation network", &network.enabled);
+                                if (network.enabled)
+                                {
+                                    channel.enabled = false;
+                                    if (network.links.empty() || ImGui::Button("Load fork demo"))
+                                    {
+                                        network.demo();
+                                        chartChanged = true;
+                                    }
+                                    const auto& route = _radar.navigation.sailing;
+                                    ImGui::TextDisabled("A*   %zu fairways   %zu on route", network.links.size(), route.links.size());
+                                    for (size_t i = 0; i < network.links.size(); ++i)
+                                    {
+                                        auto& link = network.links[i];
+                                        ImGui::PushID(int(i));
+                                        if (ImGui::TreeNode("Fairway", "Fairway %zu", i + 1))
+                                        {
+                                            ImGui::TextDisabled("A %.2f %.2f   B %.2f %.2f", link.channel.a.x,
+                                                                link.channel.a.y, link.channel.b.x, link.channel.b.y);
+                                            ImGui::TextDisabled("Bends use a quadratic Bezier control point");
+                                            auto control = link.control;
+                                            if (ImGui::DragFloat2("Curve (XZ)", &control.x, .01f))
+                                            {
+                                                auto candidate = link;
+                                                candidate.control = control;
+                                                if (candidate.valid())
+                                                {
+                                                    link = candidate;
+                                                    chartChanged = true;
+                                                }
+                                            }
+                                            if (ImGui::Button("Straighten"))
+                                            {
+                                                link.control = .5f * (link.channel.a + link.channel.b);
+                                                chartChanged = true;
+                                            }
+                                            ImGui::TreePop();
+                                        }
+                                        ImGui::PopID();
+                                    }
+                                }
+                                else
+                                    chartChanged |= ImGui::Checkbox("Navigation channel", &channel.enabled);
                                 if (channel.enabled)
                                 {
                                     chartChanged |= ImGui::DragFloat2("Channel A (XZ)", &channel.a.x, .01f);

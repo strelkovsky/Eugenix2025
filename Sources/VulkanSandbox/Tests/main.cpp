@@ -859,26 +859,62 @@ int main(int argc, char** argv)
             }
         }
         if (key == "--water-impact" || key == "--water-current" || key == "--boat-waypoint" ||
-            key == "--boat-ai-waypoint" || key == "--boat-channel")
+            key == "--boat-ai-waypoint" || key == "--boat-channel" || key == "--boat-fairway" || key == "--boat-network")
         {
             const auto parse = [](std::string_view text, float& number)
             {
                 const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), number);
                 return error == std::errc{} && end == text.data() + text.size() && std::isfinite(number);
             };
+            auto& traffic = TestRunner::viewer.traffic;
+            if (key == "--boat-network")
+            {
+                if (!test || test->key != "84" || value != "demo" || traffic.channel.enabled || traffic.network.enabled)
+                {
+                    std::cerr << "Use 84 --boat-network demo without other channel or network options.\n";
+                    return 2;
+                }
+                traffic.network.demo();
+                traffic.network.enabled = true;
+                continue;
+            }
+            const auto fields = [&](std::initializer_list<float*> numbers)
+            {
+                auto remaining = numbers.size();
+                for (auto part : numbers)
+                {
+                    const auto comma = value.find(',');
+                    const bool last = --remaining == 0;
+                    if (last != (comma == std::string_view::npos) || !parse(value.substr(0, comma), *part))
+                        return false;
+                    if (!last)
+                        value.remove_prefix(comma + 1);
+                }
+                return true;
+            };
+            if (key == "--boat-fairway")
+            {
+                using namespace Eugenix::Vulkan::Tutorial;
+                BoatNetwork::Link link;
+                auto& edge = link.channel;
+                if (!test || test->key != "84" || traffic.channel.enabled || traffic.network.links.size() >= BoatNetwork::capacity ||
+                    !fields({&edge.a.x, &edge.a.y, &edge.b.x, &edge.b.y, &edge.width, &edge.gap, &link.control.x, &link.control.y}) ||
+                    !link.valid())
+                {
+                    std::cerr << "Use 84 --boat-fairway Ax,Az,Bx,Bz,width,gap,Cx,Cz with a smooth curve "
+                                 "(up to 24 links, incompatible with --boat-channel).\n";
+                    return 2;
+                }
+                traffic.network.enabled = true;
+                traffic.network.links.push_back(link);
+                continue;
+            }
             if (key == "--boat-channel")
             {
                 Eugenix::Vulkan::Tutorial::BoatChannel channel;
-                bool valid = test && test->key == "84";
-                for (auto part : {&channel.a.x, &channel.a.y, &channel.b.x, &channel.b.y, &channel.width, &channel.gap})
-                {
-                    const auto comma = value.find(',');
-                    valid &= (comma == std::string_view::npos) == (part == &channel.gap);
-                    valid &= parse(value.substr(0, comma), *part);
-                    if (comma != std::string_view::npos)
-                        value.remove_prefix(comma + 1);
-                }
-                if (!valid || !channel.valid())
+                if (!test || test->key != "84" || traffic.network.enabled ||
+                    !fields({&channel.a.x, &channel.a.y, &channel.b.x, &channel.b.y, &channel.width, &channel.gap}) ||
+                    !channel.valid())
                 {
                     std::cerr << "Use 84 --boat-channel Ax,Az,Bx,Bz,width,gap with length >= 0.4, "
                                  "width 0.2..10 and gap 0..width-0.16.\n";

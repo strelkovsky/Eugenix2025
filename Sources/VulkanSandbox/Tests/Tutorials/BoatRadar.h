@@ -220,6 +220,9 @@ namespace Eugenix::Vulkan::Tutorial
                         std::snprintf(caption, sizeof(caption), "HYBRID %s   LEFT %.2f U",
                                       navigation.hybrid.samples[navigation.cursor + 1].gear < 0 ? "REV" : "FWD",
                                       route.remaining);
+                    else if (navigation.detour() && !navigation.sailing.links.empty())
+                        std::snprintf(caption, sizeof(caption), "NET %zu    LEFT %.2f U",
+                                      navigation.sailing.links.size(), route.remaining);
                     else if (navigation.detour() && navigation.passage.mode != BoatChannel::Outside)
                         std::snprintf(caption, sizeof(caption), "%s    LEFT %.2f U",
                                       navigation.passage.label(), route.remaining);
@@ -283,6 +286,39 @@ namespace Eugenix::Vulkan::Tutorial
                 canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), amber, scale);
             for (const auto& edge : shore)
                 canvas.AddLine(pixel(project(edge.a)), pixel(project(edge.b)), IM_COL32(252, 231, 173, 255), 1.6f * scale);
+
+            const auto& network = traffic.settings.network;
+            if (network.enabled)
+            {
+                for (const auto& link : network.links)
+                {
+                    const auto& bounds = link.channel;
+                    const float edge = .5f * bounds.width, strip = .5f * bounds.gap;
+                    const auto at = [&](float t, float x) { return pixel(project(link.at(t, x))); };
+                    const int steps = std::min(link.samples(), 32);
+                    for (int j = 0; j < steps; ++j)
+                    {
+                        const float a = float(j) / steps, b = float(j + 1) / steps;
+                        if (strip > 0.f)
+                            canvas.AddQuadFilled(at(a, -strip), at(b, -strip), at(b, strip), at(a, strip),
+                                                 IM_COL32(255, 131, 201, 115));
+                        else
+                            canvas.AddLine(at(a, 0), at(b, 0), grid, scale);
+                        canvas.AddLine(at(a, edge), at(b, edge), IM_COL32(127, 255, 177, 235), 1.5f * scale);
+                        canvas.AddLine(at(a, -edge), at(b, -edge), IM_COL32(255, 222, 130, 235), 1.5f * scale);
+                    }
+                    for (float sign : {1.f, -1.f})
+                    {
+                        const auto d = rotate(link.tangent(.5f)) * sign;
+                        const auto n = Hulls::perpendicular(d);
+                        const auto p = project(link.at(.5f, sign * bounds.offset()));
+                        canvas.AddTriangleFilled(pixel(p + d * 5.f), pixel(p - d * 4.f + n * 3.f),
+                                                 pixel(p - d * 4.f - n * 3.f), sign > 0 ? cyan : amber);
+                    }
+                    canvas.AddCircle(at(0, 0), scale * 4.f, white, 12, 1.5f * scale);
+                    canvas.AddCircle(at(1, 0), scale * 4.f, white, 12, 1.5f * scale);
+                }
+            }
 
             const auto& channel = traffic.settings.channel;
             if (channel.enabled && channel.valid())
@@ -494,7 +530,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto end = map.project(navigation.bends[i]);
                 canvas.AddLine(pixel(start), pixel(end), ink, 5.f * scale);
                 canvas.AddLine(pixel(start), pixel(end), gold, 2.5f * scale);
-                canvas.AddCircleFilled(pixel(end), 4.f * scale, gold);
+                if (navigation.sailing.links.empty())
+                    canvas.AddCircleFilled(pixel(end), 4.f * scale, gold);
                 start = end;
             }
             for (size_t i = route.next; i < route.count; ++i)
