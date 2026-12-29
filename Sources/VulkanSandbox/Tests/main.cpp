@@ -419,7 +419,7 @@ int main(int argc, char** argv)
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" || key == "--forest" ||
             key == "--biomes" || key == "--biome-view" || key == "--water" || key == "--water-reflection-cpu" ||
-            key == "--buoyancy" || key == "--boat-collisions" ||
+            key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -475,11 +475,12 @@ int main(int argc, char** argv)
                 }
             }
             if (key == "--water" || key == "--water-reflection-cpu" ||
-                key == "--buoyancy" || key == "--boat-collisions")
+                key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot")
             {
                 TestRunner::viewer.enableWater();
                 auto& motion = TestRunner::viewer.buoyancy;
-                motion.enabled |= key == "--buoyancy" || key == "--boat-collisions";
+                TestRunner::viewer.autopilot |= key == "--boat-autopilot";
+                motion.enabled |= key == "--buoyancy" || key == "--boat-collisions" || key == "--boat-autopilot";
                 motion.collisions |= key == "--boat-collisions";
                 if (key == "--water-reflection-cpu")
                     TestRunner::viewer.terrain->shading.gpuWater = false;
@@ -793,6 +794,7 @@ int main(int argc, char** argv)
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
                 {"--boat-map-range", viewer.radar.range, Radar::minimum, Radar::maximum, false},
+                {"--boat-cruise", viewer.pilotSpeed, .05f, 1.5f, false},
                 {"--boat-arrival", viewer.radar.arrival, .02f, .5f, false},
                 {"--boat-distance", viewer.boatCamera.distance, .3f, 3.f, false},
                 {"--boat-height", viewer.boatCamera.height, .1f, 2.f, false},

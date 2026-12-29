@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan::Tutorial
                             int(grounded), int(shallow), int(bank));
         }
 
-        void draw() const
+        void draw(const char* pilot) const
         {
             if (boat < 0)
                 return;
@@ -149,6 +149,8 @@ namespace Eugenix::Vulkan::Tutorial
             label(0, 51, white, text, 1.65f);
             std::snprintf(text, sizeof(text), "HULL  %02d", boat + 1);
             label(-150, 49, muted, text);
+            if (*pilot)
+                label(-79, 49, sea, pilot, .92f);
             if (course >= 0.f)
             {
                 const float x = 4.f * std::remainder(course - heading, 360.f);

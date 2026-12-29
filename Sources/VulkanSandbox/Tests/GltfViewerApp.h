@@ -5,6 +5,7 @@
 #include "Tutorials/Terrain.h"
 #include "Tutorials/BoatCamera.h"
 #include "Tutorials/BoatRadar.h"
+#include "Tutorials/BoatAutopilot.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -57,6 +58,8 @@ namespace Eugenix::Vulkan::Tutorial
             int boatHud = BoatDashboard::Auto;
             bool instrumentsOnly{};
             BoatRadar::Settings radar;
+            bool autopilot{};
+            float pilotSpeed = BoatAutopilot::defaultSpeed;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
             float wash = 1.f, engineSpray = 1.f;
@@ -190,6 +193,9 @@ namespace Eugenix::Vulkan::Tutorial
             _boatCamera.settings = options.boatCamera;
             _dashboard.mode = options.boatHud;
             _radar.settings = options.radar;
+            _pilot.cruise = options.pilotSpeed;
+            if (options.autopilot)
+                togglePilot();
             _dashboard.hideViewer = options.instrumentsOnly;
             if (options.instrumentsOnly)
                 _config.debug.showRenderStats = false;
@@ -583,6 +589,9 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_dashboard.enabled(_buoyancy.settings))
                     _dashboard.report();
                 _radar.report();
+            if (_pilot.mode != BoatAutopilot::Off)
+                std::printf("glTF autopilot | %s | cruise %.4f | throttle %.5f | rudder %.5f\n",
+                            _pilot.status(), _pilot.cruise, _buoyancy.throttle(), _buoyancy.rudder());
                 if (_buoyancy.settings.steering || hits.engine.emitted)
                 {
                     const auto& engine = hits.engine;
@@ -920,6 +929,49 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        void releasePilot(BoatAutopilot::Mode reason)
+        {
+            _pilot.mode = reason;
+            _buoyancy.settings.throttle = _buoyancy.settings.rudder = 0.f;
+        }
+
+        void togglePilot()
+        {
+            auto& helm = _buoyancy.settings;
+            if (_pilot.active())
+                releasePilot(BoatAutopilot::Manual);
+            else
+            {
+                helm.steering = true;
+                helm.throttle = helm.rudder = 0.f;
+                _pilot.engage(helm.boat);
+            }
+        }
+
+        void steerPilot(float dt)
+        {
+            if (!_pilot.active())
+                return;
+            auto& helm = _buoyancy.settings;
+            if (size_t(helm.boat) >= _buoyancy.bodies.size())
+                return releasePilot(BoatAutopilot::Unsafe);
+
+            const auto& hull = _buoyancy.bodies[helm.boat];
+            if (!hull.wet || !hull.visible || hull.blocked || hull.impact)
+                return releasePilot(BoatAutopilot::Unsafe);
+
+            const auto& route = _radar.updateRoute(_scene, hull, helm.boat);
+            const auto box = hull.footprint();
+            vec2 normal;
+            if (!_radar.clearLeg() || !Buoyancy::navigable(_scene, box, hull.keel, normal))
+                return releasePilot(BoatAutopilot::Unsafe);
+
+            const vec2 command = _pilot.step(route, box.right, hull.speed, _scene.interaction.current,
+                                             hull.yawRate, helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt);
+            helm.throttle = command.x;
+            helm.rudder = command.y;
+        }
+
         void update(float dt) override
         {
             auto& motion = _buoyancy.settings;
@@ -1141,7 +1193,25 @@ namespace Eugenix::Vulkan::Tutorial
                 _cameraCut = _cameraRecorder.apply(_camera.Pose(), false, &_trackedFocus);
             if (_window)
                 EX_TRY(streamTerrain(_camera.getCameraPosition()));
-            _buoyancy.update(_scene, _renderer.weather.seconds, delta);
+            const auto& helm = _buoyancy.settings;
+            const bool manual = !helm.enabled || !helm.steering || helm.boat != _pilot.boat ||
+                                _buoyancy.keyboard != vec2(0.f);
+            if (_pilot.active() && manual)
+                releasePilot(BoatAutopilot::Manual);
+            else if (!_pilot.active() && _pilot.mode != BoatAutopilot::Off && manual)
+                _pilot.mode = BoatAutopilot::Manual;
+            if (_pilot.active() && (_scene.interaction.objects.empty() || _scene.groundShading.water.y <= 0.f))
+                releasePilot(BoatAutopilot::Unsafe);
+            _buoyancy.update(_scene, _renderer.weather.seconds, delta, [&](float step) { steerPilot(step); });
+            // An impact on the final substep would be reset by the next beginFrame.
+            if (_pilot.active() && size_t(helm.boat) < _buoyancy.bodies.size())
+            {
+                const auto& hull = _buoyancy.bodies[helm.boat];
+                if (hull.impact || hull.blocked)
+                    releasePilot(BoatAutopilot::Unsafe);
+            }
+            if ((_pilot.mode == BoatAutopilot::Arrived || _pilot.mode == BoatAutopilot::NoRoute) && _radar.hasTarget())
+                _pilot.mode = BoatAutopilot::Manual;
             if (!_cameraRecorder.playing() && !_lessonCamera)
             {
                 const bool cut = _boatCamera.update(_camera.Pose(), _scene, _buoyancy, delta);
@@ -1152,7 +1222,7 @@ namespace Eugenix::Vulkan::Tutorial
             _dashboard.update(_buoyancy, _scene, delta);
             const bool showHud = _ui.visible && _dashboard.enabled(_buoyancy.settings);
             if (showHud)
-                _dashboard.draw();
+                _dashboard.draw(_pilot.status());
             _radar.draw(_scene, _buoyancy, _dashboard, showHud, delta);
             return {};
         }
@@ -1777,6 +1847,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (_ui.visible && (_buoyancy.settings.enabled || hud.hideViewer) && !io.WantTextInput &&
                 !io.KeyCtrl && !io.KeyAlt)
             {
+                if (_buoyancy.settings.enabled && ImGui::IsKeyPressed(ImGuiKey_P, false))
+                    togglePilot();
                 if (ImGui::IsKeyPressed(ImGuiKey_H, false))
                 {
                     if (io.KeyShift)
@@ -1856,6 +1928,13 @@ namespace Eugenix::Vulkan::Tutorial
                                                         _buoyancy.impacts, hits.collisionSplashes, _buoyancy.peakClosing);
                                 }
                                 ImGui::Checkbox("Boat steering", &motion.steering);
+                                bool automatic = _pilot.active();
+                                if (ImGui::Checkbox("Autopilot (P)", &automatic))
+                                    togglePilot();
+                                ImGui::SameLine();
+                                ImGui::TextDisabled("%s", _pilot.status());
+                                ImGui::SliderFloat("Cruise speed", &_pilot.cruise, .05f, 1.5f, "%.2f U/s",
+                                                   ImGuiSliderFlags_AlwaysClamp);
                                 auto& view = _boatCamera.settings;
                                 ImGui::Combo("Boat camera", &view.mode, "Free\0Follow\0Chase\0");
                                 ImGui::Combo("Boat HUD (H)", &hud.mode, "Auto\0Off\0On\0");
@@ -1886,8 +1965,20 @@ namespace Eugenix::Vulkan::Tutorial
                                 {
                                     const int count = int(_buoyancy.bodies.size());
                                     ImGui::TextDisabled("Arrows override throttle and rudder.");
-                                    ImGui::SliderFloat("Throttle", &motion.throttle, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-                                    ImGui::SliderFloat("Rudder", &motion.rudder, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    const auto lever = [&](const char* name, float& setting)
+                                    {
+                                        float input = setting;
+                                        if (ImGui::SliderFloat(name, &input, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp))
+                                        {
+                                            if (_pilot.active())
+                                                releasePilot(BoatAutopilot::Manual);
+                                            else if (_pilot.mode != BoatAutopilot::Off)
+                                                _pilot.mode = BoatAutopilot::Manual;
+                                            setting = input;
+                                        }
+                                    };
+                                    lever("Throttle", motion.throttle);
+                                    lever("Rudder", motion.rudder);
                                     ImGui::SliderFloat("Side drag", &motion.sideDrag, .1f, 20.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::SliderFloat("Propeller wash", &hits.engine.strength, 0.f, 2.f, "%.2f",
                                                        ImGuiSliderFlags_AlwaysClamp);
@@ -1896,7 +1987,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     ImGui::TextDisabled("Propeller load %.2f   Active jets %u",
                                                         hits.engine.count ? hits.engine.packets[0].source.w : 0.f, hits.engine.count);
                                     if (ImGui::Button("Neutral"))
-                                        motion.throttle = motion.rudder = 0.f;
+                                        releasePilot(BoatAutopilot::Manual);
                                     if (motion.boat < count)
                                     {
                                         const auto& boat = _buoyancy.bodies[motion.boat];
@@ -2674,6 +2765,7 @@ namespace Eugenix::Vulkan::Tutorial
         BoatCamera _boatCamera;
         BoatDashboard _dashboard;
         BoatRadar _radar;
+        BoatAutopilot _pilot;
         float _trackedFocus{};
         InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;

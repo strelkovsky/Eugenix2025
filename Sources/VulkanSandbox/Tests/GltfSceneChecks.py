@@ -1583,17 +1583,74 @@ def forest_cameras(folder):
     return static, travel
 
 
-def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", hud="only"):
+def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", hud="only", seconds=1):
     image = boats.with_name(name + ".png")
     command = [exe, "84", "--scene", boats, "--terrain-height", height, "--water-level", level,
                "--water-waves", "0", "--tree-count", "0", "--bush-count", "0",
                "--boat-camera", "chase", "--boat-hud", hud, "--fps", str(rate), "--visual-test",
-               "--frames", str(rate), "--shot-frame", str(rate - 2), "--screenshot", image, *args]
+               "--frames", str(rate * seconds), "--shot-frame", str(rate * seconds - 2), "--screenshot", image, *args]
     result = subprocess.run(command, cwd=boats.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
     log = result.stdout.decode(errors="replace")
     if result.returncode or not image.exists() or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(f"{name}: {log[-1500:]}")
     return image, log
+
+
+def check_boat_autopilot(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "boats.glb"
+    boats.write_bytes(fleet())
+
+    def run(name, points, *args, rate=60, seconds=1, **kwargs):
+        options = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        _, log = instrument_shot(exe, boats, name, "--boat-autopilot", *options, *args,
+                                 rate=rate, seconds=seconds, **kwargs)
+        pilot = re.search(r"glTF autopilot \| (.*?) \| cruise .*", log)
+        route = re.search(r"glTF route \| points .*", log)
+        if not pilot:
+            raise RuntimeError(f"No pilot telemetry for {name}: {log[-1500:]}")
+        print(name, pilot[0].strip(), route[0].strip() if route else "", flush=True)
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", pilot[0])}
+        if route:
+            values.update({k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", route[0])})
+            values["z"] = float(re.search(r"position [-.\d]+ ([-.\d]+)", route[0])[1])
+        return pilot[1], values
+
+    def stopped(status, run, expected):
+        if status != expected or run["throttle"] or run["rudder"]:
+            raise RuntimeError(f"Expected neutral helm and {expected}, got {status}: {run}")
+
+    stopped(*run("empty", [], "--boat-throttle", "1"), "NO ROUTE")
+    ridge = terrain_image(folder, "bank", 2, 17, [0] * 10 + [255, 255] + [0] * 22)
+    stopped(*run("blocked", [(.328, -1.3)], "--heightmap", ridge, height="1"), "AP UNSAFE")
+    # The tight port turn from the manual route demo cuts across the other hull.
+    crossing = [(.28, -.2), (.02, -.35), (-.2, -.17), (-.19, .2)]
+    stopped(*run("contact", crossing, "--boat-collisions", "--water-current", ".03,.04",
+                 "--boat-side-drag", "8", "--boat-draft", ".28", seconds=4, rate=30), "AP UNSAFE")
+    status, astern = run("astern", [(.328, .9)])
+    if status != "AP ASTERN" or astern["throttle"] >= 0 or astern["z"] < .15:
+        raise RuntimeError("Did not back towards the waypoint")
+
+    # A beam current requires a port correction. A fixed helm cannot pass this test.
+    goal = [(.328, -1.4)]
+    traces = []
+    for rate in (30, 60, 120):
+        status, leg = run(f"beam-{rate}", goal, "--water-current", ".11,0", "--boat-cruise", ".3", rate=rate)
+        if status != "AP TRACK" or leg["rudder"] >= 0 or leg["cruise"] != .3 or leg["z"] > -.16:
+            raise RuntimeError("Missing current correction")
+        traces.append([leg[k] for k in ("position", "z", "throttle", "rudder")])
+    for trace in traces[1:]:
+        if max(abs(x - y) for x, y in zip(traces[0], trace)) > .0002:
+            raise RuntimeError(f"Frame-rate dependent steering: {traces}")
+
+    plan = [(.38, -.4), (.72, -.7), (1.14, -.58), (1.38, -.12)]
+    status, finish = run("corners", plan, "--water-current", ".03,.04", "--no-ui", rate=30, seconds=7)
+    stopped(status, finish, "ARRIVED")
+    if finish["reached"] != len(plan) or math.hypot(finish["position"] - 1.38, finish["z"] + .12) > .16:
+        raise RuntimeError("Missed the last waypoint or overshot the stop")
+    for value in ("0", "nan", "1.51"):
+        render(exe, boats, "Use 84 --boat-cruise", options=("--boat-cruise", value))
 
 
 def check_boat_route(exe, folder):
@@ -4298,6 +4355,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-autopilot"]:
+            check_boat_autopilot(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-route"]:
             check_boat_route(exe, folder)

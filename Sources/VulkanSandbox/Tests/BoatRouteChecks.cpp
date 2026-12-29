@@ -1,4 +1,4 @@
-#include "Tutorials/BoatRoute.h"
+#include "Tutorials/BoatAutopilot.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -45,5 +45,28 @@ int main()
         CHECK(route.add({float(i), 1}));
     CHECK(!route.add({100, 1}));
     CHECK(route.add({4, 2}, true) && route.count == 1 && route.points[0] == vec2(4, 2));
+    BoatAutopilot pilot;
+    const auto command = [&](vec2 velocity, float dt = 1.f / 120.f)
+    {
+        route.advance(0, {0, 0}, .08f);
+        return pilot.step(route, {1, 0}, velocity, {0, 0}, 0.f, 1.8f, .5f, .08f, dt);
+    };
+    pilot.engage(0);
+    CHECK(route.add({1, -1}, true));
+    const auto right = command({});
+    CHECK(right.x > 0.f && right.x <= 1.f && right.y > 0.f && right.y <= 1.f);
+    CHECK(route.add({-1, -1}, true));
+    CHECK(command({}).y < 0.f);
+
+    // Time alone cannot complete a leg. A pinned hull releases the helm.
+    for (int i = 0; i < 61; ++i)
+        command({}, .1f);
+    CHECK(pilot.mode == BoatAutopilot::Stalled && command({}) == vec2(0));
+    pilot.engage(0);
+    CHECK(route.add({0, 0}, true));
+    CHECK(command({0.f, -.2f}).x < 0.f && pilot.mode == BoatAutopilot::Braking);
+    CHECK(command({}) == vec2(0) && pilot.mode == BoatAutopilot::Arrived);
+    CHECK(route.add({0, -1}));
+    CHECK(command({}) == vec2(0) && !pilot.active());
     return 0;
 }

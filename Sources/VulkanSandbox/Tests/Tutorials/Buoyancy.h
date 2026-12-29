@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             vec3 center{};
             vec2 axis{}, extent{};
             float height{}, keel{}, floorHeight{};
-            bool wet{}, visible{}, blocked{}, depthKnown{};
+            bool wet{}, visible{}, blocked{}, impact{}, depthKnown{};
 
             Hulls::Box footprint() const
             {
@@ -138,7 +138,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         float throttle() const { return keyboard.x != 0.f ? keyboard.x : settings.throttle; }
         float rudder() const { return keyboard.y != 0.f ? keyboard.y : settings.rudder; }
-        float cruise() const { return throttle() * std::min(1.5f, .9f / settings.drag); }
+        float fullSpeed() const { return std::min(1.5f, .9f / settings.drag); }
+        float cruise() const { return throttle() * fullSpeed(); }
 
         void runEngine(InstancedScene& scene, float dt) const
         {
@@ -316,6 +317,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                  hit->normal, settings.restitution);
             if (closing > .09f)
             {
+                a.impact = b.impact = true;
                 ++impacts;
                 peakClosing = std::max(peakClosing, closing);
                 auto& water = scene.interaction;
@@ -373,7 +375,7 @@ namespace Eugenix::Vulkan::Tutorial
             body.keel = level - 2.f * body.height * settings.draft;
             const auto bed = scene.lakeBed(vec2(body.center.x, body.center.z) + body.offset);
             body.wet = bed && *bed < level && body.height > .0001f && body.center.y - body.height <= level + .025f;
-            body.blocked = false;
+            body.blocked = body.impact = false;
             body.visible = node.visible;
             for (auto parent = node.parent; parent && body.visible; parent = scene.graph[*parent].parent)
                 body.visible = scene.graph[*parent].visible;
@@ -478,7 +480,7 @@ namespace Eugenix::Vulkan::Tutorial
             return inverse(parent) * translate(motion, -pivot) * world;
         }
 
-        void update(InstancedScene& scene, float time, float dt)
+        void update(InstancedScene& scene, float time, float dt, auto&& beforeStep)
         {
             auto& water = scene.interaction;
             const float elapsed = std::clamp(dt, 0.f, .1f);
@@ -513,6 +515,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const int steps = std::max(1, int(std::ceil(elapsed * 120.f)));
                 for (int step = 0; step < steps && elapsed > 0.f; ++step)
                 {
+                    beforeStep(elapsed / steps);
                     for (size_t i = 0; i < bodies.size(); ++i)
                         if (bodies[i].wet)
                             drift(scene, bodies[i], elapsed / steps, settings.steering && i == size_t(settings.boat));

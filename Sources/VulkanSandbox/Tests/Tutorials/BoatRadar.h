@@ -71,6 +71,23 @@ namespace Eugenix::Vulkan::Tutorial
                             bow.x, bow.y, track.x, track.y, depth, shore.size(), limit.size(), unknown, charts);
         }
 
+        const BoatRoute& updateRoute(const InstancedScene& scene, const Buoyancy::Body& hull, int boat)
+        {
+            for (const auto& p : settings.waypoints)
+                if (!addPoint(scene, p, hull.keel, false))
+                {
+                    std::printf("glTF route rejected | waypoint %zu | %s\n", route.count + 1, message);
+                    route.clear();
+                    break;
+                }
+            settings.waypoints.clear();
+            navigate(scene, boat, hull.footprint().center, hull.keel);
+            return route;
+        }
+
+        bool clearLeg() const { return leg == Clear; }
+        bool hasTarget() const { return route.pending(); }
+
         void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud, bool show, float dt)
         {
             clicked = active = false;
@@ -83,15 +100,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             const auto& hull = motion.bodies[hud.boat];
             const auto box = hull.footprint();
-            for (const auto& p : settings.waypoints)
-                if (!addPoint(scene, p, hull.keel, false))
-                {
-                    std::printf("glTF route rejected | waypoint %zu | %s\n", route.count + 1, message);
-                    route.clear();
-                    break;
-                }
-            settings.waypoints.clear();
-            navigate(scene, hud.boat, box.center, hull.keel);
+            updateRoute(scene, hull, hud.boat);
 
             const auto size = ImGui::GetIO().DisplaySize;
             active = show && settings.visible && size.x > 0.f && size.y > 0.f;
