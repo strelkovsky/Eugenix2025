@@ -751,14 +751,16 @@ int main(int argc, char** argv)
             TestRunner::viewer.traffic.sharedPassage = value == "shared";
             continue;
         }
-        if (key == "--boat-avoidance" || key == "--boat-colregs")
+        if (key == "--boat-avoidance" || key == "--boat-colregs" || key == "--boat-turn-control")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
             {
                 std::cerr << "Use 84 " << key << " on|off.\n";
                 return 2;
             }
-            if (key == "--boat-colregs")
+            if (key == "--boat-turn-control")
+                TestRunner::viewer.traffic.network.turnControl = value == "on";
+            else if (key == "--boat-colregs")
                 TestRunner::viewer.traffic.colregs = value == "on";
             else
                 TestRunner::viewer.avoidance = value == "on";

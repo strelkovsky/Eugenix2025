@@ -34,6 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         std::array<Point, capacity> points{};
         size_t count{}, next{};
+        size_t preview{}; // Exclusive end of visible fairway guidance. Zero disables turn control.
         int boat = -1;
         Point position{};
         float distance{}, remaining{};
@@ -43,7 +44,7 @@ namespace Eugenix::Vulkan::Tutorial
         void clear()
         {
             boat = -1;
-            count = next = 0;
+            count = next = preview = 0;
             distance = remaining = 0.f;
         }
 

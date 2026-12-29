@@ -61,11 +61,13 @@ namespace Eugenix::Vulkan::Tutorial
 
         float playerCruise{};
         BoatReservations junctions;
+        std::vector<BoatAvoidance::Intent> intents;
 
         // Sample all hulls before either the player or an AI changes its
         // controls. New routes enter arbitration on the next physics step.
         void coordinate(const Buoyancy& motion, BoatNavigation& player, BoatAvoidance& avoid, float dt)
         {
+            intents.clear();
             if (!settings.reservations || !settings.enabled || !settings.network.enabled)
             {
                 junctions.reset();
@@ -86,7 +88,11 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto apply = [&](BoatNavigation& nav, float cruise)
                 {
                     if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
+                    {
                         contact.request = *gate;
+                        if (settings.network.turnControl && settings.sharedPassage && nav.guidance().preview)
+                            intents.push_back({i, nav.guidance(), cruise});
+                    }
                 };
                 if (i == size_t(motion.settings.boat))
                 {
@@ -136,14 +142,20 @@ namespace Eugenix::Vulkan::Tutorial
             return {thrust, 0.f};
         }
 
-        void observe(BoatAvoidance& avoid, const Buoyancy& motion, const Buoyancy::Body& own) const
+        void observe(BoatAvoidance& avoid, const Buoyancy& motion, size_t avoidId) const
         {
             using Vessel = BoatAvoidance::Vessel;
             avoid.others.clear();
+            avoid.intents.clear();
+            for (const auto& zone : junctions.zones)
+                if (zone.grants.size() > 1 && zone.granted(avoidId))
+                    for (const auto& intent : intents)
+                        if (intent.id != avoidId && zone.granted(intent.id))
+                            avoid.intents.push_back(intent);
             for (size_t i = 0; i < motion.bodies.size(); ++i)
             {
                 const auto& other = motion.bodies[i];
-                if (&other == &own || !other.visible || !other.wet)
+                if (i == avoidId || !other.visible || !other.wet)
                     continue;
                 const bool player = i == size_t(motion.settings.boat);
                 const auto* agent = find(i);
@@ -243,6 +255,8 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 agent.avoid.rules.report(agent.index);
                 agent.navigation.reportChannel(agent.index);
+                if (settings.network.turnControl)
+                    agent.pilot.reportTurns(agent.index);
                 const auto pos = motion.bodies[agent.index].footprint().center;
                 std::printf("glTF AI | hull %zu | powered %d | reached %u | laps %u | retries %u | plans %u | "
                             "detours %u | conflicts %d | maneuvers %d | start %.5f %.5f | position %.5f %.5f\n",
@@ -308,7 +322,7 @@ namespace Eugenix::Vulkan::Tutorial
                                            agent.index, pilot.cruise};
             if (avoid.due(*guide, dt))
             {
-                observe(avoid, motion, hull);
+                observe(avoid, motion, agent.index);
                 avoid.plan(pilot, *guide, own, drive, flow, arrival, safe);
             }
             const auto helm = pilot.step(*guide, box.right, hull.speed, flow, hull.yawRate, drive.drag,

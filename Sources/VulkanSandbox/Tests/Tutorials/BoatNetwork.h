@@ -46,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         };
 
-        bool enabled{};
+        bool enabled{}, turnControl{};
         std::vector<Link> links;
 
         void demo()

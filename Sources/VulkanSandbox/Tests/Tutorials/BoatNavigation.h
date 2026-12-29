@@ -64,6 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool detour() const { return next < bends.size(); }
+        const BoatRoute& guidance() const { return guide; }
 
         bool current(const BoatRoute& route) const
         {
@@ -233,7 +234,8 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 ++next;
             }
-            if (!detour())
+            const bool turns = network.turnControl && !sailing.links.empty();
+            if (!detour() && !turns)
                 return &route;
 
             guide.clear();
@@ -241,6 +243,14 @@ namespace Eugenix::Vulkan::Tutorial
                 guide.add(bends[i]);
             for (size_t i = route.next; i < route.count && guide.count < BoatRoute::capacity; ++i)
                 guide.add(route.points[i]);
+            if (turns)
+            {
+                const size_t end = std::min(guide.count, bends.size() - next + 1);
+                const auto at = grid.cell(route.position);
+                guide.preview = 1;
+                while (guide.preview < end && grid.visible(at, grid.cell(guide.points[guide.preview])))
+                    ++guide.preview;
+            }
             guide.advance(route.boat, route.position, 0.f);
             return &guide;
         }

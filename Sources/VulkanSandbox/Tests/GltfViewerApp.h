@@ -601,6 +601,8 @@ namespace Eugenix::Vulkan::Tutorial
                     _dashboard.report();
                 _radar.report();
                 _radar.navigation.reportChannel(_buoyancy.settings.boat);
+                if (_traffic.settings.network.turnControl)
+                    _pilot.reportTurns(_buoyancy.settings.boat);
                 _traffic.report(_buoyancy);
                 if (_pilot.boat >= 0)
                     _avoid.rules.report(size_t(_pilot.boat));
@@ -993,6 +995,8 @@ namespace Eugenix::Vulkan::Tutorial
                 return "AP LIMIT";
             if (!_radar.navigation.hybrid.samples.empty())
                 return _pilot.astern() ? "AP REV" : "AP HYBRID";
+            if (_pilot.active() && _traffic.settings.network.turnControl && _pilot.turn.curvature > 0.f)
+                return "AP TURN";
             if (_radar.navigation.detour())
                 return "AP A*";
             return _pilot.status();
@@ -1058,7 +1062,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _avoid.reset();
             else if (_avoid.due(route, dt))
             {
-                _traffic.observe(_avoid, _buoyancy, hull);
+                _traffic.observe(_avoid, _buoyancy, helm.boat);
                 const auto safe = [&](const Hulls::Box& candidate)
                 {
                     return Buoyancy::navigable(_scene, candidate, hull.keel, normal);
@@ -2109,6 +2113,19 @@ namespace Eugenix::Vulkan::Tutorial
                                     {
                                         network.intersection();
                                         chartChanged = true;
+                                    }
+                                    chartChanged |= ImGui::Checkbox("Curvature-aware turn control", &network.turnControl);
+                                    if (network.turnControl)
+                                    {
+                                        const auto showPlan = [](size_t id, const BoatAutopilot& pilot)
+                                        {
+                                            if (pilot.active())
+                                                ImGui::TextDisabled("Boat %02zu   Cruise %.2f   Limit %.2f   Curvature %.2f",
+                                                                    id + 1, pilot.cruise, pilot.turn.speed, pilot.turn.curvature);
+                                        };
+                                        showPlan(_buoyancy.settings.boat, _pilot);
+                                        for (const auto& agent : _traffic.agents)
+                                            showPlan(agent.index, agent.pilot);
                                     }
                                     chartChanged |= ImGui::Checkbox("Intersection reservations", &_traffic.settings.reservations);
                                     if (_traffic.settings.reservations)

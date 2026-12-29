@@ -59,6 +59,46 @@ int main()
     CHECK(route.add({-1, -1}, true));
     CHECK(command({}).y < 0.f);
 
+    // Curvature comes from three positions, independent of turn direction.
+    CHECK(std::abs(BoatTurnPlan::bend({0, 1}, {1, 0}, {0, -1}) - 1.f) < 1e-5f);
+    CHECK(BoatTurnPlan::bend({0, 0}, {0, 0}, {1, 0}) == 0.f);
+    CHECK(BoatTurnPlan::bend({0, 0}, {0, 1}, {0, 2}) == 0.f);
+    BoatRoute arc;
+    arc.add({0, -.2f});
+    arc.add({.2f, -.2f});
+    arc.add({1, -.2f});
+    arc.preview = arc.count;
+    arc.advance(0, {0, 1}, 0.f);
+    const auto distant = BoatTurnPlan::preview(arc, .4f, .3f, .45f);
+    CHECK(distant.speed == .4f && distant.aim == arc.points[0]);
+    arc.advance(0, {0, .4f}, 0.f);
+    const auto approach = BoatTurnPlan::preview(arc, .4f, .3f, .45f);
+    CHECK(approach.speed < distant.speed && approach.aim == arc.points[0]);
+    arc.advance(0, {0, 0}, 0.f);
+    const auto nearTurn = BoatTurnPlan::preview(arc, .4f, .3f, .45f);
+    CHECK(nearTurn.speed < approach.speed && nearTurn.speed > 0.f && nearTurn.curvature > 0.f);
+    CHECK(nearTurn.aim.x > .2f && nearTurn.aim.y == -.2f);
+    // A hidden bend or the next itinerary leg cannot attract the helm.
+    arc.preview = 1;
+    const auto hidden = BoatTurnPlan::preview(arc, .4f, .3f, .45f);
+    CHECK(hidden.speed == .4f && hidden.aim == arc.points[0]);
+    arc.clear();
+    CHECK(arc.preview == 0);
+
+    // A lateral first sample on the opposite lane must not force a
+    // forward U-turn when the visible return leg runs astern.
+    arc.add({.14f, .03f});
+    arc.add({.14f, .7f});
+    arc.preview = arc.count;
+    arc.advance(0, {}, 0.f);
+    BoatAutopilot returnPilot;
+    returnPilot.engage(0);
+    const auto reverseHelm = returnPilot.step(arc, {1, 0}, {}, {}, 0.f, 1.8f, .5f, .08f, .01f);
+    CHECK(returnPilot.astern() && reverseHelm.x < 0.f && reverseHelm.y > 0.f);
+    arc.advance(0, arc.points[0], .01f);
+    returnPilot.step(arc, {1, 0}, {}, {}, 0.f, 1.8f, .5f, .08f, .01f);
+    CHECK(returnPilot.turn.speed == returnPilot.cruise);
+
     // Time alone cannot complete a leg. A pinned hull releases the helm.
     for (int i = 0; i < 61; ++i)
         command({}, .1f);

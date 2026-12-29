@@ -29,6 +29,14 @@ namespace Eugenix::Vulkan::Tutorial
         bool enabled = true;
         bool maintaining{};
         bool controls() const { return avoiding || maintaining; }
+        // Snapshot taken before any controller changes its helm.
+        struct Intent
+        {
+            size_t id{};
+            BoatRoute route;
+            float cruise{};
+        };
+        std::vector<Intent> intents;
         std::vector<Vessel> others;
         Forecast path;
         vec2 danger{};
@@ -63,6 +71,29 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool launching = rules.enabled && other.motion == Vessel::Powered &&
                                        other.launch > 0.f && length(other.speed - flow) < .02f;
                 Vessel simulated = other;
+                const auto planned = std::find_if(intents.begin(), intents.end(),
+                                                  [&](const Intent& entry) { return entry.id == other.id; });
+                if (planned != intents.end())
+                {
+                    // Extrapolating the current velocity through a granted
+                    // turn invents crossing traffic in the middle of the node.
+                    auto tour = planned->route;
+                    BoatAutopilot pilot;
+                    pilot.cruise = planned->cruise;
+                    pilot.engage(int(other.id));
+                    for (auto& sample : contacts[j])
+                    {
+                        auto& pose = simulated.box;
+                        tour.advance(int(other.id), pose.center, .12f);
+                        const auto helm = pilot.step(tour, pose.right, simulated.speed, flow, simulated.yaw,
+                                                     drag, drive.fullSpeed(), .12f, interval);
+                        const float yaw = simulated.yaw;
+                        pose.center += drive.advance(simulated.speed, simulated.yaw, flow, pose.right, interval, helm);
+                        pose.right = Hulls::turn(pose.right, .5f * interval * (yaw + simulated.yaw));
+                        sample = pose;
+                    }
+                    continue;
+                }
                 for (int i = 0; i < steps; ++i)
                 {
                     const float t = (i + 1) * interval;
@@ -195,7 +226,11 @@ namespace Eugenix::Vulkan::Tutorial
             // Keep the commanded cruise and rudder amidships until the
             // next planning tick. A route change or immediate hazard wins.
             const Action steady{1.f, 0.f, recheck};
-            maintaining = rules.focus.hold() && rules.focus.time > 0.f;
+            // For a coordinated turn, maintaining course means following
+            // the granted arc. Still check the predicted hulls for impacts.
+            maintaining = rules.focus.hold() && rules.focus.time > 0.f &&
+                          std::none_of(intents.begin(), intents.end(),
+                                       [&](const Intent& entry) { return entry.id == rules.focus.id; });
             path = forecast(maintaining ? steady : Action{}, true);
             const bool previous = avoiding;
             avoiding = stopping = false;

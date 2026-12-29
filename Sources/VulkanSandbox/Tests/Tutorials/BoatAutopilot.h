@@ -1,7 +1,8 @@
 #pragma once
 
-#include "BoatRoute.h"
+#include "BoatTurnPlan.h"
 #include "BoatHybridPath.h"
+#include <cstdio>
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -17,6 +18,16 @@ namespace Eugenix::Vulkan::Tutorial
 
         size_t cursor{};
         bool aligning{};
+        BoatTurnPlan turn{};
+        unsigned limited{};
+        float lowest = std::numeric_limits<float>::max();
+
+        void reportTurns(size_t hull) const
+        {
+            std::printf("glTF turns | hull %zu | limited %u | minimum %.4f | cruise %.4f\n",
+                        hull + 1, limited, limited ? lowest : cruise, cruise);
+        }
+
         bool astern() const { return reverse; }
         bool active() const { return mode == Following || mode == Braking; }
 
@@ -40,6 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
         void engage(int selected)
         {
             mode = Following;
+            turn = {};
             boat = selected;
             waypoint = BoatRoute::capacity;
             reverse = aligning = false;
@@ -93,7 +105,11 @@ namespace Eugenix::Vulkan::Tutorial
                 revision = 0;
                 waypoint = BoatRoute::capacity;
             }
-            const auto delta = goal - route.position;
+            const bool turns = route.next < route.preview;
+            turn = turns ? BoatTurnPlan::preview(route, cruise, surge, .5f * drag * fullSpeed)
+                         : BoatTurnPlan{goal, cruise};
+            const auto delta = turn.aim - route.position;
+            const float chord = turns ? glm::length(delta) : route.distance;
             if (waypoint != route.next || goal != destination)
             {
                 waypoint = route.next;
@@ -102,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial
                 stalled = 0.f;
                 // Latch the gear for a leg so a target abeam cannot cause
                 // repeated forward/reverse changes as the hull swings.
-                reverse = glm::dot(delta, bow) < -.5f * route.distance;
+                reverse = glm::dot(delta, bow) < -.5f * chord;
             }
             if (route.distance < best - .005f)
             {
@@ -115,7 +131,12 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
 
-            float speed = cruise;
+            float speed = turn.speed;
+            if (turn.speed < cruise)
+            {
+                ++limited;
+                lowest = std::min(lowest, turn.speed);
+            }
             if (route.next + 1 == route.count)
             {
                 // Leave room for braking on approach to the arrival circle.
@@ -124,13 +145,22 @@ namespace Eugenix::Vulkan::Tutorial
             }
             // Steer into a cross-current. Reserve a little headway even
             // when the requested ground speed is below the following current.
-            const glm::vec2 track = delta / std::max(route.distance, 1e-6f);
+            const glm::vec2 track = delta / std::max(chord, 1e-6f);
             const glm::vec2 aim = track * speed - flow;
             const float ahead = std::max(.04f, glm::dot(aim, track));
             const glm::vec2 across(-track.y, track.x);
             const glm::vec2 desired = track * ahead + across * glm::dot(aim, across);
             const float gear = reverse ? -1.f : 1.f;
             const float angle = std::atan2(gear * glm::dot(desired, right), gear * glm::dot(desired, bow));
+            if (turns)
+            {
+                // Pure pursuit. The rudder acts on signed through-water
+                // speed, so its sign must reverse when travelling astern.
+                const float curve = 2.f * std::sin(std::clamp(angle, -1.57f, 1.57f)) / std::max(chord, .14f);
+                const float rudder = std::clamp(gear * curve / Hulls::Drive::steering, -1.f, 1.f);
+                const float target = std::min(fullSpeed, glm::length(desired));
+                return {throttle(gear * target, surge, drag, fullSpeed), rudder};
+            }
             const float target = std::min(fullSpeed, glm::length(desired)) * std::clamp(std::cos(angle), .45f, 1.f);
             const float rudder = std::clamp(gear * (3.4f * angle - .48f * yawRate), -1.f, 1.f);
             return {throttle(gear * target, surge, drag, fullSpeed), rudder};

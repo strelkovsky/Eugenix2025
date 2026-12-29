@@ -1603,7 +1603,7 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
-def check_boat_reservations(exe, folder, scheduling=False):
+def check_boat_reservations(exe, folder, scheduling=False, turn_control=False):
     from GltfBoats import fleet
 
     boats = folder / "junction.glb"
@@ -1614,9 +1614,10 @@ def check_boat_reservations(exe, folder, scheduling=False):
     def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False):
         goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
                  "--boat-ai-waypoint", "4,-.07,1.27") if turns else (".07,-1.27", *agents)
+        controls = ("--boat-turn-control", "on") if turn_control else ()
         _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", mode,
-                                 "--boat-waypoint", *goals, "--boat-autopilot", "--boat-colregs", "on",
-                                 "--boat-cruise", pilot, "--boat-ai-speed", ".3", "--boat-draft", ".28",
+                                 *controls, "--boat-waypoint", *goals, "--boat-autopilot", "--boat-colregs", "on",
+                                 "--boat-cruise", pilot, "--boat-ai-speed", pilot if turn_control else ".3", "--boat-draft", ".28",
                                  "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
                                  rate=rate, seconds=seconds, height="0")
         print(name, *re.findall(r"glTF (?:junctions|reservation|scheduling) (.*)", log), flush=True)
@@ -1644,6 +1645,22 @@ def check_boat_reservations(exe, folder, scheduling=False):
         if ("glTF autopilot | ARRIVED" not in log or not released or int(released[1]) < 7 or len(laps) != 3 or
                 any(int(count) < 1 or int(retries) for count, retries in laps)):
             raise RuntimeError("AI traffic did not complete its first round trip")
+
+    if turn_control:
+        log, ranks = run("turn-preview", 3, mode="shared", turns=True, rate=30)
+        if ranks != [-1] * 4 or "| releases 4 " not in log or log.count("| maneuvers 0 | start") != 3:
+            raise RuntimeError("Compatible turns triggered an unnecessary evasive maneuver")
+        for speed in (".3", ".2"):
+            name = "turn-control-" + speed
+            log, _ = run(name, 38, mode="shared", turns=True, pilot=speed)
+            limits = re.findall(r"glTF turns \| hull (\d+) \| limited (\d+) \| minimum ([.\d]+) \| cruise ([.\d]+)", log)
+            if (sorted(int(row[0]) for row in limits) != [1, 2, 3, 4] or
+                    any(int(steps) <= 0 or not 0 < float(low) < float(speed) or float(cruise) != float(speed)
+                        for _, steps, low, cruise in limits)):
+                raise RuntimeError(f"Missing curvature limits or changed cruise speed in {name}")
+            check_round_trip(log)
+        render(exe, boats, "Use 84 --boat-turn-control", options=("--boat-turn-control", "bad"))
+        return
 
     if scheduling:
         _, ranks = run("shared-entry", 1, mode="shared")
@@ -4834,8 +4851,9 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"]):
-            check_boat_reservations(exe, folder, scheduling=sys.argv[2] == "--boat-scheduling")
+        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"]):
+            check_boat_reservations(exe, folder, scheduling=sys.argv[2] == "--boat-scheduling",
+                                    turn_control=sys.argv[2] == "--boat-turns")
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:
             check_boat_network(exe, folder)
