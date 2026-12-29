@@ -46,11 +46,16 @@ namespace Eugenix::Vulkan::Tutorial
         BoatChannel::Passage passage;
         BoatNetwork::Path sailing;
         unsigned journeys{}, disconnected{};
+        unsigned curves{}, rejected{};
+        float minimum{}, peakCurvature{};
         std::vector<int> lastLinks;
         unsigned forward{}, returning{}, crossings{}, narrow{};
 
         void reportChannel(size_t hull) const
         {
+            if (curves || minimum > 0.f)
+                std::printf("glTF radius | hull %zu | minimum %.5f | curves %u | rejected %u | peak %.5f\n",
+                            hull + 1, minimum, curves, rejected, peakCurvature);
             if (journeys || disconnected)
             {
                 std::printf("glTF network | hull %zu | plans %u | blocked %u | links", hull + 1, journeys, disconnected);
@@ -159,6 +164,9 @@ namespace Eugenix::Vulkan::Tutorial
                 return blocked ? nullptr : &route;
             }
 
+            if (network.enabled && sailing.minimum != BoatFairwayCurve::radius(network.turnRadius, speed))
+                replan = true;
+
             // Traffic can push the hull off the planned leg. Recheck sight to
             // the next bend without rebuilding the field or planning each frame.
             if (!replan && check <= 0.f)
@@ -194,7 +202,16 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     passage = {};
                     blocked = !network.find(grid, route.position, goal, hull.footprint().half.x,
-                                            departing, bends, sailing, expanded);
+                                            departing, bends, sailing, expanded, speed);
+                    if (minimum != sailing.minimum)
+                    {
+                        minimum = sailing.minimum;
+                        curves = rejected = 0;
+                        peakCurvature = 0.f;
+                    }
+                    curves += sailing.curves;
+                    rejected += sailing.rejected;
+                    peakCurvature = std::max(peakCurvature, sailing.peakCurvature);
                     ++journeys;
                     disconnected += blocked;
                     lastLinks = sailing.links;
@@ -234,7 +251,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 ++next;
             }
-            const bool turns = network.turnControl && !sailing.links.empty();
+            const bool turns = network.steers() && !sailing.links.empty();
             if (!detour() && !turns)
                 return &route;
 

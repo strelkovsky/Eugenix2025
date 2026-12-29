@@ -1,6 +1,8 @@
 #pragma once
 
 #include "BoatChannel.h"
+#include "BoatFairwayCurve.h"
+#include "BoatTurnPlan.h"
 #include <array>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -39,6 +41,19 @@ namespace Eugenix::Vulkan::Tutorial
                 return glm::mix(p, q, t) + side * Point(-d.y, d.x);
             }
 
+            // Radius of a quadratic Bezier at maximum curvature,
+            // adjusted for the signed offset of this direction's lane.
+            float tightest(float a, float b, float side) const
+            {
+                const Point u = control - channel.a, v = channel.b - control - u;
+                const float area = BoatFairwayCurve::cross(u, v);
+                if (std::abs(area) < 1e-10f)
+                    return std::numeric_limits<float>::max();
+                const float t = std::clamp(-dot(u, v) / dot(v, v), std::min(a, b), std::max(a, b));
+                const float speed = glm::length(u + t * v);
+                return 2.f * speed * speed * speed / std::abs(area) - (area > 0.f ? side : -side);
+            }
+
             int samples() const
             {
                 const float bound = 2.f * std::max(distance(channel.a, control), distance(channel.b, control));
@@ -47,6 +62,8 @@ namespace Eugenix::Vulkan::Tutorial
         };
 
         bool enabled{}, turnControl{};
+        float turnRadius{};
+        bool steers() const { return turnControl || turnRadius > 0.f; }
         std::vector<Link> links;
 
         void demo()
@@ -72,14 +89,16 @@ namespace Eugenix::Vulkan::Tutorial
             float radius{};
             size_t exit{};
             int incomingLink{}, outgoingLink{};
-            // Last approach segment, the four actual steering segments
-            // of the turn, and the first segment on the exit lane.
-            std::array<Point, 7> track{};
+            // Approach, selected connector and exit. Kept inline because
+            // reservations copy these snapshots each physics substep.
+            std::array<Point, BoatFairwayCurve::segments + 3> track{};
+            size_t count{};
 
             bool sameMovement(const Junction& other) const
             {
                 return center == other.center && incomingLink == other.incomingLink &&
-                       outgoingLink == other.outgoingLink && track == other.track;
+                       outgoingLink == other.outgoingLink && count == other.count &&
+                       std::equal(track.begin(), track.begin() + count, other.track.begin());
             }
 
             static float segmentDistance(Point p, Point a, Point b)
@@ -93,8 +112,8 @@ namespace Eugenix::Vulkan::Tutorial
             // clearance from headings when the actual connector is unknown.
             bool covers(float hull) const
             {
-                return incomingLink && outgoingLink && distance(track.front(), center) > radius + hull &&
-                       distance(track.back(), center) > radius + hull;
+                return incomingLink && outgoingLink && count >= 2 &&
+                       distance(track.front(), center) > radius + hull && distance(track[count - 1], center) > radius + hull;
             }
 
             bool compatible(const Junction& other, float hull, float otherHull) const
@@ -108,8 +127,8 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
                 };
-                for (size_t i = 1; i < track.size(); ++i)
-                    for (size_t j = 1; j < other.track.size(); ++j)
+                for (size_t i = 1; i < count; ++i)
+                    for (size_t j = 1; j < other.count; ++j)
                     {
                         const Point a = track[i - 1], b = track[i];
                         const Point c = other.track[j - 1], d = other.track[j];
@@ -129,6 +148,8 @@ namespace Eugenix::Vulkan::Tutorial
             size_t first{}, end{};
             std::vector<Junction> junctions;
             size_t cleared{};
+            unsigned rejected{}, curves{};
+            float minimum{}, peakCurvature{};
             std::vector<int> links; // Signed, one-based indices in sailing order.
 
             const Junction* approach(size_t next, Point hull, float radius, float cruise)
@@ -164,29 +185,79 @@ namespace Eugenix::Vulkan::Tutorial
         {
             int id{};
             size_t from{}, to{};
-            std::vector<Point> points, approach;
+            std::vector<Point> points, approach, join;
+            Point enter{}, leave{};
             float length{}, cost = std::numeric_limits<float>::max();
             int parent = -1;
             bool visited{};
         };
 
-        // Trim both ends at a junction, then join the two right-hand
-        // tracks with a cubic tangent to the incoming and outgoing lanes.
-        static std::array<Point, 4> turn(const Lane& in, const Lane& out)
+        // Store the exact connector selected by the search. Conflict
+        // tests and steering must see the same samples and the same cut.
+        static bool connect(const Lane& in, const Lane& out, float minimum, const auto& visible,
+                            std::vector<Point>& join, float& length)
         {
             const auto& a = in.points;
             const auto& b = out.points;
             const Point p = a.back(), q = b.front();
-            const float handle = distance(p, q) * .35f;
-            const Point u = p + handle * normalize(p - a[a.size() - 2]);
-            const Point v = q - handle * normalize(b[1] - q);
-            std::array<Point, 4> join;
-            for (size_t i = 0; i < join.size(); ++i)
+            const float span = distance(p, q);
+            if (minimum > 0.f && span < 1e-5f)
+                return false;
+
+            const auto sample = [&](const BoatFairwayCurve& curve, size_t count)
             {
-                const float t = float(i + 1) / float(join.size()), s = 1.f - t;
-                join[i] = p * (s * s * s) + u * (3.f * s * s * t) + v * (3.f * s * t * t) + q * (t * t * t);
+                join.clear();
+                length = 0.f;
+                Point previous = p;
+                for (size_t i = 1; i <= count; ++i)
+                {
+                    const Point point = curve.at(float(i) / float(count));
+                    if (!visible(previous, point))
+                        return false;
+                    length += distance(previous, point);
+                    join.push_back(point);
+                    previous = point;
+                }
+                return true;
+            };
+            if (minimum <= 0.f)
+            {
+                const float handle = span * .35f;
+                return sample({p, p + handle * normalize(p - a[a.size() - 2]),
+                               q - handle * normalize(b[1] - q), q}, 4);
             }
-            return join;
+
+            const Point axis = (q - p) / span;
+            const auto fit = [&](Point enter, Point leave)
+            {
+                // Start with the circular-arc cubic, then try shorter and
+                // longer tangents for unequal offsets and curved approaches.
+                const float half = std::sqrt(std::max(0.f, .5f * (1.f + dot(enter, leave))));
+                const float base = 2.f * span / (3.f * (1.f + half));
+                for (float scale : {1.f, .9f, 1.1f, .8f, 1.2f})
+                {
+                    const Point u = enter * (base * scale), v = leave * (base * scale);
+                    const BoatFairwayCurve local{{}, u, q - p - v, q - p};
+                    if (local.fits(minimum) && sample({p, p + u, q - v, q}, BoatFairwayCurve::segments))
+                        return true;
+                }
+                return false;
+            };
+            if (fit(in.leave, out.enter))
+                return true;
+
+            // At a terminal anchor inside the setback there is no adjacent
+            // lane segment to match. Keep the anchor fixed and mirror the
+            // opposite tangent about the chord. Never relax an interior join.
+            const auto mirror = [&](Point t) { return 2.f * dot(t, axis) * axis - t; };
+            // A hull may restart partway through the bend. Require a
+            // forward tangent and room for the radius across the chord.
+            if (span < minimum)
+                return false;
+            return (a.size() == 1 && dot(in.leave, mirror(out.enter)) > 0.f &&
+                    fit(mirror(out.enter), out.enter)) ||
+                   (b.size() == 1 && dot(out.enter, mirror(in.leave)) > 0.f &&
+                    fit(in.leave, mirror(in.leave)));
         }
 
         // Attach positions to the nearest centreline sample. Split only
@@ -217,10 +288,11 @@ namespace Eugenix::Vulkan::Tutorial
 
       public:
         bool find(BoatNavigationGrid& grid, Point start, Point goal, float beamRadius, bool departing,
-                  std::vector<Point>& bends, Path& path, unsigned& expanded) const
+                  std::vector<Point>& bends, Path& path, unsigned& expanded, float cruise = 0.f) const
         {
             bends.clear();
             path = {};
+            const float minimum = path.minimum = BoatFairwayCurve::radius(turnRadius, cruise);
             if (links.empty() || links.size() > capacity)
                 return false;
             for (const auto& link : links)
@@ -277,9 +349,27 @@ namespace Eugenix::Vulkan::Tutorial
                             continue;
                         const float side = sign * std::min(channel.offset(), .5f * channel.width - beamRadius - .015f);
                         Lane lane{sign * int(i + 1), from, to};
-                        const int trim = std::min(3, std::abs(b - a) / 3);
+                        int trim = std::min(3, std::abs(b - a) / 3);
+                        if (minimum > 0.f)
+                        {
+                            const bool terminal = from == source.node || to == target.node;
+                            const int budget = terminal ? std::abs(b - a) : (std::abs(b - a) - 1) / 2;
+                            const float spacing = distance(channel.a, channel.b) / count;
+                            trim = std::min(budget, int(std::ceil((minimum + std::abs(side) + .01f) / spacing)));
+                        }
                         const int begin = from == source.node ? a : a + sign * trim;
                         const int end = to == target.node ? b : b - sign * trim;
+                        if (minimum > 0.f)
+                        {
+                            const float t0 = float(begin) / count, t1 = float(end) / count;
+                            if (begin != end && link.tightest(t0, t1, side) < minimum)
+                            {
+                                ++path.rejected;
+                                continue;
+                            }
+                            lane.enter = float(sign) * link.tangent(t0);
+                            lane.leave = float(sign) * link.tangent(t1);
+                        }
                         lane.points.reserve(std::abs(end - begin) + 1);
                         bool clear = true;
                         for (int k = begin; ; k += sign)
@@ -317,7 +407,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 return cost + distance(a, b);
             };
-            std::vector<Point> scratch, departure;
+            std::vector<Point> scratch, departure, connector;
             for (auto& lane : lanes)
             {
                 if (lane.from != source.node)
@@ -357,22 +447,19 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     if (out.visited || out.from != in.to || out.id == -in.id)
                         continue;
-                    float total = cost + out.length;
-                    Point previous = in.points.back();
-                    for (const Point p : turn(in, out))
+                    float length = 0.f;
+                    if (!connect(in, out, minimum, visible, connector, length))
                     {
-                        if (!visible(previous, p))
-                        {
-                            total = std::numeric_limits<float>::max();
-                            break;
-                        }
-                        total += distance(previous, p);
-                        previous = p;
+                        if (minimum > 0.f)
+                            ++path.rejected;
+                        continue;
                     }
+                    const float total = cost + out.length + length;
                     if (total < out.cost)
                     {
                         out.cost = total;
                         out.parent = index;
+                        out.join = connector;
                     }
                 }
             }
@@ -391,7 +478,8 @@ namespace Eugenix::Vulkan::Tutorial
                 path.links.push_back(lane.id);
                 if (lane.parent >= 0)
                 {
-                    const auto join = turn(lanes[lane.parent], lane);
+                    const auto& join = lane.join;
+                    ++path.curves;
                     bends.insert(bends.end(), join.begin(), join.end() - 1);
                     const auto center = nodes[lane.from];
                     unsigned arms = 0;
@@ -407,8 +495,19 @@ namespace Eugenix::Vulkan::Tutorial
                         const auto& in = lanes[lane.parent];
                         const auto& a = in.points;
                         const auto& b = lane.points;
-                        path.junctions.push_back({center, normalize(b[1] - b[0]), radius, bends.size(), in.id, lane.id,
-                                                  {a[a.size() - 2], a.back(), join[0], join[1], join[2], b[0], b[1]}});
+                        const Point direction = minimum > 0.f ? lane.enter : normalize(b[1] - b[0]);
+                        // A wide arc may end well beyond the conflict area.
+                        // Release once past its midpoint AND outside the zone.
+                        const size_t exit = bends.size() - (minimum > 0.f ? join.size() / 2 : 0);
+                        Junction gate{center, direction, radius, exit, in.id, lane.id};
+                        if (a.size() > 1)
+                            gate.track[gate.count++] = a[a.size() - 2];
+                        gate.track[gate.count++] = a.back();
+                        for (Point point : join)
+                            gate.track[gate.count++] = point;
+                        if (b.size() > 1)
+                            gate.track[gate.count++] = b[1];
+                        path.junctions.push_back(gate);
                     }
                 }
                 bends.insert(bends.end(), lane.points.begin(), lane.points.end());
@@ -416,7 +515,7 @@ namespace Eugenix::Vulkan::Tutorial
             // A waypoint abeam of the lane needs room to turn. Following
             // the offset all the way to its end can leave the destination
             // inside the turning circle, especially on the return trip.
-            if (departure.empty())
+            if (departure.empty() && lanes[finish].points.size() >= 2)
             {
                 const auto& last = lanes[finish].points;
                 const Point track = normalize(last.back() - last[last.size() - 2]);
@@ -434,6 +533,8 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
             path.end = bends.size();
+            for (size_t i = path.first + 2; i < path.end; ++i)
+                path.peakCurvature = std::max(path.peakCurvature, BoatTurnPlan::bend(bends[i - 2], bends[i - 1], bends[i]));
             bends.insert(bends.end(), departure.begin(), departure.end());
             return true;
         }

@@ -375,6 +375,51 @@ int main()
     CHECK(tickets.zones.front().grants.empty() && tickets.status(1).waiting());
     tickets.reset();
 
+    // The full Bezier must fit, including a tight bend between samples.
+    CHECK(std::abs(BoatFairwayCurve::radius(.1f, .3f) - 1.f / Hulls::Drive::steering) < 1e-5f);
+    CHECK(BoatFairwayCurve::radius(.3f, 1.f) == .5f);
+    const BoatFairwayCurve straightCurve{{0, 0}, {.2f, 0}, {.8f, 0}, {1, 0}};
+    CHECK(straightCurve.fits(10.f));
+    const BoatFairwayCurve hairpin{{0, 0}, {1, 0}, {0, .05f}, {1, .05f}};
+    CHECK(!hairpin.fits(.3f));
+
+    graph.intersection();
+    const vec2 shortStart(.06771f, .30629f), turnGoal(1.27f, .07f);
+    CHECK(voyage(shortStart, turnGoal, .013f));
+    const float sharp = sailing.peakCurvature;
+    graph.turnRadius = .3f;
+    CHECK(voyage(shortStart, turnGoal, .013f));
+    CHECK(sailing.curves == 1 && sailing.junctions.size() == 1);
+    CHECK(sailing.peakCurvature * graph.turnRadius <= 1.f && sharp > 4.f * sailing.peakCurvature);
+    const auto smooth = sailing.junctions.front();
+    CHECK(smooth.count >= BoatFairwayCurve::segments + 1);
+    for (size_t i = 1; i < smooth.count; ++i)
+        CHECK(chart.visible(chart.cell(smooth.track[i - 1]), chart.cell(smooth.track[i])));
+    CHECK(voyage(turnGoal, shortStart, .013f) && sailing.peakCurvature * graph.turnRadius <= 1.f);
+    // Starting the next lap near the junction can leave less than
+    // one turning radius of approach. Only that terminal tangent is free.
+    CHECK(voyage({.071f, .19f}, turnGoal, .013f));
+    CHECK(sailing.curves == 1 && sailing.peakCurvature * graph.turnRadius <= 1.f);
+    CHECK(!voyage(shortStart, {.30629f, .07f}, .013f) && sailing.rejected);
+    graph.turnRadius = 1.8f;
+    CHECK(!voyage(shortStart, turnGoal, .013f) && gates.empty() && sailing.rejected);
+    CHECK(voyage({0, 1}, {0, -1}, .013f));
+
+    // The shortest lane has a tight inside offset. Search must take
+    // the two gentler links instead of failing after choosing that lane.
+    const vec2 top(0, 1), bottom(0, -1), outer(1.5f, 0);
+    graph.links = {
+        {{true, top, bottom, .26f, .02f}, {-1.5f, 0}},
+        {{true, top, outer, .26f, .02f}, {1.5f, 1}},
+        {{true, outer, bottom, .26f, .02f}, {1.5f, -1}},
+    };
+    graph.turnRadius = 0.f;
+    CHECK(voyage(top, bottom, .013f) && sailing.links == std::vector<int>{1});
+    graph.turnRadius = .65f;
+    CHECK(voyage(top, bottom, .013f) && sailing.links == bypass && sailing.rejected);
+    CHECK(voyage(bottom, top, .013f) && sailing.links == std::vector<int>{-1});
+    graph.turnRadius = 0.f;
+
     BoatNavigationGrid grid;
     std::vector<vec2> bends;
     const auto island = [](vec2 p) { return std::abs(p.x) > .25f || std::abs(p.y) > .375f; };

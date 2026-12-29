@@ -90,7 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
                     {
                         contact.request = *gate;
-                        if (settings.network.turnControl && settings.sharedPassage && nav.guidance().preview)
+                        if (settings.network.steers() && settings.sharedPassage && nav.guidance().preview)
                             intents.push_back({i, nav.guidance(), cruise});
                     }
                 };
@@ -255,7 +255,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 agent.avoid.rules.report(agent.index);
                 agent.navigation.reportChannel(agent.index);
-                if (settings.network.turnControl)
+                if (settings.network.steers())
                     agent.pilot.reportTurns(agent.index);
                 const auto pos = motion.bodies[agent.index].footprint().center;
                 std::printf("glTF AI | hull %zu | powered %d | reached %u | laps %u | retries %u | plans %u | "

@@ -841,6 +841,7 @@ int main(int argc, char** argv)
                 {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
                 {"--boat-map-range", viewer.radar.range, Radar::minimum, Radar::maximum, false},
                 {"--boat-ai-speed", viewer.traffic.speed, .05f, .6f, false},
+                {"--boat-turn-radius", viewer.traffic.network.turnRadius, 0.f, 2.f, false},
                 {"--boat-cruise", viewer.pilotSpeed, .05f, 1.5f, false},
                 {"--boat-dock-heading", viewer.radar.dockHeading, 0.f, 360.f, false},
                 {"--boat-arrival", viewer.radar.arrival, .02f, .5f, false},

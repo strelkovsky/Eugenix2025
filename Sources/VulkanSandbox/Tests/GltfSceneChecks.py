@@ -1603,7 +1603,7 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
-def check_boat_reservations(exe, folder, scheduling=False, turn_control=False):
+def check_boat_reservations(exe, folder, scenario):
     from GltfBoats import fleet
 
     boats = folder / "junction.glb"
@@ -1611,10 +1611,12 @@ def check_boat_reservations(exe, folder, scheduling=False, turn_control=False):
     agents = ("--boat-ai-waypoint", "2,-1.27,-.07", "--boat-ai-waypoint", "3,-.07,1.27",
               "--boat-ai-waypoint", "4,1.27,.07")
 
-    def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False):
+    turn_control = scenario == "--boat-turns"
+
+    def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False, control=()):
         goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
                  "--boat-ai-waypoint", "4,-.07,1.27") if turns else (".07,-1.27", *agents)
-        controls = ("--boat-turn-control", "on") if turn_control else ()
+        controls = ("--boat-turn-control", "on") if turn_control else control
         _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", mode,
                                  *controls, "--boat-waypoint", *goals, "--boat-autopilot", "--boat-colregs", "on",
                                  "--boat-cruise", pilot, "--boat-ai-speed", pilot if turn_control else ".3", "--boat-draft", ".28",
@@ -1646,6 +1648,35 @@ def check_boat_reservations(exe, folder, scheduling=False, turn_control=False):
                 any(int(count) < 1 or int(retries) for count, retries in laps)):
             raise RuntimeError("AI traffic did not complete its first round trip")
 
+    if scenario == "--boat-radius":
+        def radii(log):
+            rows = re.findall(r"glTF radius \| hull (\d+) \| minimum ([.\d]+) \| curves (\d+) "
+                              r"\| rejected \d+ \| peak ([.\d]+)", log)
+            if sorted(int(row[0]) for row in rows) != [1, 2, 3, 4]:
+                raise RuntimeError("Missing fairway curvature diagnostics")
+            return [(float(limit), int(count), float(peak)) for _, limit, count, peak in rows]
+
+        original, _ = run("tight", 3, mode="shared", turns=True, control=("--boat-turn-control", "on"))
+        constrained = ("--boat-turn-radius", ".30")
+        smooth, ranks = run("smooth", 3, mode="shared", turns=True, control=constrained)
+        if ranks != [-1] * 4 or "| releases 4 " not in smooth:
+            raise RuntimeError("The four smoothed turns did not clear the junction")
+        for before, after in zip(radii(original), radii(smooth)):
+            limit, count, peak = after
+            if limit != .3 or count != 1 or not 0 < peak <= 1 / limit or before[2] <= 4 * peak:
+                raise RuntimeError("Missing radius constraint or insufficient smoothing")
+        log, _ = run("radius-return", 38, mode="shared", turns=True, control=constrained)
+        check_round_trip(log)
+        if any(peak * limit > 1.001 for limit, _, peak in radii(log)):
+            raise RuntimeError("A return leg exceeded the curvature limit")
+        _, blocked = instrument_shot(exe, boats, "no-turn", "--boat-network", "intersection",
+                                     "--boat-turn-radius", "1.8", "--boat-waypoint", "1.27,.07",
+                                     "--boat-autopilot", "--boat-draft", ".28", seconds=1, rate=20, height="0")
+        if "glTF autopilot | NO PATH" not in blocked or "| hull 1 | plans 1 | blocked 1" not in blocked:
+            raise RuntimeError("An infeasible connector should not fall back to a sharp turn")
+        render(exe, boats, "Use 84 --boat-turn-radius", options=("--boat-turn-radius", "-1"))
+        return
+
     if turn_control:
         log, ranks = run("turn-preview", 3, mode="shared", turns=True, rate=30)
         if ranks != [-1] * 4 or "| releases 4 " not in log or log.count("| maneuvers 0 | start") != 3:
@@ -1662,7 +1693,7 @@ def check_boat_reservations(exe, folder, scheduling=False, turn_control=False):
         render(exe, boats, "Use 84 --boat-turn-control", options=("--boat-turn-control", "bad"))
         return
 
-    if scheduling:
+    if scenario == "--boat-scheduling":
         _, ranks = run("shared-entry", 1, mode="shared")
         if ranks != [0, 1, 0, 2]:
             raise RuntimeError("Only opposite, separated lanes should be granted together")
@@ -4851,9 +4882,8 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"]):
-            check_boat_reservations(exe, folder, scheduling=sys.argv[2] == "--boat-scheduling",
-                                    turn_control=sys.argv[2] == "--boat-turns")
+        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"], ["--boat-radius"]):
+            check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:
             check_boat_network(exe, folder)

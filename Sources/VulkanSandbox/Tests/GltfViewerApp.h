@@ -601,7 +601,7 @@ namespace Eugenix::Vulkan::Tutorial
                     _dashboard.report();
                 _radar.report();
                 _radar.navigation.reportChannel(_buoyancy.settings.boat);
-                if (_traffic.settings.network.turnControl)
+                if (_traffic.settings.network.steers())
                     _pilot.reportTurns(_buoyancy.settings.boat);
                 _traffic.report(_buoyancy);
                 if (_pilot.boat >= 0)
@@ -995,7 +995,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return "AP LIMIT";
             if (!_radar.navigation.hybrid.samples.empty())
                 return _pilot.astern() ? "AP REV" : "AP HYBRID";
-            if (_pilot.active() && _traffic.settings.network.turnControl && _pilot.turn.curvature > 0.f)
+            if (_pilot.active() && _traffic.settings.network.steers() && _pilot.turn.curvature > 0.f)
                 return "AP TURN";
             if (_radar.navigation.detour())
                 return "AP A*";
@@ -2114,8 +2114,18 @@ namespace Eugenix::Vulkan::Tutorial
                                         network.intersection();
                                         chartChanged = true;
                                     }
-                                    chartChanged |= ImGui::Checkbox("Curvature-aware turn control", &network.turnControl);
-                                    if (network.turnControl)
+                                    chartChanged |= ImGui::SliderFloat("Minimum turn radius", &network.turnRadius, 0.f, 2.f,
+                                                                       "%.3f U", ImGuiSliderFlags_AlwaysClamp);
+                                    if (network.turnRadius > 0.f)
+                                    {
+                                        const auto& path = _radar.navigation.sailing;
+                                        ImGui::TextDisabled("Radius %.3f   Connectors %u   Rejected %u   Peak curvature %.3f",
+                                                            BoatFairwayCurve::radius(network.turnRadius, _pilot.cruise),
+                                                            path.curves, path.rejected, path.peakCurvature);
+                                    }
+                                    else
+                                        chartChanged |= ImGui::Checkbox("Curvature-aware turn control", &network.turnControl);
+                                    if (network.steers())
                                     {
                                         const auto showPlan = [](size_t id, const BoatAutopilot& pilot)
                                         {
