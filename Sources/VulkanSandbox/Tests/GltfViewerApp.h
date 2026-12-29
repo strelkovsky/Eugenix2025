@@ -5,6 +5,7 @@
 #include "Tutorials/Terrain.h"
 #include "Tutorials/BoatCamera.h"
 #include "Tutorials/BoatRadar.h"
+#include "Tutorials/BoatNavigationDebug.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -59,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             BoatRadar::Settings radar;
             BoatTraffic::Settings traffic;
 
-            bool autopilot{};
+            bool autopilot{}, navigationDebug{};
             bool avoidance = true;
             float pilotSpeed = BoatAutopilot::defaultSpeed;
             float ripples = 1.f, splashes = 1.f;
@@ -203,6 +204,7 @@ namespace Eugenix::Vulkan::Tutorial
             _dashboard.mode = options.boatHud;
             _radar.settings = options.radar;
             _traffic.settings = options.traffic;
+            _navigationDebug.enabled = options.navigationDebug;
             _pilot.cruise = options.pilotSpeed;
             _avoid.enabled = options.avoidance;
             if (options.autopilot)
@@ -604,6 +606,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_traffic.settings.network.steers())
                     _pilot.reportTurns(_buoyancy.settings.boat);
                 _traffic.report(_buoyancy);
+                _navigationDebug.report();
                 if (_pilot.boat >= 0)
                     _avoid.rules.report(size_t(_pilot.boat));
                 if (_avoid.enabled && _pilot.mode != BoatAutopilot::Off)
@@ -1330,6 +1333,7 @@ namespace Eugenix::Vulkan::Tutorial
                 releasePilot(BoatAutopilot::Manual);
             if (!helm.enabled || _scene.interaction.objects.empty())
                 _traffic.reset(_buoyancy);
+            _navigationDebug.begin(helm);
             _buoyancy.update(_scene, _renderer.weather.seconds, delta, [&](float step)
             {
                 _avoid.rules.enabled = _traffic.settings.colregs;
@@ -1338,6 +1342,8 @@ namespace Eugenix::Vulkan::Tutorial
                 steerPilot(step);
                 _buoyancy.moored = _pilot.mode == BoatAutopilot::Docked;
                 _traffic.update(_scene, _buoyancy, step);
+                if (_navigationDebug.enabled)
+                    _navigationDebug.observe(_buoyancy, _radar.navigation, _pilot, _traffic);
             });
             // An impact on the final substep would be reset by the next beginFrame.
             if (_pilot.active() && size_t(helm.boat) < _buoyancy.bodies.size())
@@ -1360,6 +1366,15 @@ namespace Eugenix::Vulkan::Tutorial
                 _cameraCut = _cameraRecorder.apply(_camera.Pose(), cut, &_trackedFocus);
             }
             _dashboard.update(_buoyancy, _scene, delta);
+            if (_navigationDebug.enabled)
+            {
+                if (helm.enabled && _scene.groundShading.water.y > 0.f && !_scene.interaction.objects.empty())
+                    _navigationDebug.observe(_buoyancy, _radar.navigation, _pilot, _traffic);
+                _navigationDebug.finish();
+                if (_ui.visible)
+                    _navigationDebug.draw(sceneProjection() * _camera.CalculateViewMatrix(),
+                                          _scene.groundShading.water.x, _traffic.junctions);
+            }
             const bool showHud = _ui.visible && _dashboard.enabled(_buoyancy.settings);
             if (showHud)
                 _dashboard.draw(pilotStatus());
@@ -1367,9 +1382,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        mat4 sceneProjection()
+        {
+            return perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
+        }
+
         Result<> drawSample() override
         {
-            const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
+            const auto projection = sceneProjection();
             const auto camera = _camera.CalculateViewMatrix();
             const float subject = _trackedFocus > 0.f ? _trackedFocus : -camera[3].z;
             _dof.focus = _dof.settings.follow ? std::clamp(subject, .1f, cameraFar) : _dof.settings.distance;
@@ -2097,6 +2117,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     togglePilot();
                                 ImGui::SameLine();
                                 ImGui::TextDisabled("%s", pilotStatus());
+                                _navigationDebug.controls();
                                 auto& channel = _traffic.settings.channel;
                                 auto& network = _traffic.settings.network;
                                 bool chartChanged = ImGui::Checkbox("Navigation network", &network.enabled);
@@ -3089,6 +3110,7 @@ namespace Eugenix::Vulkan::Tutorial
         BoatDashboard _dashboard;
         BoatRadar _radar;
         BoatTraffic _traffic;
+        BoatNavigationDebug _navigationDebug;
         BoatAutopilot _pilot;
         BoatAvoidance _avoid;
         float _trackedFocus{};

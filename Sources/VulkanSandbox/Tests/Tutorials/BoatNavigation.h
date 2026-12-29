@@ -39,6 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
         BoatHybridPath hybrid;
         size_t cursor{};
         unsigned shifts{}, asternFrames{};
+        vec2 origin{};
         std::vector<vec2> bends;
         size_t next{};
         unsigned builds{}, plans{}, expanded{}, detours{}, failures{};
@@ -67,6 +68,9 @@ namespace Eugenix::Vulkan::Tutorial
                 std::printf("glTF channel | hull %zu | forward %u | return %u | cross %u | narrow %u\n",
                             hull + 1, forward, returning, crossings, narrow);
         }
+
+        bool hasPlan() const { return !blocked && waypoint != BoatRoute::capacity; }
+        vec2 destination() const { return goal; }
 
         bool detour() const { return next < bends.size(); }
         const BoatRoute& guidance() const { return guide; }
@@ -154,6 +158,7 @@ namespace Eugenix::Vulkan::Tutorial
                     tolerance = arrival;
                     const auto box = hull.footprint();
                     const float surge = dot(hull.speed - scene.interaction.current, -Hulls::perpendicular(box.right));
+                    origin = route.position;
                     ++plans;
                     blocked = !hybrid.find(grid, box, goal, speed, arrival, surge, dockHeading);
                     expanded += hybrid.expanded;
@@ -197,6 +202,7 @@ namespace Eugenix::Vulkan::Tutorial
                 waypoint = route.next;
                 next = 0;
                 check = .25f;
+                origin = route.position;
                 ++plans;
                 if (network.enabled)
                 {

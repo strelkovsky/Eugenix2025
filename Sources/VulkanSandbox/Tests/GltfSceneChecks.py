@@ -1648,6 +1648,51 @@ def check_boat_reservations(exe, folder, scenario):
                 any(int(count) < 1 or int(retries) for count, retries in laps)):
             raise RuntimeError("AI traffic did not complete its first round trip")
 
+    if scenario == "--boat-debug":
+        def capture(name, seconds, *options):
+            return instrument_shot(exe, boats, name, "--boat-network", "intersection",
+                                   "--boat-reservations", "shared", "--boat-turn-radius", ".30",
+                                   "--boat-waypoint", "1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27",
+                                   "--boat-ai-waypoint", "3,-1.27,-.07", "--boat-ai-waypoint", "4,-.07,1.27",
+                                   "--boat-autopilot", "--boat-colregs", "on", "--boat-cruise", ".3",
+                                   "--boat-ai-speed", ".3", "--boat-draft", ".28", "--water-current", "0,0",
+                                   "--boat-side-drag", "8", "--water-drag", "1.65", *options,
+                                   rate=20, seconds=seconds)
+
+        def traces(log):
+            rows = {}
+            for line in re.findall(r"glTF trajectory (.*)", log):
+                values = {k: float(v) for k, v in re.findall(r"\| (\w+) ([-.\d]+)", line)}
+                rows[int(values["hull"])] = values
+            if sorted(rows) != [1, 2, 3, 4]:
+                raise RuntimeError(f"Missing trajectory data: {rows}")
+            return rows
+
+        baseline, plain = capture("plain", 3)
+        overlay, debug = capture("debug", 3, "--boat-debug", "on")
+        delta = difference(exe, baseline, overlay, folder / "debug-diff.png", 0, 15)
+        if "glTF trajectory" in plain or delta["changed"] <= 2000:
+            raise RuntimeError("Missing or always-on trajectory overlay")
+
+        def simulation(log):
+            return re.findall(r"glTF (?:route|AI|junctions|scheduling|collisions|autopilot) .*", log)
+
+        if not simulation(plain) or simulation(plain) != simulation(debug):
+            raise RuntimeError("Navigation debug altered simulation results")
+        for row in traces(debug).values():
+            if not (row["points"] > 12 and row["trail"] == row["samples"] > 10 and
+                    0 < row["rms"] <= row["max"] < .25 and row["error"] <= row["max"] and
+                    row["limit"] == .30 <= row["planned"] and 0 < row["tightest"] <= row["actual"]):
+                raise RuntimeError(f"Invalid trajectory measurement: {row}")
+        _, finish = capture("arrival", 12, "--boat-debug", "on", "--no-ui")
+        rows = traces(finish)
+        print("Arrival", rows, flush=True)
+        if ("glTF autopilot | ARRIVED" not in finish or rows[1]["plan"] != 1 or rows[1]["samples"] < 45 or
+                not all(row["plan"] > 1 for i, row in rows.items() if i != 1)):
+            raise RuntimeError("Lost arrival history or stale AI plan")
+        render(exe, boats, "Use 84 --boat-debug", options=("--boat-debug", "maybe"))
+        return
+
     if scenario == "--boat-radius":
         def radii(log):
             rows = re.findall(r"glTF radius \| hull (\d+) \| minimum ([.\d]+) \| curves (\d+) "
@@ -4882,7 +4927,8 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"], ["--boat-radius"]):
+        if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
+                           ["--boat-radius"], ["--boat-debug"]):
             check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:

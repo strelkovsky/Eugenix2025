@@ -1,5 +1,6 @@
 #include "Tutorials/BoatAvoidance.h"
 #include "Tutorials/BoatReservations.h"
+#include "Tutorials/BoatTrajectory.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -14,6 +15,34 @@ using namespace Eugenix::Vulkan::Tutorial;
 int main()
 {
     using glm::vec2;
+    BoatTrajectory straight;
+    straight.plan = {{0, 0}, {0, 0}, {1, 0}, {1, 1}};
+    CHECK(straight.project({-.5f, 0}) == vec2(0, 0));
+    CHECK(straight.project({.8f, .5f}) == vec2(1.f, .5f));
+    CHECK(straight.project({1, 2}) == vec2(1, 1));
+    straight.observe({0, .1f});
+    straight.observe({.5f, .1f});
+    straight.measure();
+    const auto stationCount = straight.samples;
+    CHECK(stationCount >= 20 && stationCount <= 21 && stationCount == straight.trail.size());
+    CHECK(std::abs(straight.error - .1f) < 1e-5f && std::abs(straight.rms() - .1f) < 1e-5f);
+    CHECK(std::abs(straight.peak - .1f) < 1e-5f && straight.peakCurvature == 0.f);
+    for (int i = 0; i < 250; ++i)
+        straight.observe(straight.tip);
+    CHECK(straight.samples == stationCount);
+    straight.observe({9.f, .1f});
+    CHECK(straight.trail.size() == BoatTrajectory::capacity && straight.samples > BoatTrajectory::capacity);
+
+    BoatTrajectory arcTrace;
+    for (int i = 0; i <= 400; ++i)
+    {
+        const float angle = i * .004f;
+        arcTrace.observe(.3f * vec2(std::cos(angle), std::sin(angle)));
+    }
+    arcTrace.measure();
+    CHECK(arcTrace.samples == 0 && arcTrace.error == 0.f && arcTrace.rms() == 0.f);
+    CHECK(std::abs(arcTrace.radius(arcTrace.curvature) - .3f) < .002f);
+
     for (float angle : {0.f, 1.57f, -2.73f})
     {
         const vec2 right(std::cos(angle), std::sin(angle));
