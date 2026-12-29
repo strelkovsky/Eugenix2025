@@ -1596,6 +1596,56 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_colregs(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "fleet.glb"
+
+    def run(name, encounter, seconds, *, arrived=False):
+        boats.write_bytes(fleet(encounter=encounter))
+        goal, target, cruise, ai = {
+            "head-on": ("0,-1.35", "0,1.45", ".3", ".3"),
+            "crossing": ("-.304,-1.4", "-1.6,-.304", ".3", ".3"),
+            "overtaking": ("0,-2.4", "0,-2.9", ".46", ".18"),
+        }[encounter]
+        _, log = instrument_shot(exe, boats, name, "--boat-draft", ".28", "--water-drag", "1.65",
+                                 "--boat-side-drag", "8", "--boat-autopilot", "--boat-cruise", cruise,
+                                 "--boat-waypoint", goal, "--boat-ai-speed", ai, "--boat-ai-waypoint", "2," + target,
+                                 "--boat-colregs", "on", rate=20, seconds=seconds)
+        lines = re.findall(r"glTF COLREGs (\| .*)", log)
+        print(name, *lines, flush=True)
+        if len(lines) != 2 or "| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log:
+            raise RuntimeError(f"Missing roles or unsafe encounter in {name}")
+        if arrived and "glTF autopilot | ARRIVED" not in log:
+            raise RuntimeError(f"Failed to resume the route after {name}")
+        roles = {}
+        for line in lines:
+            stats = {key: int(value) for key, value in re.findall(r"\| (\w+) (\d+)", line)}
+            roles[stats["hull"]] = stats
+
+        def position(kind):
+            match = re.search(r"glTF " + kind + r" .*?\| position ([-.\d]+) ([-.\d]+)", log)
+            if not match:
+                raise RuntimeError(f"Missing {kind} position")
+            return tuple(map(float, match.groups()))
+
+        return roles[1], roles[2], position("route"), position("AI")
+
+    a, b, player, ai = run("meeting", "head-on", 4)
+    if not all(s["head"] and s["starboard"] for s in (a, b)) or not (player[0] > .05 and ai[0] < -.05):
+        raise RuntimeError("Both boats must move to their starboard side")
+    run("meeting-clear", "head-on", 12, arrived=True)
+    a, b, player, ai = run("cross", "crossing", 3)
+    if not a["give"] or not b["hold"] or b["emergency"] or ai[0] >= -.304 or player[1] <= ai[1]:
+        raise RuntimeError("The give-way vessel should pass astern of the stand-on vessel")
+    run("cross-clear", "crossing", 10, arrived=True)
+    a, b, player, ai = run("passing", "overtaking", 5)
+    if not a["pass"] or not b["overtaken"] or a["give"] or b["hold"] or player[1] >= ai[1]:
+        raise RuntimeError("The overtaking boat must keep clear until it is past")
+    run("passing-clear", "overtaking", 9, arrived=True)
+    render(exe, boats, "Use 84 --boat-colregs", options=("--boat-colregs", "bad"))
+
+
 def check_boat_traffic(exe, folder):
     from GltfBoats import fleet, island
 
@@ -4592,6 +4642,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-colregs"]:
+            check_boat_colregs(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-traffic"]:
             check_boat_traffic(exe, folder)

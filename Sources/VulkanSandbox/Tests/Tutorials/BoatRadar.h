@@ -206,6 +206,9 @@ namespace Eugenix::Vulkan::Tutorial
                     if (navigation.blocked)
                         std::snprintf(caption, sizeof(caption), "%s",
                                       settings.hybrid && navigation.hybrid.limited ? "SEARCH LIMIT" : "NO PATH");
+                    else if (avoid.rules.focus.role != BoatRules::Clear && (!avoid.avoiding || avoid.boatRisk))
+                        std::snprintf(caption, sizeof(caption), "%s #%02zu   CPA %.2f",
+                                      avoid.rules.label(), avoid.rules.focus.id + 1, avoid.rules.focus.distance);
                     else if (avoid.avoiding)
                         std::snprintf(caption, sizeof(caption), "%s   LEFT %.2f U",
                                       avoid.boatRisk ? "TRAFFIC" : "DEPTH", route.remaining);
@@ -358,6 +361,8 @@ namespace Eugenix::Vulkan::Tutorial
                     canvas.AddLine(pixel(project(target.center)), pixel(destination), tint, 1.2f * scale);
                     canvas.AddCircle(pixel(destination), 3.f * scale, tint, 12, 1.5f * scale);
                 }
+                if (avoid.rules.focus.role != BoatRules::Clear && avoid.rules.focus.id == i)
+                    canvas.AddCircle(pixel(p), 12.f * scale, amber, 24, 1.5f * scale);
                 marker(p, rotate(-Hulls::perpendicular(target.right)), tint, 7.f);
                 std::snprintf(text, sizeof(text), "%02zu", i + 1);
                 const float side = p.x < 0.f ? -1.f : 1.f;

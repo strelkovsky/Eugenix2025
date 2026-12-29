@@ -601,6 +601,8 @@ namespace Eugenix::Vulkan::Tutorial
                     _dashboard.report();
                 _radar.report();
                 _traffic.report(_buoyancy);
+                if (_pilot.boat >= 0)
+                    _avoid.rules.report(size_t(_pilot.boat));
                 if (_avoid.enabled && _pilot.mode != BoatAutopilot::Off)
                     std::printf("glTF avoidance | maneuvers %d | traffic %d | shoals %d | stops %d\n",
                                 _avoid.maneuvers, _avoid.traffic, _avoid.shoals, _avoid.stops);
@@ -1039,12 +1041,13 @@ namespace Eugenix::Vulkan::Tutorial
 
             const vec2 flow = _scene.interaction.current;
             using Vessel = BoatAvoidance::Vessel;
-            const Vessel own{box, hull.speed, hull.yawRate, _traffic.active ? Vessel::Powered : Vessel::Drifting};
+            const auto kind = _traffic.active || _traffic.settings.colregs ? Vessel::Powered : Vessel::Drifting;
+            const Vessel own{box, hull.speed, hull.yawRate, kind, size_t(helm.boat), _pilot.cruise};
             if (!_avoid.enabled || !route.pending())
                 _avoid.reset();
             else if (_avoid.due(route, dt))
             {
-                BoatTraffic::observe(_avoid, _buoyancy, hull);
+                _traffic.observe(_avoid, _buoyancy, hull);
                 const auto safe = [&](const Hulls::Box& candidate)
                 {
                     return Buoyancy::navigable(_scene, candidate, hull.keel, normal);
@@ -1072,7 +1075,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _avoid.reset();
                 _radar.navigation.reset();
             }
-            else if (_avoid.avoiding)
+            else if (_avoid.controls())
                 command = _avoid.command(own, _buoyancy.drive(), flow, _pilot.cruise);
             helm.throttle = command.x;
             helm.rudder = command.y;
@@ -1314,6 +1317,8 @@ namespace Eugenix::Vulkan::Tutorial
                 _traffic.reset(_buoyancy);
             _buoyancy.update(_scene, _renderer.weather.seconds, delta, [&](float step)
             {
+                _avoid.rules.enabled = _traffic.settings.colregs;
+                _traffic.playerCruise = _pilot.active() ? _pilot.cruise : 0.f;
                 steerPilot(step);
                 _buoyancy.moored = _pilot.mode == BoatAutopilot::Docked;
                 _traffic.update(_scene, _buoyancy, step);
@@ -2050,6 +2055,12 @@ namespace Eugenix::Vulkan::Tutorial
                                     motion.collisions = motion.steering = true;
                                 if (_traffic.settings.enabled)
                                 {
+                                    if (ImGui::Checkbox("COLREGs (powered boats)", &_traffic.settings.colregs))
+                                    {
+                                        _avoid.reset();
+                                        for (auto& agent : _traffic.agents)
+                                            agent.avoid.reset();
+                                    }
                                     ImGui::SliderFloat("AI cruise speed", &_traffic.settings.speed, .05f, .6f, "%.2f U/s",
                                                        ImGuiSliderFlags_AlwaysClamp);
                                     ImGui::TextDisabled("AI vessels underway %u / %zu   Selected boat excluded",
@@ -2058,6 +2069,7 @@ namespace Eugenix::Vulkan::Tutorial
                                     {
                                         for (const auto& agent : _traffic.agents)
                                             ImGui::Text("Boat %02zu   %s   WP %zu/%zu   Laps %u", agent.index + 1,
+                                                        agent.avoid.rules.focus.role != BoatRules::Clear ? agent.avoid.rules.label() :
                                                         agent.command ? (agent.avoid.avoiding ? "Avoid" : "Track") : "Idle",
                                                         agent.route.next + 1, agent.route.count, agent.laps);
                                         ImGui::TreePop();

@@ -104,7 +104,7 @@ def island():
     return b"P5\n129 129\n255\n" + pixels
 
 
-def fleet(*, head_on=False, traffic=False):
+def fleet(*, head_on=False, traffic=False, encounter=None):
     data = bytearray()
     views, accessors, meshes = [], [], []
     paints = (0, 1, 7, 8) if traffic else (0, 1)
@@ -123,7 +123,15 @@ def fleet(*, head_on=False, traffic=False):
 
     # Rotating the common parent moves the two hulls on opposite sides of the lake.
     nodes = [dict(mesh=0, translation=[.81, 0, 0]), dict(mesh=1, translation=[-.81, 0, 0], rotation=[0, 1, 0, 0])]
-    if head_on:
+    if encounter == "crossing":
+        q = math.sqrt(.5)
+        nodes = [dict(mesh=0, translation=[0, 0, 3.2]),
+                 dict(mesh=1, translation=[3.2, 0, 0], rotation=[0, q, 0, q])]
+    elif encounter in ("head-on", "overtaking"):
+        nodes = [dict(mesh=0, translation=[0, 0, 2.5]), dict(mesh=1, translation=[0, 0, -2.5])]
+        if encounter == "head-on":
+            nodes[1]["rotation"] = [0, 1, 0, 0]
+    elif head_on:
         for node in nodes:
             node["translation"] = [0, 0, node["translation"][0]]
     colours = COLOURS
@@ -149,6 +157,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     formation = parser.add_mutually_exclusive_group()
+    formation.add_argument("--encounter", choices=("head-on", "crossing", "overtaking"),
+                           help="Lay out two powerboats for the COLREGs demo.")
     formation.add_argument("--traffic", action="store_true", help="Generate four boats on intersecting courses.")
     formation.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
     parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")
@@ -163,5 +173,5 @@ if __name__ == "__main__":
         (folder / "Ledge.pgm").write_bytes(ledge())
     if args.island:
         (folder / "Island.pgm").write_bytes(island())
-    (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on, traffic=args.traffic))
+    (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on, traffic=args.traffic, encounter=args.encounter))
     (folder / "LakeTenders.cam").write_text(CAMERA, encoding="ascii")

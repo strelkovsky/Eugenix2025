@@ -1,7 +1,7 @@
 #pragma once
 
 #include "BoatAutopilot.h"
-#include "BoatDrive.h"
+#include "BoatRules.h"
 #include <vector>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -11,13 +11,8 @@ namespace Eugenix::Vulkan::Tutorial
     struct BoatAvoidance
     {
         using vec2 = glm::vec2;
-        struct Vessel
-        {
-            Hulls::Box box;
-            vec2 speed;
-            float yaw;
-            enum Motion { Drifting, Powered, Moored } motion = Drifting;
-        };
+        using Vessel = BoatRules::Vessel;
+        BoatRules rules;
 
         static constexpr int steps = 60, recheck = 3;
         static constexpr float interval = .05f;
@@ -27,9 +22,13 @@ namespace Eugenix::Vulkan::Tutorial
             float score{};
             int count{};
             bool traffic{};
+            size_t contact{};
+            bool crossedAhead{};
         };
 
         bool enabled = true;
+        bool maintaining{};
+        bool controls() const { return avoiding || maintaining; }
         std::vector<Vessel> others;
         Forecast path;
         vec2 danger{};
@@ -41,7 +40,8 @@ namespace Eugenix::Vulkan::Tutorial
         {
             delay = 0.f;
             turn = {};
-            avoiding = stopping = false;
+            avoiding = stopping = maintaining = false;
+            rules.reset();
         }
 
         bool due(const BoatRoute& route, float dt)
@@ -53,12 +53,16 @@ namespace Eugenix::Vulkan::Tutorial
         // Use the same snapshot for every candidate. Only passive hulls
         // relax towards the current. Extrapolate powered hulls at their
         // measured ground speed, allowing the observed turn to decay.
-        void predict(vec2 flow, float drag)
+        void predict(vec2 flow, Hulls::Drive drive)
         {
             contacts.resize(others.size());
             for (size_t j = 0; j < others.size(); ++j)
             {
                 const auto& other = others[j];
+                const float drag = drive.drag;
+                const bool launching = rules.enabled && other.motion == Vessel::Powered &&
+                                       other.launch > 0.f && length(other.speed - flow) < .02f;
+                Vessel simulated = other;
                 for (int i = 0; i < steps; ++i)
                 {
                     const float t = (i + 1) * interval;
@@ -66,6 +70,16 @@ namespace Eugenix::Vulkan::Tutorial
                     box = other.box;
                     if (other.motion == Vessel::Moored)
                         continue;
+                    if (launching)
+                    {
+                        // A boat starting from rest cannot instantly reach cruise speed.
+                        const float surge = dot(simulated.speed - flow, simulated.bow());
+                        const float thrust = BoatAutopilot::throttle(other.launch, surge, drag, drive.fullSpeed());
+                        simulated.box.center += drive.advance(simulated.speed, simulated.yaw, flow, simulated.box.right,
+                                                              interval, {thrust, 0.f});
+                        box = simulated.box;
+                        continue;
+                    }
                     const float turn = other.yaw * (-std::expm1(-2.f * t) * .5f);
                     if (other.motion == Vessel::Powered)
                         box.center += flow * t + Hulls::turn(other.speed - flow, .5f * turn) * t;
@@ -93,9 +107,16 @@ namespace Eugenix::Vulkan::Tutorial
             waypoint = route.next;
             goal = route.points[waypoint];
             delay = interval * recheck;
-            predict(flow, drive.drag);
+            predict(flow, drive);
 
-            const auto forecast = [&](Action action)
+            const auto prior = rules.focus;
+            if (rules.enabled)
+                rules.update(start, others, flow, steps * interval);
+            else
+                rules.reset();
+            maintaining = false;
+
+            const auto forecast = [&](Action action, bool nominal = false)
             {
                 Vessel self = start;
                 auto test = pilot;
@@ -122,13 +143,27 @@ namespace Eugenix::Vulkan::Tutorial
                         return result;
                     auto padded = box;
                     padded.half += vec2(.017f);
-                    for (const auto& contact : contacts)
+                    for (size_t j = 0; j < contacts.size(); ++j)
                     {
-                        if (Hulls::intersect(padded, contact[i]))
+                        const auto& contact = contacts[j][i];
+                        if (rules.enabled && rules.pairs[j].role == BoatRules::GiveWay)
                         {
-                            result.traffic = true;
-                            return result;
+                            // Detect crossing the other vessel's track ahead of its bow.
+                            const auto& lane = others[j];
+                            const vec2 offset = box.center - contact.center;
+                            if (dot(offset, lane.box.right) * dot(start.box.center - lane.box.center, lane.box.right) <= 0.f &&
+                                dot(offset, lane.bow()) > 0.f)
+                                result.crossedAhead = true;
                         }
+                        if (!Hulls::intersect(padded, contact))
+                            continue;
+                        // Rule 17. Allow time for the give-way vessel to act.
+                        // Never waive a shoal, another conflict or an imminent hit.
+                        if (nominal && rules.enabled && rules.pairs[j].hold() && (i + 1) * interval > .85f)
+                            continue;
+                        result.traffic = true;
+                        result.contact = j;
+                        return result;
                     }
                     ++result.count;
                     tour.advance(route.boat, box.center, radius, hybrid && hybrid->docking());
@@ -144,14 +179,39 @@ namespace Eugenix::Vulkan::Tutorial
                 turn.backing = std::max(0, turn.backing - recheck);
                 path = forecast(turn);
                 if (path.count == steps)
+                {
+                    if (rules.focus.role == BoatRules::Clear && prior.role != BoatRules::Clear)
+                        for (const auto& pair : rules.pairs)
+                            if (pair.id == prior.id)
+                            {
+                                rules.focus = pair;
+                                rules.focus.role = prior.role;
+                                break;
+                            }
                     return;
+                }
             }
 
-            path = forecast({});
+            // Keep the commanded cruise and rudder amidships until the
+            // next planning tick. A route change or immediate hazard wins.
+            const Action steady{1.f, 0.f, recheck};
+            maintaining = rules.focus.hold() && rules.focus.time > 0.f;
+            path = forecast(maintaining ? steady : Action{}, true);
             const bool previous = avoiding;
             avoiding = stopping = false;
             if (path.count == steps)
+            {
+                if (maintaining)
+                    turn = steady;
                 return;
+            }
+            maintaining = false;
+            if (rules.enabled && path.traffic)
+            {
+                rules.focus = rules.pairs[path.contact];
+                rules.emergency = rules.focus.hold();
+                rules.overrides += rules.emergency;
+            }
             danger = path.points[path.count];
             boatRisk = path.traffic;
             if (boatRisk)
@@ -179,7 +239,12 @@ namespace Eugenix::Vulkan::Tutorial
                         // Prefer starboard when two powered vessels meet.
                         // A safe port turn remains available in confined water.
                         const float port = boatRisk && start.motion == Vessel::Powered && rudder < 0.f ? .18f : 0.f;
-                        const float cost = trial.score + change + duration * .001f + port;
+                        const bool wrongSide = rules.focus.role == BoatRules::HeadOn &&
+                                               (rudder <= 0.f || thrust <= 0.f);
+                        const bool portEscape = rules.emergency && rules.focus.role == BoatRules::StandOn && rudder < 0.f;
+                        const float penalty = (wrongSide || portEscape || trial.crossedAhead) ? 10.f : 0.f;
+                        const bool rush = rules.focus.role == BoatRules::GiveWay && (thrust > .5f || rudder < 0.f);
+                        const float cost = trial.score + change + duration * .001f + port + penalty + (rush ? 2.f : 0.f);
                         if (cost < best)
                         {
                             best = cost;
@@ -191,12 +256,16 @@ namespace Eugenix::Vulkan::Tutorial
             }
             // If simply waiting wins against every forward turn, make
             // room astern first, then swing the bow past the obstruction.
-            if (boatRisk && choice.thrust == 0.f && glm::length(start.speed) < .02f)
+            const bool tightMeeting = rules.focus.role == BoatRules::HeadOn &&
+                                      (choice.thrust <= 0.f || choice.rudder <= 0.f);
+            if (boatRisk && (tightMeeting || (choice.thrust == 0.f && glm::length(start.speed) < .02f)))
             {
                 best = std::numeric_limits<float>::max();
                 for (int backing : {15, 24, 30})
                     for (float side : {1.f, -1.f})
                     {
+                        if (tightMeeting && side < 0.f)
+                            continue;
                         const Action escape{1.f, side, backing + 25, backing};
                         const Forecast trial = forecast(escape);
                         if (trial.count == steps && trial.score < best)
@@ -207,6 +276,8 @@ namespace Eugenix::Vulkan::Tutorial
                         }
                     }
             }
+            if (rules.focus.role == BoatRules::HeadOn && choice.rudder > 0.f && choice.thrust > 0.f)
+                ++rules.starboard;
             if (!previous)
                 ++maneuvers;
             avoiding = true;

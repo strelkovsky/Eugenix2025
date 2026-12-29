@@ -13,7 +13,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{};
+            bool enabled{}, colregs{};
             float speed = .28f;
             std::map<size_t, BoatRoute> routes;
         } settings;
@@ -55,7 +55,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Agent> agents;
         unsigned active{};
 
-        static void observe(BoatAvoidance& avoid, const Buoyancy& motion, const Buoyancy::Body& own)
+        float playerCruise{};
+
+        void observe(BoatAvoidance& avoid, const Buoyancy& motion, const Buoyancy::Body& own) const
         {
             using Vessel = BoatAvoidance::Vessel;
             avoid.others.clear();
@@ -65,10 +67,15 @@ namespace Eugenix::Vulkan::Tutorial
                 if (&other == &own || !other.visible || !other.wet)
                     continue;
                 const bool player = i == size_t(motion.settings.boat);
-                const bool powered = player ? motion.settings.steering : other.aiHelm.has_value();
+                const auto* agent = find(i);
+                const bool starting = settings.colregs && settings.enabled && !player &&
+                                      (settings.routes.empty() || settings.routes.contains(i)) &&
+                                      (agents.empty() || (agent && !agent->command && agent->cooldown <= 0.f));
+                const bool powered = player ? motion.settings.steering : other.aiHelm.has_value() || starting;
                 const auto kind = player && motion.moored ? Vessel::Moored :
                                   powered ? Vessel::Powered : Vessel::Drifting;
-                avoid.others.push_back({other.footprint(), other.speed, other.yawRate, kind});
+                const float launch = player ? playerCruise : starting ? settings.speed : 0.f;
+                avoid.others.push_back({other.footprint(), other.speed, other.yawRate, kind, i, launch});
             }
         }
 
@@ -151,6 +158,7 @@ namespace Eugenix::Vulkan::Tutorial
                         agents.size(), active, motion.settings.boat + 1, motion.hullOverlaps);
             for (const auto& agent : agents)
             {
+                agent.avoid.rules.report(agent.index);
                 const auto pos = motion.bodies[agent.index].footprint().center;
                 std::printf("glTF AI | hull %zu | powered %d | reached %u | laps %u | retries %u | plans %u | "
                             "detours %u | conflicts %d | maneuvers %d | start %.5f %.5f | position %.5f %.5f\n",
@@ -205,7 +213,9 @@ namespace Eugenix::Vulkan::Tutorial
             auto& avoid = agent.avoid;
             const auto flow = scene.interaction.current;
             const auto drive = motion.drive();
-            const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate, BoatAvoidance::Vessel::Powered};
+            avoid.rules.enabled = settings.colregs;
+            const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate, BoatAvoidance::Vessel::Powered,
+                                           agent.index, pilot.cruise};
             if (avoid.due(*guide, dt))
             {
                 observe(avoid, motion, hull);
@@ -215,7 +225,7 @@ namespace Eugenix::Vulkan::Tutorial
                                          drive.fullSpeed(), arrival, dt);
             if (!pilot.active())
                 return agent.retry(true);
-            agent.command = avoid.avoiding ? avoid.command(own, drive, flow, pilot.cruise) : helm;
+            agent.command = avoid.controls() ? avoid.command(own, drive, flow, pilot.cruise) : helm;
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial

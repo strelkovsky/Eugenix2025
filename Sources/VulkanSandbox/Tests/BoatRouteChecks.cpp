@@ -106,6 +106,53 @@ int main()
     encounter.plan(pilot, route, own, lake, {}, .08f, deep);
     CHECK(!encounter.avoiding);
 
+    // Reciprocal and crossing encounters must produce complementary roles.
+    using Rules = BoatRules;
+    const Vessel north{{{0, 0}, {1, 0}, {.04f, .08f}}, {0, -.3f}, 0, Vessel::Powered, 1};
+    Vessel south{{{0, -1}, {-1, 0}, {.04f, .08f}}, {0, .3f}, 0, Vessel::Powered, 2};
+    Vessel west{{{.65f, -.65f}, {0, -1}, {.04f, .08f}}, {-.3f, 0}, 0, Vessel::Powered, 3};
+    const auto role = [](const Vessel& a, const Vessel& b, Rules::Role prior = Rules::Clear)
+    {
+        return Rules::assess(a, b, {}, 3.f, prior).role;
+    };
+    CHECK(role(north, south) == Rules::HeadOn && role(south, north) == Rules::HeadOn);
+    CHECK(role(north, west) == Rules::GiveWay && role(west, north) == Rules::StandOn);
+    south.box.center.x = .55f;
+    CHECK(role(north, south) == Rules::Clear);
+    south.box.center = {0, 1};
+    CHECK(role(north, south) == Rules::Clear);
+    south.motion = Vessel::Moored;
+    CHECK(role(north, south) == Rules::Clear);
+
+    Vessel slower{{{0, -.4f}, {1, 0}, {.04f, .08f}}, {0, -.13f}, 0, Vessel::Powered, 4};
+    CHECK(role(north, slower) == Rules::Overtaking && role(slower, north) == Rules::Overtaken);
+    slower.box.center = {.24f, 0};
+    CHECK(role(north, slower, Rules::Overtaking) == Rules::Overtaking);
+    CHECK(role(slower, north, Rules::Overtaken) == Rules::Overtaken);
+    slower.box.center.y = .5f;
+    CHECK(role(north, slower, Rules::Overtaking) == Rules::Clear);
+
+    // A stand-on boat may not ignore a late conflict or a grounding hazard.
+    BoatAvoidance priority;
+    priority.rules.enabled = true;
+    priority.others = {north};
+    BoatRoute crossing;
+    crossing.add({-1.f, -.65f});
+    crossing.advance(0, west.box.center, .08f);
+    BoatAutopilot skipper;
+    skipper.engage(0);
+    skipper.cruise = .3f;
+    priority.plan(skipper, crossing, west, lake, {}, .08f, deep);
+    CHECK(priority.maintaining && !priority.avoiding);
+    priority.plan(skipper, crossing, west, lake, {}, .08f, [](const Hulls::Box&) { return false; });
+    CHECK(priority.stopping && !priority.maintaining);
+    priority.reset();
+    west.box.center.x = .26f;
+    priority.others.front().box.center.y = -.39f;
+    crossing.advance(0, west.box.center, .08f);
+    priority.plan(skipper, crossing, west, lake, {}, .08f, deep);
+    CHECK(priority.avoiding && priority.rules.emergency && !priority.maintaining);
+
     BoatNavigationGrid grid;
     std::vector<vec2> bends;
     const auto island = [](vec2 p) { return std::abs(p.x) > .25f || std::abs(p.y) > .375f; };

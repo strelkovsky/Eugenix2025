@@ -740,14 +740,17 @@ int main(int argc, char** argv)
                 radar.showGrid = value == "on";
             continue;
         }
-        if (key == "--boat-avoidance")
+        if (key == "--boat-avoidance" || key == "--boat-colregs")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off"))
             {
-                std::cerr << "Use 84 --boat-avoidance on|off.\n";
+                std::cerr << "Use 84 " << key << " on|off.\n";
                 return 2;
             }
-            TestRunner::viewer.avoidance = value == "on";
+            if (key == "--boat-colregs")
+                TestRunner::viewer.traffic.colregs = value == "on";
+            else
+                TestRunner::viewer.avoidance = value == "on";
             continue;
         }
         if (key == "--boat-map")
