@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
                 clear();
         }
 
-        void advance(int selected, Point current, float radius)
+        void advance(int selected, Point current, float radius, bool reserveLast = false)
         {
             Point from = boat == selected ? position : current;
             boat = selected;
@@ -71,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             // Intersect the actual travel segment with each arrival circle.
             // Consume only the part after entry when testing the next point.
-            while (pending())
+            while (pending() && !(reserveLast && next + 1 == count))
             {
                 const Point offset = points[next] - from;
                 if (glm::dot(offset, offset) > radius * radius)

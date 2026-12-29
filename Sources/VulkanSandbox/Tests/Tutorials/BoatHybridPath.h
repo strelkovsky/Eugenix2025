@@ -26,6 +26,19 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Sample> samples;
         Point goal{};
         float radius{};
+        float dockHeading = -1.f;
+        Point dockRight{};
+        bool docking() const { return dockHeading >= 0.f; }
+
+        static Point headingAxis(float degrees)
+        {
+            return Hulls::turn({1, 0}, glm::radians(degrees));
+        }
+
+        float headingError(Point right) const
+        {
+            return std::atan2(dot(dockRight, Hulls::perpendicular(right)), dot(right, dockRight));
+        }
         unsigned revision{}, expanded{}, switches{};
         bool limited{};
 
@@ -48,17 +61,65 @@ namespace Eugenix::Vulkan::Tutorial
             return true;
         }
 
+        // Connect a search pose to the exact berth in dock coordinates.
+        // x runs along the approach, y is the lateral offset. The cubic
+        // matches both tangents. Its linear second derivative bounds the
+        // curvature everywhere, including between collision samples.
+        bool approach(const BoatNavigationGrid& grid, Pose from, Point half,
+                      std::vector<Sample>& tail) const
+        {
+            const Point delta = goal - from.center;
+            const Point bow = -Hulls::perpendicular(dockRight);
+            const float along = dot(delta, bow);
+            const float run = std::abs(along);
+            const float cosine = dot(from.right, dockRight);
+            if (run < .01f || run > 1.f || cosine < .87f)
+                return false;
+
+            const int gear = along > 0.f ? 1 : -1;
+            const float offset = -dot(delta, dockRight);
+            const float slope = gear * dot(from.right, Hulls::perpendicular(dockRight)) / cosine;
+            const float a = 2.f * offset + run * slope;
+            const float b = -3.f * offset - 2.f * run * slope;
+            if (std::max(std::abs(2.f * b), std::abs(6.f * a + 2.f * b)) * radius > run * run)
+                return false;
+
+            tail.clear();
+            const int steps = int(std::ceil(run / (.4f * grid.spacing)));
+            Point previous = from.center;
+            float length = 0.f;
+            for (int i = 1; i <= steps; ++i)
+            {
+                const float t = float(i) / steps;
+                const float y = ((a * t + b) * t + run * slope) * t + offset;
+                const float dy = (3.f * a * t + 2.f * b) * t / run + slope;
+                const Pose pose{goal - bow * (along * (1.f - t)) + dockRight * y,
+                                normalize(dockRight - bow * (gear * dy))};
+                if (!fits(grid, pose, half))
+                    return false;
+                length += distance(previous, pose.center);
+                tail.push_back({pose, gear, length});
+                previous = pose.center;
+            }
+            return true;
+        }
+
         bool find(const BoatNavigationGrid& grid, Hulls::Box start, Point target,
-                  float speed, float arrival, float surge)
+                  float speed, float arrival, float surge, float headingDegrees = -1.f)
         {
             samples.clear();
             ++revision;
             expanded = switches = 0;
             limited = false;
             goal = target;
+            dockHeading = headingDegrees;
+            dockRight = headingAxis(dockHeading);
             radius = turnRadius(speed);
             const Pose initial{start.center, start.right};
             if (!fits(grid, initial, start.half) || !grid.connected(start.center, target))
+                return false;
+
+            if (docking() && !fits(grid, {goal, dockRight}, start.half))
                 return false;
 
             constexpr int headings = 32;
@@ -122,6 +183,7 @@ namespace Eugenix::Vulkan::Tutorial
             nodes.push_back({initial, 0.f, 0, -1, -1, 0, root});
             queue.push({0.f, 0});
             best[root] = 0;
+            std::vector<Sample> tail;
             int finish = -1;
             constexpr unsigned maxExpanded = 24000;
             while (!queue.empty())
@@ -131,7 +193,9 @@ namespace Eugenix::Vulkan::Tutorial
                 const Node node = nodes[id];
                 if (best[node.key] != id)
                     continue;
-                if (distance(node.pose.center, target) <= tolerance)
+                const bool close = distance(node.pose.center, target) <= tolerance;
+                const bool aligned = id == 0 && close && std::abs(headingError(initial.right)) < glm::radians(4.f);
+                if (docking() ? aligned || approach(grid, node.pose, start.half, tail) : close)
                 {
                     finish = id;
                     break;
@@ -157,7 +221,7 @@ namespace Eugenix::Vulkan::Tutorial
                             clear = false;
                             break;
                         }
-                        if (distance(pose.center, target) <= tolerance)
+                        if (!docking() && distance(pose.center, target) <= tolerance)
                         {
                             ++count;
                             break;
@@ -170,14 +234,16 @@ namespace Eugenix::Vulkan::Tutorial
                     const float cost = node.cost + penalty + count * step *
                                        (1.f + .18f * (m.gear < 0) + .035f * std::abs(m.steer));
                     const int heading = (node.heading + headings + m.gear * m.steer) % headings;
-                    const auto k = remaining <= tolerance ? UINT64_MAX : key(pose.center, heading, m.gear);
+                    const auto k = !docking() && remaining <= tolerance ? UINT64_MAX : key(pose.center, heading, m.gear);
                     const auto it = best.find(k);
                     if (it != best.end() && nodes[it->second].cost <= cost)
                         continue;
                     const int child = int(nodes.size());
                     best[k] = child;
                     nodes.push_back({pose, cost, heading, id, i, count, k});
-                    queue.push({cost + 1.2f * remaining, child});
+                    const float estimate = docking() ? std::max(remaining, radius * std::abs(headingError(pose.right)))
+                                                     : remaining;
+                    queue.push({cost + 1.2f * estimate, child});
                 }
             }
             if (finish < 0)
@@ -199,6 +265,14 @@ namespace Eugenix::Vulkan::Tutorial
                     move(pose, m);
                     samples.push_back({pose, m.gear, samples.back().length + step});
                 }
+            }
+            if (!tail.empty())
+            {
+                if (samples.back().gear && samples.back().gear != tail.front().gear)
+                    ++switches;
+                const float prefix = samples.back().length;
+                for (const auto& s : tail)
+                    samples.push_back({s.pose, s.gear, prefix + s.length});
             }
             return true;
         }

@@ -15,6 +15,8 @@ namespace Eugenix::Vulkan::Tutorial
             bool visible = true;
             bool northUp{};
             bool pathfinding = true, showGrid{}, hybrid{};
+            bool dock{};
+            float dockHeading{};
             float range = 2.f;
             float arrival = .08f;
             std::vector<vec2> waypoints;
@@ -95,6 +97,18 @@ namespace Eugenix::Vulkan::Tutorial
             return route;
         }
 
+        bool finalDock() const { return settings.dock && route.pending() && route.next + 1 == route.count; }
+        float dockDistance(vec2 position) const
+        {
+            return route.count ? distance(position, route.points[route.count - 1]) : 0.f;
+        }
+        bool atBerth() const { return settings.dock && route.count && !route.pending(); }
+        void finishDock()
+        {
+            route.next = route.count;
+            route.distance = route.remaining = 0.f;
+        }
+
         bool clearLeg() const { return leg == Clear; }
         bool hasTarget() const { return route.pending(); }
         bool pathBlocked() const { return navigation.blocked && navigation.current(route); }
@@ -122,7 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto bed = scene.lakeBed(box.center);
             depth = bed ? std::max(0.f, level - *bed) : -1.f;
             prepareChart(scene, box.center, level, level - hull.keel);
-            if (settings.showGrid && settings.pathfinding)
+            if (settings.showGrid && (settings.pathfinding || finalDock()))
                 navigation.prepare(scene, hull);
 
             const vec2 right = settings.northUp ? vec2(1.f, 0.f) : box.right;
@@ -196,6 +210,10 @@ namespace Eugenix::Vulkan::Tutorial
                     else if (avoid.avoiding)
                         std::snprintf(caption, sizeof(caption), "%s   LEFT %.2f U",
                                       avoid.boatRisk ? "TRAFFIC" : "DEPTH", route.remaining);
+                    else if (finalDock())
+                        std::snprintf(caption, sizeof(caption), "DOCK %03d   ERR %+.1f",
+                                      int(std::round(settings.dockHeading)) % 360,
+                                      std::remainder(settings.dockHeading - hud.heading, 360.f));
                     else if (navigation.cursor + 1 < navigation.hybrid.samples.size())
                         std::snprintf(caption, sizeof(caption), "HYBRID %s   LEFT %.2f U",
                                       navigation.hybrid.samples[navigation.cursor + 1].gear < 0 ? "REV" : "FWD",
@@ -210,6 +228,14 @@ namespace Eugenix::Vulkan::Tutorial
                         std::snprintf(caption, sizeof(caption), "%s %03d    LEFT %.2f U",
                                       turn < 0 ? "PORT" : turn > 0 ? "STBD" : "AHEAD", std::abs(turn), route.remaining);
                     label(0, -165, !avoid.avoiding && leg == Clear ? white : amber, caption);
+                }
+                else if (motion.moored && atBerth())
+                {
+                    std::snprintf(caption, sizeof(caption), "MOORED   HDG %05.1f", hud.heading);
+                    label(0, -184, cyan, caption);
+                    std::snprintf(caption, sizeof(caption), "OFFSET %.3f U   ERR %+.1f", dockDistance(box.center),
+                                  std::remainder(settings.dockHeading - hud.heading, 360.f));
+                    label(0, -165, white, caption);
                 }
                 else
                     label(0, -174, cyan, "ROUTE COMPLETE");
@@ -228,9 +254,10 @@ namespace Eugenix::Vulkan::Tutorial
             const auto uv = ImGui::GetFontTexUvWhitePixel();
             for (const auto& v : samples)
             {
-                const bool excluded = settings.showGrid && settings.pathfinding && navigation.builds &&
-                                      (settings.hybrid ? !BoatHybridPath::fits(navigation.grid, {v.world, box.right}, box.half)
-                                                       : !navigation.grid.open(navigation.grid.cell(v.world)));
+                const bool oriented = settings.hybrid || finalDock();
+                const bool excluded = settings.showGrid && (settings.pathfinding || finalDock()) && navigation.builds &&
+                    (oriented ? !BoatHybridPath::fits(navigation.grid, {v.world, box.right}, box.half)
+                              : !navigation.grid.open(navigation.grid.cell(v.world)));
                 canvas.PrimWriteVtx(pixel(project(v.world)), uv, excluded ? IM_COL32(116, 64, 83, 242) : v.color);
             }
             for (int z = 0; z < cells; ++z)
@@ -361,7 +388,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void navigate(const InstancedScene& scene, int boat, vec2 center, float keel)
         {
-            route.advance(boat, center, settings.arrival);
+            route.advance(boat, center, settings.arrival, settings.dock);
             bearing = 0.f;
             leg = Clear;
             if (!route.pending())
@@ -437,8 +464,22 @@ namespace Eugenix::Vulkan::Tutorial
                     continue;
                 }
                 const bool current = i == route.next;
+                if (settings.dock && i + 1 == route.count)
+                {
+                    const auto bow = -Hulls::perpendicular(BoatHybridPath::headingAxis(settings.dockHeading));
+                    const vec2 axis(dot(bow, map.right), dot(bow, map.down));
+                    const vec2 tip = p + axis * 26.f;
+                    const vec2 side = Hulls::perpendicular(axis) * 5.f;
+                    constexpr ImU32 mint = IM_COL32(83, 239, 218, 255);
+                    canvas.AddLine(pixel(p - axis * 18.f), pixel(tip), mint, 2.f * scale);
+                    canvas.AddTriangleFilled(pixel(tip), pixel(tip - axis * 9.f + side),
+                                             pixel(tip - axis * 9.f - side), mint);
+                }
                 if (current)
-                    canvas.AddCircle(pixel(p), settings.arrival * map.pixelsPerUnit * scale, color, 48, scale);
+                {
+                    const float radius = finalDock() ? std::min(settings.arrival, .05f) : settings.arrival;
+                    canvas.AddCircle(pixel(p), radius * map.pixelsPerUnit * scale, color, 48, scale);
+                }
                 // Keep the true centre of the arrival circle fixed when the
                 // boat would otherwise obscure the waypoint number.
                 vec2 badge = p;

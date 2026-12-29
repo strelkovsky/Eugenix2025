@@ -1596,6 +1596,49 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_docking(exe, folder):
+    from GltfBoats import fleet, harbor
+
+    boats = folder / "fleet.glb"
+    boats.write_bytes(fleet())
+    quay = folder / "harbor.pgm"
+    quay.write_bytes(harbor())
+
+    def berth(name, heading, points, *, flow="0,0", port=True, seconds=12, rate=20, expected="DOCKED"):
+        legs = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        terrain = ("--heightmap", quay, "--boat-grid", "on") if port else ()
+        _, log = instrument_shot(exe, boats, name, "--boat-autopilot", "--boat-collisions", "--boat-draft", ".28",
+                                 "--water-current", flow, "--water-drag", "1.65", "--boat-side-drag", "8",
+                                 "--boat-dock-heading", str(heading), *legs, *terrain, seconds=seconds, rate=rate,
+                                 height=".54" if port else "0")
+        lines = re.findall(r"glTF (?:docking|hybrid|autopilot|collisions|route) (\| .*)", log)
+        print(name, *(line.strip() for line in lines), flush=True)
+        if len(lines) != 5 or f"glTF autopilot | {expected}" not in log:
+            raise RuntimeError(f"Expected {expected} for {name}")
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", " ".join(lines))}
+        if values["points"] != len(points) or values["impacts"] or values["throttle"] or values["rudder"]:
+            raise RuntimeError(f"Unexpected itinerary, impact or helm command in {name}")
+        if expected == "DOCKED":
+            if (not values["moored"] or values["speed"] or values["offset"] > .05 or
+                    abs(math.remainder(values["heading"] - heading, 360)) > 5 or values["reached"] != len(points)):
+                raise RuntimeError(f"Docking outside position or heading tolerance in {name}")
+        elif values["moored"] or values["reached"]:
+            raise RuntimeError(f"Unsafe berth accepted in {name}")
+        return values
+
+    goal = [(1.15, -1)]
+    berth("quay", 90, goal)
+    berth("current", 90, goal, flow=".03,.01", seconds=15, rate=30)
+    berth("blocked-bow", 0, goal, seconds=1, expected="NO PATH")
+    berth("via", 90, [(.38, -.46), *goal])
+    reverse = berth("astern", 0, [(.328, .9)], port=False)
+    if not reverse["astern"]:
+        raise RuntimeError("The stern-first approach should use reverse")
+    berth("reverse-heading", 180, [(.328, -.009)], port=False)
+    for value in ("-1", "361", "nan"):
+        render(exe, boats, "Use 84 --boat-dock-heading", options=("--boat-dock-heading", value))
+
+
 def check_boat_pathfinding(exe, folder, hybrid=False):
     from GltfBoats import fleet, island, ledge
 
@@ -4491,6 +4534,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-docking"]:
+            check_boat_docking(exe, folder)
             sys.exit(0)
         if sys.argv[2:] in (["--boat-pathfinding"], ["--boat-hybrid"]):
             check_boat_pathfinding(exe, folder, hybrid=sys.argv[2] == "--boat-hybrid")

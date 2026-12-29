@@ -628,6 +628,16 @@ namespace Eugenix::Vulkan::Tutorial
                 if (helm.enabled && helm.steering && size_t(helm.boat) < _buoyancy.bodies.size())
                 {
                     const auto& boat = _buoyancy.bodies[helm.boat];
+                    if (_radar.settings.dock)
+                    {
+                        const auto pose = boat.footprint();
+                        const float heading = BoatDashboard::bearing(-Hulls::perpendicular(pose.right));
+                        const float target = _radar.settings.dockHeading;
+                        std::printf("glTF docking | target %.3f | heading %.3f | error %.3f | offset %.5f | "
+                                    "speed %.5f | moored %d\n", target, heading,
+                                    std::remainder(target - heading, 360.f), _radar.dockDistance(pose.center),
+                                    length(boat.speed), int(_buoyancy.moored));
+                    }
                     std::printf("glTF helm | boat %d | turn %.6f deg | yaw %.6f deg/s | through water %.6f\n",
                                 helm.boat + 1, glm::degrees(boat.heading), glm::degrees(boat.yawRate),
                                 length(boat.speed - hits.current));
@@ -945,7 +955,7 @@ namespace Eugenix::Vulkan::Tutorial
         void togglePilot()
         {
             auto& helm = _buoyancy.settings;
-            if (_pilot.active())
+            if (_pilot.active() || _pilot.mode == BoatAutopilot::Docked)
                 releasePilot(BoatAutopilot::Manual);
             else
             {
@@ -961,7 +971,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (_avoid.avoiding)
                 return _avoid.stopping ? "AP STOP" : "AP AVOID";
-            if (_radar.pathBlocked() && _radar.settings.hybrid && _radar.navigation.hybrid.limited)
+            if (_pilot.active() && _pilot.aligning)
+                return "AP ALIGN";
+            if (_radar.pathBlocked() && (_radar.settings.hybrid || _radar.finalDock()) && _radar.navigation.hybrid.limited)
                 return "AP LIMIT";
             if (!_radar.navigation.hybrid.samples.empty())
                 return _pilot.astern() ? "AP REV" : "AP HYBRID";
@@ -989,12 +1001,20 @@ namespace Eugenix::Vulkan::Tutorial
                 return releasePilot(BoatAutopilot::Unsafe);
 
             const auto* guidance = &itinerary;
-            if (_radar.settings.pathfinding)
+            const bool docking = _radar.finalDock();
+            if (_radar.navigation.current(itinerary) &&
+                docking != (_radar.navigation.hybrid.docking() && !_radar.navigation.hybrid.samples.empty()))
+            {
+                _radar.navigation.reset();
+                _avoid.reset();
+            }
+            if (_radar.settings.pathfinding || docking)
             {
                 auto& nav = _radar.navigation;
                 const auto previous = nav.hybrid.revision;
-                guidance = nav.follow(_scene, hull, itinerary, dt, _radar.settings.hybrid,
-                                      _pilot.cruise, _radar.settings.arrival);
+                guidance = nav.follow(_scene, hull, itinerary, dt, _radar.settings.hybrid || docking,
+                                      _pilot.cruise, _radar.settings.arrival,
+                                      docking ? _radar.settings.dockHeading : -1.f);
                 if (nav.hybrid.revision != previous)
                     _avoid.reset();
                 if (!guidance)
@@ -1032,6 +1052,13 @@ namespace Eugenix::Vulkan::Tutorial
                 navigation.cursor = _pilot.cursor;
                 if (dot(hull.speed - flow, Hulls::perpendicular(box.right)) > .02f)
                     ++navigation.asternFrames;
+            }
+            if (_pilot.mode == BoatAutopilot::Docked)
+            {
+                if (_avoid.avoiding)
+                    _pilot.mode = BoatAutopilot::Following;
+                else
+                    _radar.finishDock();
             }
             if (!_pilot.active())
             {
@@ -1274,7 +1301,13 @@ namespace Eugenix::Vulkan::Tutorial
                 _pilot.mode = BoatAutopilot::Manual;
             if (_pilot.active() && (_scene.interaction.objects.empty() || _scene.groundShading.water.y <= 0.f))
                 releasePilot(BoatAutopilot::Unsafe);
-            _buoyancy.update(_scene, _renderer.weather.seconds, delta, [&](float step) { steerPilot(step); });
+            if (_pilot.mode == BoatAutopilot::Docked && !_radar.atBerth())
+                releasePilot(BoatAutopilot::Manual);
+            _buoyancy.update(_scene, _renderer.weather.seconds, delta, [&](float step)
+            {
+                steerPilot(step);
+                _buoyancy.moored = _pilot.mode == BoatAutopilot::Docked;
+            });
             // An impact on the final substep would be reset by the next beginFrame.
             if (_pilot.active() && size_t(helm.boat) < _buoyancy.bodies.size())
             {
@@ -2004,7 +2037,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                         _buoyancy.impacts, hits.collisionSplashes, _buoyancy.peakClosing);
                                 }
                                 ImGui::Checkbox("Boat steering", &motion.steering);
-                                bool automatic = _pilot.active();
+                                bool automatic = _pilot.active() || _pilot.mode == BoatAutopilot::Docked;
                                 if (ImGui::Checkbox("Autopilot (P)", &automatic))
                                     togglePilot();
                                 ImGui::SameLine();
@@ -2028,6 +2061,20 @@ namespace Eugenix::Vulkan::Tutorial
                                     ImGui::Checkbox("Show blocked cells", &_radar.settings.showGrid);
                                     ImGui::TextDisabled("Grid %d x %d   Plans %u   Expanded %u", nav.grid.size.x,
                                                         nav.grid.size.y, nav.plans, nav.expanded);
+                                }
+                                bool dockChanged = ImGui::Checkbox("Dock at final waypoint", &_radar.settings.dock);
+                                if (_radar.settings.dock)
+                                {
+                                    dockChanged |= ImGui::SliderFloat("Berth heading", &_radar.settings.dockHeading,
+                                                                      0.f, 360.f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::TextDisabled("Final leg uses Hybrid A*   P to release mooring");
+                                }
+                                if (dockChanged)
+                                {
+                                    _radar.navigation.reset();
+                                    _avoid.reset();
+                                    if (_pilot.mode == BoatAutopilot::Docked)
+                                        releasePilot(BoatAutopilot::Manual);
                                 }
                                 if (ImGui::Checkbox("Avoid boats and shoals", &_avoid.enabled))
                                     _avoid.reset();

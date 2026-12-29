@@ -101,9 +101,14 @@ namespace Eugenix::Vulkan::Tutorial
                     if (i < action.duration && tour.next == route.next)
                         command = control(action, self, drive, flow, pilot.cruise, i);
 
-                    const float yaw = self.yaw;
-                    box.center += drive.advance(self.speed, self.yaw, flow, box.right, interval, command);
-                    box.right = Hulls::turn(box.right, .5f * interval * (self.yaw + yaw));
+                    // Once the simulated lines are fast, contacts still move,
+                    // but the current can no longer carry us into the bank.
+                    if (test.mode != BoatAutopilot::Docked)
+                    {
+                        const float yaw = self.yaw;
+                        box.center += drive.advance(self.speed, self.yaw, flow, box.right, interval, command);
+                        box.right = Hulls::turn(box.right, .5f * interval * (self.yaw + yaw));
+                    }
                     result.points[i] = box.center;
                     if (!navigable(box))
                         return result;
@@ -118,7 +123,7 @@ namespace Eugenix::Vulkan::Tutorial
                         }
                     }
                     ++result.count;
-                    tour.advance(route.boat, box.center, radius);
+                    tour.advance(route.boat, box.center, radius, hybrid && hybrid->docking());
                     result.score += tour.remaining / steps;
                 }
                 result.score += tour.remaining + .025f * std::abs(self.yaw);

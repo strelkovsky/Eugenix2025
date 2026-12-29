@@ -9,13 +9,14 @@ namespace Eugenix::Vulkan::Tutorial
     // for the human and the pilot. All speeds are in scene units per second.
     struct BoatAutopilot
     {
-        enum Mode { Off, Following, Braking, Arrived, NoRoute, NoPath, Unsafe, Stalled, Manual };
+        enum Mode { Off, Following, Braking, Arrived, Docked, NoRoute, NoPath, Unsafe, Stalled, Manual };
         Mode mode = Off;
         int boat = -1;
         static constexpr float defaultSpeed = .36f;
         float cruise = defaultSpeed;
 
         size_t cursor{};
+        bool aligning{};
         bool astern() const { return reverse; }
         bool active() const { return mode == Following || mode == Braking; }
 
@@ -25,6 +26,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
             case Following: return reverse ? "AP ASTERN" : "AP TRACK";
             case Braking: return "AP BRAKE";
+            case Docked: return "DOCKED";
             case Arrived: return "ARRIVED";
             case NoRoute: return "NO ROUTE";
             case NoPath: return "NO PATH";
@@ -40,7 +42,8 @@ namespace Eugenix::Vulkan::Tutorial
             mode = Following;
             boat = selected;
             waypoint = BoatRoute::capacity;
-            reverse = false;
+            reverse = aligning = false;
+            settled = 0.f;
             revision = 0;
             cursor = 0;
         }
@@ -79,8 +82,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             const auto goal = route.points[route.next];
-            if (path && path->goal == goal && path->samples.size() > 1)
-                return track(*path, route, right, flow, surge, drag, fullSpeed, radius, dt);
+            aligning = false;
+            if (!path || !path->docking())
+                settled = 0.f;
+            if (path && path->goal == goal && !path->samples.empty() &&
+                (path->samples.size() > 1 || path->docking()))
+                return track(*path, route, right, velocity, flow, yawRate, surge, drag, fullSpeed, radius, dt);
             if (revision)
             {
                 revision = 0;
@@ -130,10 +137,48 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
+        // Slow the boat relative to the quay, not the moving water.
+        // Fade out lateral correction in the last few centimetres so that
+        // a small position error cannot demand a last-second U-turn.
+        glm::vec2 dock(const BoatHybridPath& path, const BoatRoute& route, glm::vec2 right,
+                       glm::vec2 velocity, glm::vec2 flow, float yawRate, float drag,
+                       float fullSpeed, float radius, float dt)
+        {
+            const auto delta = path.goal - route.position;
+            const auto bow = -Hulls::perpendicular(right);
+            const float along = dot(delta, -Hulls::perpendicular(path.dockRight));
+            const float lateral = dot(delta, path.dockRight);
+            const float error = path.headingError(right);
+            const float surge = dot(velocity - flow, bow);
+            const float gear = reverse ? -1.f : 1.f;
+            const float fade = std::clamp((std::abs(along) - .07f) / .16f, 0.f, 1.f);
+            const float correction = std::clamp(gear * lateral * 5.f, -.35f, .35f) * fade;
+            const float limit = std::min(cruise, .18f);
+            const float speed = std::clamp(1.7f * along, -limit, limit);
+            const float desired = speed - dot(flow, bow);
+            const float authority = std::clamp(surge * Hulls::Drive::steering, -Hulls::Drive::maxYaw, Hulls::Drive::maxYaw);
+            const float turn = 3.f * (error + correction) - .55f * yawRate;
+            const float rudder = std::abs(authority) < .008f ? 0.f : std::clamp(turn / authority, -1.f, 1.f);
+
+            if (route.distance <= std::min(radius, .05f) && std::abs(error) <= glm::radians(5.f) &&
+                glm::length(velocity) < .045f && std::abs(yawRate) < .05f)
+            {
+                if ((settled += dt) >= .25f)
+                {
+                    mode = Docked;
+                    return {};
+                }
+            }
+            else
+                settled = 0.f;
+            return {throttle(desired, surge, drag, fullSpeed), rudder};
+        }
+
         // Pure pursuit on a single gear segment. Never look through a
         // direction change, even if a later arc passes near the boat.
         glm::vec2 track(const BoatHybridPath& path, const BoatRoute& route, glm::vec2 right,
-                        glm::vec2 flow, float surge, float drag, float fullSpeed, float radius, float dt)
+                        glm::vec2 velocity, glm::vec2 flow, float yawRate, float surge, float drag,
+                        float fullSpeed, float radius, float dt)
         {
             const auto& points = path.samples;
             if (revision != path.revision)
@@ -141,10 +186,11 @@ namespace Eugenix::Vulkan::Tutorial
                 revision = path.revision;
                 cursor = 0;
                 best = points.back().length;
+                settled = 0.f;
                 stalled = 0.f;
             }
             const auto here = route.position;
-            size_t end = cursor + 1;
+            size_t end = std::min(cursor + 1, points.size() - 1);
             const int direction = points[end].gear;
             while (end + 1 < points.size() && points[end + 1].gear == direction)
                 ++end;
@@ -168,6 +214,10 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             reverse = direction < 0;
+            aligning = path.docking() && !shift && (points.size() == 1 || remaining <= .32f);
+            if (aligning)
+                return dock(path, route, right, velocity, flow, yawRate, drag, fullSpeed, radius, dt);
+            settled = 0.f;
             const float range = distance(here, stop);
             if (shift && points[end].length - points[cursor].length < .1f && range < .05f)
             {
@@ -204,6 +254,6 @@ namespace Eugenix::Vulkan::Tutorial
         size_t waypoint = BoatRoute::capacity;
         glm::vec2 destination{};
         bool reverse{};
-        float best{}, stalled{};
+        float best{}, stalled{}, settled{};
     };
 } // namespace Eugenix::Vulkan::Tutorial

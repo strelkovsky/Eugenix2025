@@ -69,6 +69,21 @@ def boat(paint):
     return triangles
 
 
+def harbor():
+    """Sheltered berth facing east beside the long edge of an L-shaped quay."""
+    def sample(x, z):
+        if .36 <= x <= 1.77 and -1.60 <= z <= -1.22:
+            return 220
+        if 1.58 <= x <= 1.77 and -1.22 < z < -.57:
+            return 220
+        if z < -1.45 or x < -.85:
+            return round(218 + 20 * math.sin(5 * x) * math.cos(8 * z))
+        return 95
+
+    pixels = bytes(sample(x / 32 - 2, z / 32 - 2) for z in range(129) for x in range(129))
+    return b"P5\n129 129\n255\n" + pixels
+
+
 def ledge():
     """A shallow ridge close enough to require backing out before turning."""
     pixels = bytes(255 if x / 32 - 2 <= .55 and abs(z / 32 - 1.6) <= .05 else 0
@@ -126,9 +141,12 @@ if __name__ == "__main__":
     parser.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
     parser.add_argument("--island", action="store_true", help="Generate the navigation demo heightmap.")
     parser.add_argument("--ledge", action="store_true", help="Generate the Hybrid A* reversing demo.")
+    parser.add_argument("--harbor", action="store_true", help="Generate the automatic docking demo.")
     args = parser.parse_args()
     folder = args.folder
     folder.mkdir(parents=True, exist_ok=True)
+    if args.harbor:
+        (folder / "Harbor.pgm").write_bytes(harbor())
     if args.ledge:
         (folder / "Ledge.pgm").write_bytes(ledge())
     if args.island:

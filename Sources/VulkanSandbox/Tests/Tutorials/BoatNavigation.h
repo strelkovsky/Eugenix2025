@@ -91,7 +91,8 @@ namespace Eugenix::Vulkan::Tutorial
         // The real itinerary advances only from the actual hull position.
         // Steer on a separate window of bends so A* never consumes a user slot.
         const BoatRoute* follow(const InstancedScene& scene, const Buoyancy::Body& hull,
-                                const BoatRoute& route, float dt, bool useHybrid, float speed, float arrival)
+                                const BoatRoute& route, float dt, bool useHybrid, float speed, float arrival,
+                                float dockHeading)
         {
             if (!route.pending())
             {
@@ -112,7 +113,7 @@ namespace Eugenix::Vulkan::Tutorial
                     check = .4f;
                     replan = distance(route.position, hybrid.samples[cursor].pose.center) > .25f;
                 }
-                if (replan || speed != cruise || arrival != tolerance)
+                if (replan || speed != cruise || arrival != tolerance || hybrid.dockHeading != dockHeading)
                 {
                     dirty = false;
                     goal = target;
@@ -124,7 +125,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto box = hull.footprint();
                     const float surge = dot(hull.speed - scene.interaction.current, -Hulls::perpendicular(box.right));
                     ++plans;
-                    blocked = !hybrid.find(grid, box, goal, speed, arrival, surge);
+                    blocked = !hybrid.find(grid, box, goal, speed, arrival, surge, dockHeading);
                     expanded += hybrid.expanded;
                     shifts += hybrid.switches;
                     if (blocked)

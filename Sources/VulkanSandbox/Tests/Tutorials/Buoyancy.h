@@ -67,6 +67,9 @@ namespace Eugenix::Vulkan::Tutorial
                 return {speed, yawRate, arm, weight, 3.f * weight / dot(extent, extent)};
             }
         };
+        // A virtual mooring constrains horizontal motion only. Keep heave,
+        // pitch and roll, and resolve incoming contacts against a fixed hull.
+        bool moored{};
         std::vector<Body> bodies;
         uint32_t afloat{}, grounded{}, atBank{}, bankContacts{};
         float peakTilt{}, peakHeave{};
@@ -207,6 +210,12 @@ namespace Eugenix::Vulkan::Tutorial
         void drift(const InstancedScene& scene, Body& body, float step, bool pilot)
         {
             const vec2 flow = scene.interaction.current;
+            if (pilot && moored)
+            {
+                body.speed = {};
+                body.yawRate = 0.f;
+                return;
+            }
             if (!pilot && !settings.collisions)
                 body.yawRate = 0.f;
             if (!pilot && flow == vec2(0.f) && body.speed == vec2(0.f) && body.yawRate == 0.f)
@@ -269,6 +278,9 @@ namespace Eugenix::Vulkan::Tutorial
             // share of the separation. Recheck the other hull at full travel.
             const auto movable = [&](Body& body, Hulls::Box box, vec2 delta)
             {
+                if (moored && settings.steering && size_t(settings.boat) < bodies.size() &&
+                    &body == &bodies[settings.boat])
+                    return false;
                 vec2 normal;
                 if (!navigable(scene, box, body.keel, normal))
                     return false;

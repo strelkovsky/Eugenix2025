@@ -177,5 +177,61 @@ int main()
         boat.right = Hulls::turn(boat.right, dt * .5f * (previous + yaw));
     }
     CHECK(astern && ahead && route.next == 1 && pilot.mode == BoatAutopilot::Arrived);
+    // Crossing the arrival circle must not complete a reserved berth.
+    route.add({.4f, 0}, true);
+    route.add({1, 0});
+    route.advance(0, {0, 0}, .08f, true);
+    route.advance(0, {1, 0}, .08f, true);
+    CHECK(route.next == 1 && route.pending() && route.distance == 0.f);
+
+    grid.build({-3, -3}, {3, 3}, .03125f, length(boat.half), [](vec2) { return true; });
+    const vec2 berth(1.15f, -1.f);
+    for (float heading : {0.f, 90.f, 180.f, 270.f, 359.f})
+    {
+        boat.center = {.32836f, -.00968f};
+        boat.right = {1, 0};
+        CHECK(path.find(grid, boat, berth, .36f, .08f, 0.f, heading));
+        CHECK(distance(path.samples.back().pose.center, berth) < .0001f);
+        CHECK(std::abs(path.headingError(path.samples.back().pose.right)) < .0001f);
+        for (size_t i = 1; i < path.samples.size(); ++i)
+        {
+            const auto& a = path.samples[i - 1];
+            const auto& b = path.samples[i];
+            CHECK(path.fits(grid, b.pose, boat.half));
+            CHECK(distance(a.pose.right, b.pose.right) * path.radius <= b.length - a.length + .0001f);
+        }
+
+        pilot.engage(0);
+        route.add(berth, true);
+        speed = {};
+        yaw = 0.f;
+        for (int i = 0; i < 1440 && pilot.active(); ++i)
+        {
+            constexpr float dt = 1.f / 120.f;
+            route.advance(0, boat.center, .08f, true);
+            auto cmd = pilot.step(route, boat.right, speed, {}, yaw, engine.drag, engine.fullSpeed(), .08f, dt, &path);
+            if (pilot.mode == BoatAutopilot::Docked)
+                break;
+            const float previous = yaw;
+            boat.center += engine.advance(speed, yaw, {}, boat.right, dt, cmd);
+            boat.right = Hulls::turn(boat.right, dt * .5f * (previous + yaw));
+        }
+        CHECK(pilot.mode == BoatAutopilot::Docked);
+        CHECK(distance(boat.center, berth) <= .05f && length(speed) < .045f);
+        CHECK(std::abs(glm::degrees(path.headingError(boat.right))) <= 5.f && std::abs(yaw) < .05f);
+    }
+
+    // Already aligned at the berth still requires a sustained low speed.
+    CHECK(path.find(grid, boat, boat.center, .36f, .08f, 0.f, 0.f));
+    CHECK(path.samples.size() == 1);
+    route.add(boat.center, true);
+    route.advance(0, boat.center, .08f, true);
+    pilot.engage(0);
+    for (int i = 0; i < 10; ++i)
+        pilot.step(route, boat.right, {.1f, 0}, {}, 0.f, 1.65f, .5f, .08f, .05f, &path);
+    CHECK(pilot.active());
+    for (int i = 0; i < 6; ++i)
+        pilot.step(route, boat.right, {}, {}, 0.f, 1.65f, .5f, .08f, .05f, &path);
+    CHECK(pilot.mode == BoatAutopilot::Docked);
     return 0;
 }
