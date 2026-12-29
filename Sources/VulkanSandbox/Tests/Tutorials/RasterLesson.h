@@ -67,6 +67,9 @@ namespace Eugenix::Vulkan::Tutorial
         bool encodedOutput{};
         virtual void update(float dt) {}
 
+        // After camera playback and resize, while ImGui still accepts overlays.
+        virtual Result<> prepareView() { return {}; }
+
         void moveCamera(Camera& camera, float dt)
         {
             if (!_cameraRecorder.playing())
@@ -97,7 +100,7 @@ namespace Eugenix::Vulkan::Tutorial
             instanceCursor = 0;
             bindings = {};
             boundMesh = nullptr;
-            return {};
+            return prepareView();
         }
 
         int width() const

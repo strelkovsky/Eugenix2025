@@ -50,8 +50,8 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 parent{1.f}, world{1.f};
             vec3 center{};
             vec2 axis{}, extent{};
-            float height{}, keel{};
-            bool wet{}, visible{}, blocked{};
+            float height{}, keel{}, floorHeight{};
+            bool wet{}, visible{}, blocked{}, depthKnown{};
 
             Hulls::Box footprint() const
             {
@@ -417,16 +417,21 @@ namespace Eugenix::Vulkan::Tutorial
             const float half = body.height, draft = 2.f * half * settings.draft;
             const vec2 axis = box.right, side = Hulls::perpendicular(axis);
             const float a = .72f * box.half.x, b = .72f * box.half.y;
-            float floor = scene.lakeBed(xz).value_or(body.keel);
+            const auto bed = scene.lakeBed(xz);
+            body.depthKnown = bed.has_value();
+            float floor = bed.value_or(body.keel);
             const auto probe = [&](vec2 p)
             {
-                floor = std::max(floor, scene.lakeBed(p).value_or(floor));
+                const auto bottom = scene.lakeBed(p);
+                body.depthKnown &= bottom.has_value();
+                floor = std::max(floor, bottom.value_or(floor));
                 return elevation(scene, p, time) * settings.response;
             };
             const float right = probe(xz + a * axis), left = probe(xz - a * axis);
             const float fore = probe(xz + b * side), aft = probe(xz - b * side);
             const vec2 slope = axis * ((right - left) / (2.f * a)) + side * ((fore - aft) / (2.f * b));
             const float mean = (right + left + fore + aft) * .25f;
+            body.floorHeight = floor;
             const float clearance = level - draft - floor;
             const float freedom = glm::smoothstep(0.f, .025f, clearance);
             const vec2 tilt = slope * (freedom / std::max(1.f, length(slope) / .25f));

@@ -1583,6 +1583,74 @@ def forest_cameras(folder):
     return static, travel
 
 
+def check_boat_hud(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "boats.glb"
+    boats.write_bytes(fleet())
+
+    def shot(name, *args, rate=60, level=".15", hud="only"):
+        image = folder / (name + ".png")
+        command = [exe, "84", "--scene", boats, "--terrain-height", "0", "--water-level", level,
+                   "--water-waves", "0", "--tree-count", "0", "--bush-count", "0",
+                   "--boat-camera", "chase", "--boat-hud", hud, "--fps", str(rate), "--visual-test",
+                   "--frames", str(rate), "--shot-frame", str(rate - 2), "--screenshot", image, *args]
+        result = subprocess.run(command, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+        log = result.stdout.decode(errors="replace")
+        if result.returncode or not image.exists() or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
+            raise RuntimeError(f"{name}: {log[-1500:]}")
+        line = re.search(r"glTF dashboard (.*)", log)
+        if hud == "off":
+            if line:
+                raise RuntimeError("HUD still active after disabling")
+            return image, {}
+        if not line:
+            raise RuntimeError(f"No dashboard readings for {name}")
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) ([-.\d]+)", line[1])}
+        print(name, values, flush=True)
+        return image, values
+
+    still, idle = shot("idle", "--boat-throttle", "0")
+    if idle["speed"] or idle["heading"] or idle["course"] != -1 or idle["rpm"] != 750 or idle["clearance"] <= .025:
+        raise RuntimeError("Unexpected readings at rest")
+    hidden, _ = shot("hidden", "--boat-throttle", "0", "--no-ui")
+    diff = difference(exe, still, hidden, folder / "dashboard.png", 0, 15)
+    bounds = diff["bounds"]
+    if (diff["changed"] < 10000 or not bounds or bounds[0] < diff["width"] * .2 or
+            bounds[2] > diff["width"] * .8 or bounds[1] > 50 or bounds[3] < diff["height"] - 50):
+        raise RuntimeError(f"Expected isolated compass and instrument overlays: {diff}")
+    disabled, _ = shot("disabled", "--boat-throttle", "0", "--no-ui", hud="off")
+    if difference(exe, hidden, disabled, folder / "disabled-diff.png", 0, 15)["changed"]:
+        raise RuntimeError("Hidden HUD affected the scene")
+
+    _, drift = shot("current", "--water-current", ".15,0")
+    if drift["rpm"] or drift["heading"] or drift["course"] != 90 or drift["speed"] < .1 or drift["surge"]:
+        raise RuntimeError("Confused heading with course over ground")
+    _, reverse = shot("reverse", "--boat-throttle", "-.8")
+    if reverse["course"] != 180 or reverse["surge"] >= 0 or reverse["throttle"] != -.8 or reverse["rpm"] <= 4000:
+        raise RuntimeError("Incorrect reverse instruments")
+    _, shoal = shot("shoal", level=".09")
+    if not (0 < shoal["clearance"] < .025 and shoal["shallow"] and not shoal["grounded"]):
+        raise RuntimeError("Missing shallow water warning")
+    _, bottom = shot("bottom", "--boat-throttle", ".8", level=".01")
+    if bottom["clearance"] or bottom["speed"] or not bottom["grounded"]:
+        raise RuntimeError("Missing grounding warning")
+    turn = ("--boat-throttle", ".8", "--boat-rudder", "-.75")
+    _, port = shot("port", *turn)
+    if not (270 < port["heading"] < 360 and port["rudder"] == -.75):
+        raise RuntimeError("Incorrect port turn across north")
+    for fps in (30, 120):
+        _, other = shot(f"port-{fps}", *turn, rate=fps)
+        if max(abs(port[k] - other[k]) for k in port) > .05:
+            raise RuntimeError("Instruments depend on frame rate")
+    temporal = (*turn, "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+    one, _ = shot("one", *temporal, "1")
+    two, _ = shot("two", *temporal, "2")
+    if difference(exe, one, two, folder / "slots.png", 0, 15)["changed"]:
+        raise RuntimeError("HUD depends on frame slot")
+    render(exe, boats, "Use 84 --boat-hud", options=("--boat-hud", "invalid"))
+
+
 def check_boat_camera(exe, folder):
     from GltfBoats import fleet
 
@@ -4092,6 +4160,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-hud"]:
+            check_boat_hud(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-camera"]:
             check_boat_camera(exe, folder)

@@ -4,6 +4,7 @@
 #include "Tutorials/GltfScene.h"
 #include "Tutorials/Terrain.h"
 #include "Tutorials/BoatCamera.h"
+#include "Tutorials/BoatDashboard.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -53,6 +54,8 @@ namespace Eugenix::Vulkan::Tutorial
             vec2 current{};
             Buoyancy::Settings buoyancy;
             BoatCamera::Settings boatCamera;
+            int boatHud = BoatDashboard::Auto;
+            bool instrumentsOnly{};
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
             float wash = 1.f, engineSpray = 1.f;
@@ -184,6 +187,10 @@ namespace Eugenix::Vulkan::Tutorial
             _initialInteraction.current = options.current;
             _buoyancy.settings = options.buoyancy;
             _boatCamera.settings = options.boatCamera;
+            _dashboard.mode = options.boatHud;
+            _dashboard.hideViewer = options.instrumentsOnly;
+            if (options.instrumentsOnly)
+                _config.debug.showRenderStats = false;
             _initialInteraction.ripples = options.ripples;
             _initialInteraction.splashes = options.splashes;
             _initialInteraction.trail = options.trail;
@@ -571,6 +578,8 @@ namespace Eugenix::Vulkan::Tutorial
                                 hits.current.x, hits.current.y, _buoyancy.atBank, _buoyancy.bankContacts,
                                 offset.x, offset.y, speed.x, speed.y);
                 }
+                if (_dashboard.enabled(_buoyancy.settings))
+                    _dashboard.report();
                 if (_buoyancy.settings.steering || hits.engine.emitted)
                 {
                     const auto& engine = hits.engine;
@@ -1096,7 +1105,7 @@ namespace Eugenix::Vulkan::Tutorial
             return normalize(vec3(cos(angle), _elevation, sin(angle)));
         }
 
-        Result<> drawSample() override
+        Result<> prepareView() override
         {
             if (_drs.enabled)
                 EX_TRY(selectResolution());
@@ -1124,9 +1133,9 @@ namespace Eugenix::Vulkan::Tutorial
 
             // Playback drives streaming. Recording a tracked camera must
             // instead wait for this frame's collision and buoyancy solve.
-            float trackedFocus = 0.f;
+            _trackedFocus = 0.f;
             if (_cameraRecorder.playing())
-                _cameraCut = _cameraRecorder.apply(_camera.Pose(), false, &trackedFocus);
+                _cameraCut = _cameraRecorder.apply(_camera.Pose(), false, &_trackedFocus);
             if (_window)
                 EX_TRY(streamTerrain(_camera.getCameraPosition()));
             _buoyancy.update(_scene, _renderer.weather.seconds, delta);
@@ -1134,12 +1143,20 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const bool cut = _boatCamera.update(_camera.Pose(), _scene, _buoyancy, delta);
                 if (_boatCamera.active != BoatCamera::Free)
-                    trackedFocus = _boatCamera.focus;
-                _cameraCut = _cameraRecorder.apply(_camera.Pose(), cut, &trackedFocus);
+                    _trackedFocus = _boatCamera.focus;
+                _cameraCut = _cameraRecorder.apply(_camera.Pose(), cut, &_trackedFocus);
             }
+            _dashboard.update(_buoyancy, _scene, delta);
+            if (_ui.visible && _dashboard.enabled(_buoyancy.settings))
+                _dashboard.draw();
+            return {};
+        }
+
+        Result<> drawSample() override
+        {
             const auto projection = perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
             const auto camera = _camera.CalculateViewMatrix();
-            const float subject = trackedFocus > 0.f ? trackedFocus : -camera[3].z;
+            const float subject = _trackedFocus > 0.f ? _trackedFocus : -camera[3].z;
             _dof.focus = _dof.settings.follow ? std::clamp(subject, .1f, cameraFar) : _dof.settings.distance;
             const float focalScale = .5f * std::abs(projection[1][1]);
             const SceneView view{.stableVP = projection * camera,
@@ -1749,10 +1766,24 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> drawGui() override
         {
-            ImGui::SetNextWindowPos({16, 16}, ImGuiCond_FirstUseEver);
-            bool changed = false;
-            if (ImGui::Begin("glTF Viewer", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            auto& hud = _dashboard;
+            hud.viewerSize = {};
+            const auto& io = ImGui::GetIO();
+            if (_ui.visible && (_buoyancy.settings.enabled || hud.hideViewer) && !io.WantTextInput &&
+                !io.KeyCtrl && !io.KeyAlt && ImGui::IsKeyPressed(ImGuiKey_H, false))
             {
+                if (io.KeyShift)
+                    hud.hideViewer = !hud.hideViewer;
+                else if (_buoyancy.settings.enabled)
+                    hud.mode = hud.enabled(_buoyancy.settings) ? BoatDashboard::Off : BoatDashboard::On;
+            }
+            if (!hud.hideViewer)
+                ImGui::SetNextWindowPos({16, 16}, ImGuiCond_FirstUseEver);
+            bool changed = false;
+            if (!hud.hideViewer && ImGui::Begin("glTF Viewer", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                hud.viewerPos = ImGui::GetWindowPos();
+                hud.viewerSize = ImGui::GetWindowSize();
                 if (_terrain)
                     ImGui::Text("Terrain %u x %u   %s", HeightField::cells + 1, HeightField::cells + 1,
                                 _terrain->file.empty() ? "Hills" : _terrain->file.filename().string().c_str());
@@ -1817,7 +1848,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::Checkbox("Boat steering", &motion.steering);
                                 auto& view = _boatCamera.settings;
                                 ImGui::Combo("Boat camera", &view.mode, "Free\0Follow\0Chase\0");
-                                if (motion.steering || view.mode != BoatCamera::Free)
+                                ImGui::Combo("Boat HUD (H)", &hud.mode, "Auto\0Off\0On\0");
+                                ImGui::TextDisabled("Shift+H: viewer   F3: stats");
+                                if (motion.steering || view.mode != BoatCamera::Free || hud.enabled(motion))
                                 {
                                     const int count = int(_buoyancy.bodies.size());
                                     if (count > 1)
@@ -2568,7 +2601,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_boatCamera.active == BoatCamera::Free)
                     ImGui::TextDisabled("WASD + right mouse button");
             }
-            ImGui::End();
+            if (!hud.hideViewer)
+                ImGui::End();
             const auto size = cameraExtent();
             if (!_drs.enabled && (size.width != color->extent.width || size.height != color->extent.height))
                 targetsDirty = true;
@@ -2626,6 +2660,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::optional<Terrain> _terrain;
         Buoyancy _buoyancy;
         BoatCamera _boatCamera;
+        BoatDashboard _dashboard;
+        float _trackedFocus{};
         InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;
         float _windSpeed{};

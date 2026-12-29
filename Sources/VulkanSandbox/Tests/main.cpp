@@ -719,6 +719,24 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--boat-hud")
+        {
+            if (!test || test->key != "84" || (value != "off" && value != "on" && value != "only"))
+            {
+                std::cerr << "Use 84 --boat-hud off|on|only.\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            using Hud = Eugenix::Vulkan::Tutorial::BoatDashboard;
+            viewer.boatHud = value == "off" ? Hud::Off : Hud::On;
+            viewer.instrumentsOnly = value == "only";
+            if (value != "off")
+            {
+                viewer.enableWater();
+                viewer.buoyancy.enabled = true;
+            }
+            continue;
+        }
         if (key == "--boat-camera")
         {
             if (!test || test->key != "84" || (value != "free" && value != "follow" && value != "chase"))
