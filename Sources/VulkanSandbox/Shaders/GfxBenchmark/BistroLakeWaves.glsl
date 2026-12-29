@@ -20,3 +20,14 @@ vec2 lakeSlope(vec2 p, float t, uint seed, float detail)
     slope += detail * (waveSlope[2] * wave.z + waveSlope[3] * wave.w);
     return slope;
 }
+
+// The same wave curvature focuses light on solid receivers and in the water column.
+float lakeFocus(vec4 curvature, float spread)
+{
+    mat2 gradient = mat2(0.0);
+    for (int i = 0; i < 4; ++i)
+        gradient += outerProduct(waveSlope[i], waveDirection[i]) * curvature[i];
+
+    float area = determinant(mat2(1.0) - spread * gradient);
+    return inversesqrt(area * area + .045);
+}

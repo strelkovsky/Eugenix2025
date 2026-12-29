@@ -14,3 +14,17 @@ float suspension(vec3 point, float seconds)
     vec2 flow = point.xz - vec2(.021, -.009) * seconds;
     return cloudField(3.5 * (flow + vec2(.44, -.76) * point.y));
 }
+
+const float shaftRange = 1.6;
+
+// Approximate unresolved grains as a continuous, drifting medium.
+vec3 mediumExtinction(vec3 midpoint, vec2 matter)
+{
+    vec3 extinction = waterExtinction();
+    if (matter.x > 0.0)
+    {
+        float silt = suspension(midpoint, matter.y);
+        extinction += vec3(.32, .36, .38) * (waterLight.y * matter.x * silt);
+    }
+    return extinction;
+}

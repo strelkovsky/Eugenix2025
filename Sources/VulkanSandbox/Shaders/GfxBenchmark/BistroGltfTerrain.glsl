@@ -14,16 +14,11 @@ float lakeCaustics(float depth, float footprint)
 
     vec3 beam = lakeBeam();
     vec2 entry = world.xz - beam.xz * (depth / -beam.y);
-    vec4 curvature = cos(lakePhases(entry, terrainWater.w, uint(terrainClimate.x)));
-    mat2 gradient = mat2(0.0);
-    for (int i = 0; i < 4; ++i)
-        gradient += outerProduct(waveSlope[i], waveDirection[i]) * curvature[i];
-
     // Linearize refraction about the flat plane. Ignore the warp derivative
     // and soften the focal lines to keep the gain finite at folds.
     float spread = .55 * terrainWater.z * (1.0 - exp(-10.0 * depth));
-    float area = determinant(mat2(1.0) - spread * gradient);
-    float focus = inversesqrt(area * area + .045);
+    vec4 curvature = cos(lakePhases(entry, terrainWater.w, uint(terrainClimate.x)));
+    float focus = lakeFocus(curvature, spread);
     float fade = smoothstep(0.0, .045, depth) * exp(-1.5 * depth) * smoothstep(.0, .24, sun.y);
     // Match unit area at rest and compensate for the growing bright tail
     // as the waves steepen. Small ripples must approach neutral gain.

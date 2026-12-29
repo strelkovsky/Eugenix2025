@@ -664,7 +664,10 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
     {
         if (t.shoreAction == MirrorAction::Capture || t.shoreAction == MirrorAction::Reuse)
             air = t.airView;
-        air.color = vec4(matter, 0, 0);
+        const bool shafts = scene.groundShading.waterShafts > 0.f && p.waterLight.w == 0.f &&
+                            p.waterLight.y > 0.f && p.waterLight.z > 1.f && p.water.z > 0.f &&
+                            p.sun.y > 0.f && p.probeFrame.w != 2.f;
+        air.color = vec4(matter, shafts ? scene.groundShading.waterShafts : 0.f, 0.f);
         const bool planar = t.action == MirrorAction::Capture || t.action == MirrorAction::Reuse;
         air.mode.y = int(t.action == MirrorAction::Reuse && t.bottomVP != p.vp);
         if (planar)
@@ -688,6 +691,23 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
             mat4 bottomVP;
         } data{p, t.bottomVP};
         EX_ASSIGN(inputs.constants, app.writeUniforms(&data, sizeof(data)));
+
+        // Binding 15 is a nearest-sampled image. Keep a valid descriptor
+        // even when the underwater resolve skips its bilateral lookup.
+        inputs.localDepth = depth;
+        if (shafts)
+        {
+            if (!t.shafts)
+                EX_ASSIGN(t.shafts, app.texture(mirrorExtent(app.color->extent, false), hdr));
+            Inputs rays{.textures = {depth, lighting}, .constants = inputs.constants};
+            app.begin({t.shafts});
+            auto integrated = app.fullscreen("BistroWaterShafts.frag", rays, air);
+            app.end();
+            if (!integrated)
+                return integrated;
+            app.sample(t.shafts);
+            inputs.localDepth = t.shafts;
+        }
     }
     else
         EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));

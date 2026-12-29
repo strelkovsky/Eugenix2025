@@ -186,7 +186,7 @@ namespace Eugenix::Vulkan::Tutorial
         struct WaterImages
         {
             CaptureScale bottomScale, shoreScale;
-            Texture *air{}, *airDepth{};
+            Texture *air{}, *airDepth{}, *shafts{};
             Texture *depth{}, *scattered{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
         struct CaptureStats

@@ -19,6 +19,33 @@ layout(location = 0) out vec4 result;
 
 #include "BistroWaterMedium.glsl"
 
+#ifdef UNDERWATER
+layout(binding = 15) uniform sampler2D shaftMap;
+
+// Alpha stores the length actually integrated. Reject taps across depth
+// discontinuities, especially where a foreground object clips the water.
+vec3 resolveWaterShafts(float path)
+{
+    ivec2 size = textureSize(shaftMap, 0);
+    vec2 p = uv * vec2(size) - .5;
+    ivec2 base = ivec2(floor(p));
+    vec2 f = fract(p);
+    vec3 sum = vec3(0);
+    float total = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        ivec2 offset = ivec2(i & 1, i >> 1);
+        vec4 tap = texelFetch(shaftMap, clamp(base + offset, ivec2(0), size - 1), 0);
+        vec2 axis = mix(1.0 - f, f, vec2(offset));
+        float error = abs(tap.a - path) / max(.01, .08 * path);
+        float weight = axis.x * axis.y * (1.0 - smoothstep(.5, 2.0, error));
+        sum += weight * tap.rgb;
+        total += weight;
+    }
+    return sum / max(total, .001);
+}
+#endif
+
 void main()
 {
     ivec2 pixel = ivec2(gl_FragCoord.xy);
@@ -72,14 +99,10 @@ void main()
     vec3 ambient = vec3(.13, .22, .29) * (night() ? .07 : 1.0);
     const int steps = 6;
     float ds = path / float(steps);
-    vec3 extinction = waterExtinction();
 #ifdef UNDERWATER
-    // Approximate unresolved grains as a continuous, drifting medium.
-    if (air.matter.x > 0.0)
-    {
-        float silt = suspension(start + .5 * path * dir, air.matter.y);
-        extinction += vec3(.32, .36, .38) * (waterLight.y * air.matter.x * silt);
-    }
+    vec3 extinction = mediumExtinction(start + .5 * path * dir, air.matter.xy);
+#else
+    vec3 extinction = waterExtinction();
 #endif
     vec3 stepT = exp(-extinction * ds);
     vec3 weight = vec3(.17, .45, .57) * (1.0 - stepT);
@@ -93,6 +116,10 @@ void main()
         scatter += transmission * weight * (ambient + incident);
         transmission *= stepT;
     }
+#ifdef UNDERWATER
+    if (air.matter.z > 0.0)
+        scatter += resolveWaterShafts(min(path, shaftRange));
+#endif
     result.rgb = result.rgb * transmission + scatter;
     result.a = 1.0 - (1.0 - result.a) * transmission.g;
 }

@@ -305,7 +305,7 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-resolution", "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
                                                   "--water-scattering", "--underwater-view", "--underwater-ior",
-                                                  "--water-particles", "--water-particle-speed"))
+                                                  "--water-particles", "--water-particle-speed", "--water-shafts"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1689,7 +1689,7 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode in ("--underwater", "--water-particles"):
+    if mode in ("--underwater", "--water-particles", "--water-shafts"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1697,6 +1697,50 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--water-shafts":
+            view = pose("beams", .12, 14)
+            above = pose("air", .55, -30)
+            light = ("--terrain-height", "0", "--water-level", ".38", "--water-particles", "0",
+                     "--water-caustics", "0", "--sun-azimuth", "-83", "--sun-elevation", "35")
+            waves = ("--water-waves", "1")
+            off = ("--water-shafts", "0")
+            on = ("--water-shafts", "2")
+            reference = shot("baseline", *light, *waves, *off, view=view)
+            counts = []
+            lit = shot("beams", *light, *waves, *on, view=view, underwater=counts,
+                       expected=("glTF underwater shafts | strength 2.00",))
+            if delta(lit, reference, "shafts") < 1000 or counts != [1, 28, 1, 28]:
+                raise RuntimeError(f"No volume lighting or unexpected capture updates: {counts}")
+
+            # Look down, away from the interface. With receiver caustics off,
+            # only the wave focus in the volume can animate this flat bed.
+            down = pose("down", .18, -50)
+            a = shot("early", *light, *waves, *on, view=down)
+            b = shot("late", *light, *waves, *on, view=down, frame=49)
+            if delta(a, b, "shaft-motion") < 500:
+                raise RuntimeError("The light field does not follow the waves")
+            for name, camera, flags in (("air", above, waves),
+                                        ("calm", view, ("--water-waves", "0")),
+                                        ("night", view, (*waves, "--night")),
+                                        ("match", view, (*waves, "--underwater-ior", "1")),
+                                        ("clear", view, (*waves, "--water-scattering", "0")),
+                                        ("mask", view, (*waves, "--underwater-view", "tir")),
+                                        ("disabled", view, (*waves, "--underwater-view", "off")),
+                                        ("surface", pose("surface", .379, 85), waves)):
+                a = shot(name + "-on", *light, *flags, *on, view=camera)
+                b = shot(name + "-off", *light, *flags, *off, view=camera)
+                if delta(a, b, name):
+                    raise RuntimeError(f"Unexpected shafts in {name}")
+            temporal = (*light, *waves, *on, "--cloud-no-shadows", "--temporal-hiz", "--csm",
+                        "--tsr", "75", "--frames-in-flight")
+            a = shot("single", *temporal, "1", view=view)
+            b = shot("double", *temporal, "2", view=view)
+            if delta(a, b, "shaft-slots"):
+                raise RuntimeError("Underwater shafts depend on the frame slot")
+            for value in ("-.1", "3.1", "nan"):
+                render(exe, path, "Use 84 --water-shafts", options=("--water-shafts", value))
+            return
+
         if mode == "--water-particles":
             view = pose("suspended", .13, 5)
             still = (*flat, "--water-caustics", "0", "--cloud-no-shadows")
@@ -3431,7 +3475,7 @@ if __name__ == "__main__":
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
-                           ["--water-particles"]):
+                           ["--water-particles"], ["--water-shafts"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

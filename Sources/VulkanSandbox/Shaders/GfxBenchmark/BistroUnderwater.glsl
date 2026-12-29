@@ -3,7 +3,7 @@
 layout(push_constant) uniform AirCapture
 {
     mat4 projection;
-    vec4 matter; // Density and drift time.
+    vec4 matter; // Particle density, drift time, underwater shaft strength, reserved.
     vec4 depthParams;
     ivec4 mode;
 } air;
