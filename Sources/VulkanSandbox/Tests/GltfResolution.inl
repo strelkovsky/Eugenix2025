@@ -93,7 +93,7 @@ Result<> selectResolution()
         // Never read a dormant level's history. The full-size TSR history and the
         // previous node transforms still describe the immediately preceding frame.
         _scene.resetHistory();
-        _scene.waterTargets.valid = false;
+        _scene.waterTargets.invalidate();
         _reflections.resetHistory();
         _ao.resetHistory();
         _gi.resetHistory();

@@ -171,18 +171,27 @@ namespace Eugenix::Vulkan::Tutorial
             Texture *air{}, *airDepth{};
             Texture *depth{}, *scattered{}, *snapshot{}, *clouds{}, *planar{}, *planarDepth{}, *reprojected{};
         };
-        struct WaterTargets : WaterImages
+        struct CaptureStats
         {
-            uint32_t draws{};
-            bool gpu{}, feedback{}, reported{};
-            enum class Action { Off, Capture, Reuse, Outside, Occluded, Reproject };
-            Action action{};
-            uint32_t captures{}, reused{}, outside{}, occluded{}, reprojections{}, age{};
-            Texture* reflection() const { return action == Action::Reproject ? reprojected : planar; }
-            bool valid{}, query{}, hidden{};
-            std::array<bool, Swapchain::MAX_FRAMES_IN_FLIGHT> pending{};
+            uint32_t draws{}, captures{}, reused{}, age{};
+            bool gpu{}, feedback{}, reported{}, valid{};
             std::array<uint32_t, 3> levels{};
             uint64_t triangles{};
+        };
+        struct WaterTargets : WaterImages, CaptureStats
+        {
+            enum class Action { Off, Capture, Reuse, Outside, Occluded, Reproject };
+            Action action{};
+            uint32_t outside{}, occluded{}, reprojections{};
+            uint32_t bottomCaptures{}, bottomReused{};
+            mat4 bottomVP{1.f};
+            CaptureStats shore;
+            Action shoreAction{};
+            Push airView{};
+            Texture* reflection() const { return action == Action::Reproject ? reprojected : planar; }
+            bool query{}, hidden{};
+            std::array<bool, Swapchain::MAX_FRAMES_IN_FLIGHT> pending{};
+            void invalidate() { valid = shore.valid = false; }
         } waterTargets;
         Buffer *waterStream{}, *airStream{};
         std::array<Texture*, 2> groundMaps{};
@@ -513,7 +522,7 @@ namespace Eugenix::Vulkan::Tutorial
             DynamicUniformSlice constants{};
             uint32_t stride{}, count{};
             std::array<Slot, Swapchain::MAX_FRAMES_IN_FLIGHT> completed{};
-        } mirror;
+        } mirror, shore;
 
         // Shadow and camera lists, plus late lists and original candidates in temporal mode.
         // CPU-sorted transparent instances always follow the GPU slices.

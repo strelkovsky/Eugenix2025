@@ -794,7 +794,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        enum class ScenePass { Shadow, StaticShadow, Early, Camera, Opaque, Transparent, Reflection };
+        enum class ScenePass { Shadow, StaticShadow, Early, Camera, Opaque, Transparent, Reflection, Shore };
 
         static bool isShadow(ScenePass pass)
         {
@@ -1097,15 +1097,17 @@ namespace Eugenix::Vulkan::Tutorial
                 }
             }
 
-            // Build mirror commands before the opaque camera pass. The
-            // submerged interface needs this frame's exact depth projection.
+            // Both culling jobs consume the original candidates before the
+            // opaque pass. Only stable camera changes affect the cache keys.
             bool waterOptics = optics && !submerged;
             const bool planarWater = optics && instances->groundShading.planarWater && p.waterOptics.x > 0.f &&
                                      (!submerged || (p.waterLight.z > 0.f && p.waterLight.w == 0.f));
             if (instances)
             {
-                EX_TRY(scheduleMirror(app, *instances, p, submerged ? p.vp : view.stableVP, environment,
-                                      planarWater && composite));
+                EX_TRY(scheduleMirror(app, *instances, p, view.stableVP, environment, planarWater && composite));
+                const bool shore = p.waterLight.z > 0.f && p.waterLight.w == 0.f &&
+                                   instances->groundShading.planarWater && p.waterOptics.y > 0.f;
+                EX_TRY(scheduleShore(app, *instances, p, view.stableVP, environment, shore));
                 if (instances->waterTargets.action == MirrorAction::Outside)
                     waterOptics = false;
             }
@@ -1244,14 +1246,12 @@ namespace Eugenix::Vulkan::Tutorial
                     bindLighting();
                     EX_TRY(captureWater(app, *instances, lightingMap, environment, p, p.vp));
                 }
-                Push air{};
-                if (p.waterLight.z > 0.f && p.waterLight.w == 0.f && instances->groundShading.planarWater &&
-                    p.waterOptics.y > 0.f && waterInView(*instances, view.stableVP, app.color->extent))
+                if (instances->waterTargets.shoreAction == MirrorAction::Capture)
                 {
                     bindLighting();
-                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, &air));
+                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, true));
                 }
-                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p, air));
+                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p));
             }
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite

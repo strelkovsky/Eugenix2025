@@ -725,8 +725,8 @@ Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowM
                       SceneDrawStats& stats, ScenePass stage, uint32_t tile)
 {
     const bool depthOnly = isShadow(stage);
-    const bool reflected = stage == ScenePass::Reflection;
-    const auto& mirror = scene.mirror;
+    const bool reflected = stage == ScenePass::Reflection || stage == ScenePass::Shore;
+    const auto& mirror = stage == ScenePass::Shore ? scene.shore : scene.mirror;
     const bool late = scene.stats.temporal && !depthOnly && stage != ScenePass::Early;
     const VkDeviceSize view = depthOnly ? scene.stats.shadowView(tile, stage == ScenePass::StaticShadow)
                                         : reflected ? 0 : late ? 2 : 1;

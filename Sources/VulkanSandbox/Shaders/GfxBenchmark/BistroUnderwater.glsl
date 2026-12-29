@@ -98,24 +98,37 @@ vec3 bottomRadiance(vec3 surface, vec3 ray)
     vec4 hit;
     if (waterOptics.w > 0.0)
     {
-        // Approximate the perturbed lookup by rotating the virtual camera ray.
-        // Undo the wider frustum and X flip before reconstructing depth.
-        vec3 virtualEye = vec3(eye.x, 2.0 * terrainWater.x - eye.y, eye.z);
-        vec4 clip = vp * vec4(ray * vec3(1, -1, 1), 0);
-        if (clip.w <= .001)
+        // Work in the unmirrored capture camera. For a cached frame, estimate
+        // travel from its axial depth and project once more from today's eye.
+        // Never feed a warped result back into the capture.
+        vec4 direction = bottomVP * vec4(ray * vec3(1, -1, 1), 0);
+        if (direction.w <= .001)
             return deep;
-        vec2 ndc = clip.xy / clip.w;
-        vec2 st = .5 + .5 * vec2(-ndc.x, ndc.y) * waterOptics.w;
-        float edge = 1.0 - smoothstep(.46, .5, max(abs(st.x - .5), abs(st.y - .5)));
-        if (edge <= 0.0)
-            return deep;
-        ivec2 pixel = ivec2(st * textureSize(mirrorDepth, 0));
-        float z = texelFetch(mirrorDepth, pixel, 0).r;
-        if (z >= 1.0)
-            return deep;
-        vec3 receiver = worldPosition(.5 * ndc + .5, z);
-        receiver.y = 2.0 * terrainWater.x - receiver.y;
-        travel = max(distance(receiver, virtualEye) - distance(surface, eye), 0.0);
+        vec4 start = bottomVP * vec4(eye, 1);
+        vec4 clip = direction;
+        vec2 st;
+        float edge;
+        int corrections = air.mode.y;
+        for (int i = 0; i <= corrections; ++i)
+        {
+            if (clip.w <= .001)
+                return deep;
+            vec2 ndc = clip.xy / clip.w;
+            st = .5 + .5 * vec2(-ndc.x, ndc.y) * waterOptics.w;
+            edge = 1.0 - smoothstep(.46, .5, max(abs(st.x - .5), abs(st.y - .5)));
+            if (edge <= 0.0)
+                return deep;
+            ivec2 pixel = ivec2(st * textureSize(mirrorDepth, 0));
+            float z = texelFetch(mirrorDepth, pixel, 0).r;
+            if (z >= 1.0)
+                return deep;
+            // Both projections use the same near/far planes. Jitter only
+            // affects X and Y, not the conversion from depth to camera W.
+            float depth = 1.0 / max((inverseVP * vec4(0, 0, z, 1)).w, 1e-7);
+            travel = (depth - start.w) / direction.w;
+            clip = start + travel * direction;
+        }
+        travel = max(travel - distance(surface, eye), 0.0);
         hit = textureLod(lakeMirror, st, 0.0);
         hit.a *= edge;
     }

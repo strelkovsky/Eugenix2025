@@ -530,6 +530,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& t = _scene.waterTargets;
                 std::printf("glTF reflection updates | captures %u | reused %u | outside %u | occluded %u | reprojected %u\n",
                             t.captures, t.reused, t.outside, t.occluded, t.reprojections);
+                std::printf("glTF underwater captures | bottom %u | reused %u | shore %u | reused %u\n",
+                            t.bottomCaptures, t.bottomReused, t.shore.captures, t.shore.reused);
                 vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
                 _scene.waterQueries = VK_NULL_HANDLE;
             }
@@ -562,7 +564,7 @@ namespace Eugenix::Vulkan::Tutorial
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats&) override
         {
             _meter.reset();
-            _scene.waterTargets.valid = false;
+            _scene.waterTargets.invalidate();
             if (changed.contains("BistroGrade.comp"))
                 _grade.dirty = true;
             if (changed.contains("BistroEnvironment.comp") || changed.contains("BistroPanorama.comp") ||
@@ -1634,7 +1636,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("Critical angle %.2f deg", glm::degrees(std::asin(1.f / shading.underwaterIOR)));
                         ImGui::Checkbox("Planar water reflections", &shading.planarWater);
                         const auto& targets = _scene.waterTargets;
-                        if (shading.planarWater && shading.waterOptics.x > 0.f)
+                        if (shading.planarWater && (shading.waterOptics.x > 0.f || shading.waterOptics.y > 0.f))
                         {
                             ImGui::Checkbox("Adaptive reflection updates", &shading.adaptiveWater);
                             if (shading.adaptiveWater)
@@ -1644,7 +1646,7 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::SliderInt("Mirror reprojection frames", &shading.reflectionReprojection, 0, 3,
                                                  "%d", ImGuiSliderFlags_AlwaysClamp);
                             }
-                            ImGui::Checkbox("GPU planar reflections", &shading.gpuWater);
+                            ImGui::Checkbox("GPU water captures", &shading.gpuWater);
                             if (shading.gpuWater)
                                 ImGui::SliderFloat("Reflection LOD pixels", &shading.reflectionPixels, 0.f, 64.f,
                                                    "%.2f", ImGuiSliderFlags_AlwaysClamp);
@@ -1665,6 +1667,19 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::Text("Mirror LOD %u / %u / %u   Triangles %llu", targets.levels[0],
                                             targets.levels[1], targets.levels[2],
                                             static_cast<unsigned long long>(targets.triangles));
+                            if (targets.bottomCaptures || targets.shore.captures)
+                            {
+                                const auto& shore = targets.shore;
+                                ImGui::Text("Lake bed   Updates %u   Reused %u", targets.bottomCaptures, targets.bottomReused);
+                                ImGui::Text("Shore   Updates %u   Reused %u   Age %u", shore.captures, shore.reused, shore.age);
+                                if (targets.shoreAction == Action::Capture || targets.shoreAction == Action::Reuse)
+                                    ImGui::Text("Shore %s   %s   Draws %u", shore.gpu ? "GPU" : "CPU",
+                                                targets.shoreAction == Action::Capture ? "Updated" : "Cached", shore.draws);
+                                if (shore.gpu && shore.feedback)
+                                    ImGui::Text("Shore LOD %u / %u / %u   Triangles %llu", shore.levels[0],
+                                                shore.levels[1], shore.levels[2],
+                                                static_cast<unsigned long long>(shore.triangles));
+                            }
                         }
                         ImGui::SliderFloat("Water reflections", &shading.waterOptics.x, 0.f, 1.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);

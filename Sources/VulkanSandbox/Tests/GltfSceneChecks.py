@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None):
+           reflection_counts=None, updates=None, underwater=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -249,6 +249,20 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if updates[0] == 0 and "glTF planar water |" in log:
                 raise RuntimeError(f"Allocated a skipped mirror ({variant})")
             print(variant, match.group(), flush=True)
+        if underwater is not None:
+            match = re.search(r"glTF underwater captures \| bottom (\d+) \| reused (\d+) "
+                              r"\| shore (\d+) \| reused (\d+)", log)
+            if not match:
+                raise RuntimeError(f"Missing underwater counters ({variant}): {log[-1500:]}")
+            underwater.extend(map(int, match.groups()))
+            print(variant, match.group(), flush=True)
+            gpu = "glTF culling | GPU indirect" in log and "--water-reflection-cpu" not in options
+            if underwater[2]:
+                path_kind = "GPU" if gpu else "CPU"
+                if not re.search(r"glTF air capture \| .+ \| " + path_kind, log):
+                    raise RuntimeError(f"Unexpected shore path ({variant}): {log[-1500:]}")
+                if gpu and underwater[2] > 2 and "glTF shore LOD |" not in log:
+                    raise RuntimeError(f"Missing GPU shore feedback ({variant})")
         if reflection_counts is not None and "GPU supported 1" in log:
             if "glTF culling | GPU indirect" not in log:
                 raise RuntimeError(f"Unexpected fallback to CPU culling ({variant})")
@@ -1522,7 +1536,8 @@ def check_water(exe, folder, mode):
     static, travel = forest_cameras(folder)
     height = terrain_image(folder, "banks", 3, 3, [0, 32, 96, 55, 221, 80, 23, 200, 99])
 
-    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None, frame=27):
+    def shot(name, *args, view=static, plants=False, expected=(), trees=12, counts=None, updates=None, frame=27,
+             underwater=None):
         extra = ("--grass-density", "5") if plants else ()
         forest = int(trees > 0)
         if mode == "--water-optics":
@@ -1531,12 +1546,59 @@ def check_water(exe, folder, mode):
                       instances=580 + 112 * forest + 9 * trees + 117 * plants,
                       materials=3 + 2 * forest + 3 * plants, frame=frame, variant="-" + name,
                       ssr_cuts=5 if view == travel else 1, expected=("glTF water |", *expected),
-                      reflection_counts=counts, updates=updates,
+                      reflection_counts=counts, updates=updates, underwater=underwater,
                       options=("--camera-play", view, "--fps", "60", "--tree-count", str(trees),
                                "--bush-count", "12" if plants else "0", *extra, *args))
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if mode == "--underwater-captures":
+        fixed = folder / "fixed.cam"
+        fixed.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 38 0 1\n2 -.28 .13 1.15 -83 38 0 0\n")
+        pan = folder / "pan.cam"
+        pan.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 38 0 1\n1 -.18 .11 1.05 -89 44 0 0\n")
+        jump = folder / "jump.cam"
+        jump.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 38 0 1\n1 2.4 .13 1.15 -83 38 0 0\n")
+        base = ("--terrain-height", "0", "--water-level", ".25", "--cloud-no-shadows")
+        full = ("--water-reflection-updates", "always")
+        calm = ("--water-waves", "0", "--reflection-lod-pixels", "0")
+
+        def measured(name, *args, view=fixed, plants=False):
+            counts = []
+            image = shot(name, *base, *args, view=view, plants=plants, underwater=counts)
+            return image, counts
+
+        ref, every = measured("every", *calm, *full)
+        cached, once = measured("once", *calm)
+        if every != [29, 0, 29, 0] or once != [1, 28, 1, 28] or delta(ref, cached, "stable"):
+            raise RuntimeError("Static underwater captures did not reproduce the reference")
+        cpu, direct = measured("cpu", *calm, "--water-reflection-cpu")
+        if direct != once or delta(cpu, cached, "cpu"):
+            raise RuntimeError("CPU and GPU lake captures disagree at LOD0")
+        _, waves = measured("waves", "--reflection-interval", "3")
+        if waves != [10, 19, 1, 28]:
+            raise RuntimeError(f"Caustics should only invalidate the bottom: {waves}")
+        _, shore = measured("shore", "--water-reflections", "0")
+        _, bed = measured("bed", *calm, "--water-refraction", "0")
+        if shore != [0, 0, 1, 28] or bed != [1, 28, 0, 0]:
+            raise RuntimeError("Disabled underwater captures were submitted")
+        for key, value in (("--water-reflection-mode", "screen"), ("--underwater-view", "tir")):
+            _, skipped = measured(value, key, value)
+            if any(skipped):
+                raise RuntimeError(f"Unnecessary planar capture in {value}")
+        _, fast = measured("fast", *calm, view=jump)
+        if fast != every:
+            raise RuntimeError("Reused stale underwater depth after a large translation")
+        moving = ("--temporal-hiz", "--tsr", "75", "--csm", "--wind", "--frames-in-flight")
+        a, single = measured("single", *moving, "1", view=pan, plants=True)
+        b, double = measured("double", *moving, "2", view=pan, plants=True)
+        if not single[1] or not single[3] or single != double or delta(a, b, "slots"):
+            raise RuntimeError("Adaptive underwater captures depend on the frame slot")
+        _, ordinary = measured("ordinary", "--no-bindless", *full, view=pan)
+        if ordinary != every:
+            raise RuntimeError("Non-bindless underwater captures missing")
+        return
 
     if mode == "--underwater":
         def pose(name, height, pitch):
@@ -3228,7 +3290,7 @@ if __name__ == "__main__":
         folder = Path(tmp)
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
-                           ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"]):
+                           ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"], ["--underwater-captures"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

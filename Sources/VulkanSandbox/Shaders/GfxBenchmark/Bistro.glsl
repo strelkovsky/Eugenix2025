@@ -50,6 +50,9 @@ layout(std140, binding = 0) uniform Frame
     vec4 waterLight;     // Caustic gain, density, submerged IOR (zero disables), TIR mask.
 #ifdef WATER_OPTICS
     vec4 waterOptics; // Reflection, refraction, cloud layer enabled, planar projection scale (0 = screen).
+#ifdef UNDERWATER
+    mat4 bottomVP;    // Actual raster camera (including jitter) of the last lake bed capture.
+#endif
 #endif
 #endif
 };
