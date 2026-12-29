@@ -419,6 +419,7 @@ int main(int argc, char** argv)
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" || key == "--forest" ||
             key == "--biomes" || key == "--biome-view" || key == "--water" || key == "--water-reflection-cpu" ||
+            key == "--buoyancy" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -473,9 +474,10 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
-            if (key == "--water" || key == "--water-reflection-cpu")
+            if (key == "--water" || key == "--water-reflection-cpu" || key == "--buoyancy")
             {
                 TestRunner::viewer.enableWater();
+                TestRunner::viewer.buoyancy.enabled |= key == "--buoyancy";
                 if (key == "--water-reflection-cpu")
                     TestRunner::viewer.terrain->shading.gpuWater = false;
             }
@@ -712,6 +714,25 @@ int main(int argc, char** argv)
             auto& viewer = TestRunner::viewer;
             viewer.enableWater();
             viewer.terrain->shading.planarWater = value == "planar";
+            continue;
+        }
+        if (key == "--boat-draft" || key == "--wave-response")
+        {
+            const bool draft = key == "--boat-draft";
+            const float low = draft ? .05f : 0.f;
+            const float high = draft ? .9f : 3.f;
+            float number{};
+            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                !(number >= low && number <= high))
+            {
+                std::cerr << "Use 84 " << key << " " << low << ".." << high << ".\n";
+                return 2;
+            }
+            auto& viewer = TestRunner::viewer;
+            viewer.enableWater();
+            viewer.buoyancy.enabled = true;
+            (draft ? viewer.buoyancy.draft : viewer.buoyancy.response) = number;
             continue;
         }
         if (key == "--water-impact")

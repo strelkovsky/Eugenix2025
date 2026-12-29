@@ -177,6 +177,15 @@ namespace Eugenix::Vulkan::Tutorial
             // Only the imported subject participates. Streamed terrain and
             // vegetation pages can move in the graph without touching water.
             std::vector<Contact> objects;
+
+            // When buoyancy is active, only one primitive per body reports
+            // water contact, using the combined bounds and unrocked course.
+            struct Hull
+            {
+                Math::BoundingBox box;
+                vec2 course;
+            };
+            std::vector<std::optional<Hull>> hulls;
             struct Wake
             {
                 size_t object{};
@@ -273,6 +282,30 @@ namespace Eugenix::Vulkan::Tutorial
             Buffer* planes{};
         };
         std::vector<GroundPage> pages;
+
+        // Buoyancy runs after streaming and before graph.update(). Read the
+        // latest local edits without consuming dirty flags or revising nodes.
+        mat4 pendingWorld(size_t id) const
+        {
+            mat4 world = graph[id].local;
+            for (auto parent = graph[id].parent; parent; parent = graph[*parent].parent)
+                world = graph[*parent].local * world;
+            return world;
+        }
+
+        std::optional<float> lakeBed(vec2 xz) const
+        {
+            for (const auto& page : pages)
+            {
+                const auto& node = graph[page.node];
+                const vec3 origin(node.dirty ? pendingWorld(page.node)[3] : node.world[3]);
+                const vec2 local = xz - vec2(origin.x, origin.z);
+                if (page.field && glm::all(glm::lessThanEqual(abs(local), vec2(HeightField::extent))))
+                    return origin.y + page.field->sample(local).x;
+            }
+            return std::nullopt;
+        }
+
         size_t firstPageVertex{}, pageVertices{};
         uint32_t groundMesh = UINT32_MAX;
         bool isGround(uint32_t index) const

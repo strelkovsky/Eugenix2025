@@ -1,17 +1,32 @@
 // Share the warped wave fronts between the surface normal and the
 // approximate ray footprint on submerged receivers.
-const vec2 waveDirection[4] = vec2[](vec2(12, 5), vec2(-9, 17), vec2(41, -21), vec2(30, 52));
-const vec2 waveSlope[4] = vec2[](vec2(.023, .012), vec2(-.014, .022), vec2(.024, -.015), vec2(.015, .025));
+// Also included by Buoyancy.h. CPU probes follow the same warped
+// wave fronts and relative amplitudes as the camera waterline.
+#ifdef LAKE_CPU
+#define LAKE_FN inline
+#else
+#define LAKE_FN
+#endif
+const mat4x2 waveDirection = mat4x2(vec2(12, 5), vec2(-9, 17), vec2(41, -21), vec2(30, 52));
 
-vec4 lakePhases(vec2 p, float t, uint seed)
+LAKE_FN vec4 lakePhases(vec2 p, float t, uint seed)
 {
-    float warp = biomeNoise(p * 2.4 + vec2(.25, -.17) * t, seed);
-    float ripple = biomeNoise(p * 8.7 + vec2(-.37, .42) * t, seed + 17u);
-    return vec4(dot(p, waveDirection[0]) + t * 1.5 + 6.0 * warp,
-                dot(p, waveDirection[1]) - t * 1.9 - 5.0 * warp,
-                dot(p, waveDirection[2]) + t * 3.1 + 4.0 * ripple,
-                dot(p, waveDirection[3]) - t * 3.7 - 5.0 * ripple);
+    float warp = biomeNoise(p * 2.4f + vec2(.25f, -.17f) * t, seed);
+    float ripple = biomeNoise(p * 8.7f + vec2(-.37f, .42f) * t, seed + 17u);
+    return vec4(dot(p, waveDirection[0]) + t * 1.5f + 6.f * warp,
+                dot(p, waveDirection[1]) - t * 1.9f - 5.f * warp,
+                dot(p, waveDirection[2]) + t * 3.1f + 4.f * ripple,
+                dot(p, waveDirection[3]) - t * 3.7f - 5.f * ripple);
 }
+
+LAKE_FN float lakeElevation(vec2 p, float t, uint seed)
+{
+    return dot(cos(lakePhases(p, t, seed)), vec4(.024f, .018f, .008f, .005f));
+}
+#undef LAKE_FN
+
+#ifndef LAKE_CPU
+const vec2 waveSlope[4] = vec2[](vec2(.023, .012), vec2(-.014, .022), vec2(.024, -.015), vec2(.015, .025));
 
 vec2 lakeSlope(vec2 p, float t, uint seed, float detail)
 {
@@ -138,8 +153,7 @@ vec3 boatSlope(vec2 p, float detail)
 float lakePortDistance(vec3 ray, float radius)
 {
     vec2 p = eye.xz + radius * ray.xz;
-    vec4 phase = lakePhases(p, terrainWater.w, uint(terrainClimate.x));
-    float wave = dot(cos(phase), vec4(.024, .018, .008, .005));
+    float wave = lakeElevation(p, terrainWater.w, uint(terrainClimate.x));
     return (terrainWater.x - eye.y) / radius - .82 * ray.y + terrainWater.z * wave;
 }
 
@@ -158,3 +172,4 @@ float lakeFocus(vec4 curvature, float spread)
     float area = determinant(mat2(1.0) - spread * gradient);
     return inversesqrt(area * area + .045);
 }
+#endif

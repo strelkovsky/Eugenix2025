@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None, underwater=None, resolution=None):
+           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -136,7 +136,12 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
         if not process.returncode or error not in log:
             raise RuntimeError(log[-2000:])
     else:
-        scene = f"{meshes} meshes | {instances} instances | {materials or meshes} materials | 1 images"
+        scene = f"{meshes} meshes | {instances} instances | {materials or meshes} materials | {images} images"
+        if buoyancy is not None:
+            result = re.search(r"peak heave ([\d.]+) \| tilt ([\d.]+) deg", log)
+            if not result:
+                raise RuntimeError(f"Missing buoyancy telemetry ({variant}): {log[-1500:]}")
+            buoyancy.append(tuple(map(float, result.groups())))
         if commands:
             if "GPU supported 1" in log:
                 expected += (f"glTF culling | GPU indirect | commands per view {commands} |",)
@@ -308,7 +313,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-particles", "--water-particle-speed", "--water-shafts",
                                                   "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds",
                                                   "--water-impact", "--water-ripples", "--water-splashes",
-                                                  "--boat-wakes", "--bow-waves", "--wake-foam"))
+                                                  "--boat-wakes", "--bow-waves", "--wake-foam", "--buoyancy",
+                                                  "--boat-draft", "--wave-response"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1571,6 +1577,57 @@ def check_water(exe, folder, mode):
 
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
+
+    if mode == "--buoyancy":
+        from GltfBoats import CAMERA, fleet
+
+        boats = folder / "boats.glb"
+        boats.write_bytes(fleet())
+        route = folder / "boats.cam"
+        route.write_text(CAMERA)
+        still = "glTF boat wakes | active 0 | samples 0"
+        afloat = "glTF buoyancy | bodies 2 | afloat 2 | grounded 0"
+        flat = "peak heave 0.000000 | tilt 0.0000 deg"
+
+        def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None):
+            return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=frame,
+                          variant="-" + tag, expected=expected, buoyancy=values,
+                          options=("--camera-play", route, "--fps", "60", "--terrain-height", "0",
+                                   "--tree-count", "0", "--bush-count", "0", "--water-level", level,
+                                   "--water-waves", waves, *args))
+
+        calm = float_shot("calm", "--buoyancy", expected=(afloat, still, flat))
+        deeper = float_shot("deep", "--boat-draft", ".45", expected=(afloat, flat))
+        if delta(calm, deeper, "draft") < 1000:
+            raise RuntimeError("The waterline did not move with draft")
+        dry = float_shot("dry", level="-.1")
+        land = float_shot("land", "--buoyancy", level="-.1", expected=("afloat 0 | grounded 0",))
+        if delta(dry, land, "land"):
+            raise RuntimeError("Buoyancy changed a dry mesh")
+        float_shot("bottom", "--buoyancy", level=".01", waves="1.5", expected=("afloat 0 | grounded 2", flat))
+
+        locked = float_shot("locked", "--wave-response", "0", waves="1.6", expected=(afloat, flat))
+        readings = []
+        rocking = float_shot("rock", "--buoyancy", waves="1.6", values=readings,
+                             expected=(afloat, still, "crossings 0 | wake 0"))
+        heave, tilt = readings[0]
+        if not (.0001 < heave < .04 and .1 < tilt < 18) or delta(locked, rocking, "rock") < 1000:
+            raise RuntimeError(f"Unexpected motion on waves: {readings}")
+        ripple = []
+        float_shot("impact", "--buoyancy", "--water-impact", ".27,0", values=ripple, expected=(afloat, still))
+        if ripple[0][1] <= .01:
+            raise RuntimeError("A local impulse failed to rock the moored hull")
+
+        moving = ("--buoyancy", "--spin", "--tsr", "75", "--temporal-hiz", "--shadow-split", "--frames-in-flight")
+        pair = (afloat, "glTF boat wakes | active 2")
+        a = float_shot("one", *moving, "1", waves="1", expected=pair)
+        b = float_shot("two", *moving, "2", waves="1", expected=pair)
+        if delta(a, b, "slots"):
+            raise RuntimeError("Buoyancy depends on frame slot")
+        for key, value in (("--boat-draft", ".01"), ("--boat-draft", "1"), ("--wave-response", "nan"),
+                           ("--wave-response", "3.1")):
+            render(exe, boats, "Use 84 " + key, options=(key, value))
+        return
 
     if mode in ("--underwater-captures", "--water-pacing", "--water-resolution"):
         fixed = folder / "fixed.cam"
@@ -3684,7 +3741,7 @@ if __name__ == "__main__":
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
                            ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
-                           ["--water-impacts"], ["--boat-wakes"]):
+                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

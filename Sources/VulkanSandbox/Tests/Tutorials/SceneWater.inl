@@ -2,14 +2,8 @@
 // has no resident collision data and must not accept screen-space clicks.
 static bool lakeAt(const InstancedScene& scene, vec2 xz, float level)
 {
-    for (const auto& page : scene.pages)
-    {
-        const auto origin = scene.graph[page.node].world[3];
-        const vec2 local = xz - vec2(origin.x, origin.z);
-        if (page.field && glm::all(glm::lessThanEqual(abs(local), vec2(HeightField::extent))))
-            return origin.y + page.field->sample(local).x < level;
-    }
-    return false;
+    const auto bed = scene.lakeBed(xz);
+    return bed && *bed < level;
 }
 
 // The head follows the stern every frame. The remaining samples are
@@ -188,15 +182,21 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
     {
         const auto& object = scene.objects[i];
         const auto& node = scene.graph[object.node];
-        if (!node.worldVisible)
+        const bool grouped = !water.hulls.empty();
+        if (!node.worldVisible || (grouped && !water.hulls[i]))
         {
             water.objects[i].valid = false;
             continue;
         }
-        const auto& box = scene.ranges[object.mesh].bounds;
-        const vec3 center = vec3(node.world * vec4(box.center, 1.f));
-        const float half = Math::Frustum::ProjectedRadius(box, vec3(transpose(node.world)[1]));
         auto& track = water.objects[i];
+        const auto& box = grouped ? water.hulls[i]->box : scene.ranges[object.mesh].bounds;
+        vec3 center = vec3(node.world * vec4(box.center, 1.f));
+        if (grouped)
+        {
+            center.x = water.hulls[i]->course.x;
+            center.z = water.hulls[i]->course.y;
+        }
+        const float half = Math::Frustum::ProjectedRadius(box, vec3(transpose(node.world)[1]));
         if (boats && track.valid && dt > 0.f && std::abs(center.y - level) <= half &&
             std::abs(track.previous.y - level) <= track.halfHeight)
         {
