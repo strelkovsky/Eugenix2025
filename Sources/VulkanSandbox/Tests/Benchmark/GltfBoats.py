@@ -68,7 +68,7 @@ def boat(paint):
     return triangles
 
 
-def fleet():
+def fleet(*, head_on=False):
     data = bytearray()
     views, accessors, meshes = [], [], []
     for paint in (0, 1):
@@ -86,6 +86,9 @@ def fleet():
 
     # Rotating the common parent moves the two hulls on opposite sides of the lake.
     nodes = [dict(mesh=0, translation=[.81, 0, 0]), dict(mesh=1, translation=[-.81, 0, 0], rotation=[0, 1, 0, 0])]
+    if head_on:
+        for node in nodes:
+            node["translation"] = [0, 0, node["translation"][0]]
     materials = [dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*rgb, 1],
                       roughnessFactor=.28, metallicFactor=.15)) for rgb in COLOURS]
     gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=[0, 1])], nodes=nodes, meshes=meshes,
@@ -99,7 +102,9 @@ def fleet():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
-    folder = parser.parse_args().folder
+    parser.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")
+    args = parser.parse_args()
+    folder = args.folder
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / "LakeTenders.glb").write_bytes(fleet())
+    (folder / "LakeTenders.glb").write_bytes(fleet(head_on=args.head_on))
     (folder / "LakeTenders.cam").write_text(CAMERA, encoding="ascii")

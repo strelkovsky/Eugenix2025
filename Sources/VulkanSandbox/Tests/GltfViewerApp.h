@@ -567,6 +567,19 @@ namespace Eugenix::Vulkan::Tutorial
                                 offset.x, offset.y, speed.x, speed.y);
                 }
                 const auto& helm = _buoyancy.settings;
+                if (helm.enabled && helm.collisions)
+                {
+                    std::printf("glTF collisions | impacts %u | splashes %u | peak closing %.6f\n",
+                                _buoyancy.impacts, hits.collisionSplashes, _buoyancy.peakClosing);
+                    if (_buoyancy.bodies.size() >= 2)
+                    {
+                        const auto& second = _buoyancy.bodies[1];
+                        const auto contact = Hulls::intersect(_buoyancy.bodies[0].footprint(), second.footprint());
+                        std::printf("glTF second hull | drift %.6f %.6f | speed %.6f %.6f | turn %.6f | overlap %.6f\n",
+                                    second.offset.x, second.offset.y, second.speed.x, second.speed.y,
+                                    glm::degrees(second.heading), contact ? contact->depth : 0.f);
+                    }
+                }
                 if (helm.enabled && helm.steering && size_t(helm.boat) < _buoyancy.bodies.size())
                 {
                     const auto& boat = _buoyancy.bodies[helm.boat];
@@ -1752,6 +1765,14 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::SliderFloat("Water drag", &motion.drag, .1f, 12.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                 ImGui::TextDisabled("Afloat %u   Grounded %u   At bank %u", _buoyancy.afloat,
                                                     _buoyancy.grounded, _buoyancy.atBank);
+                                ImGui::Checkbox("Hull collisions", &motion.collisions);
+                                if (motion.collisions)
+                                {
+                                    ImGui::SliderFloat("Restitution", &motion.restitution, 0.f, 1.f, "%.2f",
+                                                       ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::TextDisabled("Impacts %u   Splashes %u   Peak closing speed %.3f",
+                                                        _buoyancy.impacts, hits.collisionSplashes, _buoyancy.peakClosing);
+                                }
                                 ImGui::Checkbox("Boat steering", &motion.steering);
                                 if (motion.steering)
                                 {

@@ -419,7 +419,7 @@ int main(int argc, char** argv)
             key == "--terrain" || key == "--terrain-lod-view" || key == "--terrain-stream" || key == "--terrain-horizon" ||
             key == "--grove" || key == "--impostors" || key == "--forest" ||
             key == "--biomes" || key == "--biome-view" || key == "--water" || key == "--water-reflection-cpu" ||
-            key == "--buoyancy" ||
+            key == "--buoyancy" || key == "--boat-collisions" ||
             key == "--grass" || key == "--foliage" || key == "--wind" ||
             key == "--rain" || key == "--wet" || key == "--open-roof" || key == "--droplets" ||
             key == "--ssgi" || key == "--ssgi-view" || key == "--ssgi-spatial" ||
@@ -474,10 +474,13 @@ int main(int argc, char** argv)
                         viewer.lodPixels = 2.f;
                 }
             }
-            if (key == "--water" || key == "--water-reflection-cpu" || key == "--buoyancy")
+            if (key == "--water" || key == "--water-reflection-cpu" ||
+                key == "--buoyancy" || key == "--boat-collisions")
             {
                 TestRunner::viewer.enableWater();
-                TestRunner::viewer.buoyancy.enabled |= key == "--buoyancy";
+                auto& motion = TestRunner::viewer.buoyancy;
+                motion.enabled |= key == "--buoyancy" || key == "--boat-collisions";
+                motion.collisions |= key == "--boat-collisions";
                 if (key == "--water-reflection-cpu")
                     TestRunner::viewer.terrain->shading.gpuWater = false;
             }
@@ -733,6 +736,7 @@ int main(int argc, char** argv)
                 {"--boat-throttle", motion.throttle, -1.f, 1.f, true},
                 {"--boat-rudder", motion.rudder, -1.f, 1.f, true},
                 {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
+                {"--boat-restitution", motion.restitution, 0.f, 1.f, false},
             };
             const auto found = std::find_if(std::begin(controls), std::end(controls),
                                             [&](const Control& entry) { return entry.name == key; });
@@ -750,6 +754,7 @@ int main(int argc, char** argv)
                 viewer.enableWater();
                 motion.enabled = true;
                 motion.steering |= control.steering;
+                motion.collisions |= key == "--boat-restitution";
                 control.setting = number;
                 continue;
             }

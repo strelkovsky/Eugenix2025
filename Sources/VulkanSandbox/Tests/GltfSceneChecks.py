@@ -89,7 +89,8 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None, helm=None):
+           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None,
+           collisions=None, helm=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -142,6 +143,13 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if not result:
                 raise RuntimeError(f"Missing drift telemetry ({variant}): {log[-1500:]}")
             drift.append(tuple(map(float, result.groups())))
+        if collisions is not None:
+            response = re.search(r"impacts (\d+) \| splashes (\d+) \| peak closing ([\d.]+)", log)
+            hull = re.search(r"second hull \| drift ([-\d.]+) ([-\d.]+) \| speed ([-\d.]+) ([-\d.]+) "
+                             r"\| turn ([-\d.]+) \| overlap ([\d.]+)", log)
+            if not response or not hull:
+                raise RuntimeError(f"Missing collision telemetry ({variant}): {log[-1500:]}")
+            collisions.append(tuple(map(float, response.groups() + hull.groups())))
         if helm is not None:
             result = re.search(r"glTF helm \| boat 1 \| turn ([-\d.]+) deg \| yaw ([-\d.]+) deg/s", log)
             if not result:
@@ -325,7 +333,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-impact", "--water-ripples", "--water-splashes",
                                                   "--boat-wakes", "--bow-waves", "--wake-foam", "--buoyancy",
                                                   "--boat-draft", "--wave-response", "--water-current", "--water-drag",
-                                                  "--boat-throttle", "--boat-rudder", "--boat-side-drag"))
+                                                  "--boat-throttle", "--boat-rudder", "--boat-side-drag",
+                                                  "--boat-collisions", "--boat-restitution"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1589,7 +1598,7 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode in ("--buoyancy", "--water-current", "--boat-steering"):
+    if mode in ("--buoyancy", "--water-current", "--boat-steering", "--boat-collisions"):
         from GltfBoats import CAMERA, fleet
 
         boats = folder / "boats.glb"
@@ -1601,12 +1610,78 @@ def check_water(exe, folder, mode):
         flat = "peak heave 0.000000 | tilt 0.0000 deg"
 
         def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None,
-                       rate=60, drift=None, height="0", helm=None):
+                       rate=60, drift=None, height="0", helm=None, collisions=None):
             return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=frame,
-                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift, helm=helm,
+                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift, helm=helm, collisions=collisions,
                           options=("--camera-play", route, "--fps", str(rate), "--terrain-height", height,
                                    "--tree-count", "0", "--bush-count", "0", "--water-level", level,
                                    "--water-waves", waves, *args))
+
+        if mode == "--boat-collisions":
+            def collision(tag, *args, rate=60, seconds=1, **kwargs):
+                first, results = [], []
+                shot = float_shot(tag, *args, drift=first, collisions=results, rate=rate,
+                                  frame=round(seconds * rate) - 2, **kwargs)
+                print(tag, first[0], results[0], flush=True)
+                if results[0][-1] > .00001:
+                    raise RuntimeError(f"Intersecting hulls after {tag}")
+                return shot, first[0], results[0]
+
+            flag = "--boat-collisions"
+            ahead = ("--boat-throttle", ".8")
+            untouched = float_shot("free", "--buoyancy", *ahead, frame=58)
+            on, _, quiet = collision("separate", flag, *ahead)
+            if any(quiet) or delta(untouched, on, "separate"):
+                raise RuntimeError("Separated hulls interacted")
+
+            boats.write_bytes(fleet(head_on=True))
+            # The two boats have equal mass and longitudinal resistance.
+            # Internal impulses must cancel in their total velocity.
+            def straight(tag, bounce, rate=60, **kwargs):
+                _, first, result = collision(tag, *ahead, "--boat-restitution", str(bounce), rate=rate, **kwargs)
+                impacts, splashes, closing, x, z, vx, vz, turn, overlap = result
+                if not (impacts == splashes == 1 and closing > .1 and z < 0 and vz < 0):
+                    raise RuntimeError("Expected an impact, splash and forward momentum transfer")
+                reference = -.4 * (1 - math.exp(-1.8))
+                if max(abs(x), abs(vx), abs(turn), abs(first[3] + vz - reference)) > .0001:
+                    raise RuntimeError("Centred impact added spin or lost momentum")
+                return vz, first + result
+
+            soft_speed, _ = straight("soft", 0)
+            hard_speed, hard = straight("elastic", 1)
+            if not hard_speed < soft_speed:
+                raise RuntimeError("Restitution did not affect the struck boat")
+            for rate in (30, 120):
+                _, other = straight(f"elastic-{rate}", 1, rate)
+                if max(abs(a - b) for a, b in zip(hard, other)) > .0001:
+                    raise RuntimeError("Impact response depends on frame rate")
+            _, _, muted = collision("silent", flag, *ahead, "--water-splashes", "0", "--water-ripples", "0")
+            if muted[0] < 1 or muted[1] != 0:
+                raise RuntimeError("Disabling water effects changed contact handling")
+            _, first, grounded = collision("grounded", flag, *ahead, level=".01")
+            if any(first + grounded):
+                raise RuntimeError("Grounded boats moved")
+
+            bank = terrain_image(folder, "bank", 2, 2, [255, 255, 0, 0])
+            _, first, pinned = collision("bank", flag, *ahead, "--heightmap", bank, height="1",
+                                         expected=("afloat 1 | grounded 1",))
+            if pinned[0] != 1 or any(pinned[3:]) or first[3] <= 0:
+                raise RuntimeError("The approaching boat must rebound without pushing the stranded hull ashore")
+
+            # The stage 80 port turn used to cut through the second boat.
+            boats.write_bytes(fleet())
+            port = (flag, "--boat-throttle", ".85", "--boat-rudder", "-.96", "--boat-side-drag", "8",
+                    "--water-current", ".03,.04", "--water-drag", "1.65")
+            _, _, glancing = collision("port", *port, seconds=3)
+            if not (glancing[0] > 0 and abs(glancing[7]) > .1):
+                raise RuntimeError("Off-centre strike produced no angular response")
+            temporal = (*port, "--tsr", "75", "--temporal-hiz", "--frames-in-flight")
+            if delta(float_shot("one", *temporal, "1", frame=175, waves="1"),
+                     float_shot("two", *temporal, "2", frame=175, waves="1"), "slots"):
+                raise RuntimeError("Collisions depend on frame slot")
+            for value in ("-.01", "1.1", "nan"):
+                render(exe, boats, "Use 84 --boat-restitution", options=("--boat-restitution", value))
+            return
 
         if mode == "--boat-steering":
             def pilot(tag, throttle, rudder, *args, rate=60, **kwargs):
@@ -3854,7 +3929,8 @@ if __name__ == "__main__":
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
                            ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
-                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"]):
+                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
+                           ["--boat-collisions"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

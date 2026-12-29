@@ -144,6 +144,10 @@ static void updateWaterImpacts(InstancedScene& scene, Params& p, float dt, bool 
         ++counter;
     };
 
+    for (uint32_t i = 0; i < water.collisionCount; ++i)
+        emit(vec2(water.collisions[i]), water.collisions[i].z, water.collisionSplashes);
+    water.collisionCount = 0;
+
     // Sweep the vertical interval of each transformed mesh, including a
     // complete crossing between frames. Distance-based spacing keeps a
     // slow horizontal wake independent of frame rate.

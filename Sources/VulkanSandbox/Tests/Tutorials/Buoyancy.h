@@ -1,5 +1,6 @@
 #pragma once
 
+#include "HullCollision.h"
 #include "InstancedScene.h"
 #include "Terrain.h"
 
@@ -28,6 +29,8 @@ namespace Eugenix::Vulkan::Tutorial
             int boat{};
             float throttle{}, rudder{}; // Signed control inputs, positive rudder turns right.
             float sideDrag = 7.f;
+            bool collisions{};
+            float restitution = .35f;
         } settings;
 
         vec2 keyboard{}; // Temporary override of the latched helm controls.
@@ -42,10 +45,34 @@ namespace Eugenix::Vulkan::Tutorial
             vec2 offset{}, speed{}; // World XZ, independent of parent rotation.
             float heading{}, yawRate{}; // Clockwise radians about the waterline pivot.
             bool active{};
+
+            // Rebuilt from the unrocked scene transform once per frame.
+            mat4 parent{1.f}, world{1.f};
+            vec3 center{};
+            vec2 axis{}, extent{};
+            float height{}, keel{};
+            bool wet{}, visible{}, blocked{};
+
+            Hulls::Box footprint() const
+            {
+                return {vec2(center.x, center.z) + offset, turn(axis, heading), extent};
+            }
+
+            // Equal density and draft per unit area. Use the planar inertia
+            // of a rectangular plate about its centre of mass.
+            float inverseMass() const { return 1.f / (4.f * extent.x * extent.y); }
+
+            Hulls::Participant participant(vec2 arm, float weight)
+            {
+                return {speed, yawRate, arm, weight, 3.f * weight / dot(extent, extent)};
+            }
         };
         std::vector<Body> bodies;
         uint32_t afloat{}, grounded{}, atBank{}, bankContacts{};
         float peakTilt{}, peakHeave{};
+        std::vector<size_t> candidates;
+        uint32_t impacts{};
+        float peakClosing{};
 
         void prepare(const InstancedScene& scene)
         {
@@ -118,6 +145,10 @@ namespace Eugenix::Vulkan::Tutorial
             const float gain = -std::expm1(-settings.drag * dt);
             if (!pilot)
             {
+                if (settings.collisions)
+                    body.yawRate *= std::exp(-2.f * dt);
+                else
+                    body.yawRate = 0.f;
                 body.speed -= relative * gain;
                 return flow * dt + relative * (gain / settings.drag);
             }
@@ -142,108 +173,202 @@ namespace Eugenix::Vulkan::Tutorial
                  + right * (sway * lateral / settings.sideDrag);
         }
 
-        void drift(const InstancedScene& scene, Body& body, vec2 origin, vec2 axis, float a, float b,
-                   float keel, float dt, bool pilot)
+        static bool navigable(const InstancedScene& scene, const Hulls::Box& box, float keel, vec2& normal)
+        {
+            const vec2 reach = .72f * box.half;
+            const vec2 u = reach.x * box.right, v = reach.y * Hulls::perpendicular(box.right);
+            float highest = keel;
+            bool clear = true;
+            normal = {};
+            for (const vec2 d : {vec2(0.f), u, -u, v, -v})
+            {
+                vec2 slope;
+                const auto bed = scene.lakeBed(box.center + d, &slope);
+                if (!bed)
+                {
+                    normal = {};
+                    return false;
+                }
+                if (*bed >= highest)
+                {
+                    highest = *bed;
+                    normal = slope;
+                    clear = false;
+                }
+            }
+            return clear;
+        }
+
+        void drift(const InstancedScene& scene, Body& body, float step, bool pilot)
         {
             const vec2 flow = scene.interaction.current;
-            if (!pilot)
+            if (!pilot && !settings.collisions)
                 body.yawRate = 0.f;
-            if (dt <= 0.f || (!pilot && flow == vec2(0.f) && body.speed == vec2(0.f)))
+            if (!pilot && flow == vec2(0.f) && body.speed == vec2(0.f) && body.yawRate == 0.f)
                 return;
 
-            const auto navigable = [&](vec2 center, vec2 right, vec2& normal)
+            const auto box = body.footprint();
+            const vec2 right = box.right;
+            const float previousRate = body.yawRate;
+            vec2 travel = advance(body, flow, right, step, pilot);
+            const vec2 position = box.center;
+            const float angle = .5f * (previousRate + body.yawRate) * step;
+            vec2 normal;
+            const auto clear = [&](vec2 center, vec2 axis)
             {
-                const vec2 u = a * right, v = b * vec2(-right.y, right.x);
-                float highest = keel;
-                bool clear = true;
-                normal = {};
-                for (const vec2 d : {vec2(0.f), u, -u, v, -v})
-                {
-                    vec2 slope;
-                    const auto bed = scene.lakeBed(center + d, &slope);
-                    if (!bed)
-                    {
-                        normal = {};
-                        return false;
-                    }
-                    if (*bed >= highest)
-                    {
-                        highest = *bed;
-                        normal = slope;
-                        clear = false;
-                    }
-                }
-                return clear;
+                return navigable(scene, {center, axis, box.half}, body.keel, normal);
             };
-
-            bool blocked = false;
-            const int steps = std::max(1, int(std::ceil(dt * 120.f)));
-            const float step = dt / steps;
-            for (int i = 0; i < steps; ++i)
+            // Validate the rotated footprint as well as translation.
+            // A blocked turn must still allow backing away from shore.
+            if (angle != 0.f)
             {
-                const vec2 right = turn(axis, body.heading);
-                const float previousRate = body.yawRate;
-                vec2 travel = advance(body, flow, right, step, pilot);
-                const vec2 position = origin + body.offset;
-                const float angle = .5f * (previousRate + body.yawRate) * step;
-                vec2 normal;
-                // Validate the rotated footprint as well as translation.
-                // A blocked turn must still allow backing away from shore.
-                if (angle != 0.f)
+                if (clear(position + travel, turn(right, angle)))
                 {
-                    if (navigable(position + travel, turn(right, angle), normal))
-                    {
-                        body.heading = std::remainder(body.heading + angle, glm::two_pi<float>());
-                        body.offset += travel;
-                        continue;
-                    }
-                    blocked = true;
-                    body.yawRate = 0.f;
+                    body.heading = std::remainder(body.heading + angle, glm::two_pi<float>());
+                    body.offset += travel;
+                    return;
                 }
-                if (!navigable(position + travel, right, normal))
-                {
-                    blocked = true;
-                    // Discard the uphill velocity, then recheck the slide at
-                    // corners and page boundaries before accepting it.
-                    const float n2 = dot(normal, normal);
-                    if (n2 > 1e-8f && dot(travel, normal) > 0.f)
-                    {
-                        travel -= normal * (dot(travel, normal) / n2);
-                        body.speed -= normal * (std::max(0.f, dot(body.speed, normal)) / n2);
-                    }
-                    else
-                        travel = {};
-                    if (dot(travel, travel) < 1e-14f || !navigable(position + travel, right, normal))
-                    {
-                        body.speed = {};
-                        break;
-                    }
-                }
-                body.offset += travel;
+                body.blocked = true;
+                body.yawRate = 0.f;
             }
-            if (length(body.speed) < .00001f)
-                body.speed = {};
-            if (blocked)
+            if (!clear(position + travel, right))
             {
-                ++atBank;
-                ++bankContacts;
+                body.blocked = true;
+                // Discard the uphill velocity, then recheck the slide at
+                // corners and page boundaries before accepting it.
+                const float n2 = dot(normal, normal);
+                if (n2 > 1e-8f && dot(travel, normal) > 0.f)
+                {
+                    travel -= normal * (dot(travel, normal) / n2);
+                    body.speed -= normal * (std::max(0.f, dot(body.speed, normal)) / n2);
+                }
+                else
+                    travel = {};
+                if (dot(travel, travel) < 1e-14f || !clear(position + travel, right))
+                {
+                    body.speed = {};
+                    return;
+                }
+            }
+            body.offset += travel;
+        }
+
+        bool collide(InstancedScene& scene, Body& a, Body& b)
+        {
+            const auto x = a.footprint(), y = b.footprint();
+            const auto hit = Hulls::intersect(x, y);
+            if (!hit)
+                return false;
+
+            // Grounded hulls and hulls pinned to a bank cannot accept their
+            // share of the separation. Recheck the other hull at full travel.
+            const auto movable = [&](Body& body, Hulls::Box box, vec2 delta)
+            {
+                vec2 normal;
+                if (!navigable(scene, box, body.keel, normal))
+                    return false;
+                box.center += delta;
+                return navigable(scene, box, body.keel, normal);
+            };
+            const vec2 gap = hit->normal * (hit->depth + 1e-6f);
+            float ma = a.inverseMass(), mb = b.inverseMass();
+            const float total = ma + mb;
+            if (!movable(a, x, -gap * (ma / total)))
+                ma = 0.f;
+            if (!movable(b, y, gap * (mb / total)))
+                mb = 0.f;
+            if ((ma == 0.f && mb == 0.f) || (ma == 0.f && !movable(b, y, gap)) ||
+                (mb == 0.f && !movable(a, x, -gap)))
+                return false;
+
+            a.offset -= gap * (ma / (ma + mb));
+            b.offset += gap * (mb / (ma + mb));
+            const float closing = Hulls::resolve(a.participant(hit->point - x.center, ma),
+                                                 b.participant(hit->point - y.center, mb),
+                                                 hit->normal, settings.restitution);
+            if (closing > .09f)
+            {
+                ++impacts;
+                peakClosing = std::max(peakClosing, closing);
+                auto& water = scene.interaction;
+                if (water.collisionCount < water.collisions.size())
+                    water.collisions[water.collisionCount++] = vec3(hit->point, std::min(1.5f, .4f + 2.f * closing));
+            }
+            return true;
+        }
+
+        void contacts(InstancedScene& scene)
+        {
+            // Sweep bounding circles on X. Re-sort after corrections so a
+            // push into a third boat can propagate within the same substep.
+            const auto lower = [&](size_t i)
+            {
+                const auto& b = bodies[i];
+                return b.center.x + b.offset.x - length(b.extent);
+            };
+            for (int pass = 0; pass < 4; ++pass)
+            {
+                std::sort(candidates.begin(), candidates.end(), [&](size_t a, size_t b)
+                {
+                    const float x = lower(a), y = lower(b);
+                    return x == y ? a < b : x < y;
+                });
+                bool changed = false;
+                for (size_t i = 0; i < candidates.size(); ++i)
+                {
+                    auto& a = bodies[candidates[i]];
+                    const float radius = length(a.extent);
+                    for (size_t j = i + 1; j < candidates.size(); ++j)
+                    {
+                        if (lower(candidates[j]) > a.center.x + a.offset.x + radius)
+                            break;
+                        auto& b = bodies[candidates[j]];
+                        if (std::abs(a.center.z + a.offset.y - b.center.z - b.offset.y) <= radius + length(b.extent))
+                            changed |= collide(scene, a, b);
+                    }
+                }
+                if (!changed)
+                    break;
             }
         }
 
-        mat4 pose(InstancedScene& scene, Body& body, float time, float dt, bool pilot)
+        void beginFrame(const InstancedScene& scene, Body& body) const
         {
             const auto& node = scene.graph[body.node];
-            const auto parent = node.parent ? scene.pendingWorld(*node.parent) : mat4(1.f);
-            const mat4 world = parent * body.rest;
-            const vec3 center(world * vec4(body.box.center, 1.f));
-            const vec2 origin(center.x, center.z);
-            auto& hull = scene.interaction.hulls[body.object];
-            hull = InstancedScene::WaterInteraction::Hull{body.box, origin + body.offset};
+            if (node.local != body.applied)
+                body.rest = node.local;
+            body.parent = node.parent ? scene.pendingWorld(*node.parent) : mat4(1.f);
+            body.world = body.parent * body.rest;
+            body.center = vec3(body.world * vec4(body.box.center, 1.f));
+            body.height = Math::Frustum::ProjectedRadius(body.box, vec3(transpose(body.world)[1]));
             const float level = scene.groundShading.water.x;
-            const float half = Math::Frustum::ProjectedRadius(body.box, vec3(transpose(world)[1]));
-            const float draft = 2.f * half * settings.draft;
-            const auto bed = scene.lakeBed(hull->course);
-            if (!bed || *bed >= level || half <= .0001f || center.y - half > level + .025f)
+            body.keel = level - 2.f * body.height * settings.draft;
+            const auto bed = scene.lakeBed(vec2(body.center.x, body.center.z) + body.offset);
+            body.wet = bed && *bed < level && body.height > .0001f && body.center.y - body.height <= level + .025f;
+            body.blocked = false;
+            body.visible = node.visible;
+            for (auto parent = node.parent; parent && body.visible; parent = scene.graph[*parent].parent)
+                body.visible = scene.graph[*parent].visible;
+
+            const vec2 axis(body.world[0].x, body.world[0].z);
+            body.axis = length(axis) > .0001f ? normalize(axis) : vec2(1.f, 0.f);
+            const auto radius = [&](vec2 direction)
+            {
+                const auto local = transpose(mat3(body.world)) * vec3(direction.x, 0.f, direction.y);
+                return std::max(.015f / .72f, Math::Frustum::ProjectedRadius(body.box, local));
+            };
+            body.extent = {radius(body.axis), radius(Hulls::perpendicular(body.axis))};
+        }
+
+        mat4 pose(InstancedScene& scene, Body& body, float time, float elapsed)
+        {
+            const auto& parent = body.parent;
+            const auto& world = body.world;
+            const auto center = body.center;
+            const auto box = body.footprint();
+            const vec2 xz = box.center;
+            scene.interaction.hulls[body.object] = InstancedScene::WaterInteraction::Hull{body.box, xz};
+            if (!body.wet)
             {
                 body.active = false;
                 body.speed = {};
@@ -255,26 +380,19 @@ namespace Eugenix::Vulkan::Tutorial
                        translate(mat4(1.f), -center) * world;
             }
 
-            // Probe the footprint along the two horizontal hull axes.
-            vec2 axis(world[0].x, world[0].z);
-            axis = length(axis) > .0001f ? normalize(axis) : vec2(1.f, 0.f);
-            vec2 side(-axis.y, axis.x);
-            const auto reach = [&](vec2 direction)
+            if (body.blocked)
             {
-                const auto local = transpose(mat3(world)) * vec3(direction.x, 0.f, direction.y);
-                return std::max(.015f, .72f * Math::Frustum::ProjectedRadius(body.box, local));
-            };
-            const float a = reach(axis), b = reach(side);
-            const float elapsed = std::clamp(dt, 0.f, .1f);
-            drift(scene, body, origin, axis, a, b, level - draft, elapsed, pilot);
-            axis = turn(axis, body.heading);
-            side = vec2(-axis.y, axis.x);
-            const vec2 xz = origin + body.offset;
-            hull->course = xz;
-            float floor = scene.lakeBed(xz).value_or(*bed);
+                ++atBank;
+                ++bankContacts;
+            }
+            const float level = scene.groundShading.water.x;
+            const float half = body.height, draft = 2.f * half * settings.draft;
+            const vec2 axis = box.right, side = Hulls::perpendicular(axis);
+            const float a = .72f * box.half.x, b = .72f * box.half.y;
+            float floor = scene.lakeBed(xz).value_or(body.keel);
             const auto probe = [&](vec2 p)
             {
-                floor = std::max(floor, scene.lakeBed(p).value_or(*bed));
+                floor = std::max(floor, scene.lakeBed(p).value_or(floor));
                 return elevation(scene, p, time) * settings.response;
             };
             const float right = probe(xz + a * axis), left = probe(xz - a * axis);
@@ -330,7 +448,9 @@ namespace Eugenix::Vulkan::Tutorial
         void update(InstancedScene& scene, float time, float dt)
         {
             auto& water = scene.interaction;
-            water.advect(std::clamp(dt, 0.f, .1f));
+            const float elapsed = std::clamp(dt, 0.f, .1f);
+            water.advect(elapsed);
+            water.collisionCount = 0;
             if (water.objects.empty() || (!settings.enabled && bodies.empty()))
                 return;
             if (bodies.empty() || !settings.enabled)
@@ -344,15 +464,39 @@ namespace Eugenix::Vulkan::Tutorial
                 water.hulls.resize(water.objects.size());
             }
             afloat = grounded = atBank = 0;
-            for (size_t i = 0; i < bodies.size(); ++i)
+            candidates.clear();
+            if (settings.enabled)
             {
-                auto& body = bodies[i];
-                const bool pilot = settings.steering && i == size_t(settings.boat);
-                // Retain edits without integrating last frame's tilt.
-                const auto& local = scene.graph[body.node].local;
-                if (local != body.applied)
-                    body.rest = local;
-                body.applied = settings.enabled ? pose(scene, body, time, dt, pilot) : body.rest;
+                for (size_t i = 0; i < bodies.size(); ++i)
+                {
+                    auto& body = bodies[i];
+                    beginFrame(scene, body);
+                    if (settings.collisions && body.wet && body.visible)
+                        candidates.push_back(i);
+                }
+
+                // All hulls must advance to the same instant before contact
+                // detection. Publish transforms only after the last solve.
+                const int steps = std::max(1, int(std::ceil(elapsed * 120.f)));
+                for (int step = 0; step < steps && elapsed > 0.f; ++step)
+                {
+                    for (size_t i = 0; i < bodies.size(); ++i)
+                        if (bodies[i].wet)
+                            drift(scene, bodies[i], elapsed / steps, settings.steering && i == size_t(settings.boat));
+                    if (candidates.size() > 1)
+                        contacts(scene);
+                }
+            }
+
+            for (auto& body : bodies)
+            {
+                if (length(body.speed) < .00001f)
+                    body.speed = {};
+                if (std::abs(body.yawRate) < .00001f)
+                    body.yawRate = 0.f;
+                if (!settings.enabled && scene.graph[body.node].local != body.applied)
+                    body.rest = scene.graph[body.node].local;
+                body.applied = settings.enabled ? pose(scene, body, time, elapsed) : body.rest;
                 if (body.applied != scene.graph[body.node].local)
                     scene.graph.setLocal(body.node, body.applied);
             }
@@ -361,7 +505,8 @@ namespace Eugenix::Vulkan::Tutorial
                 water.hulls.clear();
                 bodies.clear();
                 peakTilt = peakHeave = 0.f;
-                bankContacts = 0;
+                bankContacts = impacts = water.collisionSplashes = 0;
+                peakClosing = 0.f;
             }
         }
     };

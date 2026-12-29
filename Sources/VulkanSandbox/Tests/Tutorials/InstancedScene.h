@@ -202,6 +202,8 @@ namespace Eugenix::Vulkan::Tutorial
             float ripples = 1.f, splashes = 1.f;
             std::array<vec4, 8> hits{};
             std::array<vec2, 8> launch{};
+            std::array<vec3, 8> collisions{}; // Contact XZ and power for this frame.
+            uint32_t collisionCount{}, collisionSplashes{};
             vec2 current{}, displacement{};
 
             // Move existing disturbances before sampling the water for
