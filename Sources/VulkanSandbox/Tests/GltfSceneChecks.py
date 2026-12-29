@@ -89,7 +89,7 @@ def layers(folder, reverse):
 def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=(),
            instances=2, materials=None, commands=0, multi_draw=None, bindless=(), hiz=(), lod=None,
            frame=8, fade=None, shadow_lod=None, ssr_cuts=1, meter=None, filtering=None, gpu_expected=(), forest_counts=None,
-           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None):
+           reflection_counts=None, updates=None, underwater=None, resolution=None, images=1, buoyancy=None, drift=None, helm=None):
     target = path.with_name(path.stem + variant + ".png")
     if "--grid" in options:
         instances *= 9
@@ -142,6 +142,11 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
             if not result:
                 raise RuntimeError(f"Missing drift telemetry ({variant}): {log[-1500:]}")
             drift.append(tuple(map(float, result.groups())))
+        if helm is not None:
+            result = re.search(r"glTF helm \| boat 1 \| turn ([-\d.]+) deg \| yaw ([-\d.]+) deg/s", log)
+            if not result:
+                raise RuntimeError(f"Missing steering telemetry ({variant}): {log[-1500:]}")
+            helm.append(tuple(map(float, result.groups())))
         if buoyancy is not None:
             result = re.search(r"peak heave ([\d.]+) \| tilt ([\d.]+) deg", log)
             if not result:
@@ -319,7 +324,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--waterline-radius", "--water-exit-drops", "--lens-drain-seconds",
                                                   "--water-impact", "--water-ripples", "--water-splashes",
                                                   "--boat-wakes", "--bow-waves", "--wake-foam", "--buoyancy",
-                                                  "--boat-draft", "--wave-response", "--water-current", "--water-drag"))
+                                                  "--boat-draft", "--wave-response", "--water-current", "--water-drag",
+                                                  "--boat-throttle", "--boat-rudder", "--boat-side-drag"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1583,7 +1589,7 @@ def check_water(exe, folder, mode):
     def delta(a, b, name):
         return difference(exe, a, b, folder / f"water-diff-{name}.png", 0, 15)["changed"]
 
-    if mode in ("--buoyancy", "--water-current"):
+    if mode in ("--buoyancy", "--water-current", "--boat-steering"):
         from GltfBoats import CAMERA, fleet
 
         boats = folder / "boats.glb"
@@ -1595,12 +1601,60 @@ def check_water(exe, folder, mode):
         flat = "peak heave 0.000000 | tilt 0.0000 deg"
 
         def float_shot(tag, *args, level=".15", waves="0", expected=(), frame=65, values=None,
-                       rate=60, drift=None, height="0"):
+                       rate=60, drift=None, height="0", helm=None):
             return render(exe, boats, meshes=590, instances=590, materials=9, images=0, frame=frame,
-                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift,
+                          variant="-" + tag, expected=expected, buoyancy=values, drift=drift, helm=helm,
                           options=("--camera-play", route, "--fps", str(rate), "--terrain-height", height,
                                    "--tree-count", "0", "--bush-count", "0", "--water-level", level,
                                    "--water-waves", waves, *args))
+
+        if mode == "--boat-steering":
+            def pilot(tag, throttle, rudder, *args, rate=60, **kwargs):
+                drift, helm = [], []
+                float_shot(tag, "--boat-throttle", str(throttle), "--boat-rudder", str(rudder), *args,
+                           rate=rate, frame=rate * 2 - 2, drift=drift, helm=helm, **kwargs)
+                return (*drift[0], *helm[0])
+
+            def check(actual, reference, tolerance=.00005):
+                if max(abs(x - y) for x, y in zip(actual, reference)) > tolerance:
+                    raise RuntimeError(f"Unexpected boat motion: {actual} vs {reference}")
+
+            # From rest in calm water, a rudder alone cannot turn the boat.
+            check(pilot("idle", 0, 1, expected=(afloat, still)), (0,) * 6)
+            check(pilot("bottom", 1, 1, level=".01", expected=("afloat 0 | grounded 2",)), (0,) * 6)
+            gain = 1 - math.exp(-1.8 * 2)
+            line = pilot("ahead", .8, 0, expected=(afloat, "glTF boat wakes | active 1"))
+            check(line, (0, -.4 * (2 - gain / 1.8), 0, -.4 * gain, 0, 0))
+            check(pilot("astern", -.8, 0), tuple(-x for x in line))
+
+            right = pilot("right", .8, .75)
+            x, z, vx, vz, turn, yaw = right
+            if not (x > .1 and z < -.1 and vx > 0 and 30 < turn < 110 and yaw > 0):
+                raise RuntimeError(f"Unexpected turn: {right}")
+            check(pilot("left", .8, -.75), (-x, z, -vx, vz, -turn, -yaw))
+            check(pilot("back", -.8, .75), (x, -z, vx, -vz, -turn, -yaw))
+            for rate in (30, 120):
+                check(pilot(f"turn-{rate}", .8, .75, rate=rate), right, .001)
+            print(f"30/60/120 FPS turn, offset and speed: {right}", flush=True)
+
+            # A beam current tests lateral damping independently of thrust.
+            for drag in (1, 9):
+                beam = pilot(f"beam-{drag}", .8, 0, "--water-current", ".15,0", "--boat-side-drag", str(drag))
+                gain = 1 - math.exp(-drag * 2)
+                check(beam, (.15 * (2 - gain / drag), line[1], .15 * gain, line[3], 0, 0))
+
+            bank = terrain_image(folder, "bank", 2, 2, [255, 255, 0, 0])
+            approach = pilot("bank", 1, 0, "--heightmap", bank, height="1", expected=("| bank 1 |",))
+            if not (-.19 < approach[1] < -.12 and abs(approach[3]) < .0001):
+                raise RuntimeError(f"Boat crossed the shoreline: {approach}")
+            temporal = ("--boat-throttle", ".75", "--boat-rudder", "-.8", "--tsr", "75",
+                        "--temporal-hiz", "--shadow-split", "--frames-in-flight")
+            if delta(float_shot("one", *temporal, "1", waves="1"), float_shot("two", *temporal, "2", waves="1"), "slots"):
+                raise RuntimeError("Steering depends on frame slot")
+            for key, value in (("--boat-throttle", "1.1"), ("--boat-rudder", "-2"), ("--boat-rudder", "nan"),
+                               ("--boat-side-drag", "0"), ("--boat-side-drag", "21")):
+                render(exe, boats, "Use 84 " + key, options=(key, value))
+            return
 
         if mode == "--water-current":
             flow = ("--water-current", ".12,-.11")
@@ -3800,7 +3854,7 @@ if __name__ == "__main__":
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
                            ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
                            ["--water-particles"], ["--water-shafts"], ["--waterline"], ["--water-exit"],
-                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"]):
+                           ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

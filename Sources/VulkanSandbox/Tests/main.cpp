@@ -716,28 +716,43 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
-        if (key == "--boat-draft" || key == "--wave-response" || key == "--water-drag")
         {
-            const bool draft = key == "--boat-draft";
-            const bool drag = key == "--water-drag";
-            const float low = draft ? .05f : drag ? .1f : 0.f;
-            const float high = draft ? .9f : drag ? 12.f : 3.f;
-            float number{};
-            const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
-            if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
-                !(number >= low && number <= high))
-            {
-                std::cerr << "Use 84 " << key << " " << low << ".." << high << ".\n";
-                return 2;
-            }
             auto& viewer = TestRunner::viewer;
-            viewer.enableWater();
-            viewer.buoyancy.enabled = true;
-            if (drag)
-                viewer.buoyancy.drag = number;
-            else
-                (draft ? viewer.buoyancy.draft : viewer.buoyancy.response) = number;
-            continue;
+            auto& motion = viewer.buoyancy;
+            struct Control
+            {
+                std::string_view name;
+                float& setting;
+                float low, high;
+                bool steering;
+            };
+            const Control controls[] = {
+                {"--boat-draft", motion.draft, .05f, .9f, false},
+                {"--wave-response", motion.response, 0.f, 3.f, false},
+                {"--water-drag", motion.drag, .1f, 12.f, false},
+                {"--boat-throttle", motion.throttle, -1.f, 1.f, true},
+                {"--boat-rudder", motion.rudder, -1.f, 1.f, true},
+                {"--boat-side-drag", motion.sideDrag, .1f, 20.f, true},
+            };
+            const auto found = std::find_if(std::begin(controls), std::end(controls),
+                                            [&](const Control& entry) { return entry.name == key; });
+            if (found != std::end(controls))
+            {
+                const auto& control = *found;
+                float number{};
+                const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), number);
+                if (!test || test->key != "84" || error != std::errc{} || end != value.data() + value.size() ||
+                    !(number >= control.low && number <= control.high))
+                {
+                    std::cerr << "Use 84 " << key << " " << control.low << ".." << control.high << ".\n";
+                    return 2;
+                }
+                viewer.enableWater();
+                motion.enabled = true;
+                motion.steering |= control.steering;
+                control.setting = number;
+                continue;
+            }
         }
         if (key == "--water-impact" || key == "--water-current")
         {

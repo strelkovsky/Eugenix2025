@@ -566,6 +566,14 @@ namespace Eugenix::Vulkan::Tutorial
                                 hits.current.x, hits.current.y, _buoyancy.atBank, _buoyancy.bankContacts,
                                 offset.x, offset.y, speed.x, speed.y);
                 }
+                const auto& helm = _buoyancy.settings;
+                if (helm.enabled && helm.steering && size_t(helm.boat) < _buoyancy.bodies.size())
+                {
+                    const auto& boat = _buoyancy.bodies[helm.boat];
+                    std::printf("glTF helm | boat %d | turn %.6f deg | yaw %.6f deg/s | through water %.6f\n",
+                                helm.boat + 1, glm::degrees(boat.heading), glm::degrees(boat.yawRate),
+                                length(boat.speed - hits.current));
+                }
                 std::printf("glTF water impacts | placed %u | crossings %u | wake %u | rejected %u | active %u\n",
                             hits.clicks, hits.crossings, hits.strokes, hits.rejected, hits.count);
                 std::printf("glTF boat wakes | active %u | samples %u\n", hits.activeWakes, hits.wakeSamples);
@@ -869,6 +877,18 @@ namespace Eugenix::Vulkan::Tutorial
 
         void update(float dt) override
         {
+            auto& motion = _buoyancy.settings;
+            _buoyancy.keyboard = {};
+            if (motion.enabled && motion.steering && _scene.groundShading.water.y > 0.f &&
+                !_scene.interaction.objects.empty())
+            {
+                auto* input = getKeys();
+                _buoyancy.keyboard = vec2(input[GLFW_KEY_UP] - input[GLFW_KEY_DOWN],
+                                           input[GLFW_KEY_RIGHT] - input[GLFW_KEY_LEFT]);
+                // The camera still owns WASD and the mouse.
+                input[GLFW_KEY_UP] = input[GLFW_KEY_DOWN] = false;
+                input[GLFW_KEY_RIGHT] = input[GLFW_KEY_LEFT] = false;
+            }
             moveCamera(_camera, dt);
             if (_renderer.weather.rain > 0.f || _scene.groundShading.water.y > 0.f)
                 _renderer.weather.seconds += dt;
@@ -1732,6 +1752,30 @@ namespace Eugenix::Vulkan::Tutorial
                                 ImGui::SliderFloat("Water drag", &motion.drag, .1f, 12.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
                                 ImGui::TextDisabled("Afloat %u   Grounded %u   At bank %u", _buoyancy.afloat,
                                                     _buoyancy.grounded, _buoyancy.atBank);
+                                ImGui::Checkbox("Boat steering", &motion.steering);
+                                if (motion.steering)
+                                {
+                                    const int count = int(_buoyancy.bodies.size());
+                                    if (count > 1)
+                                    {
+                                        int boat = motion.boat + 1;
+                                        if (ImGui::SliderInt("Boat", &boat, 1, count, "%d", ImGuiSliderFlags_AlwaysClamp))
+                                            motion.boat = boat - 1;
+                                    }
+                                    ImGui::TextDisabled("Arrows override throttle and rudder. WASD moves camera.");
+                                    ImGui::SliderFloat("Throttle", &motion.throttle, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Rudder", &motion.rudder, -1.f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    ImGui::SliderFloat("Side drag", &motion.sideDrag, .1f, 20.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                                    if (ImGui::Button("Neutral"))
+                                        motion.throttle = motion.rudder = 0.f;
+                                    if (motion.boat < count)
+                                    {
+                                        const auto& boat = _buoyancy.bodies[motion.boat];
+                                        ImGui::TextDisabled("Turn %.1f deg   Speed %.3f   Through water %.3f",
+                                                            glm::degrees(boat.heading), length(boat.speed),
+                                                            length(boat.speed - hits.current));
+                                    }
+                                }
                             }
                         }
                         ImGui::SliderFloat("Impact ripples", &hits.ripples, 0.f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);

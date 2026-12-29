@@ -24,7 +24,13 @@ namespace Eugenix::Vulkan::Tutorial
             float draft = .32f; // Fraction of the fitted height below the mean waterline.
             float response = 1.f;
             float drag = 1.8f; // Inverse seconds to approach the current velocity.
+            bool steering{};
+            int boat{};
+            float throttle{}, rudder{}; // Signed control inputs, positive rudder turns right.
+            float sideDrag = 7.f;
         } settings;
+
+        vec2 keyboard{}; // Temporary override of the latched helm controls.
 
         struct Body
         {
@@ -34,6 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 rest{1.f}, applied{1.f};
             vec3 state{}, velocity{}; // Keel elevation and two world-space slopes.
             vec2 offset{}, speed{}; // World XZ, independent of parent rotation.
+            float heading{}, yawRate{}; // Clockwise radians about the waterline pivot.
             bool active{};
         };
         std::vector<Body> bodies;
@@ -96,17 +103,57 @@ namespace Eugenix::Vulkan::Tutorial
             return height;
         }
 
-        // Integrate linear drag in the water frame. The exact free step
-        // avoids frame-rate dependent drift. Small steps also bound travel
-        // between bottom probes to less than one heightfield cell.
-        void drift(const InstancedScene& scene, Body& body, vec2 origin, vec2 u, vec2 v, float keel, float dt)
+        static vec2 turn(vec2 axis, float angle)
+        {
+            const float c = std::cos(angle), s = std::sin(angle);
+            return {c * axis.x - s * axis.y, s * axis.x + c * axis.y};
+        }
+
+        // Resolve velocity relative to the water into surge and sway. For
+        // each fixed heading, integrate constant thrust and linear drag
+        // exactly. Passive hulls keep the isotropic drift model.
+        vec2 advance(Body& body, vec2 flow, vec2 right, float dt, bool pilot) const
+        {
+            const vec2 relative = body.speed - flow;
+            const float gain = -std::expm1(-settings.drag * dt);
+            if (!pilot)
+            {
+                body.speed -= relative * gain;
+                return flow * dt + relative * (gain / settings.drag);
+            }
+
+            // LakeTenders uses local -Z for the bow. Bound top speed when
+            // experimenting with very low water resistance.
+            const vec2 forward(right.y, -right.x);
+            const float throttle = keyboard.x != 0.f ? keyboard.x : settings.throttle;
+            const float rudder = keyboard.y != 0.f ? keyboard.y : settings.rudder;
+            const float cruise = throttle * std::min(1.5f, .9f / settings.drag);
+            const float surge = dot(relative, forward);
+            const float sway = dot(relative, right);
+            const float lateral = -std::expm1(-settings.sideDrag * dt);
+            const float change = (cruise - surge) * gain;
+            body.speed += forward * change - right * (sway * lateral);
+
+            // The rudder loses authority at rest and reverses when backing.
+            const float through = surge + .5f * change;
+            const float target = rudder * std::clamp(through * 3.5f, -2.f, 2.f);
+            body.yawRate += (target - body.yawRate) * -std::expm1(-6.f * dt);
+            return flow * dt + forward * (cruise * dt - change / settings.drag)
+                 + right * (sway * lateral / settings.sideDrag);
+        }
+
+        void drift(const InstancedScene& scene, Body& body, vec2 origin, vec2 axis, float a, float b,
+                   float keel, float dt, bool pilot)
         {
             const vec2 flow = scene.interaction.current;
-            if (flow == vec2(0.f) && body.speed == vec2(0.f))
+            if (!pilot)
+                body.yawRate = 0.f;
+            if (dt <= 0.f || (!pilot && flow == vec2(0.f) && body.speed == vec2(0.f)))
                 return;
 
-            const auto navigable = [&](vec2 center, vec2& normal)
+            const auto navigable = [&](vec2 center, vec2 right, vec2& normal)
             {
+                const vec2 u = a * right, v = b * vec2(-right.y, right.x);
                 float highest = keel;
                 bool clear = true;
                 normal = {};
@@ -132,15 +179,28 @@ namespace Eugenix::Vulkan::Tutorial
             bool blocked = false;
             const int steps = std::max(1, int(std::ceil(dt * 120.f)));
             const float step = dt / steps;
-            const float response = -std::expm1(-settings.drag * step);
             for (int i = 0; i < steps; ++i)
             {
-                const vec2 relative = body.speed - flow;
-                vec2 travel = flow * step + relative * (response / settings.drag);
-                body.speed -= relative * response;
+                const vec2 right = turn(axis, body.heading);
+                const float previousRate = body.yawRate;
+                vec2 travel = advance(body, flow, right, step, pilot);
                 const vec2 position = origin + body.offset;
+                const float angle = .5f * (previousRate + body.yawRate) * step;
                 vec2 normal;
-                if (!navigable(position + travel, normal))
+                // Validate the rotated footprint as well as translation.
+                // A blocked turn must still allow backing away from shore.
+                if (angle != 0.f)
+                {
+                    if (navigable(position + travel, turn(right, angle), normal))
+                    {
+                        body.heading = std::remainder(body.heading + angle, glm::two_pi<float>());
+                        body.offset += travel;
+                        continue;
+                    }
+                    blocked = true;
+                    body.yawRate = 0.f;
+                }
+                if (!navigable(position + travel, right, normal))
                 {
                     blocked = true;
                     // Discard the uphill velocity, then recheck the slide at
@@ -153,7 +213,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     else
                         travel = {};
-                    if (dot(travel, travel) < 1e-14f || !navigable(position + travel, normal))
+                    if (dot(travel, travel) < 1e-14f || !navigable(position + travel, right, normal))
                     {
                         body.speed = {};
                         break;
@@ -170,7 +230,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        mat4 pose(InstancedScene& scene, Body& body, float time, float dt)
+        mat4 pose(InstancedScene& scene, Body& body, float time, float dt, bool pilot)
         {
             const auto& node = scene.graph[body.node];
             const auto parent = node.parent ? scene.pendingWorld(*node.parent) : mat4(1.f);
@@ -187,15 +247,18 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 body.active = false;
                 body.speed = {};
-                if (body.offset == vec2(0.f))
+                body.yawRate = 0.f;
+                if (body.offset == vec2(0.f) && body.heading == 0.f)
                     return body.rest;
-                return inverse(parent) * translate(mat4(1.f), vec3(body.offset.x, 0.f, body.offset.y)) * world;
+                const auto shifted = translate(mat4(1.f), center + vec3(body.offset.x, 0.f, body.offset.y));
+                return inverse(parent) * rotate(shifted, -body.heading, vec3(0.f, 1.f, 0.f)) *
+                       translate(mat4(1.f), -center) * world;
             }
 
             // Probe the footprint along the two horizontal hull axes.
             vec2 axis(world[0].x, world[0].z);
             axis = length(axis) > .0001f ? normalize(axis) : vec2(1.f, 0.f);
-            const vec2 side(-axis.y, axis.x);
+            vec2 side(-axis.y, axis.x);
             const auto reach = [&](vec2 direction)
             {
                 const auto local = transpose(mat3(world)) * vec3(direction.x, 0.f, direction.y);
@@ -203,7 +266,9 @@ namespace Eugenix::Vulkan::Tutorial
             };
             const float a = reach(axis), b = reach(side);
             const float elapsed = std::clamp(dt, 0.f, .1f);
-            drift(scene, body, origin, a * axis, b * side, level - draft, elapsed);
+            drift(scene, body, origin, axis, a, b, level - draft, elapsed, pilot);
+            axis = turn(axis, body.heading);
+            side = vec2(-axis.y, axis.x);
             const vec2 xz = origin + body.offset;
             hull->course = xz;
             float floor = scene.lakeBed(xz).value_or(*bed);
@@ -255,6 +320,8 @@ namespace Eugenix::Vulkan::Tutorial
             mat4 motion = translate(mat4(1.f), position);
             if (gradient > .00001f)
                 motion = rotate(motion, angle, rotationAxis / gradient);
+            if (body.heading != 0.f)
+                motion = rotate(motion, -body.heading, vec3(0.f, 1.f, 0.f));
             peakTilt = std::max(peakTilt, glm::degrees(angle));
             peakHeave = std::max(peakHeave, std::abs(body.state.x - std::max(floor, level - draft)));
             return inverse(parent) * translate(motion, -pivot) * world;
@@ -277,13 +344,15 @@ namespace Eugenix::Vulkan::Tutorial
                 water.hulls.resize(water.objects.size());
             }
             afloat = grounded = atBank = 0;
-            for (auto& body : bodies)
+            for (size_t i = 0; i < bodies.size(); ++i)
             {
+                auto& body = bodies[i];
+                const bool pilot = settings.steering && i == size_t(settings.boat);
                 // Retain edits without integrating last frame's tilt.
                 const auto& local = scene.graph[body.node].local;
                 if (local != body.applied)
                     body.rest = local;
-                body.applied = settings.enabled ? pose(scene, body, time, dt) : body.rest;
+                body.applied = settings.enabled ? pose(scene, body, time, dt, pilot) : body.rest;
                 if (body.applied != scene.graph[body.node].local)
                     scene.graph.setLocal(body.node, body.applied);
             }
