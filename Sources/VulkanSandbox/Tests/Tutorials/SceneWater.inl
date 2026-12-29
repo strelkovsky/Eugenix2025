@@ -636,10 +636,21 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     return {};
 }
 
+static Result<> drawWaterParticles(RasterLesson& app, const Inputs& inputs, vec2 matter, VkExtent2D extent, vec2 jitter)
+{
+    Program motes{"BistroWaterParticles.vert", "BistroWaterParticles.frag"};
+    motes.blend = Blend::Add;
+    motes.depthWrite = false;
+    Push push{};
+    push.color = vec4(matter, 1.f / extent.width, 1.f / extent.height);
+    push.params = vec4(jitter, 0, 0);
+    return app.draw(motes, inputs, push, 6, std::max(1u, uint32_t(32768.f * matter.x)));
+}
+
 // Read opaque HDR before both the refracted snapshot and the undistorted
 // BLEND fallback. Never feed this view-dependent result into the mirror cache.
 static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
-                             Texture* lighting, const Environment* env, Params p)
+                             Texture* lighting, const Environment* env, Params p, vec2 matter, bool temporal)
 {
     auto& t = scene.waterTargets;
     auto& target = t.scattered;
@@ -653,6 +664,7 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
     {
         if (t.shoreAction == MirrorAction::Capture || t.shoreAction == MirrorAction::Reuse)
             air = t.airView;
+        air.color = vec4(matter, 0, 0);
         const bool planar = t.action == MirrorAction::Capture || t.action == MirrorAction::Reuse;
         air.mode.y = int(t.action == MirrorAction::Reuse && t.bottomVP != p.vp);
         if (planar)
@@ -681,6 +693,8 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
         EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
     app.begin({target});
     auto drawn = app.fullscreen(shader, inputs, air);
+    if (drawn && !temporal && matter.x > 0.f)
+        drawn = drawWaterParticles(app, inputs, matter, target->extent, vec2(0.f));
     app.end();
     if (!drawn)
         return drawn;

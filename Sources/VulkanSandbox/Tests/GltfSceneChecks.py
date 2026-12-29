@@ -304,7 +304,8 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                                                   "--water-reflection-updates", "--water-scheduling",
                                                   "--water-resolution", "--reflection-interval",
                                                   "--reflection-reprojection", "--water-caustics",
-                                                  "--water-scattering", "--underwater-view", "--underwater-ior"))
+                                                  "--water-scattering", "--underwater-view", "--underwater-ior",
+                                                  "--water-particles", "--water-particle-speed"))
         if "--terrain" in options or "--heightmap" in options or streamed:
             match = re.search(r"glTF chunks \| 8x8 \| LOD (\d+)/(\d+)/(\d+) \| triangles (\d+) \| morph (\d+)", log)
             if not match:
@@ -1688,7 +1689,7 @@ def check_water(exe, folder, mode):
             raise RuntimeError("Non-bindless underwater captures missing")
         return
 
-    if mode == "--underwater":
+    if mode in ("--underwater", "--water-particles"):
         def pose(name, height, pitch):
             track = folder / f"{name}.cam"
             key = f"-.28 {height} 1.15 -83 {pitch} 0"
@@ -1696,6 +1697,56 @@ def check_water(exe, folder, mode):
             return track
 
         flat = ("--terrain-height", "0", "--water-level", ".25", "--water-waves", "0")
+        if mode == "--water-particles":
+            view = pose("suspended", .13, 5)
+            still = (*flat, "--water-caustics", "0", "--cloud-no-shadows")
+            off = ("--water-particles", "0")
+            on = ("--water-particles", "1")
+            # Leave only the discrete grains, without volume or animated waves.
+            grains = (*still, "--water-scattering", "0")
+            clear = shot("clear", *grains, *off, view=view)
+            frozen = (*grains, *on, "--water-particle-speed", "0")
+            first = shot("frozen", *frozen, view=view, expected=("glTF water particles | density 1.00 | speed 0.00",))
+            if delta(first, clear, "grains") < 100:
+                raise RuntimeError("Missing individual suspended particles")
+            if delta(first, shot("later", *frozen, view=view, frame=46), "frozen"):
+                raise RuntimeError("Static particles drift over time")
+            counts = []
+            moving = shot("moving", *grains, *on, view=view, underwater=counts)
+            if delta(first, moving, "drift") < 100 or counts != [1, 28, 1, 28]:
+                raise RuntimeError(f"Particle motion missing or invalidating captures: {counts}")
+            medium = shot("medium", *still, *on, view=view)
+            if delta(medium, shot("water", *still, *off, view=view), "silt") < 1000:
+                raise RuntimeError("Missing fine suspended matter")
+
+            for name, camera, flags in (("air", pose("air", .55, -30), ()),
+                                        ("mask", view, ("--underwater-view", "tir")),
+                                        ("disabled", view, ("--underwater-view", "off")),
+                                        ("surface", pose("surface", .249, 85), ("--water-scattering", "0"))):
+                a = shot(name + "-on", *still, *flags, *on, view=camera)
+                b = shot(name + "-off", *still, *flags, *off, view=camera)
+                if delta(a, b, name):
+                    raise RuntimeError(f"Particles outside the visible water segment: {name}")
+            # Keep the flat bed beyond the .02 near plane and in front of the grains.
+            bed = pose("bed", .03, -85)
+            if delta(shot("bed-on", *grains, *on, view=bed), shot("bed-off", *grains, *off, view=bed), "depth"):
+                raise RuntimeError("Particles leaked through the opaque lake bed")
+            moving_camera = folder / "motes.cam"
+            moving_camera.write_text("EugenixCamera 1 84 2\n0 -.28 .13 1.15 -83 5 0 1\n1 -.18 .11 1.05 -89 44 0 0\n")
+            temporal = (*still, *on, "--tsr", "75", "--csm", "--temporal-hiz", "--frames-in-flight")
+            a = shot("single", *temporal, "1", view=moving_camera)
+            b = shot("double", *temporal, "2", view=moving_camera)
+            if delta(a, b, "slots"):
+                raise RuntimeError("Suspended particles depend on the frame slot")
+            # Grains share the display target with streaks after TSR.
+            combo = (*grains, "--rain", "--tsr", "67", "--no-bindless")
+            if delta(shot("rain", *combo, *off, view=view), shot("rain-on", *combo, *on, view=view), "rain") < 100:
+                raise RuntimeError("Rain or temporal resolve suppressed the particle draw")
+            for key, value in (("--water-particles", "-.1"), ("--water-particles", "1.1"),
+                               ("--water-particle-speed", "nan"), ("--water-particle-speed", "4.1")):
+                render(exe, path, "Use 84 " + key, options=(key, value))
+            return
+
         # A horizontal interface puts the critical ray 41.39 degrees above the horizon.
         up = pose("critical", .13, 41.39)
         mask = (*flat, "--underwater-view", "tir")
@@ -3379,7 +3430,8 @@ if __name__ == "__main__":
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = tmp
         if sys.argv[2:] in (["--water"], ["--water-optics"], ["--planar-water"], ["--adaptive-reflections"],
                            ["--reflection-reprojection"], ["--water-lighting"], ["--underwater"],
-                           ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"]):
+                           ["--underwater-captures"], ["--water-pacing"], ["--water-resolution"],
+                           ["--water-particles"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--biomes"]:

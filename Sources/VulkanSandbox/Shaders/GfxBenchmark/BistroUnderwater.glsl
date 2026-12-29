@@ -3,7 +3,8 @@
 layout(push_constant) uniform AirCapture
 {
     mat4 projection;
-    vec4 unused, depthParams;
+    vec4 matter; // Density and drift time.
+    vec4 depthParams;
     ivec4 mode;
 } air;
 layout(binding = 16) uniform sampler2D airColor;

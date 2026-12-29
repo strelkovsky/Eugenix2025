@@ -406,7 +406,10 @@ namespace Eugenix::Vulkan::Tutorial
                     std::printf("glTF water lighting | caustics %.2f | scattering %.2f\n",
                                 shading.waterLight.x, shading.waterLight.y);
                 if (shading.water.y > 0.f)
+                {
                     std::printf("glTF underwater | IOR %.3f | view %d\n", shading.underwaterIOR, shading.underwaterView);
+                    std::printf("glTF water particles | density %.2f | speed %.2f\n", shading.particleDensity, shading.particleSpeed);
+                }
                 const auto climate = shading.climate;
                 if (climate.w > 0.f)
                     std::printf("glTF biomes | seed %.0f | moisture %.3f | scale %.3f | map %d\n",
@@ -826,6 +829,8 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, dt);
             if (_renderer.weather.rain > 0.f || _scene.groundShading.water.y > 0.f)
                 _renderer.weather.seconds += dt;
+            if (_scene.groundShading.water.y > 0.f)
+                _scene.particleSeconds += dt * _scene.groundShading.particleSpeed;
             if (_scene.wind.active())
                 _scene.wind.seconds += dt * _windSpeed;
             if (_ibl && _environment.cloudy())
@@ -1651,6 +1656,10 @@ namespace Eugenix::Vulkan::Tutorial
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Combo("Underwater view", &shading.underwaterView, "Off\0Scene\0TIR mask\0");
                         ImGui::SliderFloat("Underwater IOR", &shading.underwaterIOR, 1.f, 1.6f, "%.3f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Suspended particles", &shading.particleDensity, 0.f, 1.f, "%.2f",
+                                           ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::SliderFloat("Particle drift speed", &shading.particleSpeed, 0.f, 4.f, "%.2f",
                                            ImGuiSliderFlags_AlwaysClamp);
                         ImGui::Text("Critical angle %.2f deg", glm::degrees(std::asin(1.f / shading.underwaterIOR)));
                         ImGui::Checkbox("Planar water reflections", &shading.planarWater);

@@ -27,26 +27,29 @@ void applyWeather(Params& p, bool capture) const
 
 Pass<Params> streaks{{"BistroRain.vert", "BistroGltfRain.frag"}};
 
-Result<> drawRain(RasterLesson& app, Texture* depth, Texture* atlas, TemporalAA* taa, Texture* motion, Params p)
+Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* lighting,
+                     TemporalAA* taa, Texture* motion, Params p, vec2 matter)
 {
     const auto size = app.result->extent;
-    p.settings = {float(size.width), float(size.height), .22f, float(taa != nullptr)};
-    p.weather.y = weather.rain;
-    streaks.program.blend = Blend::Add;
-    streaks.program.depthWrite = false;
-    streaks.params = p;
+    Inputs grains{};
+    if (taa && matter.x > 0.f)
+    {
+        app.sampleTogether({depth, lighting});
+        grains.textures = {depth, depth, lighting};
+        EX_ASSIGN(grains.constants, app.writeUniforms(&p, sizeof(p)));
+    }
 
     if (taa)
     {
-        // Never feed transient streaks back into the next frame. Recycle the
+        // Keep grains and rain streaks out of temporal history. Recycle the
         // opaque target at native resolution, otherwise use a display-size copy.
         auto* source = app.result;
         auto* target = app.color;
         if (size.width != target->extent.width || size.height != target->extent.height)
         {
-            if (!taa->targets.rainColor)
-                EX_ASSIGN(taa->targets.rainColor, app.texture(size));
-            target = taa->targets.rainColor;
+            if (!taa->targets.weatherColor)
+                EX_ASSIGN(taa->targets.weatherColor, app.texture(size));
+            target = taa->targets.weatherColor;
         }
         source->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         target->transition(app.cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
@@ -58,7 +61,6 @@ Result<> drawRain(RasterLesson& app, Texture* depth, Texture* atlas, TemporalAA*
         vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, 1, &copy);
         app.sample(source);
         app.result = target;
-        streaks.params.material = vec4(taa->targets.jitter, 0, 0);
     }
     else
     {
@@ -69,10 +71,23 @@ Result<> drawRain(RasterLesson& app, Texture* depth, Texture* atlas, TemporalAA*
                     writes | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
     }
     app.begin({app.result}, taa ? nullptr : depth, true);
-    app.bindings = {.textures = {atlas, taa ? motion : atlas}};
-    app.boundMesh = nullptr;
-    app.use(streaks);
-    auto drawn = app.vertices(6, Weather::drops);
+    Result<> drawn{};
+    if (taa && matter.x > 0.f)
+        drawn = drawWaterParticles(app, grains, matter, size, taa->targets.jitter);
+    if (drawn && atlas)
+    {
+        p.settings = {float(size.width), float(size.height), .22f, float(taa != nullptr)};
+        p.weather.y = weather.rain;
+        if (taa)
+            p.material = vec4(taa->targets.jitter, 0, 0);
+        streaks.program.blend = Blend::Add;
+        streaks.program.depthWrite = false;
+        streaks.params = p;
+        app.bindings = {.textures = {atlas, taa ? motion : atlas}};
+        app.boundMesh = nullptr;
+        app.use(streaks);
+        drawn = app.vertices(6, Weather::drops);
+    }
     app.end();
     return drawn;
 }

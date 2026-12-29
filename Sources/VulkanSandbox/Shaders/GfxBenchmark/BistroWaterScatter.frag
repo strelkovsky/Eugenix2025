@@ -17,15 +17,7 @@ layout(location = 0) out vec4 result;
 #include "BistroUnderwater.glsl"
 #endif
 
-float waterVisibility(vec3 point)
-{
-    // Use the full-scene tile even when cropped cascades are active.
-    vec3 q = (lightVP * vec4(point, 1)).xyz;
-    if (q.z <= 0.0 || q.z >= 1.0 || max(abs(q.x), abs(q.y)) >= 1.0)
-        return 1.0;
-    vec2 st = globalShadowUV(.5 + .5 * q.xy);
-    return step(q.z - .00012, textureLod(shadowAtlas, st, 0.0).r);
-}
+#include "BistroWaterMedium.glsl"
 
 void main()
 {
@@ -80,7 +72,16 @@ void main()
     vec3 ambient = vec3(.13, .22, .29) * (night() ? .07 : 1.0);
     const int steps = 6;
     float ds = path / float(steps);
-    vec3 stepT = exp(-waterExtinction() * ds);
+    vec3 extinction = waterExtinction();
+#ifdef UNDERWATER
+    // Approximate unresolved grains as a continuous, drifting medium.
+    if (air.matter.x > 0.0)
+    {
+        float silt = suspension(start + .5 * path * dir, air.matter.y);
+        extinction += vec3(.32, .36, .38) * (waterLight.y * air.matter.x * silt);
+    }
+#endif
+    vec3 stepT = exp(-extinction * ds);
     vec3 weight = vec3(.17, .45, .57) * (1.0 - stepT);
     vec3 transmission = vec3(1);
     vec3 scatter = vec3(0);

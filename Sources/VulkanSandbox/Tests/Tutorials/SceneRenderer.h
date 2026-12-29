@@ -372,7 +372,7 @@ namespace Eugenix::Vulkan::Tutorial
             struct Targets
             {
                 std::array<Texture*, 2> color{}, depth{};
-                Texture *motion{}, *displayMotion{}, *rainColor{};
+                Texture *motion{}, *displayMotion{}, *weatherColor{};
                 bool reconstruct{};
                 VkExtent2D previousRaster{};
                 unsigned transitionFrames{};
@@ -1244,8 +1244,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (debugView)
                 return {};
 
+            vec2 matter{};
             if (waterScatter)
             {
+                if (p.waterLight.z > 0.f && p.waterLight.w == 0.f)
+                    matter = {instances->groundShading.particleDensity, instances->particleSeconds};
                 if (submerged && instances->waterTargets.action == MirrorAction::Capture)
                 {
                     bindLighting();
@@ -1256,7 +1259,7 @@ namespace Eugenix::Vulkan::Tutorial
                     bindLighting();
                     EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, true));
                 }
-                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p));
+                EX_TRY(scatterWater(app, *instances, depth, lightingMap, environment, p, matter, taa != nullptr));
             }
 
             // BLEND has no single depth or normal. Keep opaque velocity, composite
@@ -1311,10 +1314,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (blur && upscale)
                     blur->targets.source = taa->targets.displayMotion;
             }
-            if (rain && !(volume && volume->debug()) && !sun.showCascades)
+            const bool streaksVisible = rain && !(volume && volume->debug()) && !sun.showCascades;
+            if (streaksVisible || (taa && matter.x > 0.f))
             {
                 p.vp = view.stableVP;
-                EX_TRY(drawRain(app, depth, instances->localShadowAtlas(), taa, motion, p));
+                auto* shelter = streaksVisible ? instances->localShadowAtlas() : nullptr;
+                EX_TRY(drawWeather(app, depth, shelter, lightingMap, taa, motion, p, matter));
             }
             return {};
         }

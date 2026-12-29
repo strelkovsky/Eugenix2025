@@ -153,6 +153,7 @@ file(READ "${bistro}/BistroGltfBiomes.glsl" biomeHeader)
 file(READ "${bistro}/BistroLakeWaves.glsl" waveHeader)
 file(READ "${bistro}/BistroWaterTrace.glsl" traceHeader)
 file(READ "${bistro}/BistroUnderwater.glsl" underwaterHeader)
+file(READ "${bistro}/BistroWaterMedium.glsl" mediumHeader)
 string(PREPEND waveHeader "${biomeHeader}\n")
 file(READ "${bistro}/BistroGltfTransform.glsl" gltfTransform)
 file(READ "${bistro}/BistroGltfCommands.glsl" gltfCommands)
@@ -200,7 +201,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
                       BistroMotionTiles.frag BistroMotionNeighbors.frag BistroMotionBlur.frag
                       BistroBloomDown.frag BistroBloomUp.frag BistroLens.frag
                       BistroGltfVolume.frag BistroGltfClouds.frag BistroWaterSnapshot.frag BistroWaterReproject.frag
-                      BistroWaterScatter.frag
+                      BistroWaterScatter.frag BistroWaterParticles.vert BistroWaterParticles.frag
                       BistroAir.frag BistroContact.frag BistroGTAO.frag BistroGTAOTemporal.frag BistroGltfGTAOResolve.frag BistroBloom.frag BistroPost.frag
                       BistroMotion.frag BistroMotionTest.frag BistroTAA.frag BistroAA.frag
                       BistroCull.comp BistroGather.comp BistroGltfGrass.comp BistroGltfCull.comp BistroGltfMirrorInput.comp BistroGltfLod.comp BistroGltfOcclusion.comp BistroGltfCompact.comp
@@ -219,6 +220,7 @@ foreach(name IN ITEMS Bistro.vert BistroGltf.vert Bistro.task Bistro.mesh Bistro
     string(REPLACE "#include \"BistroGltfTerrain.glsl\"" "${terrainHeader}" source "${source}")
     string(REPLACE "#include \"BistroGltfWater.glsl\"" "${waterHeader}" source "${source}")
     string(REPLACE "#include \"BistroUnderwater.glsl\"" "${underwaterHeader}" source "${source}")
+    string(REPLACE "#include \"BistroWaterMedium.glsl\"" "${mediumHeader}" source "${source}")
     string(REPLACE "#include \"BistroWaterTrace.glsl\"" "${traceHeader}" source "${source}")
     string(REPLACE "#include \"BistroLakeWaves.glsl\"" "${waveHeader}" source "${source}")
     string(REPLACE "#include \"Bistro.glsl\"" "${bistroHeader}" source "${source}")

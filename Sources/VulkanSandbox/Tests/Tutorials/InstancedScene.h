@@ -163,6 +163,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         HeightField::Shading groundShading, submittedGroundShading;
+        float particleSeconds{};
         std::optional<Object> waterObject;
         VkQueryPool waterQueries{}; // Owned by the viewer, survives render target recreation.
         uint64_t dynamicRevision{};
