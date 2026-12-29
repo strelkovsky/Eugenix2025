@@ -39,6 +39,12 @@ namespace Eugenix::Vulkan::Tutorial
             reverse = false;
         }
 
+        // Invert the linear drag model with bounded speed correction.
+        static float throttle(float target, float surge, float drag, float fullSpeed)
+        {
+            return std::clamp((target + (target - surge) * (4.f / drag)) / fullSpeed, -1.f, 1.f);
+        }
+
         glm::vec2 step(const BoatRoute& route, glm::vec2 right, glm::vec2 velocity, glm::vec2 flow,
                        float yawRate, float drag, float fullSpeed, float radius, float dt)
         {
@@ -52,12 +58,6 @@ namespace Eugenix::Vulkan::Tutorial
 
             const glm::vec2 bow(right.y, -right.x);
             const float surge = glm::dot(velocity - flow, bow);
-            // Convert a desired surge to thrust, inverting the linear drag
-            // model with a bounded speed correction. Never set velocity directly.
-            const auto throttle = [&](float target)
-            {
-                return std::clamp((target + (target - surge) * (4.f / drag)) / fullSpeed, -1.f, 1.f);
-            };
             if (mode == Braking && route.pending())
             {
                 mode = Manual;
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
                 // Brake relative to the water, then release the helm. This is
                 // not station keeping: a current can still carry the hull away.
                 mode = std::abs(surge) > .008f ? Braking : Arrived;
-                return {mode == Braking ? throttle(0.f) : 0.f, 0.f};
+                return {mode == Braking ? throttle(0.f, surge, drag, fullSpeed) : 0.f, 0.f};
             }
 
             const auto goal = route.points[route.next];
@@ -112,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial
             const float angle = std::atan2(gear * glm::dot(desired, right), gear * glm::dot(desired, bow));
             const float target = std::min(fullSpeed, glm::length(desired)) * std::clamp(std::cos(angle), .45f, 1.f);
             const float rudder = std::clamp(gear * (3.4f * angle - .48f * yawRate), -1.f, 1.f);
-            return {throttle(gear * target), rudder};
+            return {throttle(gear * target, surge, drag, fullSpeed), rudder};
         }
 
       private:

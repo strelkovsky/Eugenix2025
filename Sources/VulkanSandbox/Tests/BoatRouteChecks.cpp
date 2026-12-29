@@ -1,4 +1,4 @@
-#include "Tutorials/BoatAutopilot.h"
+#include "Tutorials/BoatAvoidance.h"
 #include <cstdio>
 
 using namespace Eugenix::Vulkan::Tutorial;
@@ -68,5 +68,26 @@ int main()
     CHECK(command({}) == vec2(0) && pilot.mode == BoatAutopilot::Arrived);
     CHECK(route.add({0, -1}));
     CHECK(command({}) == vec2(0) && !pilot.active());
+    // A crossing contact is outside the static corridor at t=0. Only
+    // extrapolating its relative motion reveals the collision ahead.
+    BoatAvoidance nav;
+    const Hulls::Drive drive{.5f, 7.f};
+    const BoatAvoidance::Vessel own{{{0, 0}, {1, 0}, {.06f, .12f}}, {0, -.36f}, 0};
+    const auto deep = [](const Hulls::Box&) { return true; };
+    pilot.engage(0);
+    route.advance(0, {0, 0}, .08f);
+    nav.others.push_back({{{-.42f, -.55f}, {0, 1}, {.06f, .12f}}, {}, 0});
+    nav.plan(pilot, route, own, drive, {}, .08f, deep);
+    CHECK(!nav.avoiding);
+    nav.others[0].speed = {.4f, 0.f};
+    nav.plan(pilot, route, own, drive, {}, .08f, deep);
+    CHECK(nav.avoiding && !nav.stopping && nav.traffic == 1 && nav.shoals == 0);
+    CHECK(route.next == 0 && route.count == 1 && route.position == vec2(0));
+    nav.reset();
+    nav.others.clear();
+    nav.plan(pilot, route, own, drive, {}, .08f, deep);
+    CHECK(!nav.avoiding);
+    nav.plan(pilot, route, own, drive, {}, .08f, [](const Hulls::Box&) { return false; });
+    CHECK(nav.stopping && nav.command(own, drive, {}, pilot.cruise).x < 0.f);
     return 0;
 }

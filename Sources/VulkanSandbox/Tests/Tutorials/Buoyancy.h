@@ -1,6 +1,6 @@
 #pragma once
 
-#include "HullCollision.h"
+#include "BoatDrive.h"
 #include "InstancedScene.h"
 #include "Terrain.h"
 
@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             Hulls::Box footprint() const
             {
-                return {vec2(center.x, center.z) + offset, turn(axis, heading), extent};
+                return {vec2(center.x, center.z) + offset, Hulls::turn(axis, heading), extent};
             }
 
             // Equal density and draft per unit area. Use the planar inertia
@@ -130,15 +130,11 @@ namespace Eugenix::Vulkan::Tutorial
             return height;
         }
 
-        static vec2 turn(vec2 axis, float angle)
-        {
-            const float c = std::cos(angle), s = std::sin(angle);
-            return {c * axis.x - s * axis.y, s * axis.x + c * axis.y};
-        }
+        Hulls::Drive drive() const { return {settings.drag, settings.sideDrag}; }
 
         float throttle() const { return keyboard.x != 0.f ? keyboard.x : settings.throttle; }
         float rudder() const { return keyboard.y != 0.f ? keyboard.y : settings.rudder; }
-        float fullSpeed() const { return std::min(1.5f, .9f / settings.drag); }
+        float fullSpeed() const { return drive().fullSpeed(); }
         float cruise() const { return throttle() * fullSpeed(); }
 
         void runEngine(InstancedScene& scene, float dt) const
@@ -167,39 +163,19 @@ namespace Eugenix::Vulkan::Tutorial
             wash.emit(stern, box.right, box.half.x, throttle(), rudder(), cruise(), surge, boat.yawRate);
         }
 
-        // Resolve velocity relative to the water into surge and sway. For
-        // each fixed heading, integrate constant thrust and linear drag
-        // exactly. Passive hulls keep the isotropic drift model.
         vec2 advance(Body& body, vec2 flow, vec2 right, float dt, bool pilot) const
         {
+            if (pilot)
+                return drive().advance(body.speed, body.yawRate, flow, right, dt, {throttle(), rudder()});
+
             const vec2 relative = body.speed - flow;
             const float gain = -std::expm1(-settings.drag * dt);
-            if (!pilot)
-            {
-                if (settings.collisions)
-                    body.yawRate *= std::exp(-2.f * dt);
-                else
-                    body.yawRate = 0.f;
-                body.speed -= relative * gain;
-                return flow * dt + relative * (gain / settings.drag);
-            }
-
-            // LakeTenders uses local -Z for the bow. Bound top speed when
-            // experimenting with very low water resistance.
-            const vec2 forward(right.y, -right.x);
-            const float targetSpeed = cruise();
-            const float surge = dot(relative, forward);
-            const float sway = dot(relative, right);
-            const float lateral = -std::expm1(-settings.sideDrag * dt);
-            const float change = (targetSpeed - surge) * gain;
-            body.speed += forward * change - right * (sway * lateral);
-
-            // The rudder loses authority at rest and reverses when backing.
-            const float through = surge + .5f * change;
-            const float target = rudder() * std::clamp(through * 3.5f, -2.f, 2.f);
-            body.yawRate += (target - body.yawRate) * -std::expm1(-6.f * dt);
-            return flow * dt + forward * (targetSpeed * dt - change / settings.drag)
-                 + right * (sway * lateral / settings.sideDrag);
+            if (settings.collisions)
+                body.yawRate *= std::exp(-2.f * dt);
+            else
+                body.yawRate = 0.f;
+            body.speed -= relative * gain;
+            return flow * dt + relative * (gain / settings.drag);
         }
 
         static bool navigable(const InstancedScene& scene, const Hulls::Box& box, float keel, vec2& normal)
@@ -251,7 +227,7 @@ namespace Eugenix::Vulkan::Tutorial
             // A blocked turn must still allow backing away from shore.
             if (angle != 0.f)
             {
-                if (clear(position + travel, turn(right, angle)))
+                if (clear(position + travel, Hulls::turn(right, angle)))
                 {
                     body.heading = std::remainder(body.heading + angle, glm::two_pi<float>());
                     body.offset += travel;

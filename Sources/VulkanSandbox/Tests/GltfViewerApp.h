@@ -5,7 +5,6 @@
 #include "Tutorials/Terrain.h"
 #include "Tutorials/BoatCamera.h"
 #include "Tutorials/BoatRadar.h"
-#include "Tutorials/BoatAutopilot.h"
 #include <glm/gtc/packing.hpp>
 #include <condition_variable>
 #include <mutex>
@@ -59,6 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool instrumentsOnly{};
             BoatRadar::Settings radar;
             bool autopilot{};
+            bool avoidance = true;
             float pilotSpeed = BoatAutopilot::defaultSpeed;
             float ripples = 1.f, splashes = 1.f;
             float trail = 1.f, bow = 1.f, foam = 1.f;
@@ -194,6 +194,7 @@ namespace Eugenix::Vulkan::Tutorial
             _dashboard.mode = options.boatHud;
             _radar.settings = options.radar;
             _pilot.cruise = options.pilotSpeed;
+            _avoid.enabled = options.avoidance;
             if (options.autopilot)
                 togglePilot();
             _dashboard.hideViewer = options.instrumentsOnly;
@@ -589,9 +590,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (_dashboard.enabled(_buoyancy.settings))
                     _dashboard.report();
                 _radar.report();
+            if (_avoid.enabled && _pilot.mode != BoatAutopilot::Off)
+                std::printf("glTF avoidance | maneuvers %d | traffic %d | shoals %d | stops %d\n",
+                            _avoid.maneuvers, _avoid.traffic, _avoid.shoals, _avoid.stops);
             if (_pilot.mode != BoatAutopilot::Off)
                 std::printf("glTF autopilot | %s | cruise %.4f | throttle %.5f | rudder %.5f\n",
-                            _pilot.status(), _pilot.cruise, _buoyancy.throttle(), _buoyancy.rudder());
+                            pilotStatus(), _pilot.cruise, _buoyancy.throttle(), _buoyancy.rudder());
                 if (_buoyancy.settings.steering || hits.engine.emitted)
                 {
                     const auto& engine = hits.engine;
@@ -931,6 +935,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void releasePilot(BoatAutopilot::Mode reason)
         {
+            _avoid.reset();
             _pilot.mode = reason;
             _buoyancy.settings.throttle = _buoyancy.settings.rudder = 0.f;
         }
@@ -944,8 +949,16 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 helm.steering = true;
                 helm.throttle = helm.rudder = 0.f;
+                _avoid.reset();
                 _pilot.engage(helm.boat);
             }
+        }
+
+        const char* pilotStatus() const
+        {
+            if (_avoid.avoiding)
+                return _avoid.stopping ? "AP STOP" : "AP AVOID";
+            return _pilot.status();
         }
 
         void steerPilot(float dt)
@@ -963,11 +976,34 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& route = _radar.updateRoute(_scene, hull, helm.boat);
             const auto box = hull.footprint();
             vec2 normal;
-            if (!_radar.clearLeg() || !Buoyancy::navigable(_scene, box, hull.keel, normal))
+            if ((!_avoid.enabled && !_radar.clearLeg()) || !Buoyancy::navigable(_scene, box, hull.keel, normal))
                 return releasePilot(BoatAutopilot::Unsafe);
 
-            const vec2 command = _pilot.step(route, box.right, hull.speed, _scene.interaction.current,
-                                             hull.yawRate, helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt);
+            const vec2 flow = _scene.interaction.current;
+            const BoatAvoidance::Vessel own{box, hull.speed, hull.yawRate};
+            if (!_avoid.enabled || !route.pending())
+                _avoid.reset();
+            else if (_avoid.due(route, dt))
+            {
+                _avoid.others.clear();
+                for (const auto& other : _buoyancy.bodies)
+                {
+                    if (&other != &hull && other.visible && other.wet)
+                        _avoid.others.push_back({other.footprint(), other.speed, other.yawRate});
+                }
+                const auto safe = [&](const Hulls::Box& candidate)
+                {
+                    return Buoyancy::navigable(_scene, candidate, hull.keel, normal);
+                };
+                _avoid.plan(_pilot, route, own, _buoyancy.drive(), flow, _radar.settings.arrival, safe);
+            }
+
+            vec2 command = _pilot.step(route, box.right, hull.speed, flow, hull.yawRate,
+                                       helm.drag, _buoyancy.fullSpeed(), _radar.settings.arrival, dt);
+            if (!_pilot.active())
+                _avoid.reset();
+            else if (_avoid.avoiding)
+                command = _avoid.command(own, _buoyancy.drive(), flow, _pilot.cruise);
             helm.throttle = command.x;
             helm.rudder = command.y;
         }
@@ -1222,8 +1258,8 @@ namespace Eugenix::Vulkan::Tutorial
             _dashboard.update(_buoyancy, _scene, delta);
             const bool showHud = _ui.visible && _dashboard.enabled(_buoyancy.settings);
             if (showHud)
-                _dashboard.draw(_pilot.status());
-            _radar.draw(_scene, _buoyancy, _dashboard, showHud, delta);
+                _dashboard.draw(pilotStatus());
+            _radar.draw(_scene, _buoyancy, _dashboard, _avoid, showHud, delta);
             return {};
         }
 
@@ -1932,7 +1968,9 @@ namespace Eugenix::Vulkan::Tutorial
                                 if (ImGui::Checkbox("Autopilot (P)", &automatic))
                                     togglePilot();
                                 ImGui::SameLine();
-                                ImGui::TextDisabled("%s", _pilot.status());
+                                ImGui::TextDisabled("%s", pilotStatus());
+                                if (ImGui::Checkbox("Avoid boats and shoals", &_avoid.enabled))
+                                    _avoid.reset();
                                 ImGui::SliderFloat("Cruise speed", &_pilot.cruise, .05f, 1.5f, "%.2f U/s",
                                                    ImGuiSliderFlags_AlwaysClamp);
                                 auto& view = _boatCamera.settings;
@@ -2766,6 +2804,7 @@ namespace Eugenix::Vulkan::Tutorial
         BoatDashboard _dashboard;
         BoatRadar _radar;
         BoatAutopilot _pilot;
+        BoatAvoidance _avoid;
         float _trackedFocus{};
         InstancedScene::WaterInteraction _initialInteraction;
         InstancedScene::Wind _initialWind;

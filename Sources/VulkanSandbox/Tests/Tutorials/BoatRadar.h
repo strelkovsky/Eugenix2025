@@ -1,7 +1,7 @@
 #pragma once
 
 #include "BoatDashboard.h"
-#include "BoatRoute.h"
+#include "BoatAvoidance.h"
 
 namespace Eugenix::Vulkan::Tutorial
 {
@@ -88,7 +88,8 @@ namespace Eugenix::Vulkan::Tutorial
         bool clearLeg() const { return leg == Clear; }
         bool hasTarget() const { return route.pending(); }
 
-        void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud, bool show, float dt)
+        void draw(const InstancedScene& scene, const Buoyancy& motion, const BoatDashboard& hud,
+                  const BoatAvoidance& avoid, bool show, float dt)
         {
             clicked = active = false;
             notice = std::max(0.f, notice - dt);
@@ -174,13 +175,16 @@ namespace Eugenix::Vulkan::Tutorial
                                   unsigned(route.count), int(std::round(bearing)) % 360, route.distance);
                     label(0, -184, pink, caption);
                     const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
-                    if (leg != Clear)
+                    if (avoid.avoiding)
+                        std::snprintf(caption, sizeof(caption), "%s   LEFT %.2f U",
+                                      avoid.boatRisk ? "TRAFFIC" : "DEPTH", route.remaining);
+                    else if (leg != Clear)
                         std::snprintf(caption, sizeof(caption), "%s    LEFT %.2f U",
                                       leg == Unknown ? "NO DATA" : "SHOAL", route.remaining);
                     else
                         std::snprintf(caption, sizeof(caption), "%s %03d    LEFT %.2f U",
                                       turn < 0 ? "PORT" : turn > 0 ? "STBD" : "AHEAD", std::abs(turn), route.remaining);
-                    label(0, -165, leg == Clear ? white : amber, caption);
+                    label(0, -165, !avoid.avoiding && leg == Clear ? white : amber, caption);
                 }
                 else
                     label(0, -174, cyan, "ROUTE COMPLETE");
@@ -237,6 +241,21 @@ namespace Eugenix::Vulkan::Tutorial
                 for (int i = 0; i < 6; ++i)
                     canvas.AddLine(pixel(track * (14.f + 10.f * i)), pixel(track * (19.f + 10.f * i)), amber, 2.f * scale);
                 canvas.AddCircleFilled(pixel(track * 75.f), 3.f * scale, amber);
+            }
+            if (avoid.avoiding)
+            {
+                constexpr ImU32 mint = IM_COL32(133, 255, 158, 255);
+                constexpr ImU32 warning = IM_COL32(255, 106, 65, 255);
+                ImVec2 last = center;
+                for (int i = 0; i < avoid.path.count; ++i)
+                {
+                    const auto p = pixel(project(avoid.path.points[i]));
+                    canvas.AddLine(last, p, mint, 2.5f * scale);
+                    last = p;
+                }
+                const auto risk = pixel(project(avoid.danger));
+                canvas.AddCircle(risk, 7.f * scale, warning, 16, 2.f * scale);
+                canvas.AddCircleFilled(risk, 2.f * scale, warning);
             }
             drawRoute(canvas, map, scale, pixel, label);
             const auto marker = [&](vec2 p, vec2 direction, ImU32 color, float r)

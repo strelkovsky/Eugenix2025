@@ -149,7 +149,7 @@ namespace Eugenix::Vulkan::Tutorial
                 yaw = std::remainder(yaw + gain * error + delta * (1.f - gain / step), period);
             }
             previousHeading = heading;
-            const vec2 back = Buoyancy::turn({0.f, 1.f}, yaw + radians(settings.orbit));
+            const vec2 back = Hulls::turn({0.f, 1.f}, yaw + radians(settings.orbit));
             const float level = scene.groundShading.water.x;
             const vec3 center(box.center.x, std::max(level, boat.state.x + boat.height), box.center.y);
             const float minimum = std::max(.18f, box.radius(back) + .09f);

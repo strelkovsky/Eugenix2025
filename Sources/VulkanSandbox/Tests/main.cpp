@@ -720,6 +720,16 @@ int main(int argc, char** argv)
             viewer.terrain->shading.planarWater = value == "planar";
             continue;
         }
+        if (key == "--boat-avoidance")
+        {
+            if (!test || test->key != "84" || (value != "on" && value != "off"))
+            {
+                std::cerr << "Use 84 --boat-avoidance on|off.\n";
+                return 2;
+            }
+            TestRunner::viewer.avoidance = value == "on";
+            continue;
+        }
         if (key == "--boat-map")
         {
             if (!test || test->key != "84" || (value != "off" && value != "north" && value != "heading"))

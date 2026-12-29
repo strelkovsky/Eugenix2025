@@ -1596,6 +1596,54 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
     return image, log
 
 
+def check_boat_avoidance(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "fleet.glb"
+
+    def sail(name, points, *args, facing=False, seconds=10, rate=20, flow="0,0", height="0", blocked=False):
+        boats.write_bytes(fleet(head_on=facing))
+        legs = [arg for x, z in points for arg in ("--boat-waypoint", f"{x},{z}")]
+        _, log = instrument_shot(exe, boats, name, "--boat-autopilot", "--boat-collisions", "--boat-draft", ".28",
+                                 "--water-current", flow, "--water-drag", "1.65", "--boat-side-drag", "8",
+                                 *legs, *args, seconds=seconds, rate=rate, height=height)
+        lines = re.findall(r"glTF (?:avoidance|autopilot|collisions|route) (\| .*)", log)
+        print(name, *(line.strip() for line in lines), flush=True)
+        if len(lines) != 4:
+            raise RuntimeError(f"No avoidance telemetry for {name}")
+        values = {k: float(v) for k, v in re.findall(r"\| (\w+) (-?\d+(?:\.\d+)?)", " ".join(lines))}
+        if values["impacts"] or values["points"] != len(points):
+            raise RuntimeError(f"Impact or modified route in {name}")
+        state, reached = ("AP STALLED", 0) if blocked else ("ARRIVED", len(points))
+        if (f"glTF autopilot | {state}" not in log or values["reached"] != reached or
+                values["throttle"] or values["rudder"]):
+            raise RuntimeError(f"Expected {state} with neutral helm in {name}")
+        return values
+
+    # Nose to nose, there is too little space to turn without backing first.
+    if not sail("facing", [(0, -1.45)], facing=True)["traffic"]:
+        raise RuntimeError("Missed stationary hull")
+    if not sail("drift", [(0, -1.45)], "--no-ui", facing=True, flow=".065,0")["traffic"]:
+        raise RuntimeError("Missed drifting hull with hidden HUD")
+
+    pixels = [255 if (x - 19)**2 + (y - 9)**2 <= 1 else 0 for y in range(33) for x in range(33)]
+    island = terrain_image(folder, "island-height", 33, 33, pixels)
+    if not sail("island", [(.328, -1.62)], "--heightmap", island, height="1")["shoals"]:
+        raise RuntimeError("Missed shallow water")
+    wall = terrain_image(folder, "barrier", 2, 17, [0] * 10 + [255, 255] + [0] * 22)
+    if not sail("wall", [(.328, -1.3)], "--heightmap", wall, height="1", blocked=True, seconds=32)["shoals"]:
+        raise RuntimeError("Missed impassable ridge")
+    if sail("clear", [(.328, -.8)], "--boat-avoidance", "on", seconds=4)["maneuvers"]:
+        raise RuntimeError("Unnecessary maneuver in clear water")
+
+    # With avoidance disabled the stage 87 test checks the original impact.
+    plan = [(.28, -.2), (.02, -.35), (-.2, -.17), (-.19, .2), (.2, .4), (.6, .16)]
+    result = sail("crossing", plan, seconds=32, flow=".03,.04")
+    if not result["traffic"] or not result["maneuvers"]:
+        raise RuntimeError("Expected evasive action on the tight port turn")
+    render(exe, boats, "Use 84 --boat-avoidance", options=("--boat-avoidance", "bad"))
+
+
 def check_boat_autopilot(exe, folder):
     from GltfBoats import fleet
 
@@ -1623,10 +1671,10 @@ def check_boat_autopilot(exe, folder):
 
     stopped(*run("empty", [], "--boat-throttle", "1"), "NO ROUTE")
     ridge = terrain_image(folder, "bank", 2, 17, [0] * 10 + [255, 255] + [0] * 22)
-    stopped(*run("blocked", [(.328, -1.3)], "--heightmap", ridge, height="1"), "AP UNSAFE")
+    stopped(*run("blocked", [(.328, -1.3)], "--boat-avoidance", "off", "--heightmap", ridge, height="1"), "AP UNSAFE")
     # The tight port turn from the manual route demo cuts across the other hull.
     crossing = [(.28, -.2), (.02, -.35), (-.2, -.17), (-.19, .2)]
-    stopped(*run("contact", crossing, "--boat-collisions", "--water-current", ".03,.04",
+    stopped(*run("contact", crossing, "--boat-avoidance", "off", "--boat-collisions", "--water-current", ".03,.04",
                  "--boat-side-drag", "8", "--boat-draft", ".28", seconds=4, rate=30), "AP UNSAFE")
     status, astern = run("astern", [(.328, .9)])
     if status != "AP ASTERN" or astern["throttle"] >= 0 or astern["z"] < .15:
@@ -4355,6 +4403,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-avoidance"]:
+            check_boat_avoidance(exe, folder)
             sys.exit(0)
         if sys.argv[2:] == ["--boat-autopilot"]:
             check_boat_autopilot(exe, folder)
