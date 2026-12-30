@@ -14,7 +14,7 @@
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/RenderPassScope.h"
-#include "Render/Vulkan/GraphImageLayouts.h"
+#include "ResourceStateTracker.h"
 #include "ResourceBindingEncoder.h"
 #include <type_traits>
 #include "Render/Vulkan/Pipeline.h"
@@ -79,7 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
         TextureTable textureTable;
         std::deque<DynamicUniformBuffer> drawUniforms;
         std::vector<std::pair<Buffer*, Buffer*>> frameBuffers;
-        bool firstDispatch{};
+        ResourceStateTracker resourceStates;
         BarrierMode imageBarriers = BarrierMode::Synchronization2;
         bool batchBarriers{};
         bool localShadowBinding{};
@@ -161,73 +161,6 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(item.init(_vk, size, format, layers, samples, levels,
                              imageBarriers, 0, origin));
             return &item;
-        }
-
-        // Resolve logical slots after acquiring this frame's buffers. No Vulkan handles
-        // or command-buffer state are retained by a cached plan.
-        template<class Step, size_t N>
-        Status recordBufferBarriers(const Step& step, const std::array<Buffer*, N>& slots)
-        {
-            for (const auto& use : step.pass.buffers)
-                if (use.slot >= N || !slots[use.slot] || !use.range.fits(slots[use.slot]->size()))
-                    return fail(ErrorKind::InvalidState, "Missing or undersized render graph buffer");
-            for (const auto& edge : step.bufferBefore)
-                if (!edge.range.fits(slots[edge.slot]->size()))
-                    return fail(ErrorKind::InvalidState, "Invalid graph barrier range");
-
-            std::array<VkBufferMemoryBarrier2, N> barriers{};
-            VkDependencyInfo info{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            info.pBufferMemoryBarriers = barriers.data();
-            const auto flush = [&]()
-            {
-                ResourceEvents::barriers2(cmd, info);
-                vkCmdPipelineBarrier2(cmd, &info);
-                info.bufferMemoryBarrierCount = 0;
-            };
-            for (const auto& edge : step.bufferBefore)
-            {
-                if (info.bufferMemoryBarrierCount == barriers.size())
-                    flush();
-                auto& b = barriers[info.bufferMemoryBarrierCount++];
-                b.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2;
-                b.srcStageMask = edge.src.stages;
-                b.srcAccessMask = edge.src.access;
-                b.dstStageMask = edge.dst.stages;
-                b.dstAccessMask = edge.dst.access;
-                b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                b.buffer = slots[edge.slot]->handle();
-                b.offset = edge.range.offset;
-                b.size = edge.range.bytes;
-                if (!batchBarriers)
-                    flush();
-            }
-            if (info.bufferMemoryBarrierCount)
-                flush();
-            return {};
-        }
-
-        template<class Resolve>
-        Status recordImageBarriers(std::span<GraphImageLayouts::Barrier> barriers, Resolve resolve)
-        {
-            if (barriers.empty())
-                return {};
-            Texture::Batch batch(cmd, batchBarriers);
-            for (auto& b : barriers)
-            {
-                auto* image = resolve(b.slot);
-                if (!image || (b.preserve && image->layout == VK_IMAGE_LAYOUT_UNDEFINED))
-                    return fail(ErrorKind::InvalidState, "Unbound or undefined frame graph image " + std::to_string(b.slot));
-                b.previous = image->layout;
-                if (b.publishMip != VK_REMAINING_MIP_LEVELS)
-                {
-                    if (image->layout != VK_IMAGE_LAYOUT_GENERAL || b.publishMip + 1 >= image->levels)
-                        return fail(ErrorKind::InvalidState, "Invalid frame graph mip dependency");
-                    batch.publishMip(image, b.publishMip);
-                }
-                else if (b.required(image->layout))
-                    batch.add(image, b.layout);
-            }
-            return {};
         }
 
         void sample(Texture* t)

@@ -2,6 +2,7 @@
 #include "Buffer.h"
 #include "Image.h"
 #include "ImageScope.h"
+#include "BarrierEncoder.h"
 #include "BlockCompression.h"
 #include <vector>
 #include <array>
@@ -104,6 +105,11 @@ namespace Eugenix::Vulkan
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
         }
 
+        bool aliases(const Texture& other) const
+        {
+            return this != &other && _region && _region == other._region;
+        }
+
         void transition(VkCommandBuffer cmd, VkImageLayout next,
                         std::source_location origin = std::source_location::current())
         {
@@ -115,7 +121,7 @@ namespace Eugenix::Vulkan
             }
             const bool handoff = changesOwner();
             const auto b = imageBarrier(next);
-            submit(cmd, &b, 1, origin, !_storage.device(), handoff);
+            BarrierEncoder(cmd).images({&b, 1}, origin, !_storage.device(), handoff);
             layout = next;
         }
 
@@ -131,7 +137,7 @@ namespace Eugenix::Vulkan
                 b.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
                 b.dstAccessMask = VK_ACCESS_2_SHADER_SAMPLED_READ_BIT;
             }
-            submit(cmd, &b, 1, origin, false);
+            BarrierEncoder(cmd).images({&b, 1}, origin);
         }
 
         // A group contains only adjacent, independent transitions. Keep it
@@ -154,7 +160,7 @@ namespace Eugenix::Vulkan
                 if (!_enabled || texture->mode != BarrierMode::FragmentCompute)
                 {
                     flush();
-                    submit(_cmd, &b, 1, _origin, false);
+                    BarrierEncoder(_cmd).images({&b, 1}, _origin);
                     return;
                 }
                 reserve(texture);
@@ -203,7 +209,7 @@ namespace Eugenix::Vulkan
             void flush()
             {
                 if (_count)
-                    submit(_cmd, _images.data(), _count, _origin, false);
+                    BarrierEncoder(_cmd).images({_images.data(), _count}, _origin);
                 _count = 0;
             }
 
@@ -228,10 +234,10 @@ namespace Eugenix::Vulkan
                         rangeBarrier(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, dst, 0, 1, 0, layers),
                         rangeBarrier(layout, dst, 1, levels - 1, 0, layers)};
                     if (batch)
-                        submit(cmd, ranges, 2, std::source_location::current(), false);
+                        BarrierEncoder(cmd).images(ranges);
                     else
                         for (const auto& range : ranges)
-                            submit(cmd, &range, 1, std::source_location::current(), false);
+                            BarrierEncoder(cmd).images({&range, 1});
                     layout = dst;
                 }
                 else
@@ -305,27 +311,6 @@ namespace Eugenix::Vulkan
             return b;
         }
 
-        static void submit(VkCommandBuffer cmd, const VkImageMemoryBarrier2* images, unsigned count,
-                           std::source_location origin, bool swapchain, bool handoff = false)
-        {
-            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-            VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-            if (handoff)
-            {
-                // An image barrier on the new handle alone cannot cover the old handle's writes.
-                memory.srcStageMask = images->srcStageMask;
-                memory.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-                memory.dstStageMask = images->dstStageMask;
-                memory.dstAccessMask = images->dstAccessMask;
-                dep.memoryBarrierCount = 1;
-                dep.pMemoryBarriers = &memory;
-            }
-            dep.imageMemoryBarrierCount = count;
-            dep.pImageMemoryBarriers = images;
-            ResourceEvents::barriers2(cmd, dep, origin, swapchain);
-            vkCmdPipelineBarrier2(cmd, &dep);
-        }
-
         BarrierMode mode = BarrierMode::Synchronization2;
         uint32_t depthSlices = 1;
 
@@ -389,7 +374,7 @@ namespace Eugenix::Vulkan
                 }
                 b.image = handle();
                 b.subresourceRange = {aspect, first, count, 0, layers};
-                submit(cmd, &b, 1, std::source_location::current(), false);
+                BarrierEncoder(cmd).images({&b, 1});
             };
             VkOffset3D size{int(extent.width), int(extent.height), 1};
             for (uint32_t level = 1; level < levels; level++)

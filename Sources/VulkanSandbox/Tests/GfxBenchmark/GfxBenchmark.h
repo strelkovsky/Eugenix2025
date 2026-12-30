@@ -4862,7 +4862,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& step = _cullingPlan.steps[i];
                 if (_poolCommands)
                     aliasHandoff(i);
-                EX_TRY(recordBufferBarriers(step, slots));
+                EX_TRY(resourceStates.graphBuffers(cmd, step, slots));
                 EX_TRY(recordCullingStep(step.pass.op, p, slot, visibility));
             }
             return {};
@@ -5945,7 +5945,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(traceReflections(reflection, true));
             EX_TRY(traceReflections(reflection, false));
             if (_autoLayouts)
-                EX_TRY(recordImageBarriers(publish, [this](size_t id) { return frameImage(id); }));
+                EX_TRY(resourceStates.graphImages(cmd, publish, [this](size_t id) { return frameImage(id); }));
             EX_TRY(gpuCheckpoint(cmd));
             if (useTemporalSSR())
             {
@@ -7443,13 +7443,13 @@ namespace Eugenix::Vulkan::Tutorial
                 if (pooled)
                     aliasHandoff(i);
                 if (!step.pass.buffers.empty())
-                    EX_TRY(recordBufferBarriers(step, slots));
+                    EX_TRY(resourceStates.graphBuffers(cmd, step, slots));
                 if (step.pass.op.stage == Stage::SSRSpatial)
                     prepareSpatialSSR(effects.keepTrace);
                 if (_autoLayouts)
                 {
                     EX_TRY(prepareFrameImages(p, step.pass.op));
-                    EX_TRY(recordImageBarriers(_layoutPlan.steps[i].before, resolve));
+                    EX_TRY(resourceStates.graphImages(cmd, _layoutPlan.steps[i].before, resolve));
                 }
                 const auto [stage, index] = step.pass.op;
                 switch (stage)
@@ -7513,7 +7513,7 @@ namespace Eugenix::Vulkan::Tutorial
                         break;
                 }
                 if (_autoLayouts)
-                    EX_TRY(recordImageBarriers(_layoutPlan.steps[i].after, resolve));
+                    EX_TRY(resourceStates.graphImages(cmd, _layoutPlan.steps[i].after, resolve));
             }
             return {};
         }

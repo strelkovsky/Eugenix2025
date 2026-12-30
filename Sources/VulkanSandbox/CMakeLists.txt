@@ -146,7 +146,8 @@ if(BUILD_TESTING)
                             Render/Vulkan/Texture.h Render/Vulkan/Sampler.h Render/Vulkan/Resources.h
                             App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h Tests/Runtime/CommandEncoder.h Tests/Tutorials/PassBindings.h
-                            Tests/Tutorials/ResourceBindingEncoder.h
+                            Tests/Tutorials/ResourceBindingEncoder.h Tests/Tutorials/ResourceStateTracker.h
+                            Render/Vulkan/BarrierEncoder.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
         set(probe "${CMAKE_CURRENT_BINARY_DIR}/HeaderChecks/${stem}.cpp")
@@ -228,6 +229,12 @@ if(BUILD_TESTING)
     target_link_libraries(ResourceBindingEncoderChecks PRIVATE SandboxDevice)
     add_test(NAME ResourceBindingEncoder COMMAND ResourceBindingEncoderChecks)
     set_tests_properties(ResourceBindingEncoder PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
+
+    add_executable(BarrierEncoderChecks Tests/BarrierEncoderChecks.cpp)
+    target_link_libraries(BarrierEncoderChecks PRIVATE SandboxDevice)
+    add_test(NAME BarrierEncoder COMMAND BarrierEncoderChecks)
+    set_tests_properties(BarrierEncoder PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
         FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(DescriptorCacheChecks Tests/DescriptorCacheChecks.cpp)

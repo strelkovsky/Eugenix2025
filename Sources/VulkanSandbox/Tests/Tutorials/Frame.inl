@@ -29,7 +29,7 @@ Status initializeResources() final
 Status recordFrame(const FrameContext& frame) final
 {
     cmd = frame.commands;
-    firstDispatch = true;
+    resourceStates.beginFrame(imageBarriers, batchBarriers);
     debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[frame.imageIndex], _swapchain.ImageViews()[frame.imageIndex]));
     drawUniforms[frame.slot].reset();
