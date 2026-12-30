@@ -43,13 +43,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
     }
 
-    struct alignas(16) GpuMaterial
-    {
-        uvec4 maps;
-        vec4 flags;
-    };
-    static_assert(sizeof(GpuMaterial) == 32 && offsetof(GpuMaterial, flags) == 16);
-
     // Match the std140 camera and std430 storage buffers in BistroCull.comp.
     struct alignas(16) CullCamera
     {

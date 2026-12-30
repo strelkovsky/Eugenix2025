@@ -854,7 +854,8 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
         EX_TRY(prepareCaptureList(app, scene, list, air ? scene.airStream : scene.waterStream, false, &reflected));
     surface.program.blend = Blend::Opaque;
     surface.program.depthWrite = true;
-    surface.program.fragment = env ? "BistroGltfPlanarIBL.frag" : "BistroGltfPlanar.frag";
+    const auto variant = Materials::GltfVariant::planar(bool(env));
+    EX_TRY(variant.apply(surface.program, Materials::Binding::Direct));
     surface.params = reflected;
     app.select(scene.mesh);
     app.use(surface);
@@ -866,7 +867,7 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
     app.background = background;
     SceneDrawStats draws{};
     const auto pass = air ? ScenePass::Shore : ScenePass::Reflection;
-    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, pass, 0)
+    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, pass, 0, variant)
                         : drawCaptureList(app, scene, list, reflected, false, lighting, &draws.draws);
     app.end();
     if (!captured)

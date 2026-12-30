@@ -20,6 +20,8 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\FrameSubmission.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\UploadBatch.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Pipeline.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.h;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.cpp" />

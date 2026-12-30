@@ -73,6 +73,7 @@ add_library(SandboxDevice OBJECT
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
+    Render/Vulkan/Material.cpp Render/Vulkan/MaterialVariants.cpp
     Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp Render/Vulkan/RenderPass.cpp)
 target_include_directories(SandboxDevice PRIVATE "${SPIRV_REFLECT_DIR}")
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
@@ -137,6 +138,7 @@ if(BUILD_TESTING)
     foreach(header IN ITEMS Render/Vulkan/DeviceInfo.h Render/Vulkan/Context.h
                             Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
                             Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h Render/Vulkan/UploadBatch.h
+                            Render/Vulkan/Material.h Render/Vulkan/MaterialVariants.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
@@ -352,6 +354,11 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(MaterialChecks Tests/MaterialChecks.cpp)
+    target_link_libraries(MaterialChecks PRIVATE SandboxDevice)
+    add_dependencies(MaterialChecks OriginalShaders)
+    add_test(NAME Materials COMMAND MaterialChecks)
 
     add_executable(ShaderReflectionChecks Tests/ShaderReflectionChecks.cpp)
     target_link_libraries(ShaderReflectionChecks PRIVATE SandboxDevice)

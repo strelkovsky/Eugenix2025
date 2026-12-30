@@ -135,10 +135,12 @@ namespace Eugenix::Vulkan::Tutorial
             target.factors.baseColor = m.color;
             target.factors.emissionCutoff = vec4(m.emissive, m.cutoff);
             target.factors.surface = {m.roughness, m.metallic, m.normalScale, m.occlusionStrength};
-            target.factors.flags = {uint32_t(m.doubleSided), uint32_t(normal || m.normal.image) | (detail ? 2u : 0u),
+            target.factors.flags = {uint32_t(m.doubleSided), (normal || m.normal.image ? MaterialFactors::NormalMap : 0u) |
+                                    (detail ? MaterialFactors::Relief : 0u),
                                     uint32_t(m.blend), uint32_t(materials.size() - 1)};
             if (terrain)
-                target.factors.flags.y |= 8u | (ground->splat ? 16u : 0u) | (ground->pageCount > 1 ? 32u : 0u);
+                target.factors.flags.y |= MaterialFactors::Terrain | (ground->splat ? MaterialFactors::Splat : 0u) |
+                                          (ground->pageCount > 1 ? MaterialFactors::Streaming : 0u);
         }
 
         InstancedScene scene;

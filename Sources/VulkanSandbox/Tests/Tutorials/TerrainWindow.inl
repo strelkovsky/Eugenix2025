@@ -355,7 +355,7 @@ Status prepareWindow(const Assets::Gltf::Scene& source)
         w.water.reserve(mesh.vertices.size());
         for (const auto& v : mesh.vertices)
             w.water.push_back({v.position, v.normal, {}});
-        _scene.materials[terrain.waterMaterial].factors.flags.y |= 128u;
+        _scene.materials[terrain.waterMaterial].factors.flags.y |= MaterialFactors::Water;
         _scene.waterObject = InstancedScene::Object{terrain.waterNode + 1, terrain.waterMesh,
                                                    uint32_t(terrain.waterMaterial)};
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};

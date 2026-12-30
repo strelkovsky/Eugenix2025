@@ -368,9 +368,9 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_scene.markFoliage(index));
                 auto& material = _scene.materials[index];
                 if (_scene.groundShading.climate.w > 0.f)
-                    material.factors.flags.y |= 64u;
+                    material.factors.flags.y |= MaterialFactors::BiomeFoliage;
                 if (material.factors.emissionCutoff.w < 0.f)
-                    material.factors.flags.y |= 4u; // Opaque leaves store thickness. Cutouts use alpha for coverage.
+                    material.factors.flags.y |= MaterialFactors::LeafThickness; // Opaque leaves store thickness. Cutouts use alpha for coverage.
                 EX_ASSIGN(material.albedo, pixels(leaf.width, leaf.height, VK_FORMAT_R8G8B8A8_SRGB,
                                                   leaf.pixels.data(), leaf.pixels.size(), true));
                 material.albedo->repeat = false;
@@ -404,7 +404,7 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_ASSIGN(material.normal, pixels(normal.width, normal.height, VK_FORMAT_R8G8B8A8_UNORM,
                                                       normal.pixels.data(), normal.pixels.size(), true));
                     material.albedo->repeat = material.normal->repeat = false;
-                    material.factors.flags.y |= 1u;
+                    material.factors.flags.y |= MaterialFactors::NormalMap;
                     material.factors.flags.w = uint32_t(_scene.materials.size());
                     range.impostorMaterial = uint32_t(_scene.materials.size());
                     _scene.materials.push_back(material);

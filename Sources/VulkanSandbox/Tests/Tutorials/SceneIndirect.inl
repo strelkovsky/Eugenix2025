@@ -1,49 +1,23 @@
 // The descriptor array is immutable for the lifetime of the uploaded scene.
 Status prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysicalDeviceLimits& limits)
 {
-    struct alignas(16) Material
-    {
-        MaterialFactors factors;
-        glm::uvec4 maps;
-        vec4 lighting;
-    };
-    static_assert(sizeof(Material) == 96 && offsetof(Material, maps) == 64);
-
-    constexpr uint32_t capacity = 512; // BistroGltf.glsl
+    constexpr auto capacity = Materials::Table::capacity;
     const auto& vk = app._vk.enabled;
     if (!vk.descriptorIndexing || !vk.drawIndirectCount || !vk.features.multiDrawIndirect ||
         app.heaps || app.textureTable.layout || !TextureTable::supported(app._vk.physicalDevice, capacity, app.localShadowBinding) ||
-        scene.materials.empty() || scene.materials.size() > limits.maxStorageBufferRange / sizeof(Material))
+        scene.materials.empty() || scene.materials.size() > limits.maxStorageBufferRange / sizeof(Materials::GltfRecord))
         return {};
 
-    std::vector<Texture*> textures;
-    std::vector<Material> materials;
-    const auto index = [&](Texture* texture)
-    {
-        const auto it = std::ranges::find(textures, texture);
-        const auto id = uint32_t(it - textures.begin());
-        if (it == textures.end())
-            textures.push_back(texture);
-        return id;
-    };
-
-    for (const auto& m : scene.materials)
-    {
-        if (!m.albedo || !m.normal || !m.properties || !m.emission || !m.occlusion)
+    Materials::Table table;
+    std::vector<Materials::GltfRecord> materials;
+    materials.reserve(scene.materials.size());
+    for (const auto& material : scene.materials)
+        if (!table.append(material, materials.emplace_back()))
             return {};
 
-        // The loader already distinguishes sRGB, linear and sampler addressing in the texture cache.
-        auto factors = m.factors;
-        factors.flags.w = index(m.occlusion);
-        materials.push_back({factors, {index(m.albedo), index(m.normal), index(m.properties), index(m.emission)},
-                             materialFlags(m)});
-        if (textures.size() > capacity)
-            return {};
-    }
-
-    EX_ASSIGN(scene.gpu.materialTable, app.storage(materials.size() * sizeof(Material), materials.data()));
+    EX_ASSIGN(scene.gpu.materialTable, app.storage(materials.size() * sizeof(Materials::GltfRecord), materials.data()));
     EX_TRY(app.textureTable.init(app._vk.device, app.drawBindings.setLayout(), {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
-                                 app.materialSampler(), textures, capacity, {}, app.samplers[TextureSamplers::Clamp]));
+                                 app.materialSampler(), table.textures(), capacity, {}, app.samplers[TextureSamplers::Clamp]));
     scene.bindless = true;
     return {};
 }
@@ -187,11 +161,11 @@ Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rast
     const auto count = scene.stats.commands;
     constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
     app.select(scene.mesh);
+    EX_TRY(Materials::GltfVariant::depth().apply(cameraDepth.program, Materials::Binding::Bindless));
     EX_TRY(app.begin({}, scene.occlusion.depth));
     cameraDepth.params.vp = rasterVP;
     cameraDepth.params.eye = eye;
     cameraDepth.params.positionStep = scene.windTimes();
-    cameraDepth.program.usesTextureTable = true;
     app.use(cameraDepth);
     Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream};
     auto bound = app.bindDraw(cameraDepth.program, inputs);
@@ -722,7 +696,7 @@ Status cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& 
 }
 
 Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap,
-                      SceneDrawStats& stats, ScenePass stage, uint32_t tile)
+                      SceneDrawStats& stats, ScenePass stage, uint32_t tile, Materials::GltfVariant variant)
 {
     const bool depthOnly = isShadow(stage);
     const bool reflected = stage == ScenePass::Reflection || stage == ScenePass::Shore;
@@ -737,14 +711,7 @@ Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap
     {
         // Keep the ordinary pipeline and bindings intact for CPU-sorted transparent objects.
         auto program = depthOnly ? shadow.program : surface.program;
-        const bool motion = !depthOnly && surface.program.vertex == "BistroGltfMotion.vert";
-        program.vertex = depthOnly ? "BistroGltfBindlessShadow.vert" :
-                         motion ? "BistroGltfBindlessMotion.vert" : "BistroGltfBindless.vert";
-        if (depthOnly)
-            program.fragment = "BistroGltfBindlessShadow.frag";
-        else
-            program.fragment.insert(sizeof("BistroGltf") - 1, "Bindless");
-        program.usesTextureTable = true;
+        EX_TRY(variant.apply(program, Materials::Binding::Bindless));
         auto inputs = app.bindings;
         inputs.vertices = gpu.materialTable;
         if (!reflected && scene.stats.hiZ && !scene.stats.temporal && !depthOnly)

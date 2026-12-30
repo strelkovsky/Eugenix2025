@@ -209,31 +209,19 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status prepareTextureTable()
         {
-            constexpr uint32_t capacity = 512; // Bistro.frag
+            constexpr auto capacity = Materials::Table::capacity;
             if (!heaps && !TextureTable::supported(_vk.physicalDevice, capacity))
                 return {};
 
-            std::vector<Texture*> textures;
-            std::vector<Bistro::GpuMaterial> materials;
-            const auto append = [&](Texture* texture)
-            {
-                textures.push_back(texture);
-                return uint32_t(textures.size() - 1);
-            };
-
-            // gl_InstanceIndex names the dense group, not the source glTF material number.
+            Materials::Table table;
+            std::vector<Materials::BistroRecord> materials;
+            materials.reserve(_groups.size());
+            // gl_InstanceIndex names the dense group, even when two groups share the same maps.
             for (const auto& group : _groups)
-            {
-                const auto& m = _materials[group.material];
-                const uint32_t albedo = append(m.albedo);
-                const uint32_t normal = append(m.normal);
-                const uint32_t properties = m.properties ? append(m.properties) : normal;
-                const uint32_t detail = m.depthMap ? append(m.depthMap) : m.emission ? append(m.emission) : albedo;
-                materials.push_back({{albedo, normal, properties, detail}, materialFlags(m)});
-            }
-            if (textures.size() > capacity)
-                return {};
+                if (!table.append(_materials[group.material], materials.emplace_back()))
+                    return {};
 
+            const auto& textures = table.textures();
             EX_ASSIGN(_gpuMaterials, geometryBuffer(materials, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             if (heaps)
             {
@@ -2146,13 +2134,14 @@ namespace Eugenix::Vulkan::Tutorial
         void restart()
         {
             _post.program.fragment = useGTAO() ? "BistroPostGTAO.frag" : "BistroPost.frag";
-            _renderer.surface.program.fragment = usesGBuffer() ? "BistroGBuffer.frag" :
-                                        needsSurfaceData() ? "BistroForwardSSR.frag" : "Bistro.frag";
-            _bindless.program.fragment = usesGBuffer() ? "BistroBindlessGBuffer.frag" :
-                                         needsSurfaceData() ? "BistroBindlessForwardSSR.frag" : "BistroBindless.frag";
+            using Materials::BistroPath;
+            using Materials::BistroShading;
+            const auto shading = usesGBuffer() ? BistroShading::GBuffer :
+                                 needsSurfaceData() ? BistroShading::ForwardSSR : BistroShading::Forward;
+            _renderer.surface.program.fragment = Materials::bistroFragment(shading, BistroPath::Direct);
+            _bindless.program.fragment = Materials::bistroFragment(shading, BistroPath::Bindless);
             _meshSurface.program.fragment = _bindless.program.fragment;
-            _taskSurface.program.fragment = usesGBuffer() ? "BistroTaskGBuffer.frag" :
-                                            needsSurfaceData() ? "BistroTaskForwardSSR.frag" : "BistroTask.frag";
+            _taskSurface.program.fragment = Materials::bistroFragment(shading, BistroPath::Task);
             _inspect = 0;
             _run = {};
             _run.shading = _shading;
