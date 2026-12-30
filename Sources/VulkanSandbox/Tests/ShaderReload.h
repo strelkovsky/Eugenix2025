@@ -27,7 +27,8 @@ namespace Eugenix::Vulkan
     {
         fs::path scripts, source, bistroSource, workspace, candidate, active;
         std::set<std::string> stages;
-        std::set<fs::path> inputs, folders;
+        std::set<fs::path> inputs;
+        bool refreshInputs{true};
         HANDLE worker{};
         unsigned generation{};
         bool requested{}, dirty{};
@@ -48,6 +49,32 @@ namespace Eugenix::Vulkan
             if (!watch || now < nextScan)
                 return;
             nextScan = now + .4;
+            if (refreshInputs)
+            {
+                inputs.clear();
+                for (const auto& stage : stages)
+                {
+                    const auto file = stage + ".spv.deps";
+                    std::ifstream record(active.empty() ? fs::path(TUTORIAL_SPV) / file : active / file);
+                    if (!record && !active.empty())
+                        record.open(fs::path(TUTORIAL_SPV) / file);
+                    std::string line;
+                    if (!std::getline(record, line) || !std::getline(record, line))
+                    {
+                        watch = false;
+                        return report("missing " + file + ", rebuild VulkanSandbox", true);
+                    }
+                    // Metadata is relative so private source trees and installed builds work alike.
+                    while (std::getline(record, line))
+                    {
+                        if (line.starts_with("local/"))
+                            inputs.insert(scripts.parent_path() / "Shaders" / line.substr(6));
+                        else if (!line.empty())
+                            inputs.insert(source / line);
+                    }
+                }
+                refreshInputs = false;
+            }
             std::error_code ec;
             std::map<fs::path, fs::file_time_type> files;
             for (const auto& path : inputs)
@@ -59,26 +86,16 @@ namespace Eugenix::Vulkan
                 if (ec)
                     break;
             }
-            // Shared includes can affect several live programs. The worker recompiles
-            // the active set and compares binaries before any Vulkan object is replaced.
-            for (const auto& folder : folders)
+            // Bistro expands its own include directives and variants. Their content
+            // hashes decide which stages to compile when a source in this group changes.
+            if (bistro && !ec)
             {
-                if (ec)
-                    break;
-                const bool env = folder.filename() == "ShaderEnv";
-                for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
+                for (fs::recursive_directory_iterator it(bistroSource, ec), end; !ec && it != end; it.increment(ec))
                 {
-                    const auto& path = it->path();
-                    if (folder.filename() == "Shaders" && !it.depth() &&
-                        (path.filename() == "Bin" || path.filename() == "Vulkan" || path.filename() == "GfxBenchmark"))
-                        it.disable_recursion_pending();
-                    if ((folder == bistroSource && path.filename().native().starts_with(L"Bistro")) ||
-                        env || path.extension() == ".glsl")
-                    {
-                        files.emplace(path, it->last_write_time(ec));
-                        if (ec)
-                            break;
-                    }
+                    if (it->path().filename().native().starts_with(L"Bistro"))
+                        files.emplace(it->path(), it->last_write_time(ec));
+                    if (ec)
+                        break;
                 }
             }
             if (ec)
@@ -181,7 +198,6 @@ namespace Eugenix::Vulkan
                 bistroSource = environmentVariable(L"EUGENIX_BISTRO_SHADER_DIR");
                 if (bistroSource.empty())
                     bistroSource = root / "Shaders/GfxBenchmark";
-                folders.insert(bistroSource);
             }
             return {};
         }
@@ -191,38 +207,8 @@ namespace Eugenix::Vulkan
 
         fs::path shaderPath(const std::string& stage, const fs::path& directory) override
         {
-            const bool legacy = stage.find('/') != std::string::npos;
-            // Bistro.sources covers its generated variants. Shared stages such as
-            // screen.vert still belong to the regular sample compiler.
             if (!(bistro && stage.starts_with("Bistro")) && stages.insert(stage).second)
-            {
-                const auto local = scripts.parent_path() / "Shaders";
-                const auto original = local / "Original";
-                const auto tutorials = source / "Tutorials";
-                if (stage.starts_with("env_"))
-                    folders.insert(original / "ShaderEnv");
-                else if (stage.starts_with("VectorProduct"))
-                    inputs.insert(local / "VectorProduct.comp");
-                else if (stage.starts_with("ScenePBR") || stage.starts_with("SceneDeferred"))
-                {
-                    if (stage.ends_with(".vert"))
-                        inputs.insert(local / "SceneInstances.vert");
-                    else
-                        inputs.insert(tutorials / (stage == "SceneDeferred.frag" ?
-                                      "DeferredShading_geometryProgram.frag" : stage.substr(5)));
-                }
-                else
-                {
-                    auto folder = legacy ? source : tutorials;
-                    if (stage.starts_with("DebugDraw."))
-                        folder = local;
-                    if (stage.starts_with("simple_pos") || stage.starts_with("texture_shader_ubo"))
-                        folder = original;
-                    const auto file = folder / stage;
-                    inputs.insert(file);
-                    folders.insert(file.parent_path());
-                }
-            }
+                refreshInputs = true;
             const auto file = stage + ".spv";
             std::error_code ec;
             if (!directory.empty() && fs::is_regular_file(directory / file, ec))
@@ -277,6 +263,7 @@ namespace Eugenix::Vulkan
                     if (active.parent_path() == workspace)
                         fs::remove_all(active, ec);
                     active = candidate;
+                    refreshInputs = true;
                     report("applied " + std::to_string(changed.size()) + " stages | " +
                            std::to_string(*result) + (*result == 1 ? " pipeline" : " pipelines"));
                     return {};

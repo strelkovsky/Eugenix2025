@@ -28,7 +28,14 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox --parallel 4
 | DebugDrawShaders | DebugDraw.vert, DebugDraw.frag | Модули Vulkan 1.3 |
 | OriginalShaders | Original, SceneInstances, отдельные стадии Tutorials, VectorProduct, GfxBenchmark | Варианты SPIR-V, ShaderEnv.json и Bistro.sources |
 
-Для обычных стадий CMake читает зависимости из файлов `.d`, которые пишет `glslc`. Генератор [CompileShaders.cmake](Tests/Original/CompileShaders.cmake) сравнивает развёрнутые варианты с предыдущей сборкой. Для [горячей перезагрузки](Tests/ShaderReload.h) редактируй файлы в `Sources/VulkanSandbox/Shaders`. Старые копии GLSL в `Bin` могут оставаться для других веток. Результаты сборки и локальные ресурсы в Git не добавляются.
+CMake, локальный проект VS2022 и фоновый компилятор используют [ShaderBuild.cmake](Tests/ShaderBuild.cmake). Входная точка [CompileShaders.cmake](Tests/Original/CompileShaders.cmake) также разворачивает ShaderEnv, инстансинг и варианты Bistro. Для обычной сборки Python не нужен.
+
+- Каждая группа публикует список модулей `<группа>.stages`. При смене ветки старые файлы в каталоге не удаляются. Список определяет набор для проверки рефлексии.
+- Для обычных стадий `glslc -MD` записывает фактические зависимости в `.d`. Рядом с модулем хранится `.spv.deps`. Первые две строки содержат ключ входных данных и контрольную сумму SPIR-V, далее идут пути наблюдения относительно исходников. Префикс `local/` обозначает файлы из каталога шейдеров проекта.
+- В ключ входят содержимое `glslc`, параметры компиляции и содержимое зависимостей. Для генерируемых вариантов используется развёрнутый GLSL. При отсутствии метаданных или повреждении модуля стадия собирается заново. Первая сборка после перехода на этот формат создаёт весь кеш.
+- Временный файл заменяет модуль после успешной компиляции. При Hot Reload новая версия всего набора публикуется только после проверок интерфейсов и создания пайплайнов. Вариант освещения `BistroGltfSSGI.frag` и полноэкранная трассировка `BistroGltfSSGITrace.frag` имеют разные выходные файлы.
+
+[ShaderBuildChecks](Tests/ShaderBuildChecks.py) проверяет вложенные включения, пробелы в путях, изменение содержимого без смены времени записи, повреждение и удаление файлов, а также повторное использование модулей в частных копиях. Для [горячей перезагрузки](Tests/ShaderReload.h) редактируй файлы в `Sources/VulkanSandbox/Shaders`. Старые копии GLSL в `Bin` могут оставаться для других веток. Результаты сборки и локальные ресурсы в Git не добавляются.
 
 ## Регистрация и запуск сэмплов
 
@@ -259,7 +266,7 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 
 [ShaderReload](Tests/ShaderReload.h) отслеживает исходники и запускает компилятор. Библиотека получает пути к SPIR-V через `ShaderSource`. Она создаёт копию кеша со ссылками на неизменённые модули, исключает из неё изменённые стадии, собирает все затронутые пайплайны отдельно и ждёт завершения отправленных кадров перед заменой. При ошибке удаляются только кандидаты. После успешной замены сэмпл получает `shadersReloaded()` и может сбросить зависимые данные сцены.
 
-[ShaderReflectionChecks](Tests/ShaderReflectionChecks.cpp) без создания устройства проверяет все `.spv` в каталоге сборки, ошибочные заголовки и несовместимые привязки. [PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) проверяет совместное использование модулей двумя пайплайнами, откат при ошибках чтения, стадии и layout, успешную перезагрузку и очистку кеша.
+[ShaderReflectionChecks](Tests/ShaderReflectionChecks.cpp) без создания устройства проверяет все активные `.spv` из четырёх списков, ошибочные заголовки и несовместимые привязки. [PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) проверяет совместное использование модулей двумя пайплайнами, откат при ошибках чтения, стадии и layout, успешную перезагрузку и очистку кеша.
 
 ## Дескрипторы и привязка ресурсов
 
@@ -280,7 +287,7 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 
 ```powershell
 cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderReflection|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

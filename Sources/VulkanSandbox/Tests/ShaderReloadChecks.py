@@ -95,10 +95,10 @@ def run(exe, shaders, root):
         frag = source / "TriangleApp/main.frag"
         original = frag.read_text()
         before = screenshot()
-        include = frag.parent / "shared" / "tint.glsl"
+        include = frag.parent / "shared" / "tint.inc"
         include.parent.mkdir()
         include.write_text("#define TINT vec3(1,0,0)\n")
-        frag.write_text(original.replace("#version 450", '#version 450\n#include "shared/tint.glsl"')
+        frag.write_text(original.replace("#version 450", '#version 450\n#include "shared/tint.inc"')
                         .replace("vec4(fragColor,", "vec4(TINT * fragColor,"))
         press()
         wait("applied 1 stages | 1 pipeline")
@@ -113,10 +113,17 @@ def run(exe, shaders, root):
         wait("shader interface changed")
         check(screenshot() == red, "Incompatible shader replaced live pipeline")
         include.write_text("#define TINT vec3(1,0,0)\n")
-        frag.write_text(original.replace("#version 450", '#version 450\n#include "shared/tint.glsl"')
+        frag.write_text(original.replace("#version 450", '#version 450\n#include "shared/tint.inc"')
                         .replace("vec4(fragColor,", "vec4(TINT * fragColor,"))
         press(0x75)
         wait("applied 0 stages | 0 pipelines", 2)
+        # Watching every GLSL file would trigger an unnecessary worker for this edit.
+        log = root / "3.log"
+        before_edit = log.read_text(errors="replace").count("shader reload | compiling")
+        (include.parent / "unused.glsl").write_text("#error not_a_dependency\n")
+        time.sleep(1.3)
+        text = (root / "3.log").read_text(errors="replace")
+        check(text.count("shader reload | compiling") == before_edit, "Unrelated include triggered a reload")
         include.write_text("#define TINT vec3(0,1,0)\n")
         wait("applied 1 stages | 1 pipeline", 2)
         check(screenshot() != red, "Include edit did not change live rendering")

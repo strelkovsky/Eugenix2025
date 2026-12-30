@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -49,67 +50,36 @@ def interface(path):
             for k, values in reflection.items()}
 
 
-def build_bistro(source, previous, target):
-    manifest = previous / "Bistro.sources"
-    if not manifest.is_file():
-        raise RuntimeError("Missing Bistro.sources. Rebuild VulkanSandbox first.")
-    # Incremental builds can leave obsolete variants next to the active modules.
-    for line in manifest.read_text(encoding="utf-8").splitlines():
-        name = line.split()[1] + ".spv"
-        if not name.startswith("Bistro") or Path(name).name != name:
-            raise ValueError("Invalid shader name in Bistro.sources")
-        shutil.copyfile(previous / name, target / name)
-    invoke(tool("cmake"), f"-DBISTRO_RELOAD={source.as_posix()}", f"-DBASELINE={manifest.as_posix()}",
-           f"-DGLSLC={Path(tool('glslc')).as_posix()}", f"-DWORK={target.as_posix()}/expanded",
-           f"-DOUTPUT={target.as_posix()}", "-P", SCRIPT)
-    return [path.name for path in (target / "expanded").iterdir()]
-
-
 SCRIPT = Path(__file__).resolve().parent / "Original" / "CompileShaders.cmake"
-LOCAL = SCRIPT.parents[2] / "Shaders"
-
-
-def build_samples(source, target):
-    stages = (target / "stages.txt").read_text(encoding="utf-8").splitlines()
-    generated = []
-    for name in stages:
-        path = Path(name)
-        if path.is_absolute() or path.drive or ".." in path.parts or path.suffix not in (
-                ".vert", ".frag", ".geom", ".tesc", ".tese", ".comp", ".mesh", ".task"):
-            raise ValueError(f"Invalid shader stage: {name}")
-        legacy = "/" in name
-        if legacy:
-            src = source / name
-        elif name.startswith("DebugDraw."):
-            src = LOCAL / name
-        elif name.startswith(("env_", "ScenePBR", "SceneDeferred", "VectorProduct", "simple_pos", "texture_shader_ubo")):
-            generated.append(name)
-            continue
-        else:
-            src = source / "Tutorials" / name
-        out = target / (name + ".spv")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        api = "vulkan1.0" if legacy else "vulkan1.3"
-        invoke(tool("glslc"), "--target-env=" + api, src, "-o", out)
-
-    if generated:
-        # Keep ShaderEnv, instancing and compute variants identical to the regular build.
-        invoke(tool("cmake"), f"-DSAMPLE_RELOAD={';'.join(generated)}",
-               f"-Dtutorials={source.as_posix()}/Tutorials", f"-DGLSLC={Path(tool('glslc')).as_posix()}",
-               f"-DWORK={target.as_posix()}/expanded", f"-DOUTPUT={target.as_posix()}", "-P", SCRIPT)
-    return stages
 
 
 def build(source, previous, target, binaries, bistro):
-    stages = build_samples(source, target)
+    stages = (target / "stages.txt").read_text(encoding="utf-8").splitlines()
+    for name in stages:
+        if not re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)?[a-zA-Z0-9_.-]+\.(vert|frag|geom|tesc|tese|comp|mesh|task)", name):
+            raise ValueError(f"Invalid shader stage: {name}")
+
+    args = [tool("cmake"), "-DGROUP=Reload", f"-DSOURCE={source.as_posix()}",
+            f"-DGLSLC={Path(tool('glslc')).as_posix()}", f"-DWORK={target.as_posix()}/expanded",
+            f"-DOUTPUT={target.as_posix()}", f"-DPREVIOUS={previous.as_posix()}",
+            f"-DBINARIES={binaries.as_posix()}"]
     if bistro:
-        stages.extend(build_bistro(bistro, previous, target))
+        args.append(f"-DBISTRO_RELOAD={bistro.as_posix()}")
+    invoke(*args, "-P", SCRIPT)
+    for name in stages:
+        if not (target / (name + ".spv")).is_file():
+            raise RuntimeError(f"Missing shader source or variant: {name}")
+
     # Keep the original contract across generations. Optimization can remove a
     # sampler or input (e.g. a solid debug color), and undo must be able to restore it.
     contracts = previous / "interfaces.json"
     baseline = json.loads(contracts.read_text(encoding="utf-8")) if contracts.exists() else {}
     changed = []
-    for name in sorted(stages):
+    # The driver has copied unchanged binaries and their dependency records into the
+    # candidate. Only stages actually compiled in this generation can change the ABI.
+    compiled = (target / "compiled.txt").read_text(encoding="utf-8").splitlines()
+    for record in sorted(compiled):
+        name, api = record.split()
         file = name + ".spv"
         old = previous / file
         if not old.is_file():
@@ -118,7 +88,6 @@ def build(source, previous, target, binaries, bistro):
         new = target / file
         if new.read_bytes() == old.read_bytes():
             continue
-        api = "vulkan1.0" if "/" in name else "vulkan1.3"
         invoke(tool("spirv-val"), "--target-env", api, new)
         if name not in baseline:
             baseline[name] = interface(old)

@@ -33,7 +33,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     Inputs trace{.textures = {nullptr, normals, nullptr, depth, app.color}};
     EX_ASSIGN(trace.constants, app.writeUniforms(&p, sizeof(p)));
     EX_TRY(app.begin({t.raw}));
-    auto traced = app.fullscreen("BistroGltfSSGI.frag", trace);
+    auto traced = app.fullscreen("BistroGltfSSGITrace.frag", trace);
     app.end();
     if (!traced)
         return traced;

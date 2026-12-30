@@ -87,6 +87,11 @@ set(assetRoot "${defaultAssets}" CACHE PATH "Runtime assets (models, textures an
 set(shaderRoot "${CMAKE_CURRENT_SOURCE_DIR}/Shaders")
 set(shaderDir "${shaderRoot}/Tutorials")
 set(shaderOutput "${CMAKE_CURRENT_BINARY_DIR}/spv")
+# Preserve the GLSL source tree in IDEs. ShaderBuild.cmake owns compilation.
+file(GLOB_RECURSE shaderFiles CONFIGURE_DEPENDS "${shaderRoot}/*")
+set_source_files_properties(${shaderFiles} PROPERTIES HEADER_FILE_ONLY TRUE)
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${shaderFiles})
+target_sources(VulkanSandbox PRIVATE ${shaderFiles})
 target_include_directories(SandboxBuildConfig INTERFACE "${shaderDir}")
 target_compile_definitions(SandboxBuildConfig INTERFACE
     TUTORIAL_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../OpenGLSandbox/Assets"
@@ -102,53 +107,30 @@ if(MSVC)
     target_compile_options(SandboxBuildConfig INTERFACE /bigobj /wd4819)
     target_compile_options(VulkanSandbox PRIVATE /MP)
 endif()
-# Each source has its own output so editing one shader only rebuilds that stage.
-function(add_shader_target target sourceDir outputDir api sources)
-    set(outputs)
-    set(inputs)
-    foreach(name IN LISTS sources)
-        set(source "${sourceDir}/${name}")
-        set(output "${outputDir}/${name}.spv")
-        get_filename_component(directory "${output}" DIRECTORY)
-        add_custom_command(OUTPUT "${output}"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
-            COMMAND Vulkan::glslc --target-env=${api} -MD -MF "${output}.d" "${source}" -o "${output}"
-            DEPENDS "${source}" Vulkan::glslc
-            DEPFILE "${output}.d" VERBATIM)
-        list(APPEND outputs "${output}")
-        list(APPEND inputs "${source}")
-    endforeach()
-    add_custom_target(${target} DEPENDS ${outputs} SOURCES ${inputs} ${ARGN})
-    add_dependencies(VulkanSandbox ${target})
-endfunction()
-
-# TriangleApp is shared by the Vulkan 1.0 and dynamic rendering samples.
-set(legacyShaders
-    TriangleApp/main.vert TriangleApp/main.frag
-    UBO/main_ubo.vert UBO/main_ubo.frag
-    UBO/main_ubo_textured.vert UBO/main_ubo_textured.frag)
-add_shader_target(LegacyShaders "${shaderRoot}" "${shaderOutput}" vulkan1.0 "${legacyShaders}")
-
-file(GLOB shaders RELATIVE "${shaderDir}" CONFIGURE_DEPENDS
-    "${shaderDir}/*.vert" "${shaderDir}/*.frag" "${shaderDir}/*.geom"
-    "${shaderDir}/*.tesc" "${shaderDir}/*.tese" "${shaderDir}/*.comp")
-file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
-add_shader_target(TutorialShaders "${shaderDir}" "${shaderOutput}" vulkan1.3 "${shaders}" ${includes})
-
-add_shader_target(DebugDrawShaders "${shaderRoot}" "${shaderOutput}"
-    vulkan1.3 "DebugDraw.vert;DebugDraw.frag")
-
-# ShaderEnv reads its JSON manifest at build time. The script skips unchanged stages.
-add_custom_target(OriginalShaders
-    COMMAND "${CMAKE_COMMAND}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}"
-        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/OriginalShaders" "-DOUTPUT=${shaderOutput}"
-        -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Original/CompileShaders.cmake"
-    SOURCES Tests/Original/CompileShaders.cmake VERBATIM)
-add_dependencies(VulkanSandbox OriginalShaders)
+# All front ends use the same stage selection, compiler options and dependency records.
+set(shaderBuild "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Original/CompileShaders.cmake")
+foreach(group IN ITEMS LegacyShaders TutorialShaders DebugDrawShaders OriginalShaders)
+    set(selection)
+    if(NOT group STREQUAL "OriginalShaders")
+        set(selection "-DGROUP=${group}")
+    endif()
+    add_custom_target(${group}
+        COMMAND "${CMAKE_COMMAND}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}" ${selection}
+                "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/OriginalShaders" "-DOUTPUT=${shaderOutput}"
+                -P "${shaderBuild}"
+        SOURCES Tests/ShaderBuild.cmake Tests/Original/CompileShaders.cmake VERBATIM)
+    add_dependencies(VulkanSandbox ${group})
+endforeach()
 
 # Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
 include(CTest)
 if(BUILD_TESTING)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME ShaderBuild COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShaderBuildChecks.py")
+        set_tests_properties(ShaderBuild PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
+    endif()
+
     # Compile each boundary as the first include, without relying on Tests/main.cpp.
     add_library(SandboxHeaderChecks OBJECT EXCLUDE_FROM_ALL)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)

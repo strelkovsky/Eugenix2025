@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <set>
 
 using namespace Eugenix::Vulkan;
 namespace fs = std::filesystem;
@@ -25,13 +26,19 @@ int main()
     CHECK(!reflectShader(invalid));
 
     ShaderReflection vertex, fragment;
-    size_t count = 0;
-    std::error_code ec;
-    for (fs::recursive_directory_iterator it(TUTORIAL_SPV, ec), end; !ec && it != end; it.increment(ec))
+    std::set<std::string> active;
+    for (const char* group : {"LegacyShaders", "TutorialShaders", "DebugDrawShaders", "OriginalShaders"})
     {
-        const auto& path = it->path();
-        if (path.extension() != ".spv")
-            continue;
+        std::ifstream manifest(fs::path(TUTORIAL_SPV) / (std::string(group) + ".stages"));
+        CHECK(manifest);
+        std::string name;
+        while (std::getline(manifest, name))
+            CHECK(!name.empty() && active.insert(name).second);
+        CHECK(manifest.eof());
+    }
+    for (const auto& name : active)
+    {
+        const auto path = fs::path(TUTORIAL_SPV) / (name + ".spv");
         std::ifstream file(path, std::ios::binary | std::ios::ate);
         const std::streamoff bytes = file.tellg();
         CHECK(bytes > 0 && bytes % 4 == 0);
@@ -45,9 +52,7 @@ int main()
             vertex = *shader;
         if (path.filename() == "lessonPresent.frag.spv")
             fragment = *shader;
-        ++count;
     }
-    CHECK(!ec);
     CHECK(vertex.stage == VK_SHADER_STAGE_VERTEX_BIT && vertex.inputs.size() == 2);
     CHECK(vertex.simpleVertexInputs);
     CHECK(vertex.inputs[1].location == 1 && vertex.inputs[1].format == VK_FORMAT_R32G32B32_SFLOAT);
@@ -90,6 +95,6 @@ int main()
     extra.bindings.push_back(binding);
     layout.bindings.pop_back();
     CHECK(fragment.validate(layout, &extra, nullptr, {}));
-    std::printf("SPIR-V reflection | %zu modules, layout validation and malformed input verified\n", count);
+    std::printf("SPIR-V reflection | %zu modules, layout validation and malformed input verified\n", active.size());
     return 0;
 }
