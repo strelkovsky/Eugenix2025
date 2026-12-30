@@ -148,7 +148,8 @@ namespace Eugenix::Vulkan
         }
 
         void image(VkImage handle, Access access, uint32_t mip, uint32_t layer, int binding,
-                   uint32_t levels = 1, uint32_t layers = 1, bool resolve = false, bool depth = false)
+                   uint32_t levels = 1, uint32_t layers = 1, bool resolve = false, bool depth = false,
+                   uint32_t element = 0)
         {
             if (!_active || !handle)
                 return;
@@ -165,12 +166,11 @@ namespace Eugenix::Vulkan
             }
             else
             {
-                // Slots 8..11 in the image array map to the four elements of binding 13.
                 auto& item = _descriptors.emplace_back();
                 item.role = Role::Descriptor;
                 item.access = access;
-                item.slot = uint32_t(std::min(binding, 13));
-                item.element = uint32_t(binding) - item.slot;
+                item.slot = uint32_t(binding);
+                item.element = element;
                 item.mip = mip;
                 item.layer = layer;
                 item.image = handle;

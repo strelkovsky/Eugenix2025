@@ -24,126 +24,15 @@ Status createBindings()
     return {};
 }
 
-Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+ResourceBindingEncoder<PassInspector> resourceBindings()
 {
-    DescriptorKey key;
-    key.buffers[0] = in.constants.descriptor.buffer ? in.constants.descriptor : uniforms->descriptor();
-    const uint32_t offset = in.constants.dynamicOffset;
-    Buffer* sources[] = {in.vertices, in.instances, in.extra, in.auxiliary};
-    for (uint32_t i = 0; i < 4; ++i)
-        if (sources[i])
-            key.buffers[i + 1] = sources[i]->descriptor();
-    if (in.camera)
-        key.buffers[5] = in.camera->descriptor();
-
-    // Capture the logical bindings even on descriptor-cache hits and descriptor heap paths.
-    if (_passes.active())
-    {
-        _passes.buffer(key.buffers[0].buffer, PassInspector::Access::Input, 0, key.buffers[0].offset + offset);
-        _passes.buffer(key.buffers[5].buffer, PassInspector::Access::Input, 14, key.buffers[5].offset);
-        for (uint32_t i = 0; i < in.storageAccess.size(); ++i)
-            if (sources[i])
-            {
-                if (in.rangeBinding == i + 1 && !in.storageRanges.empty())
-                    for (const auto& range : in.storageRanges)
-                    {
-                        // A whole tail stops at the descriptor end, even in a larger shared allocation.
-                        const auto bytes = range.bytes == VK_WHOLE_SIZE ? key.buffers[i + 1].range - range.offset :
-                                                                         range.bytes;
-                        _passes.buffer(sources[i]->handle(), range.access, int(i + 1), range.offset, bytes);
-                    }
-                else
-                    _passes.buffer(sources[i]->handle(), in.storageAccess[i], int(i + 1), 0, key.buffers[i + 1].range);
-            }
-        for (uint32_t i = 0; i < 12; ++i)
-            _passes.image(in.image(i), i == 7 ? PassInspector::Access::Target : PassInspector::Access::Input,
-                          in.mip(i), 0, int(i + 5));
-    }
-
-    uint32_t sampledImages = 0;
-    for (uint32_t i = 5; i <= 12; i++)
-    {
-        auto t = in.image(i - 5);
-        if (!t)
-            continue;
-        VkSampler filter{};
-        if (i != 12)
-        {
-            ++sampledImages;
-            const auto mask = 1u << (i - 5);
-            VkSampler material{};
-            if (in.materialMask & mask)
-            {
-                if (textureTable.level > 0)
-                    material = textureTable.materialFilter(t->repeat);
-                else if (t->repeat)
-                    material = materialSampler();
-            }
-            filter = samplers.select(*t, (in.compareMask & mask) != 0, material);
-        }
-        EX_ASSIGN(key.images[i - 5], t->descriptor(filter, in.mip(i - 5)));
-    }
-    if (in.table[0])
-    {
-        for (uint32_t i = 0; i < 4; ++i)
-        {
-            if (!in.table[i])
-                return fail(ErrorKind::InvalidState, "Incomplete descriptor image table");
-            EX_ASSIGN(key.images[8 + i], in.table[i]->descriptor(samplers[TextureSamplers::Clamp]));
-        }
-        sampledImages += 4;
-    }
-
-    if (in.localDepth)
-    {
-        if (!localShadowBinding || heaps)
-            return fail(ErrorKind::InvalidState, "glTF local shadow atlas requires descriptor set binding 15");
-        if (_passes.active())
-            _passes.image(in.localDepth, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, 15);
-        EX_ASSIGN(key.images[12], in.localDepth->descriptor(samplers[TextureSamplers::Nearest]));
-        ++sampledImages;
-    }
-
-    if (in.groundMaps[0] || in.groundMaps[1])
-    {
-        if (!localShadowBinding || heaps || !in.groundMaps[0] || !in.groundMaps[1])
-            return fail(ErrorKind::InvalidState, "glTF terrain requires both map bindings");
-        for (uint32_t i = 0; i < in.groundMaps.size(); ++i)
-        {
-            auto* map = in.groundMaps[i];
-            if (_passes.active())
-                _passes.image(map, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, int(16 + i));
-            EX_ASSIGN(key.images[13 + i], map->descriptor(i == 0 ? samplers[TextureSamplers::Clamp] : materialSampler()));
-            ++sampledImages;
-        }
-    }
-
-    if (heaps)
-        return heaps->bind(cmd, key, offset, [&](uint32_t i) { return in.image(i)->viewDescription(in.mip(i)); });
-
-    DrawBindings::Update update;
-    EX_ASSIGN(update, drawBindings.bind(cmd, point, key, offset, _stats.descriptorCacheEnabled));
-    if (update.hit)
-        ++_stats.setHits;
-    else
-    {
-        ++_stats.setAllocations;
-        ++_stats.setUpdates;
-    }
-    if (update.bound)
-        _stats.bindSet(sampledImages, in.camera ? 2 : 1);
-    else
-        ++_stats.skippedSetBinds;
-    return {};
+    return {_encoder.commands(), drawBindings, heaps.get(), samplers, textureTable, *uniforms, _stats, _passes};
 }
 
 template <class T = Push> void push(const T& values)
 {
-    static_assert(sizeof(T) <= sizeof(Push) && sizeof(T) % 4 == 0);
-    if (heaps)
-        heaps->push(cmd, 0, &values, sizeof(values));
-    else
-        vkCmdPushConstants(cmd, drawBindings.layout(), VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
+    static_assert(sizeof(T) <= sizeof(Push));
+    resourceBindings().push(values);
 }
 
 // All graphics paths bind the topology used for input primitive statistics.
@@ -155,14 +44,9 @@ Status bindProgram(Program program, const Inputs* inputs = nullptr)
     VkPipeline pipeline{};
     EX_ASSIGN(pipeline, graphics(std::move(program)));
     _encoder.bindGraphics(pipeline, topology);
-    if (inputs)
-        EX_TRY(bind(*inputs));
-    if (usesTable && !heaps)
-    {
-        textureTable.bind(cmd);
-        _stats.bindSet(textureTable.size, 0);
-    }
-    return {};
+    if (!inputs)
+        return {};
+    return resourceBindings().submit(VK_PIPELINE_BIND_POINT_GRAPHICS, *inputs, usesTable ? &textureTable : nullptr);
 }
 
 Status draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
@@ -200,12 +84,7 @@ Status dispatch(const std::string& name, const Inputs& inputs, const Push& value
     EX_TRY(_passes.record(cmd, _stats.drawCalls, name, [&]() -> Status
     {
         _encoder.bindCompute(pipeline);
-        EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
-        if (table && !heaps)
-        {
-            table->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
-            _stats.bindSet(table->size, 0);
-        }
+        EX_TRY(resourceBindings().submit(VK_PIPELINE_BIND_POINT_COMPUTE, inputs, table));
         push(values);
         // A previous draw may still be reading persistent simulation buffers on this queue.
         if (firstDispatch)

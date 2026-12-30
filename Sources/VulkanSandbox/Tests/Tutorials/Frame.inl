@@ -33,10 +33,7 @@ Status recordFrame(const FrameContext& frame) final
     debugCursor = 0;
     EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[frame.imageIndex], _swapchain.ImageViews()[frame.imageIndex]));
     drawUniforms[frame.slot].reset();
-    if (heaps)
-        heaps->begin(cmd, frame.slot);
-    else
-        EX_TRY(drawBindings.begin(frame.slot));
+    EX_TRY(resourceBindings().begin(frame.slot));
     EX_TRY(updateUi(frame));
     EX_TRY(render());
     if (_maxGpuCheckpoints)

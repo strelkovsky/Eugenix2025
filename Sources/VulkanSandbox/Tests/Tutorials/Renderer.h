@@ -11,14 +11,11 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
-#include "Render/Vulkan/DescriptorHeaps.h"
-#include "Render/Vulkan/DescriptorSets.h"
-#include "Render/Vulkan/TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/RenderPassScope.h"
 #include "Render/Vulkan/GraphImageLayouts.h"
-#include "PassBindings.h"
+#include "ResourceBindingEncoder.h"
 #include <type_traits>
 #include "Render/Vulkan/Pipeline.h"
 

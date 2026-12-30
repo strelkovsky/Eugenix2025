@@ -22,6 +22,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Pipeline.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Tutorials\PassBindings.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Tutorials\ResourceBindingEncoder.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.h;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPassScope.h" />

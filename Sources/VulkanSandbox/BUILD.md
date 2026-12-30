@@ -353,6 +353,13 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 
 ## Дескрипторы и привязка ресурсов
 
+В [Renderer](Tests/Tutorials/Renderer.h) графика и compute используют общий [ResourceBindingEncoder](Tests/Tutorials/ResourceBindingEncoder.h). Получай его через `resourceBindings()` только во время записи команд. Энкодер заимствует текущий командный буфер, ресурсы и счётчики. Владельцем пулов и памяти остаётся рендерер.
+
+1. В начале кадра `begin(frame.slot)` открывает участок heap или сбрасывает пул наборов текущего слота после ожидания fence.
+2. Перед draw или dispatch передай в `submit(point, inputs, table)` пакет [Inputs](Tests/Tutorials/PassBindings.h) и при необходимости таблицу материалов. Набор 0 содержит ресурсы прохода. Массив в привязке 13 должен быть пустым или содержать четыре изображения. В расширенной раскладке glTF привязка 15 отведена под локальные тени, а 16 и 17 используются вместе для рельефа.
+3. На пути descriptor sets энкодер учитывает выделение, обновление, попадания в кеш и фактическую привязку наборов 0 и 1. В режиме descriptor heaps таблица уже размещена в памяти, а статистику строк и записей ведёт `DescriptorHeaps`. Инспектор получает логические ресурсы после успешной привязки в обоих режимах.
+4. `push(values)` записывает константы выбранным способом. Для отладочных линий достаточно этой операции без `submit`.
+
 [DescriptorSets](Render/Vulkan/DescriptorSets.h) владеет одной раскладкой и одним или несколькими пулами. Для каждого типа дескрипторов суммируются размеры всех массивов этого типа в раскладке. Результат умножается на число наборов в одном пуле. Освобождение пула освобождает все его наборы.
 
 | Задача | Как управлять ресурсами |
@@ -364,13 +371,13 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 
 [DescriptorCache](Render/Vulkan/DescriptorCache.h) учитывает дескрипторы буферов и изображений. Динамическое смещение UBO относится к команде привязки. Смена смещения требует новой команды с тем же набором. Состояние привязок графики и compute отслеживается отдельно. Инспекторы получают список ресурсов и при попадании в кеш.
 
-[DescriptorSetChecks](Tests/DescriptorSetChecks.cpp) проверяет исчерпание и независимость пулов, повторное использование слотов, смену смещения и отключение кеша. [DescriptorCacheChecks](Tests/DescriptorCacheChecks.cpp) проверяет ключи и кеширование строк heaps без устройства Vulkan.
+[ResourceBindingEncoderChecks](Tests/ResourceBindingEncoderChecks.cpp) записывает команды Vulkan и проверяет смещения, диапазоны SSBO, номера привязок, статистику и обработку неполных таблиц. [DescriptorSetChecks](Tests/DescriptorSetChecks.cpp) проверяет исчерпание и независимость пулов, повторное использование слотов, смену смещения и отключение кеша. [DescriptorCacheChecks](Tests/DescriptorCacheChecks.cpp) проверяет ключи и кеширование строк heaps без устройства Vulkan.
 
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks CommandEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|Materials|CommandEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks ResourceBindingEncoderChecks CommandEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ResourceBindingEncoder|ShaderBuild|ShaderReflection|Materials|CommandEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

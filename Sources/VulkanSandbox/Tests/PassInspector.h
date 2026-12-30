@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan
         }
 
         void image(const Texture* texture, Access access, unsigned mip = 0, unsigned layer = 0,
-                   int binding = -1, bool resolve = false)
+                   int binding = -1, bool resolve = false, uint32_t element = 0)
         {
             if (!texture)
                 return;
@@ -88,7 +88,7 @@ namespace Eugenix::Vulkan
             if (mip == VK_REMAINING_MIP_LEVELS)
                 mip = 0;
             if (access == Access::Target || binding >= 0)
-                calls.image(texture->handle(), access, mip, layer, binding, levels, layers, resolve, depth);
+                calls.image(texture->handle(), access, mip, layer, binding, levels, layers, resolve, depth, element);
             if (access == Access::Target && (texture->levels > 1 || texture->layers == 6))
             {
                 std::string suffix;
