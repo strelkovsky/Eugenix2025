@@ -561,8 +561,7 @@ namespace Eugenix::Vulkan::Tutorial
                             t.bottomCaptures - t.reducedCaptures, t.reducedCaptures,
                             t.shore.captures - t.shore.reducedCaptures, t.shore.reducedCaptures,
                             static_cast<unsigned long long>(t.capturedPixels + t.shore.capturedPixels));
-                vkDestroyQueryPool(_vk.device, _scene.waterQueries, nullptr);
-                _scene.waterQueries = VK_NULL_HANDLE;
+                _scene.waterQueries.shutdown();
             }
         }
 

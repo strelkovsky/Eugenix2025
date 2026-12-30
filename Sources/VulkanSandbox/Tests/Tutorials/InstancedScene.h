@@ -4,6 +4,7 @@
 #include "PropellerWash.h"
 #include <bit>
 #include <optional>
+#include "Render/Vulkan/ProfilingEncoder.h"
 #include "Render/Vulkan/RenderScene.h"
 #include "Engine/Scene/SceneGraph.h"
 #include "Engine/Render/RenderQueueStats.h"
@@ -226,7 +227,7 @@ namespace Eugenix::Vulkan::Tutorial
         } interaction;
 
         std::optional<Object> waterObject;
-        VkQueryPool waterQueries{}; // Owned by the viewer, survives render target recreation.
+        GpuQueryPool waterQueries; // Owned by the viewer, survives render target recreation.
         uint64_t dynamicRevision{};
         // Each DRS level retains its own two sizes. Swap bindings only, as
         // earlier frames can still reference either color/depth pair.

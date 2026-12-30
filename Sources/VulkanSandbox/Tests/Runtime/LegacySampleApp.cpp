@@ -75,7 +75,7 @@ namespace Eugenix::Vulkan
 			_ui.draw(frame.commands);
 			return _target.end();
 		}));
-		inspectFrame(frame.commands);
+		EX_TRY(inspectFrame(frame.commands));
 		return {};
 	}
 

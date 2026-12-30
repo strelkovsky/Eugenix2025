@@ -31,10 +31,12 @@ namespace Eugenix::Vulkan
                 EX_TRY(_queries.initialize(vk, count, 2 * limit));
                 _slots.resize(count);
             }
+            if (slot >= _slots.size())
+                return fail(ErrorKind::InvalidState, "Invalid pass inspector slot");
+            EX_TRY(_queries.begin(cmd, slot));
             _slot = slot;
             _frame = &_slots[slot].emplace();
             _frame->number = number;
-            _queries.begin(cmd, slot);
             return {};
         }
 
@@ -134,10 +136,10 @@ namespace Eugenix::Vulkan
         }
 
         // Resolve handles before frameStorage rotates its buffers. Published rows contain only values.
-        void finish(VkCommandBuffer cmd, const ResourceCatalog& list)
+        Status finish(VkCommandBuffer cmd, const ResourceCatalog& list)
         {
             if (_frame)
-                _queries.end(cmd, _slot);
+                EX_TRY(_queries.end(cmd, _slot));
             std::unordered_map<VkImage, const std::string*> images;
             std::unordered_map<VkBuffer, const std::string*> buffers;
             for (const auto& entry : list.entries)
@@ -167,11 +169,12 @@ namespace Eugenix::Vulkan
             }
             _bindings.clear();
             _frame = nullptr;
+            return {};
         }
 
-        Status complete(VkDevice device, unsigned slot, std::optional<double> gpuMs, double cpuMs)
+        Status complete(unsigned slot, std::optional<double> gpuMs, double cpuMs)
         {
-            if (_slots.empty() || !_slots[slot])
+            if (slot >= _slots.size() || !_slots[slot])
                 return {};
             if (open && !_history.paused())
             {
@@ -179,7 +182,7 @@ namespace Eugenix::Vulkan
                 frame.gpuMs = gpuMs;
                 frame.cpuMs = cpuMs;
                 GpuTiming timing;
-                EX_ASSIGN(timing, _queries.read(device, slot));
+                EX_ASSIGN(timing, _queries.read(slot));
                 // Even intervals are gaps. Keep internal gaps, excluding the lead-in and tail.
                 if (timing.intervals.size() == frame.rows.size() * 2 + 1)
                 {
@@ -207,9 +210,9 @@ namespace Eugenix::Vulkan
         }
 
         // Called only during presentation teardown, after the queue is idle.
-        void detach(VkDevice device)
+        void detach()
         {
-            _queries.shutdown(device);
+            _queries.shutdown();
             _slots.clear();
             _bindings.clear();
             _frame = nullptr;

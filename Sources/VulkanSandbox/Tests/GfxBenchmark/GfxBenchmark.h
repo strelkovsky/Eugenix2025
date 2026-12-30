@@ -2405,7 +2405,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (auto& pending = _pending[_frameIndex])
                     {
                         if (slot.meshQueryCount)
-                            _meshQueries.read(_vk.device, _frameIndex, slot.meshQueryCount, camera);
+                            _meshQueries.read(_frameIndex, slot.meshQueryCount, camera);
                         camera.draws = pending->draws;
                         *pending = camera;
                     }
@@ -4550,9 +4550,9 @@ namespace Eugenix::Vulkan::Tutorial
             slot.hiz = _submission == Submission::HiZ && occlusion;
             slot.temporal = (_submission == Submission::Temporal || slot.meshlets) && occlusion;
             slot.profile = {_profileCulling, usesBindless(), slot.hiz, slot.temporal};
-            slot.meshQueryCount = slot.meshShader && _run.submitted < _run.warmup + _run.samples
-                                      ? _meshQueries.reset(cmd, _frameIndex, slot.temporal)
-                                      : 0;
+            slot.meshQueryCount = 0;
+            if (slot.meshShader && _run.submitted < _run.warmup + _run.samples)
+                EX_ASSIGN(slot.meshQueryCount, _meshQueries.reset(cmd, _frameIndex, slot.temporal));
             const uint32_t culling = frustum.cull ? 1u + uint32_t(activeFrustumBounds()) : 0u;
             _cull.params = {frustum.planes.value_or(Math::Frustum::Planes{}), vec4(vec3(p.eye), focalPixels),
                             cameraPixelBudget(), culling, uint32_t(slot.byMaterial),
@@ -5055,13 +5055,16 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto commands = slot.gathered->handle();
                 if (slot.meshShader)
                 {
-                    const uint32_t query = _frameIndex * 2 + (stream == Stream::Late);
+                    const auto draw = [&]() -> Status
+                    {
+                        _encoder.drawMeshTasksIndirect(_drawMesh, commands, 0, 1,
+                                                       sizeof(VkDrawMeshTasksIndirectCommandEXT));
+                        return {};
+                    };
                     if (slot.meshQueryCount)
-                        vkCmdBeginQuery(cmd, _meshQueries.pool, query, 0);
-                    _encoder.drawMeshTasksIndirect(_drawMesh, commands, 0, 1,
-                                                   sizeof(VkDrawMeshTasksIndirectCommandEXT));
-                    if (slot.meshQueryCount)
-                        vkCmdEndQuery(cmd, _meshQueries.pool, query);
+                        EX_TRY(ProfilingEncoder(cmd).measure(_meshQueries.pool, _frameIndex, stream == Stream::Late, draw));
+                    else
+                        EX_TRY(draw());
                 }
                 else
                     _encoder.drawIndexedIndirectCount(commands, 0, commands, VkDeviceSize(capacity) * stride,
@@ -5386,7 +5389,7 @@ namespace Eugenix::Vulkan::Tutorial
             _transients.clear();
             _scratchPool.clear();
             _commandPools.clear();
-            _meshQueries.destroy(_vk.device);
+            _meshQueries.pool.shutdown();
             _rays.reset();
         }
 
@@ -5535,7 +5538,7 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(run(Kernel<Params>{"BistroRayPositions.comp", p}, resources,
                                uint32_t((vertices->size() / stride + 127) / 128)));
                 }
-                _rays->record(cmd, [this](auto... args) { barrier(args...); });
+                EX_TRY(_rays->record(cmd, [this](auto... args) { barrier(args...); }));
                 EX_TRY(gpuCheckpoint(cmd));
             }
             else if (_clas ? _packClas : _compactBlas)

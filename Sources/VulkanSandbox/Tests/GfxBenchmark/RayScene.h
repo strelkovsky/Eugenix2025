@@ -3,6 +3,7 @@
 #include "OpacityMicromap.h"
 #include "ClusterBuild.h"
 #include "RayBuild.h"
+#include "Render/Vulkan/ProfilingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -51,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         PFN_vkCmdBuildAccelerationStructuresKHR build{};
         PFN_vkCmdWriteAccelerationStructuresPropertiesKHR writeSize{};
         PFN_vkCmdCopyAccelerationStructureKHR copy{};
-        VkQueryPool sizeQuery{};
+        GpuQueryPool sizeQuery;
 
         static constexpr auto stage = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         static constexpr auto read = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
@@ -156,9 +157,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                              uint32_t frame)
         {
             VkDeviceSize size{};
-            EX_TRY(checkResult(vkGetQueryPoolResults(device, sizeQuery, 0, 1, sizeof(size), &size,
-                                                     sizeof(size), VK_QUERY_RESULT_64_BIT),
-                               "BLAS compact size"));
+            bool ready{};
+            EX_ASSIGN(ready, sizeQuery.read(0, {&size, 1}));
+            if (!ready)
+                return fail(ErrorKind::Unsupported, "BLAS compact size not ready", VK_NOT_READY);
             if (!size || size >= bottom.storage.size())
                 return fail(ErrorKind::Unsupported, "no size reduction");
 
@@ -221,7 +223,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 destroy(device, bottom.handle, nullptr);
             if (temp && temp->destination.handle)
                 destroy(device, temp->destination.handle, nullptr);
-            vkDestroyQueryPool(device, sizeQuery, nullptr);
         }
 
         Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
@@ -250,19 +251,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                     vkGetDeviceProcAddr(device, "vkCmdWriteAccelerationStructuresPropertiesKHR"));
                 copy = reinterpret_cast<PFN_vkCmdCopyAccelerationStructureKHR>(
                     vkGetDeviceProcAddr(device, "vkCmdCopyAccelerationStructureKHR"));
-                VkQueryPoolCreateInfo pool{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-                pool.queryType = compactSize;
-                pool.queryCount = 1;
-                VkQueryPool query{};
-                const auto status = writeSize && copy ? vkCreateQueryPool(device, &pool, nullptr, &query)
-                                                      : VK_ERROR_FEATURE_NOT_PRESENT;
-                if (status == VK_ERROR_DEVICE_LOST)
-                    return checkResult(status, "BLAS size query");
-                if (status == VK_SUCCESS)
-                    sizeQuery = query;
-                else
+                const auto status = writeSize && copy ? sizeQuery.initialize(device, compactSize, 1)
+                                                      : checkResult(VK_ERROR_FEATURE_NOT_PRESENT, "BLAS size query");
+                if (!status)
+                {
+                    if (status.error().result == VK_ERROR_DEVICE_LOST)
+                        return status;
                     std::printf("Bistro BLAS compaction skipped | size query unavailable (%d)\n",
-                                int(status));
+                                int(status.error().result));
+                }
             }
             temp = std::make_unique<Temporary>();
             temp->frame = frame;
@@ -286,7 +283,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             for (const auto& range : ranges)
                 if (opaque[range.group])
                     opaqueTriangles += range.count / 3;
-            const auto flags = options.bottomFlags(sizeQuery != VK_NULL_HANDLE);
+            const auto flags = options.bottomFlags(bool(sizeQuery));
             if (options.clusters)
             {
                 temp->clusters = std::make_unique<ClusterBuild>();
@@ -384,7 +381,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return temp->positions;
         }
 
-        template <class Barrier> void record(VkCommandBuffer cmd, Barrier barrier)
+        template <class Barrier> Status record(VkCommandBuffer cmd, Barrier barrier)
         {
             barrier(VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, stage,
                     VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | read | write);
@@ -395,12 +392,10 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             // The TLAS and the size query both read the BLAS. The TLAS also reuses scratch.
             barrier(stage, read | write, stage, read | write);
             if (sizeQuery)
-            {
-                vkCmdResetQueryPool(cmd, sizeQuery, 0, 1);
-                writeSize(cmd, 1, &bottom.handle, compactSize, sizeQuery, 0);
-            }
+                EX_TRY(ProfilingEncoder(cmd).compactSize(sizeQuery, bottom.handle, writeSize));
             recordBuild(cmd, temp->top);
             barrier(stage, write, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read);
+            return {};
         }
 
         // Called during warmup after the original build fence. Cluster moves reuse the build
@@ -435,8 +430,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (!sizeQuery || temp)
                 return false;
             auto ready = prepareCopy(gpu, memory, frame);
-            vkDestroyQueryPool(device, sizeQuery, nullptr);
-            sizeQuery = {};
+            sizeQuery.shutdown();
             if (!ready)
             {
                 if (temp && temp->destination.handle)

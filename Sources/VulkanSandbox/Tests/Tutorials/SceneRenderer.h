@@ -1436,18 +1436,21 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, inputs,
                                             mirror ? scene.waterTargets.reflection() : nullptr));
 
-                const bool query = mirror && scene.waterTargets.query;
-                if (query)
-                    vkCmdBeginQuery(app.cmd, scene.waterQueries, app._frameIndex, 0);
                 const auto step = queueStats.autoInstance ? count : 1u;
-                for (uint32_t i = 0; i < count; i += step)
-                    app.drawIndexedBound(range.count, step, range.first, 0, offset + start + i);
-                if (query)
+                const auto draw = [&]() -> Status
                 {
-                    vkCmdEndQuery(app.cmd, scene.waterQueries, app._frameIndex);
+                    for (uint32_t i = 0; i < count; i += step)
+                        app.drawIndexedBound(range.count, step, range.first, 0, offset + start + i);
+                    return {};
+                };
+                if (mirror && scene.waterTargets.query)
+                {
+                    EX_TRY(ProfilingEncoder(app.cmd).measure(scene.waterQueries, app._frameIndex, 0, draw));
                     scene.waterTargets.pending[app._frameIndex] = true;
                     scene.waterTargets.query = false;
                 }
+                else
+                    EX_TRY(draw());
 
                 if (depthOnly)
                 {

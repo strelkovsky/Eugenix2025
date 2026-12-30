@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan
         tools.history.reset();
         tools.buffers.detach();
         tools.draws.reset(_passes.calls);
-        _passes.detach(_vk.device);
+        _passes.detach();
         tools.inspector.detach();
         _ui.detach();
         releasePresentation();
@@ -92,9 +92,9 @@ namespace Eugenix::Vulkan
             return {};
 
         GpuTiming timing;
-        EX_ASSIGN(timing, _timestamps.read(_vk.device, _frameIndex));
+        EX_ASSIGN(timing, _timestamps.read(_frameIndex));
         submitted->gpuMs = timing.frameMs;
-        EX_TRY(_passes.complete(_vk.device, _frameIndex, timing.frameMs, submitted->cpuMs));
+        EX_TRY(_passes.complete(_frameIndex, timing.frameMs, submitted->cpuMs));
         // Resolve GPU-written counters for this slot before publishing the completed frame.
         onFrameComplete(*submitted, timing.intervals);
         if (_runtime->benchmark)
@@ -148,17 +148,18 @@ namespace Eugenix::Vulkan
         const auto start = std::chrono::steady_clock::now();
         FrameContext frame;
         EX_ASSIGN(frame, submission.begin());
-        _timestamps.begin(frame.commands, frame.slot);
+        EX_TRY(_timestamps.begin(frame.commands, frame.slot));
+        ProfilingEncoder::Labels labels(_debug);
         markPass(frame.commands, "Uploads");
         ResourceEvents::Scope events(tools.history.begin(), frame.commands);
         EX_TRY(submission.recordUploads());
         markPass(frame.commands, "Sample");
         EX_TRY(_encoder.record(frame.commands, tools.panel.cacheEnabled, [&] { return recordFrame(frame); }));
         markPass(frame.commands, "Frame end");
-        _timestamps.end(frame.commands, frame.slot);
+        EX_TRY(_timestamps.end(frame.commands, frame.slot));
         EX_TRY(checkCapture(tools.capture.record(frame.commands, frame.slot, _swapchain, frame.imageIndex,
                                                  _vk.device, _vk.memory)));
-        _debug.endPass(frame.commands);
+        labels.finish();
         EX_TRY(submission.end());
         _stats.cpuMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -220,7 +221,7 @@ namespace Eugenix::Vulkan
         tools.submission.shutdown();
         tools.submitted.clear();
         _ui.shutdown();
-        _timestamps.shutdown(_vk.device);
+        _timestamps.shutdown();
         releaseResources();
         _samplerCache.reset();
         tools.memory.shutdown(_vk.device);

@@ -178,7 +178,7 @@ namespace Eugenix::Vulkan
         return _runtime->inspector.open && _runtime->inspector.selected.name == name;
     }
 
-    void VulkanSampleApp::inspectFrame(VkCommandBuffer cmd)
+    Status VulkanSampleApp::inspectFrame(VkCommandBuffer cmd)
     {
         auto& tools = *_runtime;
         if (_passes.recording() || tools.inspector.requested() || tools.buffers.requested())
@@ -187,7 +187,7 @@ namespace Eugenix::Vulkan
             ResourceCatalog list;
             resources(list);
             if (_passes.recording())
-                _passes.finish(cmd, list);
+                EX_TRY(_passes.finish(cmd, list));
             if (tools.buffers.requested())
             {
                 tools.buffers.record(list, _passes.calls.frame(), _pipelineCache.catalog, _vk.device,
@@ -200,6 +200,7 @@ namespace Eugenix::Vulkan
             if (tools.inspector.requested())
                 tools.inspector.record(list, _vk.device, _vk.physicalDevice, _vk.memory, cmd, _frameIndex);
         }
+        return {};
     }
 
     bool VulkanSampleApp::inspectorsEnabled() const

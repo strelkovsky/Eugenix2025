@@ -34,35 +34,12 @@ namespace Eugenix::Vulkan
             _name(_device, &info);
         }
 
-        void pass(VkCommandBuffer cmd, const char* text)
-        {
-            if (!_begin || !_end)
-                return;
-            endPass(cmd);
-            VkDebugUtilsLabelEXT label{VK_STRUCTURE_TYPE_DEBUG_UTILS_LABEL_EXT};
-            label.pLabelName = text;
-            label.color[0] = 0.18f;
-            label.color[1] = 0.58f;
-            label.color[2] = 0.85f;
-            label.color[3] = 1.f;
-            _begin(cmd, &label);
-            _inside = true;
-        }
-
-        void endPass(VkCommandBuffer cmd)
-        {
-            if (_inside)
-            {
-                _end(cmd);
-                _inside = false;
-            }
-        }
-
       private:
+        friend class ProfilingEncoder;
+        VkCommandBuffer _active{};
         VkDevice _device{};
         PFN_vkSetDebugUtilsObjectNameEXT _name{};
         PFN_vkCmdBeginDebugUtilsLabelEXT _begin{};
         PFN_vkCmdEndDebugUtilsLabelEXT _end{};
-        bool _inside{};
     };
 }

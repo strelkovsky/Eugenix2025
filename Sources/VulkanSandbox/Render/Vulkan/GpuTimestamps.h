@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DeviceInfo.h"
-#include "Result.h"
+#include "ProfilingEncoder.h"
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -23,6 +23,8 @@ namespace Eugenix::Vulkan
       public:
         Status initialize(const VulkanDeviceInfo& vk, uint32_t frameCount, uint32_t maxCheckpoints = 0)
         {
+            if (_pool || !frameCount || maxCheckpoints > UINT32_MAX - 2)
+                return fail(ErrorKind::InvalidState, "Invalid GPU timestamp capacity");
             if (vk.graphicsFamily >= vk.queues.size())
                 return fail(ErrorKind::InvalidState, "Invalid graphics queue family");
 
@@ -31,49 +33,42 @@ namespace Eugenix::Vulkan
             if (!_validBits || _period <= 0)
                 return {};
 
-            VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
-            _stride = maxCheckpoints + 2;
-            _counts.resize(frameCount);
-            _ticks.resize(_stride);
-            _intervals.resize(_stride - 1);
-            info.queryCount = _stride * frameCount;
-            VkQueryPool pool{};
-            EX_TRY(checkResult(vkCreateQueryPool(vk.device, &info, nullptr, &pool), "vkCreateQueryPool"));
-            _pool = pool;
+            const uint32_t stride = maxCheckpoints + 2;
+            EX_TRY(_pool.initialize(vk.device, VK_QUERY_TYPE_TIMESTAMP, frameCount, stride));
+            _slots.assign(frameCount, {});
+            _ticks.resize(stride);
+            _intervals.resize(stride - 1);
             return {};
         }
 
-        bool supported() const
-        {
-            return _pool != VK_NULL_HANDLE;
-        }
+        bool supported() const { return bool(_pool); }
 
-        void begin(VkCommandBuffer cmd, uint32_t slot)
+        [[nodiscard]] Status begin(VkCommandBuffer cmd, uint32_t slot)
         {
             if (!_pool)
-                return;
-            _counts[slot] = 1;
-            vkCmdResetQueryPool(cmd, _pool, _stride * slot, _stride);
-            vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, _pool, _stride * slot);
+                return {};
+            if (slot >= _slots.size() || _slots[slot].commands)
+                return fail(ErrorKind::InvalidState, "Invalid GPU timestamp begin");
+            const ProfilingEncoder encoder(cmd);
+            EX_TRY(encoder.reset(_pool, slot, _pool.stride()));
+            EX_TRY(encoder.timestamp(_pool, slot, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT));
+            _slots[slot] = {cmd, 1};
+            return {};
         }
 
         // Reserve the last query for the end of the frame. Never read reset, unwritten queries.
-        Status checkpoint(VkCommandBuffer cmd, uint32_t slot)
+        [[nodiscard]] Status checkpoint(VkCommandBuffer cmd, uint32_t slot)
         {
-            if (!_pool || _stride == 2)
+            if (!_pool || _pool.stride() == 2)
                 return {};
-            if (_counts[slot] >= _stride - 1)
-                return fail(ErrorKind::InvalidState, "GPU timestamp checkpoint capacity exceeded");
-            end(cmd, slot);
-            return {};
+            return append(cmd, slot, false);
         }
 
-        void end(VkCommandBuffer cmd, uint32_t slot)
+        [[nodiscard]] Status end(VkCommandBuffer cmd, uint32_t slot)
         {
-            if (_pool)
-                vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, _pool,
-                                    _stride * slot + _counts[slot]++);
+            if (!_pool)
+                return {};
+            return append(cmd, slot, true);
         }
 
         // Unsigned subtraction also covers rollover when all 64 bits are valid.
@@ -92,33 +87,53 @@ namespace Eugenix::Vulkan
         }
 
         // The slot fence has already signaled. Never introduce a second wait on the CPU.
-        Result<GpuTiming> read(VkDevice device, uint32_t slot)
+        Result<GpuTiming> read(uint32_t slot)
         {
             if (!_pool)
                 return GpuTiming{};
+            if (slot >= _slots.size() || _slots[slot].commands || _slots[slot].count < 2)
+                return fail(ErrorKind::InvalidState, "Incomplete GPU timestamp slot");
 
-            const uint32_t count = _counts[slot];
-            const auto result =
-                vkGetQueryPoolResults(device, _pool, _stride * slot, count, count * sizeof(uint64_t),
-                                      _ticks.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
-            if (result == VK_NOT_READY)
+            const uint32_t count = _slots[slot].count;
+            auto ticks = std::span(_ticks).first(count);
+            bool ready{};
+            EX_ASSIGN(ready, _pool.read(slot, ticks));
+            if (!ready)
                 return GpuTiming{};
-            EX_TRY(checkResult(result, "vkGetQueryPoolResults"));
             auto intervals = std::span(_intervals).first(count - 1);
-            const auto total = split(std::span(_ticks).first(count), intervals, _validBits, _period);
+            const auto total = split(ticks, intervals, _validBits, _period);
             return GpuTiming{total, intervals};
         }
 
-        void shutdown(VkDevice device)
+        void shutdown()
         {
-            vkDestroyQueryPool(device, _pool, nullptr);
-            _pool = VK_NULL_HANDLE;
+            _pool.shutdown();
+            _slots.clear();
         }
 
       private:
-        VkQueryPool _pool{};
-        uint32_t _stride{};
-        std::vector<uint32_t> _counts;
+        struct Slot
+        {
+            VkCommandBuffer commands{};
+            uint32_t count{};
+        };
+
+        Status append(VkCommandBuffer cmd, uint32_t slot, bool last)
+        {
+            if (!cmd || slot >= _slots.size() || _slots[slot].commands != cmd)
+                return fail(ErrorKind::InvalidState, "GPU timestamp outside its recording");
+            auto& current = _slots[slot];
+            if (!last && current.count >= _pool.stride() - 1)
+                return fail(ErrorKind::InvalidState, "GPU timestamp checkpoint capacity exceeded");
+            EX_TRY(ProfilingEncoder(cmd).timestamp(_pool, slot, current.count, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT));
+            ++current.count;
+            if (last)
+                current.commands = VK_NULL_HANDLE;
+            return {};
+        }
+
+        GpuQueryPool _pool;
+        std::vector<Slot> _slots;
         std::vector<uint64_t> _ticks;
         std::vector<double> _intervals;
         uint32_t _validBits{};

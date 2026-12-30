@@ -31,6 +31,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPassScope.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\ProfilingEncoder.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.cpp" />

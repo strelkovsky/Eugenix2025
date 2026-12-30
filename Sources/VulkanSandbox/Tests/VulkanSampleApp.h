@@ -99,7 +99,7 @@ namespace Eugenix::Vulkan
         void markPass(VkCommandBuffer cmd, const char* label)
         {
             deviceFault().mark(cmd, label);
-            _debug.pass(cmd, label);
+            ProfilingEncoder(cmd).pass(_debug, label);
         }
 
         Status attachUi(VkRenderPass pass);
@@ -120,7 +120,7 @@ namespace Eugenix::Vulkan
 
         virtual void resources(ResourceCatalog&) {}
 
-        void inspectFrame(VkCommandBuffer cmd);
+        Status inspectFrame(VkCommandBuffer cmd);
         bool inspectorsEnabled() const;
 
         Status updateUi(const FrameContext& frame);

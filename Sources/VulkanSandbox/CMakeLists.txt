@@ -143,6 +143,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
+                            Render/Vulkan/ProfilingEncoder.h Render/Vulkan/GpuTimestamps.h
                             Render/Vulkan/RenderingEncoder.h Render/Vulkan/RenderPassScope.h Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
                             Render/Vulkan/Texture.h Render/Vulkan/Sampler.h Render/Vulkan/Resources.h
                             App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
@@ -369,6 +370,10 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(ProfilingEncoderChecks Tests/ProfilingEncoderChecks.cpp)
+    target_link_libraries(ProfilingEncoderChecks PRIVATE SandboxBuildConfig)
+    add_test(NAME ProfilingEncoder COMMAND ProfilingEncoderChecks)
 
     add_executable(CommandEncoderChecks Tests/CommandEncoderChecks.cpp)
     target_link_libraries(CommandEncoderChecks PRIVATE SandboxBuildConfig)

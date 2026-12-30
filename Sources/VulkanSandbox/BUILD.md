@@ -215,6 +215,18 @@ void recordDraws(SampleEncoder& encoder) override
 - `draw` и `drawIndexed` учитывают число экземпляров и топологию в [RenderStats](Tests/RenderStats.h). Для indirect и mesh-команд энкодер увеличивает `drawCalls` один раз за вызов. Число примитивов и экземпляров сэмпл получает из известных аргументов или после чтения результатов GPU.
 - [CommandEncoderChecks](Tests/CommandEncoderChecks.cpp) подменяет точки входа Vulkan в отдельной тестовой программе. Проверяются параметры команд, статистика, трассировка и повторная запись после ошибки без создания устройства.
 
+### GPU-запросы и метки профилирования
+
+[GpuQueryPool и ProfilingEncoder](Render/Vulkan/ProfilingEncoder.h) разделяют владение пулом и запись команд. Пул хранит устройство и выделяет каждому слоту кадра собственный диапазон запросов. При перемещении сцены владение переходит вместе с ней. Освобождайте пул после завершения команд, до уничтожения устройства.
+
+- Сбрасывайте используемый диапазон через `reset` до начала рендеринга. Для индексации берите слот отправки кадра, даже если индекс изображения swapchain отличается.
+- Внутри прохода `measure` обрамляет отрисовку парой команд начала и конца запроса. При ошибке отрисовки метод закрывает запрос и возвращает исходный `Status`. В Bistro на слот приходится до двух счётчиков примитивов для раннего и позднего проходов. Для видимости воды достаточно одного запроса.
+- После сигнала fence вызовите `read(slot, values)` для записанной части диапазона. Каждый запрос выдаёт одно 64-битное значение. Вызов не ждёт GPU. Значение `false` означает `VK_NOT_READY`, читать данные в этом случае нельзя. Вода остаётся видимой, а Bistro может пропустить уплотнение BLAS, если его размер ещё неизвестен.
+- [GpuTimestamps](Render/Vulkan/GpuTimestamps.h) записывает начало кадра, промежуточные точки и конец. Последняя позиция зарезервирована для конца кадра. RenderStats и Pass Inspector обрабатывают переполнение счётчика с учётом `timestampValidBits`. На очереди без поддержки меток времени измерения отключены.
+- `ProfilingEncoder::Labels` закрывает последнюю диагностическую метку перед завершением записи команд или при раннем возврате. Отладочные метки работают независимо от измерения времени.
+
+[ProfilingEncoderChecks](Tests/ProfilingEncoderChecks.cpp) подменяет точки входа Vulkan и проверяет границы слотов, порядок команд, передачу владения пулом, ошибки устройства и готовность результатов. На GPU пути mesh shader, уплотнения BLAS и видимости воды покрывают тесты `BistroMeshQueries`, `BistroTaskQueries`, `BistroBlasCompaction` и `GltfPlanarWater`.
+
 ## Загрузка данных на GPU
 
 [UploadBatch](Render/Vulkan/UploadBatch.cpp) копирует данные CPU в постоянно отображённые страницы памяти `HostCoherent`. После успешного вызова `queueGeometry()` или `queueUpload()` исходный массив можно освободить. Объект назначения и его ресурс должны оставаться действительными до завершения отправки на GPU.
@@ -422,8 +434,8 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks BarrierEncoderChecks ResourceBindingEncoderChecks CommandEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|BarrierEncoder|ResourceBindingEncoder|ShaderBuild|ShaderReflection|Materials|CommandEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks BarrierEncoderChecks ResourceBindingEncoderChecks CommandEncoderChecks ProfilingEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|BarrierEncoder|ResourceBindingEncoder|ShaderBuild|ShaderReflection|Materials|CommandEncoder|ProfilingEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

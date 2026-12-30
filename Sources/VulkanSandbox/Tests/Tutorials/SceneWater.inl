@@ -485,14 +485,12 @@ static Status waterVisibility(RasterLesson& app, InstancedScene& scene)
     if (t.pending[slot])
     {
         uint64_t samples{};
-        const auto result = vkGetQueryPoolResults(app._vk.device, scene.waterQueries, slot, 1, sizeof(samples),
-                                                   &samples, sizeof(samples), VK_QUERY_RESULT_64_BIT);
-        if (result != VK_NOT_READY)
-            EX_TRY(checkResult(result, "vkGetQueryPoolResults (water visibility)"));
-        t.hidden = result == VK_SUCCESS && samples == 0;
+        bool ready{};
+        EX_ASSIGN(ready, scene.waterQueries.read(slot, {&samples, 1}));
+        t.hidden = ready && samples == 0;
         t.pending[slot] = false;
     }
-    vkCmdResetQueryPool(app.cmd, scene.waterQueries, slot, 1);
+    EX_TRY(ProfilingEncoder(app.cmd).reset(scene.waterQueries, slot, 1));
     t.query = true;
     return {};
 }
