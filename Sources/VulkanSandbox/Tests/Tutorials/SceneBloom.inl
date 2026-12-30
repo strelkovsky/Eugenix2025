@@ -60,11 +60,7 @@ static Status prepareBloom(RasterLesson& app, Bloom& bloom, DisplayInputs& displ
         if (inputs.instances)
             inputs.storageAccess[1] = PassInspector::Access::Input;
         EX_ASSIGN(inputs.constants, app.writeParameters(params));
-        EX_TRY(app.begin({target}, nullptr, blend == Blend::Alpha));
-        auto draw = app.fullscreen(shader, inputs, sky, blend);
-        app.end();
-        if (!draw)
-            return draw;
+        EX_TRY(app.fullscreenPass({target}, shader, inputs, sky, blend, blend == Blend::Alpha));
         app.sample(target);
         return {};
     };

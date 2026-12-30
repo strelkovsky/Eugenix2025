@@ -47,30 +47,19 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, DisplayInput
     EX_ASSIGN(inputs.constants, app.writeParameters(params));
     if (!s.visualize)
     {
-        EX_TRY(app.begin({t.packed}));
-        auto filtered = app.fullscreen(ibl ? "BistroSceneIBLDofPrefilter.frag" : "BistroSceneDofPrefilter.frag",
-                                       inputs, sky);
-        app.end();
-        if (!filtered)
-            return filtered;
-
+        const auto prefilter = ibl ? "BistroSceneIBLDofPrefilter.frag" : "BistroSceneDofPrefilter.frag";
+        EX_TRY(app.fullscreenPass({t.packed}, prefilter, inputs, sky));
         app.sample(t.packed);
-        EX_TRY(app.begin({t.farLayer, t.nearLayer}));
-        auto gathered = app.fullscreen("BistroBokeh.frag", {.textures = {t.packed}, .constants = inputs.constants});
-        app.end();
-        if (!gathered)
-            return gathered;
+        EX_TRY(app.fullscreenPass({t.farLayer, t.nearLayer}, "BistroBokeh.frag",
+                                  {.textures = {t.packed}, .constants = inputs.constants}));
         app.sampleTogether({t.farLayer, t.nearLayer});
     }
 
     // The CoC view returns before sampling the layers, but still needs valid descriptors.
     inputs.textures[3] = s.visualize ? source : t.nearLayer;
     inputs.textures[4] = s.visualize ? source : t.farLayer;
-    EX_TRY(app.begin({t.resolved}));
-    auto resolved = app.fullscreen(ibl ? "BistroSceneIBLDofResolve.frag" : "BistroSceneDofResolve.frag", inputs, sky);
-    app.end();
-    if (!resolved)
-        return resolved;
+    const auto resolve = ibl ? "BistroSceneIBLDofResolve.frag" : "BistroSceneDofResolve.frag";
+    EX_TRY(app.fullscreenPass({t.resolved}, resolve, inputs, sky));
     app.sample(t.resolved);
 
     // The sky is now part of the resolved color. Keep exposure and TAA metadata.

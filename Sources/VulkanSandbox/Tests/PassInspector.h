@@ -56,6 +56,17 @@ namespace Eugenix::Vulkan
             _bindings.emplace_back();
         }
 
+        // For compute dispatches and legacy passes the entire recording fits in one call.
+        // Read the draw counter again after recording, even when the callback fails.
+        Status record(VkCommandBuffer cmd, const uint32_t& draws, std::string_view name, auto&& commands,
+                      VkExtent3D groups = {})
+        {
+            begin(cmd, draws, name, groups);
+            auto result = commands();
+            end(cmd, draws);
+            return result;
+        }
+
         void shader(const std::string& stage)
         {
             if (!_pass || stage.empty())

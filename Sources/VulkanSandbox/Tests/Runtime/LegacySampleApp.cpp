@@ -54,24 +54,25 @@ namespace Eugenix::Vulkan
 		EX_TRY(updateFrame(frame.slot));
 		++_animationFrame;
 		// Legacy samples draw ImGui inside their single render pass.
-		if (_passes.recording())
+		EX_TRY(_passes.record(frame.commands, _stats.drawCalls, _config.window.title, [&]() -> Status
 		{
-			_passes.begin(frame.commands, _stats.drawCalls, _config.window.title);
-			_passes.backbuffer();
-			ResourceCatalog list;
-			resources(list);
-			for (const auto& entry : list.entries)
-				if (entry.image)
-					_passes.image(entry.image, PassInspector::Access::Input);
-				else
-					_passes.buffer(entry.buffer->handle());
-		}
-		EX_TRY(_target.begin(frame.commands, frame.imageIndex, clearColor()));
-		++_stats.passes;
-		recordDraws(frame.commands);
-		_ui.draw(frame.commands);
-		EX_TRY(_target.end());
-		_passes.end(frame.commands, _stats.drawCalls);
+			if (_passes.recording())
+			{
+				_passes.backbuffer();
+				ResourceCatalog list;
+				resources(list);
+				for (const auto& entry : list.entries)
+					if (entry.image)
+						_passes.image(entry.image, PassInspector::Access::Input);
+					else
+						_passes.buffer(entry.buffer->handle());
+			}
+			EX_TRY(_target.begin(frame.commands, frame.imageIndex, clearColor()));
+			++_stats.passes;
+			recordDraws(frame.commands);
+			_ui.draw(frame.commands);
+			return _target.end();
+		}));
 		inspectFrame(frame.commands);
 		return {};
 	}

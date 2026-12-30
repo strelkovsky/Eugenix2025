@@ -95,11 +95,7 @@ static Status denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* dep
                   float(ssr.usesMotion() && ssr.showMotion), ssr.motionScale};
     Inputs inputs{.textures = {t.response, t.normals, app.color, depth, filtered}, .cube = motion};
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
-    EX_TRY(app.begin({t.resolved, t.receiver}));
-    auto result = app.fullscreen("BistroGltfSSRSpatial.frag", inputs);
-    app.end();
-    if (!result)
-        return result;
+    EX_TRY(app.fullscreenPass({t.resolved, t.receiver}, "BistroGltfSSRSpatial.frag", inputs));
     app.sample(t.receiver);
     if (temporal)
     {

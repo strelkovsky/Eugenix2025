@@ -1,4 +1,4 @@
-#include "Render/Vulkan/RenderPass.h"
+#include "Render/Vulkan/RenderPassScope.h"
 
 #include "App/Window.h"
 #include "Render/Vulkan/Context.h"
@@ -23,6 +23,65 @@ static_assert(!std::is_copy_constructible_v<SwapchainPass>);
 
 namespace
 {
+    struct Recorder
+    {
+        VkCommandBuffer cmd;
+        VkClearColorValue background{};
+        unsigned ends{};
+
+        Status beginTargets(const RenderTargets& targets, std::span<Texture* const> inputs, bool prepared)
+        {
+            const auto mode = prepared ? AttachmentTransitions::Prepared : AttachmentTransitions::Immediate;
+            EX_TRY(beginRendering(cmd, targets, mode, inputs));
+            return {};
+        }
+
+        void end()
+        {
+            ++ends;
+            endRendering(cmd);
+        }
+    };
+
+    static_assert(!std::is_copy_constructible_v<RenderPassScope<Recorder>>);
+    static_assert(!std::is_move_constructible_v<RenderPassScope<Recorder>>);
+
+    bool scopedRecording(VkCommandBuffer cmd, Texture& color)
+    {
+        Recorder recorder{cmd};
+        {
+            RenderPassScope rejected(recorder);
+            CHECK(!rejected.begin({}));
+        }
+        CHECK(recorder.ends == 0);
+
+        const auto draw = []() -> Status { return fail(ErrorKind::Asset, "Draw failed"); };
+        const auto record = [&]() -> Status
+        {
+            RenderPassScope scope(recorder);
+            EX_TRY(scope.begin({&color}, nullptr, true));
+            EX_TRY(draw());
+            return {};
+        };
+        auto result = record();
+        CHECK(!result && result.error().kind == ErrorKind::Asset && result.error().message == "Draw failed");
+        CHECK(recorder.ends == 1);
+
+        // Continue in the same command buffer. The red clear must survive both loads.
+        {
+            RenderPassScope scope(recorder);
+            CHECK(scope.begin({&color}, nullptr, true));
+            CHECK(!scope.begin({&color}));
+            CHECK(recorder.ends == 1);
+            scope.finish();
+            scope.finish();
+            CHECK(recorder.ends == 2);
+            CHECK(scope.begin({&color}, nullptr, true));
+        }
+        CHECK(recorder.ends == 3);
+        return true;
+    }
+
     struct Offscreen
     {
         Texture a, b, depth, cube, multisample;
@@ -93,8 +152,7 @@ namespace
 
             // Load must preserve the previous clear (or its resolve) despite a different clear value.
             ResourceEvents::inPass(3);
-            CHECK(beginRendering(cmd, {.colors = std::array{&a}, .load = true}));
-            endRendering(cmd);
+            CHECK(scopedRecording(cmd, a));
             CHECK(pixel.init(vk, 4, VK_BUFFER_USAGE_TRANSFER_DST_BIT));
             a.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             VkBufferImageCopy copy{};

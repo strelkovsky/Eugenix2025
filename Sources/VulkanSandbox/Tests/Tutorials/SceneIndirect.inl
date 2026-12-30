@@ -161,21 +161,17 @@ Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rast
     const auto count = scene.stats.commands;
     constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
     EX_TRY(Materials::GltfVariant::depth().apply(cameraDepth.program, Materials::Binding::Bindless));
-    EX_TRY(app.begin({}, scene.occlusion.depth));
+    auto scope = app.scopedPass();
+    EX_TRY(scope.begin({}, scene.occlusion.depth));
     cameraDepth.params.vp = rasterVP;
     cameraDepth.params.eye = eye;
     cameraDepth.params.positionStep = scene.windTimes();
     Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream, .mesh = &scene.mesh};
-    auto bound = app.bindDraw(cameraDepth.program, cameraDepth.params, inputs);
-    if (bound)
-    {
-        // The middle slice contains the current frustum survivors, including empty LOD slots.
-        app.issueIndirect(app.cmd, gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
-        ++app._stats.drawCalls;
-    }
-    app.end();
-    if (!bound)
-        return bound;
+    EX_TRY(app.bindDraw(cameraDepth.program, cameraDepth.params, inputs));
+    // The middle slice contains the current frustum survivors, including empty LOD slots.
+    app.issueIndirect(app.cmd, gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
+    ++app._stats.drawCalls;
+    scope.finish();
     EX_TRY(buildDepthPyramid(app, scene.occlusion.depth, scene.occlusion.pyramid, false));
 
     // Reuse the command allocation with a disjoint output slice. Publish both prior accesses

@@ -44,11 +44,7 @@ static Status prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& 
 
     Inputs inputs{.textures = {nullptr, clouds.noise}};
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
-    EX_TRY(app.begin({clouds.shadow}));
-    auto projected = app.fullscreen("BistroCloudShadow.frag", inputs);
-    app.end();
-    if (!projected)
-        return projected;
+    EX_TRY(app.fullscreenPass({clouds.shadow}, "BistroCloudShadow.frag", inputs));
     app.sample(clouds.shadow);
     clouds.cachedShadow = key;
     ++clouds.shadowBuilds;
@@ -88,13 +84,9 @@ static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume,
     }
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
     if (local)
-        EX_TRY(app.begin({visibility, local}));
+        EX_TRY(app.fullscreenPass({visibility, local}, "BistroGltfVolumeLocal.frag", inputs));
     else
-        EX_TRY(app.begin({visibility}));
-    auto traced = app.fullscreen(local ? "BistroGltfVolumeLocal.frag" : "BistroGltfVolume.frag", inputs);
-    app.end();
-    if (!traced)
-        return traced;
+        EX_TRY(app.fullscreenPass({visibility}, "BistroGltfVolume.frag", inputs));
 
     if (local)
     {
@@ -109,10 +101,7 @@ static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume,
     app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    EX_TRY(app.begin({app.result}, nullptr, !volume.debug()));
     const auto resolve = local ? "BistroGltfVolumeLocalResolve.frag" : "BistroGltfVolumeResolve.frag";
-    auto resolved = app.fullscreen(resolve, inputs, {},
-                                   volume.debug() ? Blend::Opaque : Blend::Premultiplied);
-    app.end();
-    return resolved;
+    return app.fullscreenPass({app.result}, resolve, inputs, {},
+                              volume.debug() ? Blend::Opaque : Blend::Premultiplied, !volume.debug());
 }

@@ -934,8 +934,8 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto depthPass = [&](Texture* target, ScenePass pass, uint32_t mask, bool restore) -> Status
                 {
                     const bool partial = mask != (1u << count) - 1;
-                    EX_TRY(app.begin({}, target, restore || partial));
-                    Status result{};
+                    auto scope = app.scopedPass();
+                    EX_TRY(scope.begin({}, target, restore || partial));
                     auto light = p;
                     for (uint32_t i = 0; i < count; ++i)
                     {
@@ -959,12 +959,9 @@ namespace Eugenix::Vulkan::Tutorial
                             vkCmdSetViewport(app.cmd, 0, 1, &viewport);
                             vkCmdSetScissor(app.cmd, 0, 1, &rect);
                         }
-                        result = record(light, pass, i, Materials::GltfVariant::shadow(), Inputs{.mesh = &mesh});
-                        if (!result)
-                            break;
+                        EX_TRY(record(light, pass, i, Materials::GltfVariant::shadow(), Inputs{.mesh = &mesh}));
                     }
-                    app.end();
-                    return result;
+                    return {};
                 };
                 if (split)
                 {
@@ -1188,32 +1185,27 @@ namespace Eugenix::Vulkan::Tutorial
                 colors[count++] = gi->targets.receiver;
             if (velocity)
                 colors[count++] = motion;
-            const auto beginCamera = [&](bool load)
+            const auto recordCamera = [&](ScenePass stage, bool load) -> Status
             {
-                return app.beginTargets({.colors = {colors.data(), count}, .depth = depth,
-                                         .clear = app.background, .load = load});
+                auto scope = app.scopedPass();
+                EX_TRY(scope.beginTargets({.colors = {colors.data(), count}, .depth = depth,
+                                           .clear = app.background, .load = load}));
+                return record(p, stage, 0, camera, cameraInputs);
             };
             if (temporal)
             {
-                EX_TRY(beginCamera(false));
-                auto early = record(p, ScenePass::Early, 0, camera, cameraInputs);
-                app.end();
-                if (!early)
-                    return early;
-
+                EX_TRY(recordCamera(ScenePass::Early, false));
                 EX_TRY(cullLate(app, *instances));
                 app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
-            EX_TRY(beginCamera(temporal));
             const bool rain = instances && weather.rain > 0.f;
             const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter ||
                                   waterline > 0.f || splash;
-            auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0, camera, cameraInputs);
-            app.end();
-            if (!rendered || !separate)
-                return rendered;
+            EX_TRY(recordCamera(separate ? ScenePass::Opaque : ScenePass::Camera, temporal));
+            if (!separate)
+                return {};
 
             if (ssr || ao || contacts || gi || volume || waterDepth)
             {
@@ -1301,13 +1293,11 @@ namespace Eugenix::Vulkan::Tutorial
                     auto* source = waterSnapshot ? t.snapshot : t.reflection();
                     transparentInputs.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
                 }
-                EX_TRY(app.begin({app.result}, depth, true));
+                auto scope = app.scopedPass();
+                EX_TRY(scope.begin({app.result}, depth, true));
                 const auto tail = waterOptics ? Materials::GltfVariant::water(bool(environment)) :
                     Materials::GltfVariant::camera(environment ? Materials::Lighting::IBL : Materials::Lighting::Analytic);
-                auto transparent = record(p, ScenePass::Transparent, 0, tail, transparentInputs);
-                app.end();
-                if (!transparent)
-                    return transparent;
+                EX_TRY(record(p, ScenePass::Transparent, 0, tail, transparentInputs));
             }
             if (volume)
                 EX_TRY(resolveVolume(app, *volume, depth, lightingMap, taa, environment, *instances, p));

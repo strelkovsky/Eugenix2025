@@ -175,6 +175,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
+        Status fullscreenPass(std::initializer_list<Texture*> colors, std::string fragment, Inputs inputs = {},
+                              Push data = {}, Blend blend = Blend::Opaque, bool load = false)
+        {
+            auto scope = scopedPass();
+            EX_TRY(scope.begin(colors, nullptr, load));
+            return fullscreen(std::move(fragment), inputs, data, blend);
+        }
+
         void toggle(const char* name)
         {
             ImGui::Checkbox(name, &enabled);
@@ -268,9 +276,10 @@ namespace Eugenix::Vulkan::Tutorial
         {
             result = color;
 
-            EX_TRY(drawSample());
+            EX_TRY(finishSample(drawSample()));
             sample(result);
-            EX_TRY(begin({&screen}));
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({&screen}));
             EX_TRY(present());
             if (_queueDebug.lines.LineCount())
             {
@@ -285,7 +294,6 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                 EX_TRY(drawDebug(_queueDebug.lines, vp, _queueDebug.fourViews));
             }
-            end();
             return {};
         }
     };

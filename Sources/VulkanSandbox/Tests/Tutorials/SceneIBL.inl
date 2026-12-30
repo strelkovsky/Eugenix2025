@@ -164,11 +164,7 @@ static Status drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise,
 {
     Inputs inputs{.textures = {nullptr, noise}};
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
-    EX_TRY(app.begin({target}));
-    auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
-    app.end();
-    if (!traced)
-        return traced;
+    EX_TRY(app.fullscreenPass({target}, "BistroGltfClouds.frag", inputs));
     app.sample(target);
     return {};
 }
@@ -192,11 +188,7 @@ static Status renderClouds(RasterLesson& app, Environment& env, const SceneView&
             EX_ASSIGN(c.noise, app.persistentTexture({256, 256}, VK_FORMAT_R8G8B8A8_UNORM));
             c.noise->repeat = true;
         }
-        EX_TRY(app.begin({c.noise}));
-        auto generated = app.fullscreen("BistroCloudNoise.frag");
-        app.end();
-        if (!generated)
-            return generated;
+        EX_TRY(app.fullscreenPass({c.noise}, "BistroCloudNoise.frag"));
         app.sample(c.noise);
         c.noiseReady = true;
         c.cachedShadow.reset();
@@ -233,11 +225,7 @@ static Status bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     p.settings = {float(env.skyView->extent.width), float(env.skyView->extent.height), 0.f, 0.f};
     Inputs inputs{};
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
-    EX_TRY(app.begin({env.skyView}));
-    auto traced = app.fullscreen("BistroSkyView.frag", inputs);
-    app.end();
-    if (!traced)
-        return traced;
+    EX_TRY(app.fullscreenPass({env.skyView}, "BistroSkyView.frag", inputs));
     app.sample(env.skyView);
 
     const auto groups = env.source->extent.width / 8;

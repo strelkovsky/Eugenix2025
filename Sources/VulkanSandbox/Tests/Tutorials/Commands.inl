@@ -177,27 +177,32 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
 Status dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
+    if (_rendering)
+        return fail(ErrorKind::InvalidState, "Compute dispatch inside dynamic rendering");
+
     VkPipeline pipeline{};
     EX_ASSIGN(pipeline, _pipelines.compute(name, pipelineTarget(table, VK_PIPELINE_BIND_POINT_COMPUTE)));
-    _passes.begin(cmd, _stats.drawCalls, name, {x, y, z});
-    bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-    EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
-    if (table && !heaps)
+    EX_TRY(_passes.record(cmd, _stats.drawCalls, name, [&]() -> Status
     {
-        table->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
-        _stats.bindSet(table->size, 0);
-    }
-    push(values);
-    // A previous draw may still be reading persistent simulation buffers on this queue.
-    if (firstDispatch)
-    {
-        barrier(allStages, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
-                VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
-        firstDispatch = false;
-    }
-    issueDispatch(cmd, x, y, z);
-    ++_stats.dispatches;
-    _passes.end(cmd, _stats.drawCalls);
+        bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
+        if (table && !heaps)
+        {
+            table->bind(cmd, VK_PIPELINE_BIND_POINT_COMPUTE);
+            _stats.bindSet(table->size, 0);
+        }
+        push(values);
+        // A previous draw may still be reading persistent simulation buffers on this queue.
+        if (firstDispatch)
+        {
+            barrier(allStages, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                    VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+            firstDispatch = false;
+        }
+        issueDispatch(cmd, x, y, z);
+        ++_stats.dispatches;
+        return {};
+    }, {x, y, z}));
     if (inputs.sync == ComputeSync::IndirectInstances)
     {
         // The optional compaction dispatch reads commands produced by culling.

@@ -79,14 +79,12 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
     };
 
     // Do not bake moving shadows or camera-dependent CSM into the static radiance.
-    EX_TRY(app.begin({}, env.shadow));
-    auto depth = draw(true);
-    app.end();
-    if (!depth)
-        return depth;
+    auto scope = app.scopedPass();
+    EX_TRY(scope.begin({}, env.shadow));
+    EX_TRY(draw(true));
+    scope.finish();
     app.sample(env.shadow);
 
-    const auto background = app.background;
     for (size_t i = 0; i < env.probes.size(); ++i)
     {
         if (!(env.refreshed & (1u << i)))
@@ -96,14 +94,10 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
         const auto faces = Math::Cubemap::ViewProjectionsNO(p.eye, .01f, 20.f);
         for (int face = 0; face < 6; ++face)
         {
-            app.clearColor(0, 0, 0, 0);
-            EX_TRY(app.begin({env.capture}, env.depth, false, nullptr, face));
-            app.background = background;
+            EX_TRY(scope.beginTargets({.colors = std::array{env.capture}, .depth = env.depth, .face = uint32_t(face)}));
             p.vp = faces[face];
-            auto result = draw(false);
-            app.end();
-            if (!result)
-                return result;
+            EX_TRY(draw(false));
+            scope.finish();
         }
         env.capture->finishColorImage(app.cmd);
         EX_TRY(filterEnvironment(app, env.capture, probe.filtered, true));

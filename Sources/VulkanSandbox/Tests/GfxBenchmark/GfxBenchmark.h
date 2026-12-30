@@ -4240,7 +4240,9 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t i = 0; i < faces.size(); ++i)
             {
                 const auto face = _subresources ? _probePlan.steps[i].pass.output.range.layer : uint32_t(i);
-                EX_TRY(begin({_probe}, _probeDepth, false, nullptr, int(face), false, {}, _subresources));
+                auto scope = scopedPass();
+                EX_TRY(scope.beginTargets({.colors = std::array{_probe}, .depth = _probeDepth, .clear = background,
+                                           .face = uint32_t(face), .singleFace = _subresources}));
                 p.vp = faces[face];
                 const Inputs resources{.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow,
                                        .mesh = &_city};
@@ -4252,7 +4254,6 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 if (usePhysicalSky())
                     EX_TRY(drawSky(p, true));
-                end();
             }
             _probe->finishColorImage(cmd, _subresources, batchBarriers);
             return {};
@@ -4326,13 +4327,6 @@ namespace Eugenix::Vulkan::Tutorial
             return _submission == Submission::Bindless || supportsOcclusion();
         }
 
-        Status beginFramePass(std::initializer_list<Texture*> colors, Texture* depth, bool load = false)
-        {
-            if (_autoLayouts)
-                return beginPrepared(colors, depth, load);
-            return begin(colors, depth, load);
-        }
-
         Inputs cityInputs()
         {
             Inputs resources{.mesh = &_city};
@@ -4343,16 +4337,16 @@ namespace Eugenix::Vulkan::Tutorial
             return resources;
         }
 
-        Status beginCity(const Params& p, Pass<Params>& surface, bool load = false)
+        Status beginCity(PassScope& scope, const Params& p, Pass<Params>& surface, bool load = false)
         {
             clearColor(0, 0, 0, 0);
             const auto& g = _targets->gbuffer;
             if (usesGBuffer())
-                EX_TRY(beginFramePass({g[0], g[1], g[2]}, _targets->depth, load));
+                EX_TRY(scope.begin({g[0], g[1], g[2]}, _targets->depth, load, _autoLayouts));
             else if (needsSurfaceData())
-                EX_TRY(beginFramePass({g[0], g[1], g[2], lightingTarget()}, _targets->depth, load));
+                EX_TRY(scope.begin({g[0], g[1], g[2], lightingTarget()}, _targets->depth, load, _autoLayouts));
             else
-                EX_TRY(beginFramePass({_targets->hdr}, _targets->depth, load));
+                EX_TRY(scope.begin({_targets->hdr}, _targets->depth, load, _autoLayouts));
             surface.params = p;
             cameraFiltering(surface.params);
             if (useContacts() && !usesGBuffer())
@@ -4372,7 +4366,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
-            EX_TRY(beginCity(p, _renderer.surface));
+            auto scope = scopedPass();
+            EX_TRY(beginCity(scope, p, _renderer.surface));
             const SceneView view{_stableVP, p.eye, focalPixels, cameraPixelBudget(),
                                  _sphereLod, _frustumBounds != 0, _byMaterial};
             SceneDrawStats stats;
@@ -4400,14 +4395,15 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status drawOccluders(const Params& p, Bistro::IndirectFrame& slot)
         {
-            EX_TRY(beginFramePass({}, _targets->depth));
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({}, _targets->depth, false, _autoLayouts));
             _depthOnly.params = p;
             cameraFiltering(_depthOnly.params);
             EX_TRY(bindDraw(_depthOnly.program, _depthOnly.params, {.vertices = _gpuMaterials, .mesh = &_city}));
             issueIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
                           sizeof(VkDrawIndexedIndirectCommand));
             ++_stats.drawCalls;
-            end();
+            scope.finish();
             if (!_autoLayouts)
                 sample(_targets->depth);
             return {};
@@ -4588,7 +4584,6 @@ namespace Eugenix::Vulkan::Tutorial
             else if (slot.temporal)
             {
                 EX_TRY(drawManualStream(p, slot, visibility, Stream::Early));
-                end();
                 sample(_targets->depth);
                 EX_TRY(gpuCheckpoint(cmd));
                 EX_TRY(buildPyramid());
@@ -4906,7 +4901,6 @@ namespace Eugenix::Vulkan::Tutorial
                     break;
                 case Action::Draw:
                     EX_TRY(drawStream(p, slot, visibility, stream));
-                    end(); // Buffer barriers must be recorded outside dynamic rendering.
                     if (stream == Stream::Early)
                     {
                         if (!_autoLayouts)
@@ -5042,7 +5036,8 @@ namespace Eugenix::Vulkan::Tutorial
                             : _submission == Submission::MeshShader ? _meshSurface
                             : bindless                              ? _bindless
                                                                     : _renderer.surface;
-            EX_TRY(beginCity(p, surface, stream == Stream::Late));
+            auto scope = scopedPass();
+            EX_TRY(beginCity(scope, p, surface, stream == Stream::Late));
             auto resources = cityInputs();
             constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
             if (bindless)
@@ -5149,7 +5144,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status bakeLocalShadows(const Params& p)
         {
-            EX_TRY(begin({}, _lampAtlas));
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({}, _lampAtlas));
 
             constexpr auto size = LocalShadows::tileSize;
             const auto lampHeight = _lampAtlas->extent.height - (_hasShelter ? Bistro::Weather::tile : 0);
@@ -5169,7 +5165,7 @@ namespace Eugenix::Vulkan::Tutorial
                 shadowViewport({{0, int(lampHeight)}, {side, side}});
                 EX_TRY(_renderer.drawShadows(*this, sceneData(), _city, p, p.rainVP));
             }
-            end();
+            scope.finish();
             sample(_lampAtlas);
             _local.ready = true;
             ++_local.builds;
@@ -5190,7 +5186,8 @@ namespace Eugenix::Vulkan::Tutorial
             // to x = 0 in the cache can change subpixel coverage along shadow edges.
             if (_csm.staticTiles != p.cascades)
             {
-                EX_TRY(begin({}, _shadow, true));
+                auto scope = scopedPass();
+                EX_TRY(scope.begin({}, _shadow, true));
 
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
@@ -5200,7 +5197,6 @@ namespace Eugenix::Vulkan::Tutorial
                     if (measuring)
                         ++_csm.staticUpdates[i];
                 }
-                end();
             }
 
             // One D32 copy per tile. Save freshly rendered depth or replace the previous
@@ -5239,7 +5235,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (split)
                     EX_TRY(restoreStaticCascades(p, measuring));
 
-                EX_TRY(begin({}, _shadow, true));
+                auto scope = scopedPass();
+                EX_TRY(scope.begin({}, _shadow, true));
 
                 for (size_t i = 0; i < p.cascades.size(); ++i)
                 {
@@ -5251,7 +5248,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (measuring)
                         ++_csm.updates[i];
                 }
-                end();
+                scope.finish();
                 sample(_shadow);
             }
             return gpuCheckpoint(cmd);
@@ -5266,7 +5263,8 @@ namespace Eugenix::Vulkan::Tutorial
                 rest.wind = vec4(0);
                 EX_TRY(gpuCheckpoint(cmd)); // Initial uploads
                 _csm.invalidate();
-                EX_TRY(begin({}, _shadow));
+                auto scope = scopedPass();
+                EX_TRY(scope.begin({}, _shadow));
                 shadowViewport({{0, 0}, {shadowSize, shadowSize}});
                 for (const auto& part : _groups)
                 {
@@ -5275,7 +5273,7 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(bindDraw(_renderer.shadow.program, rest, resources));
                     drawIndexedBound(part.count, 1, part.first, 0);
                 }
-                end();
+                scope.finish();
                 sample(_shadow);
                 // Share the lamp binding with a separate shelter tile. Keep all existing
                 // rows on a weather change and only grow on the first switch to a larger layout.
@@ -5313,8 +5311,6 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(prepareDepth(p, nullptr));
                 EX_TRY(drawDirect(p, focalPixels, visibility));
             }
-            if (!_compiledBuffers || _submission == Submission::Direct)
-                end();
             const bool tasks = _submission == Submission::TaskShader;
             if (!_compiledBuffers && (tasks || (_submission == Submission::MeshShader && _triangleMode == 2)))
             {
@@ -5389,10 +5385,9 @@ namespace Eugenix::Vulkan::Tutorial
                                   ScreenMaps maps, Buffer* exposure, std::span<Texture* const> before, bool load,
                                   bool prepared = false)
         {
-            if (prepared)
-                EX_TRY(beginPrepared({target}, nullptr, load));
-            else
-                EX_TRY(begin({target}, nullptr, load, nullptr, 0, false, before));
+            auto scope = scopedPass();
+            EX_TRY(scope.beginTargets({.colors = std::array{target}, .clear = background, .load = load},
+                                      prepared ? std::span<Texture* const>{} : before, prepared));
             Inputs resources{.instances = exposure, .textures = inputs};
             if (maps == ScreenMaps::Environment)
                 bindEnvironment(resources);
@@ -5403,9 +5398,7 @@ namespace Eugenix::Vulkan::Tutorial
                 resources.table = {g[0], g[1], g[2], useIBL() ? _brdfLut : g[0]};
             }
             resources.mesh = &_quad;
-            EX_TRY(vertices(pass.program, p, resources, 3));
-            end();
-            return {};
+            return vertices(pass.program, p, resources, 3);
         }
 
         void releaseSample() override
@@ -5919,10 +5912,8 @@ namespace Eugenix::Vulkan::Tutorial
             auto* current = _targets->ssrHistory[_ssrFrame & 1];
             auto* raw = _neuralSSR || capture ? _targets->ssrHistory[(_ssrFrame & 1) ^ 1] : nullptr;
             const bool managed = _expanded && _autoLayouts;
-            if (managed)
-                EX_TRY(beginPrepared({_targets->ssrColor, _targets->ssrReceiver}, nullptr, false));
-            else
-                EX_TRY(begin({_targets->ssrColor, _targets->ssrReceiver}));
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({_targets->ssrColor, _targets->ssrReceiver}, nullptr, false, managed));
             Inputs spatial{.vertices = _neuralSSR ? _ssrWeights[_stochasticSSR ? 1 : 0] : nullptr,
                         .instances = capture ? _ssrCapture.records : nullptr,
                         .textures = {_targets->gbuffer[0], _targets->gbuffer[1], _targets->hdr,
@@ -5933,7 +5924,7 @@ namespace Eugenix::Vulkan::Tutorial
             markPass(cmd, _neuralSSR ? "Neural spatial SSR" : "SSR spatial");
             spatial.mesh = &_quad;
             EX_TRY(vertices(_ssrSpatial.program, p, spatial, 3));
-            end();
+            scope.finish();
             if (capture)
                 barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
@@ -5993,18 +5984,18 @@ namespace Eugenix::Vulkan::Tutorial
             return screenPass(pass, p, target, inputs, ScreenMaps::None, exposure);
         }
 
-        Status beginCameraPair(Texture* a, Texture* b, bool load = false)
+        Status recordCameraPair(Texture* a, Texture* b, const Program& program, const auto& params,
+                                Inputs resources, bool load = false)
         {
-            if (_cameraPasses && _autoLayouts)
-                return beginPrepared({a, b}, nullptr, load);
-            return begin({a, b}, nullptr, load);
-        }
-
-        void endCameraPair(Texture* a, Texture* b)
-        {
-            end();
-            if (!_cameraPasses || !_autoLayouts)
+            const bool prepared = _cameraPasses && _autoLayouts;
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({a, b}, nullptr, load, prepared));
+            resources.mesh = &_quad;
+            EX_TRY(vertices(program, params, resources, 3));
+            scope.finish();
+            if (!prepared)
                 sampleTogether({a, b});
+            return {};
         }
 
         Status drawMotionTest(Texture* velocity)
@@ -6018,14 +6009,11 @@ namespace Eugenix::Vulkan::Tutorial
             };
             const float focal = .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov));
             markPass(cmd, "Motion test");
-            EX_TRY(beginCameraPair(_targets->sceneColor, velocity, true));
-            Inputs resources{.textures = {_targets->depth}};
             _motionTestPass.params = {sphere(_motionFrame), sphere(_motionFrame ? _motionFrame - 1 : 0),
                                       vec4(focal, cameraNear, cameraFar, float(_motionFrame != 0)),
                                       vec4(_jitterUV, 0, 0)};
-            resources.mesh = &_quad;
-            EX_TRY(vertices(_motionTestPass.program, _motionTestPass.params, resources, 3));
-            endCameraPair(_targets->sceneColor, velocity);
+            EX_TRY(recordCameraPair(_targets->sceneColor, velocity, _motionTestPass.program, _motionTestPass.params,
+                                    {.textures = {_targets->depth}}, true));
             ++_motionFrame;
             return {};
         }
@@ -6137,11 +6125,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (exportDisplayMotion())
             {
                 // Export the same unjittered surface sample for full-resolution lens effects.
-                EX_TRY(beginCameraPair(result, _displayMotion));
-                Inputs resources{.textures = {_targets->sceneColor, _targets->hdr, previous}};
-                resources.mesh = &_quad;
-                EX_TRY(vertices(_tsrMotion.program, frame, resources, 3));
-                endCameraPair(result, _displayMotion);
+                EX_TRY(recordCameraPair(result, _displayMotion, _tsrMotion.program, frame,
+                                        {.textures = {_targets->sceneColor, _targets->hdr, previous}}));
             }
             else
             {
@@ -6702,12 +6687,8 @@ namespace Eugenix::Vulkan::Tutorial
         Status drawBokeh()
         {
             markPass(cmd, "Bokeh");
-            EX_TRY(beginCameraPair(farField(), _nearField));
-            Inputs resources{.textures = {packedFocus()}};
-            resources.mesh = &_quad;
-            EX_TRY(vertices(_bokeh.program, focusFrame(), resources, 3));
-            endCameraPair(farField(), _nearField);
-            return {};
+            return recordCameraPair(farField(), _nearField, _bokeh.program, focusFrame(),
+                                    {.textures = {packedFocus()}});
         }
 
         Status depthOfField()
@@ -6743,12 +6724,13 @@ namespace Eugenix::Vulkan::Tutorial
         {
             // Hardware depth testing hides drops behind geometry. Meter the scene
             // before the streaks, but let bright drops participate in bloom and TAA.
-            EX_TRY(beginFramePass({sceneColor}, _targets->depth, true));
+            auto scope = scopedPass();
+            EX_TRY(scope.begin({sceneColor}, _targets->depth, true, _autoLayouts));
             Inputs resources{.textures = {_lampAtlas}};
             p.settings = vec4(float(_renderExtent.width), float(_renderExtent.height), 0, 0);
             resources.mesh = &_quad;
             EX_TRY(vertices(_rain.program, p, resources, 6, Bistro::Weather::drops));
-            end();
+            scope.finish();
             if (!_autoLayouts)
                 sampleTogether({sceneColor, _targets->depth});
             return {};
@@ -6865,12 +6847,15 @@ namespace Eugenix::Vulkan::Tutorial
                     EX_TRY(drawAtmosphere(p));
                     break;
                 case Stage::Sky:
-                    EX_TRY(beginFramePass({sceneColor}, _targets->depth, true));
+                {
+                    auto scope = scopedPass();
+                    EX_TRY(scope.begin({sceneColor}, _targets->depth, true, _autoLayouts));
                     EX_TRY(drawSky(p, false));
-                    end();
+                    scope.finish();
                     if (!_autoLayouts)
                         sampleTogether({sceneColor, _targets->depth});
                     break;
+                }
                 case Stage::Histogram:
                     markPass(cmd, "Exposure");
                     return buildHistogram(sceneColor);
@@ -7474,7 +7459,6 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     case Stage::Direct:
                         EX_TRY(drawDirect(p, focalPixels, visibility));
-                        end();
                         EX_TRY(publishCity());
                         EX_TRY(gpuCheckpoint(cmd));
                         break;

@@ -79,11 +79,11 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
         app.barrier(stages, writes, stages,
                     writes | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
     }
-    EX_TRY(app.begin({app.result}, taa ? nullptr : depth, true));
-    Status drawn{};
+    auto scope = app.scopedPass();
+    EX_TRY(scope.begin({app.result}, taa ? nullptr : depth, true));
     if (taa && matter.x > 0.f)
-        drawn = drawWaterParticles(app, grains, matter, size, taa->targets.jitter);
-    if (drawn && splash)
+        EX_TRY(drawWaterParticles(app, grains, matter, size, taa->targets.jitter));
+    if (splash)
     {
         // Newest first. Older rings can persist long after every drop landed.
         uint32_t active = 0;
@@ -94,9 +94,9 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
         program.depthWrite = false;
         Push push{};
         push.color = vec4(1.f / size.width, 1.f / size.height, taa ? taa->targets.jitter : vec2(0.f));
-        drawn = app.draw(program, spray, push, 6, 128 * active + 32 * uint32_t(p.washSettings.w));
+        EX_TRY(app.draw(program, spray, push, 6, 128 * active + 32 * uint32_t(p.washSettings.w)));
     }
-    if (drawn && atlas)
+    if (atlas)
     {
         p.settings = {float(size.width), float(size.height), .22f, float(taa != nullptr)};
         p.weather.y = weather.rain;
@@ -105,8 +105,7 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
         streaks.program.blend = Blend::Add;
         streaks.program.depthWrite = false;
         const Inputs inputs{.textures = {atlas, taa ? motion : atlas}};
-        drawn = app.vertices(streaks.program, p, inputs, 6, Weather::drops);
+        EX_TRY(app.vertices(streaks.program, p, inputs, 6, Weather::drops));
     }
-    app.end();
-    return drawn;
+    return {};
 }

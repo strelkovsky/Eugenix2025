@@ -160,8 +160,8 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
         EX_TRY(prepareCaptureList(app, scene, camera, cache.stream, false));
     const auto& list = probe ? *probe : camera;
     const Inputs inputs{.instances = list.stream, .mesh = &scene.mesh};
-    EX_TRY(app.begin({}, cache.atlas));
-    Status result{};
+    auto scope = app.scopedPass();
+    EX_TRY(scope.begin({}, cache.atlas));
     if (shelter)
     {
         const VkRect2D rect{{0, int32_t(rows)}, {shelterTile, shelterTile}};
@@ -172,9 +172,9 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
         p.positionStep = scene.windTimes();
         p.lightVP = rainProjection();
         shadow.params = p;
-        result = drawCaptureList(app, scene, list, p, true, nullptr, inputs);
+        EX_TRY(drawCaptureList(app, scene, list, p, true, nullptr, inputs));
     }
-    for (uint32_t i = 0; lamps && result && i < scene.maxLights; ++i)
+    for (uint32_t i = 0; lamps && i < scene.maxLights; ++i)
     {
         const auto source = lights[3 * i];
         if (source.w <= localNear)
@@ -187,7 +187,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
         remap[0][0] = remap[1][1] = localGuard;
         remap[2][2] = remap[3][2] = .5f;
         const auto projection = remap * Math::PerspectiveNO(2.f * halfAngle, 1.f, localNear, source.w);
-        for (uint32_t face = 0; result && face < (point ? 6u : 1u); ++face)
+        for (uint32_t face = 0; face < (point ? 6u : 1u); ++face)
         {
             const auto& axis = Math::Cubemap::Faces[face];
             const vec3 direction = point ? axis.forward : vec3(cone);
@@ -200,13 +200,11 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
             vkCmdSetViewport(app.cmd, 0, 1, &viewport);
             vkCmdSetScissor(app.cmd, 0, 1, &rect);
             shadow.params = p;
-            result = drawCaptureList(app, scene, list, p, true, nullptr, inputs,
-                                     probe ? nullptr : &scene.stats.localDraws);
+            EX_TRY(drawCaptureList(app, scene, list, p, true, nullptr, inputs,
+                                   probe ? nullptr : &scene.stats.localDraws));
         }
     }
-    app.end();
-    if (!result)
-        return result;
+    scope.finish();
     app.sample(cache.atlas);
     cache.projections = projections;
     cache.objects = scene.objects.size();

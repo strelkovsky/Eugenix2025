@@ -595,11 +595,7 @@ Status reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& sta
     Inputs inputs{.textures = {t.planar, t.planarDepth}};
     EX_ASSIGN(inputs.constants, app.writeParameters(history));
     app.sampleTogether({t.planar, t.planarDepth});
-    EX_TRY(app.begin({t.reprojected}));
-    auto warped = app.fullscreen("BistroWaterReproject.frag", inputs);
-    app.end();
-    if (!warped)
-        return warped;
+    EX_TRY(app.fullscreenPass({t.reprojected}, "BistroWaterReproject.frag", inputs));
     app.sample(t.reprojected);
     ++t.reprojections;
     return {};
@@ -859,17 +855,15 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
     surface.params = reflected;
     inputs.instances = gpu ? (air ? scene.shore : scene.mirror).visible : list.stream;
 
-    const auto background = app.background;
-    app.clearColor(0, 0, 0, 0);
-    EX_TRY(app.begin({color}, depth));
-    app.background = background;
+    auto scope = app.scopedPass();
+    EX_TRY(scope.beginTargets({.colors = std::array{color}, .depth = depth}));
     SceneDrawStats draws{};
     const auto pass = air ? ScenePass::Shore : ScenePass::Reflection;
-    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, pass, 0, variant, inputs)
-                        : drawCaptureList(app, scene, list, reflected, false, lighting, inputs, &draws.draws);
-    app.end();
-    if (!captured)
-        return captured;
+    if (gpu)
+        EX_TRY(drawIndirect(app, scene, lighting, draws, pass, 0, variant, inputs));
+    else
+        EX_TRY(drawCaptureList(app, scene, list, reflected, false, lighting, inputs, &draws.draws));
+    scope.finish();
     app.sample(color);
     if (p.waterLight.z > 0.f)
     {
@@ -970,24 +964,19 @@ static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* de
             if (!t.shafts)
                 EX_ASSIGN(t.shafts, app.texture(mirrorExtent(app.color->extent, false), hdr));
             Inputs rays{.textures = {depth, lighting}, .constants = inputs.constants};
-            EX_TRY(app.begin({t.shafts}));
-            auto integrated = app.fullscreen("BistroWaterShafts.frag", rays, air);
-            app.end();
-            if (!integrated)
-                return integrated;
+            EX_TRY(app.fullscreenPass({t.shafts}, "BistroWaterShafts.frag", rays, air));
             app.sample(t.shafts);
             inputs.localDepth = t.shafts;
         }
     }
     else
         EX_ASSIGN(inputs.constants, app.writeParameters(p));
-    EX_TRY(app.begin({target}));
-    auto drawn = app.fullscreen(shader, inputs, air);
-    if (drawn && !temporal && matter.x > 0.f)
-        drawn = drawWaterParticles(app, inputs, matter, target->extent, vec2(0.f));
-    app.end();
-    if (!drawn)
-        return drawn;
+    auto scope = app.scopedPass();
+    EX_TRY(scope.begin({target}));
+    EX_TRY(app.fullscreen(shader, inputs, air));
+    if (!temporal && matter.x > 0.f)
+        EX_TRY(drawWaterParticles(app, inputs, matter, target->extent, vec2(0.f)));
+    scope.finish();
     app.result = target;
     return {};
 }
@@ -1005,11 +994,7 @@ static Status resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture
     EX_ASSIGN(inputs.constants, app.writeParameters(p));
     Push lens{};
     lens.color = vec4(radius, scene.groundShading.underwaterIOR, p.waterOptics.y, 0.f);
-    EX_TRY(app.begin({target}));
-    auto drawn = app.fullscreen("BistroWaterline.frag", inputs, lens);
-    app.end();
-    if (!drawn)
-        return drawn;
+    EX_TRY(app.fullscreenPass({target}, "BistroWaterline.frag", inputs, lens));
     app.result = target;
     return {};
 }
@@ -1031,11 +1016,7 @@ static Status prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Textu
         app.sampleTogether({app.result, depth});
         Inputs inputs{.textures = {app.result, depth}};
         EX_ASSIGN(inputs.constants, app.writeParameters(p));
-        EX_TRY(app.begin({targets.snapshot}));
-        auto copied = app.fullscreen("BistroWaterSnapshot.frag", inputs);
-        app.end();
-        if (!copied)
-            return copied;
+        EX_TRY(app.fullscreenPass({targets.snapshot}, "BistroWaterSnapshot.frag", inputs));
         app.sample(targets.snapshot);
     }
 

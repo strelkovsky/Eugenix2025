@@ -118,16 +118,12 @@ static Status resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, co
                                     vec4(taa.antiGhosting, float(taa.stability), transition, 0)};
     Inputs inputs{.textures = {app.result, motion, previous, previousDepth}};
     EX_ASSIGN(inputs.constants, app.writeParameters(frame));
-    if (exportMotion)
-        EX_TRY(app.begin({t.color[write], t.depth[write], t.displayMotion}));
-    else
-        EX_TRY(app.begin({t.color[write], t.depth[write]}));
     const char* shader = exportMotion ? "BistroGltfTSRMotion.frag" :
                          t.reconstruct ? "BistroGltfTSR.frag" : "BistroGltfTAA.frag";
-    auto result = app.fullscreen(shader, inputs);
-    app.end();
-    if (!result)
-        return result;
+    if (exportMotion)
+        EX_TRY(app.fullscreenPass({t.color[write], t.depth[write], t.displayMotion}, shader, inputs));
+    else
+        EX_TRY(app.fullscreenPass({t.color[write], t.depth[write]}, shader, inputs));
 
     if (exportMotion)
         app.sampleTogether({t.color[write], t.depth[write], t.displayMotion});

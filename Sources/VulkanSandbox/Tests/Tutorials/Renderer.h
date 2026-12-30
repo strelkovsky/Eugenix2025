@@ -16,7 +16,7 @@
 #include "Render/Vulkan/TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
-#include "Render/Vulkan/RenderPass.h"
+#include "Render/Vulkan/RenderPassScope.h"
 #include "Render/Vulkan/GraphImageLayouts.h"
 #include "PassBindings.h"
 #include <type_traits>
@@ -97,6 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Buffer* uniforms{};
+        bool _rendering{};
         RenderTargetFormats pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
 
@@ -245,18 +246,18 @@ namespace Eugenix::Vulkan::Tutorial
                 batch.add(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
+        using PassScope = RenderPassScope<Renderer>;
+        friend PassScope;
+
+        [[nodiscard]] PassScope scopedPass() { return PassScope(*this); }
+
+        // Compatibility for lessons that still pair begin()/end() by hand.
         Status begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
                      Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
                      std::span<Texture* const> sampleBefore = {}, bool singleFace = false)
         {
             return beginTargets({colors, depth, resolve, background, load, preserveDepth, uint32_t(face), singleFace},
                                 sampleBefore);
-        }
-
-        // The frame graph has already prepared these attachments outside rendering.
-        Status beginPrepared(std::initializer_list<Texture*> colors, Texture* depth, bool load)
-        {
-            return beginTargets({.colors = colors, .depth = depth, .clear = background, .load = load}, {}, true);
         }
 
         Status beginTargets(const RenderTargets& targets, std::span<Texture* const> inputs = {}, bool prepared = false)
@@ -271,9 +272,19 @@ namespace Eugenix::Vulkan::Tutorial
         Status beginRendering(const RenderTargets& targets, AttachmentTransitions transitions,
                               std::span<Texture* const> inputs, std::string_view label = {})
         {
+            if (_rendering)
+                return fail(ErrorKind::InvalidState, "Nested dynamic rendering");
+
             if (_passes.recording())
                 _passes.begin(cmd, _stats.drawCalls, label);
-            EX_ASSIGN(pass, Vulkan::beginRendering(cmd, targets, transitions, inputs));
+            auto formats = Vulkan::beginRendering(cmd, targets, transitions, inputs);
+            if (!formats)
+            {
+                _passes.end(cmd, _stats.drawCalls);
+                return std::unexpected(std::move(formats.error()));
+            }
+            _rendering = true;
+            pass = *formats;
             const auto& [colors, depth, resolve, clear, load, preserveDepth, face, singleFace] = targets;
             if (_passes.recording())
             {
@@ -299,8 +310,21 @@ namespace Eugenix::Vulkan::Tutorial
 
         void end()
         {
+            if (!std::exchange(_rendering, false))
+                return;
             Vulkan::endRendering(cmd);
             _passes.end(cmd, _stats.drawCalls);
+        }
+
+        // A legacy EX_TRY may bypass its manual end(). Never sample an open attachment.
+        Status finishSample(Status result)
+        {
+            if (!_rendering)
+                return result;
+            end();
+            if (!result)
+                return result;
+            return fail(ErrorKind::InvalidState, "Sample left a render pass open");
         }
 
         Pipelines::Target pipelineTarget(const TextureTable* table, VkPipelineBindPoint point) const

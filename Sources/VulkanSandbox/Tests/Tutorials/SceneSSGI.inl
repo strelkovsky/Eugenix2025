@@ -32,11 +32,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     p.settings = {gi.radius, focalPixels, float(t.frames % 64), 8.f};
     Inputs trace{.textures = {nullptr, normals, nullptr, depth, app.color}};
     EX_ASSIGN(trace.constants, app.writeParameters(p));
-    EX_TRY(app.begin({t.raw}));
-    auto traced = app.fullscreen("BistroGltfSSGITrace.frag", trace);
-    app.end();
-    if (!traced)
-        return traced;
+    EX_TRY(app.fullscreenPass({t.raw}, "BistroGltfSSGITrace.frag", trace));
     app.sample(t.raw);
 
     // The spatial filter also runs on the first frame and in spatial-only mode.
@@ -49,11 +45,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     const vec4 temporal(weight, 0, 0, 0);
     Inputs filter{.textures = {gi.temporal ? motion : t.raw, normals, nullptr, depth, t.raw, previous}};
     EX_ASSIGN(filter.constants, app.writeParameters(temporal));
-    EX_TRY(app.begin({filtered}));
-    auto denoised = app.fullscreen("BistroGltfSSGIFilter.frag", filter);
-    app.end();
-    if (!denoised)
-        return denoised;
+    EX_TRY(app.fullscreenPass({filtered}, "BistroGltfSSGIFilter.frag", filter));
     app.sample(filtered);
 
     // Reciprocal view depth is linear in Vulkan device Z for the perspective camera.
