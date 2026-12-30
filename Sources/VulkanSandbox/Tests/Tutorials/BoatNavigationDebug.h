@@ -192,6 +192,8 @@ namespace Eugenix::Vulkan::Tutorial
                 canvas.AddCircleFilled(pos, 3.f, tint);
                 if (track.finished)
                     std::snprintf(text, sizeof(text), "%02zu  END", id + 1);
+                else if (status.recovering && status.rank >= 0)
+                    std::snprintf(text, sizeof(text), "%02zu  %s", id + 1, status.waiting() ? "YIELD" : "PASS");
                 else if (status.speedLimit > 0.f)
                     std::snprintf(text, sizeof(text), "%02zu  CAP %.2f", id + 1, status.speedLimit);
                 else if (status.approaching)

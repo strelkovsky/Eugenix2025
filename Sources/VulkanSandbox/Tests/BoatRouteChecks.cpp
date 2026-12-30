@@ -589,6 +589,58 @@ int main()
     tickets.reset();
     CHECK(!tickets.guards && !tickets.reentries);
 
+    // Slow or distant arrivals have more time. Real progress renews
+    // the budget. A moving avoidance manoeuvre buys at most one grace.
+    tickets.contacts = {{true, {.11f, .32f}, .05f, approachNorth, .5f, .18f, .13f, true},
+                        {true, {.7f, -.11f}, .05f, acrossNode, .2f, 0.f, .13f}};
+    tickets.resolve(.01f, true, true, true);
+    const auto& node = tickets.zones.front();
+    const float budget = node.grants.front().timeout;
+    CHECK(budget >= 2.5f && budget < 4.f && tickets.idleBudget(node, 1, .7f) > budget);
+    tickets.resolve(budget + .01f, true, true, true);
+    CHECK(tickets.extensions == 1 && tickets.status(0).rank == 0 && node.grants.front().timeout <= 5.5f);
+    tickets.contacts[0].position.y -= .02f;
+    tickets.resolve(.01f, true, true, true);
+    CHECK(node.grants.front().idle == 0.f && !node.grants.front().extended);
+    tickets.resolve(4.f, true, true, true);
+    tickets.resolve(1.6f, true, true, true);
+    CHECK(tickets.extensions == 2 && tickets.handoffs == 1 && tickets.expired == 1);
+    CHECK(node.recovering && tickets.status(1).rank == 0 && tickets.status(0).holding());
+    tickets.contacts[1].position = {0.f, 0.f};
+    tickets.resolve(12.f, true, true, true);
+    CHECK(tickets.status(1).rank == 0 && tickets.expired == 1 && tickets.cleared == 0);
+    tickets.contacts[1].position = {-.35f, -.11f};
+    tickets.contacts[1].request.reset();
+    tickets.resolve(.01f, true, true, true);
+    CHECK(!node.recovering && tickets.status(0).rank == 0 && tickets.cleared == 1);
+    tickets.reset();
+
+    // Two compatible hulls both stalled. Give just one a clear
+    // approach, and prevent immediate rejoining by the other.
+    tickets.contacts = {{true, {.11f, .45f}, .05f, approachNorth, .3f},
+                        {true, {-.11f, -.45f}, .05f, opposite, .3f}};
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.zones.front().grants.size() == 2);
+    tickets.resolve(6.f, true, true);
+    CHECK(tickets.zones.front().grants.size() == 1 && tickets.handoffs == 1 && tickets.expired == 1);
+    const size_t winner = tickets.zones.front().grants.front().id;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(winner).rank == 0 && tickets.status(1 - winner).holding());
+    tickets.resolve(6.f, true, true);
+    CHECK(tickets.status(1 - winner).rank == 0 && tickets.status(winner).holding());
+    // Withdrawing the ticket without crossing the exit plane is not
+    // a completed passage. A wide turn can clear it outside the circle.
+    tickets.contacts[1 - winner].request.reset();
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.cleared == 0 && tickets.zones.front().recovering);
+    CHECK(winner == 0 && tickets.status(0).rank == 0);
+    tickets.contacts[0].position = {.11f, -.34f};
+    tickets.contacts[0].request.reset();
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.cleared == 1 && tickets.zones.empty());
+    tickets.reset();
+    CHECK(!tickets.extensions && !tickets.handoffs && !tickets.cleared);
+
     // The full Bezier must fit, including a tight bend between samples.
     CHECK(std::abs(BoatFairwayCurve::radius(.1f, .3f) - 1.f / Hulls::Drive::steering) < 1e-5f);
     CHECK(BoatFairwayCurve::radius(.3f, 1.f) == .5f);

@@ -31,7 +31,8 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<vec2> command;
             unsigned reached{}, laps{}, retries{};
             int rank = -1;
-            bool missed{};
+            bool missed{}, replanned{};
+            unsigned recoveries{};
             float cooldown{};
             vec2 start{};
 
@@ -51,6 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     route.next = (route.next + 1) % route.count;
                     missed = route.next != 0;
+                    replanned = false;
                 }
                 cooldown = .75f;
                 ++retries;
@@ -85,7 +87,7 @@ namespace Eugenix::Vulkan::Tutorial
                 contact.visible = true;
                 contact.position = box.center;
                 contact.radius = length(box.half);
-                const auto apply = [&](BoatNavigation& nav, float cruise)
+                const auto apply = [&](BoatNavigation& nav, float cruise, const BoatAvoidance& steering)
                 {
                     if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
                     {
@@ -94,6 +96,7 @@ namespace Eugenix::Vulkan::Tutorial
                         {
                             contact.cruise = cruise;
                             contact.speed = length(hull.speed);
+                            contact.maneuvering = steering.avoiding && !steering.stopping;
                             const auto drive = motion.drive();
                             const float deceleration = drive.drag * drive.fullSpeed();
                             // Re-evaluate the stop line every physics step,
@@ -107,18 +110,18 @@ namespace Eugenix::Vulkan::Tutorial
                 if (i == size_t(motion.settings.boat))
                 {
                     if (playerCruise > 0.f)
-                        apply(player, playerCruise);
+                        apply(player, playerCruise, avoid);
                 }
                 else
                     for (auto& agent : agents)
                         if (agent.index == i && agent.command)
-                            apply(agent.navigation, settings.speed);
+                            apply(agent.navigation, settings.speed, agent.avoid);
             }
             const auto prior = junctions.status(motion.settings.boat).rank;
             // Reserve enough through-water speed to steer even into the current.
             const float reserve = std::max({settings.speed, playerCruise, BoatReservations::minimumApproach});
             const bool pace = settings.greenWave && (flow == vec2(0.f) || length(flow) + reserve <= motion.fullSpeed());
-            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, pace ? flow : vec2(0.f));
+            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, flow);
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)
@@ -269,6 +272,8 @@ namespace Eugenix::Vulkan::Tutorial
                         agents.size(), active, motion.settings.boat + 1, motion.hullOverlaps);
             for (const auto& agent : agents)
             {
+                if (agent.recoveries)
+                    std::printf("glTF recovery | hull %zu | replans %u\n", agent.index + 1, agent.recoveries);
                 agent.avoid.rules.report(agent.index);
                 agent.navigation.reportChannel(agent.index);
                 if (settings.network.steers())
@@ -317,6 +322,21 @@ namespace Eugenix::Vulkan::Tutorial
             agent.reached += passed;
 
             auto& pilot = agent.pilot;
+            if (passed)
+                agent.replanned = false;
+            // A missed arrival circle can leave the pilot orbiting a
+            // terminal waypoint. Rebuild the approach once, without
+            // consuming the target or releasing a live reservation.
+            if (junctions.greenWave && pilot.active() && !agent.replanned && pilot.timeWithoutProgress() >= 1.5f &&
+                !agent.avoid.controls() && junctions.status(agent.index).rank < 0 &&
+                agent.navigation.current(route) && !agent.navigation.detour())
+            {
+                agent.replanned = true;
+                ++agent.recoveries;
+                agent.navigation.reset();
+                agent.avoid.reset();
+                pilot.engage(int(agent.index));
+            }
             if (!pilot.active())
                 pilot.engage(int(agent.index));
             pilot.cruise = settings.speed;

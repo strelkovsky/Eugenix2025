@@ -19,12 +19,15 @@ namespace Eugenix::Vulkan::Tutorial
             float radius{};
             std::optional<BoatNetwork::Junction> request;
             float cruise{}, speed{}, braking{};
+            bool maneuvering{};
         };
         struct Grant
         {
             size_t id{};
             BoatNetwork::Junction movement;
             float radius{}, best{}, idle{};
+            float timeout = 4.f;
+            bool extended{}, beforeExit{};
         };
         struct Zone
         {
@@ -32,7 +35,7 @@ namespace Eugenix::Vulkan::Tutorial
             float radius{};
             std::vector<size_t> line;
             std::vector<Grant> grants;
-            bool parallel{};
+            bool parallel{}, recovering{};
 
             bool granted(size_t id) const
             {
@@ -84,7 +87,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             float entry = -1.f, clear = -1.f;
             bool onTrack{};
-            bool approaching{}, staged{};
+            bool approaching{}, staged{}, recovering{};
             bool holding() const { return waiting() && !approaching; }
             bool waiting() const { return rank > 0; }
         };
@@ -95,6 +98,7 @@ namespace Eugenix::Vulkan::Tutorial
         unsigned releases{}, expired{}, peak{}, simultaneous{};
         unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
         unsigned joined{}, approaches{}, guards{}, reentries{};
+        unsigned extensions{}, handoffs{}, cleared{};
         Point current{};
         bool predictive{}, greenWave{};
 
@@ -111,6 +115,7 @@ namespace Eugenix::Vulkan::Tutorial
             releases = expired = peak = simultaneous = 0;
             batches = parallel = maxBatch = uncoordinated = 0;
             joined = approaches = guards = reentries = 0;
+            extensions = handoffs = cleared = 0;
             current = {};
             predictive = greenWave = false;
         }
@@ -139,7 +144,19 @@ namespace Eugenix::Vulkan::Tutorial
                             std::abs(boat.radius - grant.radius) < 1e-5f)
                             return false;
                         const float edge = zone.radius + boat.radius;
-                        if (greenWave && boat.visible && dot(boat.position - zone.center, grant.movement.outgoing) > edge)
+                        const auto offset = boat.position - zone.center;
+                        const float along = dot(offset, grant.movement.outgoing);
+                        const bool departed = boat.visible && along > edge;
+                        // A wide right turn can skirt the occupancy circle.
+                        // Confirm passage across the outbound clearance plane
+                        // within the exit corridor, not just ticket cancellation.
+                        if (zone.recovering && grant.beforeExit && boat.visible && along > edge + .025f &&
+                            length(offset - along * grant.movement.outgoing) <= edge)
+                        {
+                            zone.recovering = false;
+                            ++cleared;
+                        }
+                        if (greenWave && departed)
                         {
                             states[grant.id].departure = {zone.center, edge};
                             states[grant.id].returned = false;
@@ -157,6 +174,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t i = 0; i < contacts.size(); ++i)
             {
                 states[i].speedLimit = 0.f;
+                states[i].recovering = false;
                 const auto& gate = contacts[i].request;
                 if (!contacts[i].visible || !gate)
                 {
@@ -255,6 +273,18 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
+        // Budget one crossing plus time to restart or turn. Use cruise
+        // rather than measured speed so stopping cannot extend a grant.
+        float idleBudget(const Zone& zone, size_t id, float range) const
+        {
+            const auto& boat = contacts[id];
+            if (!predictive || boat.cruise <= 0.f)
+                return 4.f;
+            const float gap = std::max(0.f, range - zone.radius - boat.radius);
+            const float speed = std::max(minimumApproach, boat.cruise - length(current));
+            return std::clamp(2.f + (2.f * zone.radius + gap) / speed, 2.5f, 4.5f);
+        }
+
         void schedule(Zone& zone, float dt, bool shared)
         {
             const auto range = [&](size_t id) { return distance(contacts[id].position, zone.center); };
@@ -274,6 +304,18 @@ namespace Eugenix::Vulkan::Tutorial
             simultaneous += occupied > 1;
             uncoordinated += occupied > 1 && blocked;
 
+            // A successor can withdraw or replan before crossing. Keep
+            // the next pass exclusive until an actual exit or an empty queue.
+            const auto issue = [&](size_t id)
+            {
+                const auto& boat = contacts[id];
+                const float remaining = range(id);
+                const float along = dot(boat.position - zone.center, boat.request->outgoing);
+                zone.grants.push_back({id, *boat.request, boat.radius, remaining, 0.f,
+                                       idleBudget(zone, id, remaining), false, along <= zone.radius + boat.radius});
+                ++states[id].grants;
+            };
+
             // An unannounced occupant stops further entries. A grant
             // already inside remains valid until the hull has cleared.
             for (auto& grant : zone.grants)
@@ -283,19 +325,52 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     grant.best = remaining;
                     grant.idle = 0.f;
+                    grant.timeout = idleBudget(zone, grant.id, remaining);
+                    grant.extended = false;
                 }
                 else
+                {
                     grant.idle += dt;
+                    // One bounded extension for a moving vessel executing
+                    // an avoidance manoeuvre. Oscillation cannot renew it.
+                    const auto& boat = contacts[grant.id];
+                    if (predictive && !blocked && !grant.extended && grant.idle >= grant.timeout &&
+                        boat.maneuvering && boat.speed > minimumApproach && zone.line.size() > 1)
+                    {
+                        grant.timeout = std::min(5.5f, grant.timeout + 1.5f);
+                        grant.extended = true;
+                        ++extensions;
+                    }
+                }
+            }
+            // If all tickets were compatible and stalled together, retain
+            // the oldest grant. Rotating the whole queue would change nothing.
+            if (predictive && !blocked && zone.line.size() > 1 && zone.grants.size() == zone.line.size() &&
+                std::all_of(zone.grants.begin(), zone.grants.end(), [](const Grant& g) { return g.idle >= g.timeout; }))
+            {
+                for (auto& grant : zone.grants)
+                    if (grant.id == zone.line.front())
+                    {
+                        grant.best = range(grant.id);
+                        grant.idle = 0.f;
+                        grant.timeout = idleBudget(zone, grant.id, grant.best);
+                        grant.extended = false;
+                    }
             }
             std::erase_if(zone.grants, [&](const Grant& grant)
             {
                 if (inside(grant.id))
                     return false;
-                if (!blocked && grant.idle >= 4.f && zone.line.size() > 1)
+                if (!blocked && grant.idle >= grant.timeout && zone.line.size() > 1)
                 {
                     const auto it = std::find(zone.line.begin(), zone.line.end(), grant.id);
                     std::rotate(it, it + 1, zone.line.end());
                     ++expired;
+                    if (predictive && !zone.recovering)
+                    {
+                        zone.recovering = true;
+                        ++handoffs;
+                    }
                 }
                 else if (!blocked)
                     return false;
@@ -321,12 +396,10 @@ namespace Eugenix::Vulkan::Tutorial
                     if (occupied && (occupied > 1 || id != occupant))
                         continue;
                     const auto& boat = contacts[id];
-                    const auto& movement = *boat.request;
                     if (!compatible(boat))
                         continue;
-                    zone.grants.push_back({id, movement, boat.radius, range(id)});
-                    ++states[id].grants;
-                    if (!shared || occupied)
+                    issue(id);
+                    if (!shared || occupied || zone.recovering)
                         break;
                 }
                 if (!zone.grants.empty())
@@ -342,7 +415,9 @@ namespace Eugenix::Vulkan::Tutorial
             // head of the queue. Never let a newcomer bypass an older
             // conflicting movement or extend a stalled grant.
             float freeIn = 0.f;
-            if (predictive && !blocked && !zone.grants.empty())
+            // Drain the stalled batch, or let just the FIFO successor
+            // through. Do not immediately re-admit a compatible loser.
+            if (predictive && !blocked && !zone.recovering && !zone.grants.empty())
             {
                 for (const auto& grant : zone.grants)
                 {
@@ -368,8 +443,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ++parallel;
                         zone.parallel = true;
                     }
-                    zone.grants.push_back({id, *boat.request, boat.radius, range(id)});
-                    ++states[id].grants;
+                    issue(id);
                     ++joined;
                     maxBatch = std::max(maxBatch, unsigned(zone.grants.size()));
                     freeIn = std::max(freeIn, state.clear);
@@ -380,6 +454,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t id : zone.line)
             {
                 auto& state = states[id];
+                state.recovering = zone.recovering;
                 const bool queued = state.waiting();
                 // Do not brake an intruder in the conflict area.
                 state.rank = zone.granted(id) ? 0 : inside(id) ? -1 : ++waiting;
@@ -462,6 +537,7 @@ namespace Eugenix::Vulkan::Tutorial
                             joined, approaches, queue, rolling, queue - rolling);
                 std::printf("glTF wave | enabled %d | paced %.3f | stops %u | stopped %.3f\n",
                             int(greenWave), paced, stops, stopped);
+                std::printf("glTF recovery | extended %u | handoffs %u | cleared %u\n", extensions, handoffs, cleared);
                 if (greenWave)
                     std::printf("glTF currentGuard | guards %u | reentries %u | flow %.4f %.4f\n",
                                 guards, reentries, current.x, current.y);

@@ -34,6 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         bool astern() const { return reverse; }
+        float timeWithoutProgress() const { return stalled; }
         bool active() const { return mode == Following || mode == Braking; }
 
         const char* status() const
@@ -61,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial
             boat = selected;
             waypoint = BoatRoute::capacity;
             reverse = aligning = false;
-            settled = 0.f;
+            settled = stalled = 0.f;
             revision = 0;
             cursor = 0;
         }

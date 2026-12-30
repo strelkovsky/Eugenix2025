@@ -2182,6 +2182,12 @@ namespace Eugenix::Vulkan::Tutorial
                                             if (traffic.greenWave)
                                                 ImGui::TextDisabled("Current %.3f / %.3f U/s   Exit guards %u   Re-entries %u",
                                                                     traffic.current.x, traffic.current.y, traffic.guards, traffic.reentries);
+                                            ImGui::TextDisabled("Extensions %u   Recovery passes %u / %u",
+                                                                traffic.extensions, traffic.cleared, traffic.handoffs);
+                                            for (const auto& agent : _traffic.agents)
+                                                if (agent.recoveries)
+                                                    ImGui::TextDisabled("Boat %02zu   Approach replans %u",
+                                                                        agent.index + 1, agent.recoveries);
                                             const auto totals = traffic.totals();
                                             ImGui::TextDisabled("Late grants %u   Rolling approaches %u", traffic.joined, traffic.approaches);
                                             ImGui::TextDisabled("Speed limited %.2f s   Stops %u   Slow %.2f s",
@@ -2193,7 +2199,13 @@ namespace Eugenix::Vulkan::Tutorial
                                                             traffic.peak, traffic.releases, traffic.expired);
                                         for (const auto& zone : traffic.zones)
                                         {
-                                            ImGui::Text("Node %.2f %.2f", zone.center.x, zone.center.y);
+                                            ImGui::Text("Node %.2f %.2f%s", zone.center.x, zone.center.y,
+                                                        zone.recovering ? "   Recovery" : "");
+                                            if (traffic.predictive)
+                                                for (const auto& grant : zone.grants)
+                                                    ImGui::TextDisabled("Boat %02zu   Idle %.2f / %.2f s%s",
+                                                                        grant.id + 1, grant.idle, grant.timeout,
+                                                                        grant.extended ? "   Extended" : "");
                                             for (auto id : zone.line)
                                             {
                                                 const auto state = traffic.status(id);

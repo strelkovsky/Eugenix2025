@@ -1613,9 +1613,9 @@ def check_boat_reservations(exe, folder, scenario):
               "--boat-ai-waypoint", "4,1.27,.07")
 
     turn_control = scenario == "--boat-turns"
-    forecasting = scenario in ("--boat-predictive", "--boat-wave", "--boat-current-guard")
+    forecasting = scenario in ("--boat-predictive", "--boat-wave", "--boat-current-guard", "--boat-recovery")
 
-    def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False, control=()):
+    def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False, control=(), expired=0):
         goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
                  "--boat-ai-waypoint", "4,-.07,1.27") if turns else (".07,-1.27", *agents)
         controls = ("--boat-turn-control", "on") if turn_control else control
@@ -1627,7 +1627,7 @@ def check_boat_reservations(exe, folder, scenario):
                                  rate=rate, seconds=seconds, height="0")
         print(name, *re.findall(r"glTF (?:junctions|reservation|scheduling) (.*)", log), flush=True)
         if ("| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log or
-                "| expired 0 " not in log or "| uncoordinated 0" not in log):
+                f"| expired {expired} " not in log or "| uncoordinated 0" not in log):
             raise RuntimeError(f"Uncoordinated passage in {name}")
         if mode == "on":
             if "glTF junctions | peak 3 " not in log or "| simultaneous 0" not in log:
@@ -1655,6 +1655,24 @@ def check_boat_reservations(exe, folder, scenario):
         # Identical fleet, steering, route, water and timestep. Queue time
         # includes rolling approaches, so changing the label cannot win.
         controls = ("--boat-turn-radius", ".30", "--boat-pursuit", "on", "--boat-debug", "on", "--no-ui")
+
+        if scenario == "--boat-recovery":
+            # The first fleet needs a serialized handoff. The second misses
+            # an arrival circle and must keep the original destination.
+            for tag, flow, expired in (("handoff", ".005,0", 1), ("replan", ".015,0", 0)):
+                log, _ = run(tag, 60, mode="wave", flow=flow, turns=True, control=controls, expired=expired)
+                check_round_trip(log)
+                recovery = re.search(r"glTF recovery \| extended (\d+) \| handoffs (\d+) \| cleared (\d+)", log)
+                laps = sum(map(int, re.findall(r"glTF AI .*?\| laps (\d+)", log)))
+                if (not recovery or "| reentries 0 " not in log or "glTF wave | enabled 1 " not in log or
+                        int(recovery[2]) != expired or int(recovery[3]) != expired):
+                    raise RuntimeError(f"Incomplete junction recovery in {tag}")
+                if tag == "handoff" and (int(recovery[1]) != 1 or laps < 7):
+                    raise RuntimeError("The timed-out holder lost progress or the extension was not bounded")
+                if tag == "replan" and ("glTF recovery | hull 3 | replans 1" not in log or laps < 8):
+                    raise RuntimeError("The missed waypoint was not recovered")
+                print(tag, recovery[0], laps, "laps", flush=True)
+            return
 
         if scenario == "--boat-current-guard":
             # Run through the return leg. A short run misses both incidents
@@ -5036,7 +5054,7 @@ if __name__ == "__main__":
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
                            ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"],
-                           ["--boat-current-guard"]):
+                           ["--boat-current-guard"], ["--boat-recovery"]):
             check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:
