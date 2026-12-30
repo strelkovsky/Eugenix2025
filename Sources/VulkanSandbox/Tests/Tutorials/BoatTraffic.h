@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{}, colregs{}, reservations{}, sharedPassage{}, predictive{}, greenWave{};
+            bool enabled{}, colregs{}, reservations{}, sharedPassage{}, predictive{}, greenWave{}, lookahead{};
             BoatChannel channel;
             BoatNetwork network;
             float speed = .28f;
@@ -89,7 +89,15 @@ namespace Eugenix::Vulkan::Tutorial
                 contact.radius = length(box.half);
                 const auto apply = [&](BoatNavigation& nav, float cruise, const BoatAvoidance& steering)
                 {
-                    if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
+                    const auto& route = nav.sailing;
+                    const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise);
+                    if (settings.lookahead && settings.greenWave)
+                    {
+                        const size_t node = route.cleared + (gate ? 1 : 0);
+                        if (node < route.junctions.size())
+                            contact.upcoming = route.junctions[node];
+                    }
+                    if (gate)
                     {
                         contact.request = *gate;
                         if (settings.predictive)
@@ -121,7 +129,8 @@ namespace Eugenix::Vulkan::Tutorial
             // Reserve enough through-water speed to steer even into the current.
             const float reserve = std::max({settings.speed, playerCruise, BoatReservations::minimumApproach});
             const bool pace = settings.greenWave && (flow == vec2(0.f) || length(flow) + reserve <= motion.fullSpeed());
-            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, flow);
+            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, flow,
+                              settings.lookahead && settings.greenWave);
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)
@@ -146,6 +155,14 @@ namespace Eugenix::Vulkan::Tutorial
             if (id >= junctions.contacts.size() || !junctions.contacts[id].request ||
                 !junctions.contacts[id].request->sameMovement(*gate))
                 return true;
+            if (junctions.lookahead)
+            {
+                const auto& upcoming = junctions.contacts[id].upcoming;
+                const size_t next = nav.sailing.cleared + 1;
+                if (bool(upcoming) != (next < nav.sailing.junctions.size()) ||
+                    (upcoming && !upcoming->sameMovement(nav.sailing.junctions[next])))
+                    return true;
+            }
             const auto state = junctions.status(id);
             pilot.approachLimit = state.speedLimit;
             return state.holding();

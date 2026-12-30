@@ -83,6 +83,22 @@ namespace Eugenix::Vulkan::Tutorial
                 links.push_back({{true, {0, 0}, arm, .26f, .02f}, arm * .5f});
         }
 
+        void corridor()
+        {
+            const Point west(-.24f, 0), east(.24f, 0);
+            links.clear();
+            const auto connect = [&](Point a, Point b)
+            {
+                links.push_back({{true, a, b, .26f, .02f}, .5f * (a + b)});
+            };
+            connect({-1.35f, 0}, west);
+            connect(west, east);
+            connect(east, {1.35f, 0});
+            for (Point center : {west, east})
+                for (float end : {-1.35f, 1.35f})
+                    connect(center, {center.x, end});
+        }
+
         struct Junction
         {
             Point center{}, outgoing{};

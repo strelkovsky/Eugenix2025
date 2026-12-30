@@ -1604,6 +1604,52 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
+def check_boat_lookahead(exe, folder):
+    from GltfBoats import fleet
+
+    boats = folder / "corridor.glb"
+    boats.write_bytes(fleet(encounter="corridor"))
+    # The short run turns back near the gates. The patrol has room for a
+    # full turn outside each junction and visits both directions repeatedly.
+    patrol = ("--boat-ai-waypoint", "2,1.03,.07", "--boat-ai-waypoint", "3,.17,1.27",
+              "--boat-ai-waypoint", "4,-.17,-1.27")
+
+    def run(mode, seconds, extra):
+        name = f"corridor-{mode}-{seconds}"
+        _, log = instrument_shot(exe, boats, name, "--boat-network", "corridor",
+                                 "--boat-reservations", mode, "--boat-turn-control", "on", "--boat-turn-radius", ".30",
+                                 "--boat-pursuit", "on", "--boat-debug", "on", "--no-ui", "--boat-colregs", "on",
+                                 "--boat-autopilot", "--boat-waypoint", "1.27,.07", "--boat-ai-waypoint", "2,-1.27,-.07",
+                                 "--boat-ai-waypoint", "3,.31,-1.27", "--boat-ai-waypoint", "4,-.31,1.27",
+                                 "--boat-cruise", ".3", "--boat-ai-speed", ".3", "--boat-draft", ".28",
+                                 "--water-current", "0,0", "--water-drag", "1.65", "--boat-side-drag", "8",
+                                 *extra, rate=20, seconds=seconds, height="0")
+        print(name, *re.findall(r"glTF (?:junctions|lookahead|wave|reservation) (.*)", log), flush=True)
+        if not all(token in log for token in ("| overlaps 0", "glTF collisions | impacts 0 ", "| uncoordinated 0",
+                                               "| reentries 0", "| expired 0 | simultaneous", "glTF autopilot | ARRIVED",
+                                               "glTF reservation | hull 1 | grants 2 ", "| links 1 2 3")):
+            raise RuntimeError(f"Unsafe or incomplete corridor transit in {name}")
+        if len(re.findall(r"glTF AI .*?\| reached [1-9]\d* .*?\| retries 0 ", log)) != 3:
+            raise RuntimeError(f"Cross traffic failed to reach its goals in {name}")
+        if extra and len(re.findall(r"glTF AI .*?\| laps [1-9]\d* ", log)) != 3:
+            raise RuntimeError(f"An AI patrol stalled in {name}")
+        return log
+
+    for seconds, extra in ((12, ()), (60, patrol)):
+        baseline = run("wave", seconds, extra)
+        if "glTF lookahead" in baseline:
+            raise RuntimeError("Legacy wave mode reserved a second junction")
+        log = run("lookahead", seconds, extra)
+        row = re.search(r"glTF lookahead (.*)", log)
+        stats = {k: int(v) for k, v in re.findall(r"\| (\w+) (\d+)", row[1])} if row else {}
+        if (stats.get("promoted", 0) < (4 if extra else 2) or stats["promoted"] != stats["booked"] or
+                stats["deferred"] < 2 or stats["expired"] + stats["cancelled"] + stats["active"]):
+            raise RuntimeError(f"Unexpected corridor reservations at {seconds}s: {stats}")
+        stops = [int(re.search(r"glTF wave .*?\| stops (\d+)", text)[1]) for text in (baseline, log)]
+        if stops[1] >= stops[0]:
+            raise RuntimeError(f"No reduction in stops at {seconds}s: {stops}")
+
+
 def check_boat_reservations(exe, folder, scenario):
     from GltfBoats import fleet
 
@@ -5051,6 +5097,9 @@ if __name__ == "__main__":
                            ["--water-impacts"], ["--boat-wakes"], ["--buoyancy"], ["--water-current"], ["--boat-steering"],
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
+            sys.exit(0)
+        if sys.argv[2:] == ["--boat-lookahead"]:
+            check_boat_lookahead(exe, folder)
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
                            ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"],

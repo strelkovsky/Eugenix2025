@@ -194,6 +194,10 @@ namespace Eugenix::Vulkan::Tutorial
                     std::snprintf(text, sizeof(text), "%02zu  END", id + 1);
                 else if (status.recovering && status.rank >= 0)
                     std::snprintf(text, sizeof(text), "%02zu  %s", id + 1, status.waiting() ? "YIELD" : "PASS");
+                else if (status.deferred)
+                    std::snprintf(text, sizeof(text), "%02zu  DEFER", id + 1);
+                else if (status.reserved && !status.waiting())
+                    std::snprintf(text, sizeof(text), "%02zu  NEXT", id + 1);
                 else if (status.speedLimit > 0.f)
                     std::snprintf(text, sizeof(text), "%02zu  CAP %.2f", id + 1, status.speedLimit);
                 else if (status.approaching)

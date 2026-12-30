@@ -2136,6 +2136,12 @@ namespace Eugenix::Vulkan::Tutorial
                                         network.intersection();
                                         chartChanged = true;
                                     }
+                                    ImGui::SameLine();
+                                    if (ImGui::Button("Load corridor"))
+                                    {
+                                        network.corridor();
+                                        chartChanged = true;
+                                    }
                                     chartChanged |= ImGui::SliderFloat("Minimum turn radius", &network.turnRadius, 0.f, 2.f,
                                                                        "%.3f U", ImGuiSliderFlags_AlwaysClamp);
                                     chartChanged |= ImGui::Checkbox("Adaptive pursuit and cross-track correction", &network.pursuit);
@@ -2173,7 +2179,11 @@ namespace Eugenix::Vulkan::Tutorial
                                         if (_traffic.settings.sharedPassage)
                                             chartChanged |= ImGui::Checkbox("Predictive junction scheduling", &_traffic.settings.predictive);
                                         if (_traffic.settings.sharedPassage && _traffic.settings.predictive)
+                                        {
                                             chartChanged |= ImGui::Checkbox("Green wave speed control", &_traffic.settings.greenWave);
+                                            if (_traffic.settings.greenWave)
+                                                chartChanged |= ImGui::Checkbox("Lookahead reservations", &_traffic.settings.lookahead);
+                                        }
                                         const auto& traffic = _traffic.junctions;
                                         if (traffic.predictive)
                                         {
@@ -2184,6 +2194,16 @@ namespace Eugenix::Vulkan::Tutorial
                                                                     traffic.current.x, traffic.current.y, traffic.guards, traffic.reentries);
                                             ImGui::TextDisabled("Extensions %u   Recovery passes %u / %u",
                                                                 traffic.extensions, traffic.cleared, traffic.handoffs);
+                                            if (traffic.lookahead)
+                                            {
+                                                ImGui::TextDisabled("Next junction   Booked %u   Promoted %u   Deferred %u",
+                                                                    traffic.booked, traffic.promoted, traffic.deferrals);
+                                                ImGui::TextDisabled("Active %zu   Cancelled %u   Expired %u",
+                                                                    traffic.slots.size(), traffic.cancelled, traffic.timedOut);
+                                                for (const auto& slot : traffic.slots)
+                                                    ImGui::TextDisabled("Boat %02zu   Next (%.2f, %.2f)   %.1f s left",
+                                                                        slot.id + 1, slot.target.center.x, slot.target.center.y, slot.remaining);
+                                            }
                                             for (const auto& agent : _traffic.agents)
                                                 if (agent.recoveries)
                                                     ImGui::TextDisabled("Boat %02zu   Approach replans %u",

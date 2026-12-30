@@ -107,7 +107,7 @@ def island():
 def fleet(*, head_on=False, traffic=False, encounter=None):
     data = bytearray()
     views, accessors, meshes = [], [], []
-    paints = (0, 1, 7, 8) if traffic or encounter == "intersection" else (0, 1)
+    paints = (0, 1, 7, 8) if traffic or encounter in ("intersection", "corridor") else (0, 1)
     for paint in paints:
         primitives = []
         for material, positions in boat(paint).items():
@@ -136,7 +136,7 @@ def fleet(*, head_on=False, traffic=False, encounter=None):
         for node in nodes:
             node["translation"] = [0, 0, node["translation"][0]]
     colours = COLOURS
-    if traffic or encounter == "intersection":
+    if traffic or encounter in ("intersection", "corridor"):
         colours = COLOURS + [(.035, .66, .32), (.99, .53, .02)]
         q = math.sqrt(.5)
     if traffic:
@@ -151,6 +151,12 @@ def fleet(*, head_on=False, traffic=False, encounter=None):
                  dict(mesh=1, translation=[5, 0, -1.1], rotation=[0, q, 0, q]),
                  dict(mesh=2, translation=[-1.1, 0, -5], rotation=[0, 1, 0, 0]),
                  dict(mesh=3, translation=[-5, 0, 1.1], rotation=[0, -q, 0, q])]
+    if encounter == "corridor":
+        # Opposing through traffic and two local crossings.
+        nodes = [dict(mesh=0, translation=[-10.5, 0, 1.6], rotation=[0, -q, 0, q]),
+                 dict(mesh=1, translation=[10.5, 0, -1.6], rotation=[0, q, 0, q]),
+                 dict(mesh=2, translation=[8, 0, 6]),
+                 dict(mesh=3, translation=[-8, 0, -6], rotation=[0, 1, 0, 0])]
     materials = [dict(doubleSided=True, pbrMetallicRoughness=dict(baseColorFactor=[*rgb, 1],
                       roughnessFactor=.28, metallicFactor=.15)) for rgb in colours]
     gltf = dict(asset=dict(version="2.0"), scene=0, scenes=[dict(nodes=list(range(len(nodes))))], nodes=nodes, meshes=meshes,
@@ -165,7 +171,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder", type=Path)
     formation = parser.add_mutually_exclusive_group()
-    formation.add_argument("--encounter", choices=("head-on", "crossing", "overtaking", "channel", "intersection"),
+    formation.add_argument("--encounter", choices=("head-on", "crossing", "overtaking", "channel", "intersection", "corridor"),
                            help="Lay out powerboats for the traffic demos.")
     formation.add_argument("--traffic", action="store_true", help="Generate four boats on intersecting courses.")
     formation.add_argument("--head-on", action="store_true", help="Line up both bows for a straight collision.")

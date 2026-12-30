@@ -743,14 +743,15 @@ int main(int argc, char** argv)
         if (key == "--boat-reservations")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off" && value != "shared" &&
-                                                value != "predictive" && value != "wave"))
+                                                value != "predictive" && value != "wave" && value != "lookahead"))
             {
-                std::cerr << "Use 84 --boat-reservations on|off|shared|predictive|wave.\n";
+                std::cerr << "Use 84 --boat-reservations on|off|shared|predictive|wave|lookahead.\n";
                 return 2;
             }
             auto& traffic = TestRunner::viewer.traffic;
             traffic.reservations = value != "off";
-            traffic.greenWave = value == "wave";
+            traffic.lookahead = value == "lookahead";
+            traffic.greenWave = value == "wave" || traffic.lookahead;
             traffic.predictive = value == "predictive" || traffic.greenWave;
             traffic.sharedPassage = value == "shared" || traffic.predictive;
             continue;
@@ -892,14 +893,16 @@ int main(int argc, char** argv)
             auto& traffic = TestRunner::viewer.traffic;
             if (key == "--boat-network")
             {
-                if (!test || test->key != "84" || (value != "demo" && value != "intersection") ||
+                if (!test || test->key != "84" || (value != "demo" && value != "intersection" && value != "corridor") ||
                     traffic.channel.enabled || traffic.network.enabled)
                 {
-                    std::cerr << "Use 84 --boat-network demo|intersection without other channel or network options.\n";
+                    std::cerr << "Use 84 --boat-network demo|intersection|corridor without other channel or network options.\n";
                     return 2;
                 }
                 if (value == "intersection")
                     traffic.network.intersection();
+                else if (value == "corridor")
+                    traffic.network.corridor();
                 else
                     traffic.network.demo();
                 traffic.network.enabled = true;

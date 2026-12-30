@@ -641,6 +641,99 @@ int main()
     tickets.reset();
     CHECK(!tickets.extensions && !tickets.handoffs && !tickets.cleared);
 
+    // One active junction plus a provisional reservation. An incompatible
+    // boat at the destination must wait until the owner actually passes.
+    graph.corridor();
+    CHECK(voyage({-1.1f, .07f}, {1.1f, .07f}, .013f));
+    CHECK(sailing.junctions.size() == 2);
+    const auto westGate = sailing.junctions.front(), eastGate = sailing.junctions.back();
+    CHECK(westGate.outgoingLink == eastGate.incomingLink);
+    CHECK(voyage({.31f, 1.f}, {.31f, -1.f}, .013f) && sailing.junctions.size() == 1);
+    const auto crossingGate = sailing.junctions.front();
+    CHECK(!eastGate.compatible(crossingGate, .03f, .03f));
+    const auto coordinate = [&](float dt = .01f) { tickets.resolve(dt, true, true, true, {}, true); };
+    const BoatReservations::Contact through{true, {-.58f, .07f}, .03f, westGate, .3f, .2f, .1f, false, eastGate};
+    const BoatReservations::Contact local{true, {.31f, .38f}, .03f, crossingGate, .3f, .2f, .1f};
+    tickets.contacts = {through, local};
+    coordinate();
+    CHECK(tickets.booked == 1 && tickets.status(0).reserved && tickets.status(0).rank == 0);
+    CHECK(tickets.status(1).deferred && tickets.status(1).holding() && tickets.deferrals == 1);
+    tickets.contacts[0].request.reset();
+    tickets.contacts[0].position.x = 0.f;
+    coordinate();
+    CHECK(tickets.status(0).rank == -1 && tickets.status(0).reserved && tickets.status(1).holding());
+    tickets.contacts[0].request = eastGate;
+    tickets.contacts[0].upcoming.reset();
+    tickets.contacts.push_back({true, eastGate.center, .03f, {}});
+    coordinate();
+    CHECK(tickets.status(0).holding() && tickets.status(0).reserved && tickets.promoted == 0);
+    tickets.contacts.pop_back();
+    coordinate();
+    CHECK(tickets.promoted == 1 && tickets.slots.empty() && tickets.status(0).rank == 0);
+    CHECK(tickets.status(1).holding());
+    tickets.contacts[0].visible = false;
+    coordinate();
+    CHECK(tickets.status(1).rank == 0);
+    tickets.reset();
+
+    // A real occupant takes priority. A replan and a missed window
+    // both free the reserved movement without granting remote entry.
+    tickets.contacts = {through, {true, eastGate.center, .03f, {}}};
+    coordinate();
+    CHECK(tickets.status(0).holding() && tickets.status(0).deferred && tickets.slots.empty());
+    tickets.contacts[1].visible = false;
+    coordinate();
+    CHECK(tickets.slots.size() == 1);
+    tickets.contacts[0].upcoming.reset();
+    coordinate();
+    CHECK(tickets.cancelled == 1 && tickets.slots.empty());
+    tickets.reset();
+    tickets.contacts = {through, local};
+    coordinate();
+    tickets.contacts[0].request.reset();
+    coordinate(13.f);
+    CHECK(tickets.timedOut == 1 && tickets.status(1).rank == 0 && !tickets.status(0).reserved);
+    tickets.reset();
+    // An unannounced occupant may leave, but cannot take a blocked slot.
+    tickets.contacts = {through, {true, eastGate.center, .03f, {}}};
+    tickets.contacts[0].position = westGate.center;
+    coordinate();
+    CHECK(tickets.status(0).rank == 0 && tickets.booked == 0);
+    tickets.reset();
+    tickets.contacts = {through, local};
+    tickets.contacts[0].upcoming->center.x += 3.f;
+    coordinate();
+    CHECK(!tickets.booked && tickets.status(0).rank == 0 && tickets.status(1).rank == 0);
+    tickets.reset();
+    tickets.contacts = {through, local};
+    coordinate();
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.cancelled == 1 && tickets.slots.empty() && tickets.status(1).rank == 0);
+    tickets.reset();
+    // Roll the single slot forward as a three-junction route advances.
+    graph.links.push_back({{true, {1.35f, 0}, {1.85f, 0}, .26f, .02f}, {1.6f, 0}});
+    graph.links.push_back({{true, {1.35f, 0}, {1.35f, 1.f}, .26f, .02f}, {1.35f, .5f}});
+    CHECK(voyage({-1.1f, .07f}, {1.78f, .07f}, .013f) && sailing.junctions.size() == 3);
+    tickets.contacts = {through};
+    auto& owner = tickets.contacts.front();
+    for (size_t i = 0; i < sailing.junctions.size(); ++i)
+    {
+        const auto& gate = sailing.junctions[i];
+        owner.position = gate.center + vec2(-.24f, .07f);
+        owner.request = gate;
+        owner.upcoming.reset();
+        if (i + 1 < sailing.junctions.size())
+            owner.upcoming = sailing.junctions[i + 1];
+        coordinate();
+        CHECK(tickets.status(0).rank == 0 && tickets.promoted == i);
+        CHECK(tickets.slots.size() == size_t(owner.upcoming.has_value()));
+        if (owner.upcoming)
+            CHECK(tickets.slots.front().target.sameMovement(*owner.upcoming));
+    }
+    CHECK(tickets.booked == 2 && !tickets.cancelled && !tickets.timedOut);
+    tickets.reset();
+    graph.intersection();
+
     // The full Bezier must fit, including a tight bend between samples.
     CHECK(std::abs(BoatFairwayCurve::radius(.1f, .3f) - 1.f / Hulls::Drive::steering) < 1e-5f);
     CHECK(BoatFairwayCurve::radius(.3f, 1.f) == .5f);

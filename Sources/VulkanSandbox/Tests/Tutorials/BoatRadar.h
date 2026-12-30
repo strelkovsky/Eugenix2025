@@ -206,6 +206,10 @@ namespace Eugenix::Vulkan::Tutorial
                     const auto ticket = traffic.junctions.status(hud.boat);
                     if (ticket.recovering && ticket.rank >= 0)
                         std::snprintf(caption, sizeof(caption), "RECOVERY   %s", ticket.waiting() ? "YIELD" : "PASS");
+                    else if (ticket.deferred)
+                        std::snprintf(caption, sizeof(caption), "WAIT   ROUTE CONFLICT");
+                    else if (ticket.reserved && !ticket.waiting())
+                        std::snprintf(caption, sizeof(caption), "NEXT JUNCTION RESERVED");
                     else if (ticket.speedLimit > 0.f)
                         std::snprintf(caption, sizeof(caption), "WAVE   %.2f U/S", ticket.speedLimit);
                     else if (ticket.approaching)

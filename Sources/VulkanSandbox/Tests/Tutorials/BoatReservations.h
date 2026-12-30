@@ -20,6 +20,15 @@ namespace Eugenix::Vulkan::Tutorial
             std::optional<BoatNetwork::Junction> request;
             float cruise{}, speed{}, braking{};
             bool maneuvering{};
+            // While between nodes this is the first remaining junction.
+            std::optional<BoatNetwork::Junction> upcoming;
+        };
+        struct Slot
+        {
+            size_t id{};
+            Point source{};
+            BoatNetwork::Junction target;
+            float radius{}, remaining{};
         };
         struct Grant
         {
@@ -88,6 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
             float entry = -1.f, clear = -1.f;
             bool onTrack{};
             bool approaching{}, staged{}, recovering{};
+            bool reserved{}, deferred{};
             bool holding() const { return waiting() && !approaching; }
             bool waiting() const { return rank > 0; }
         };
@@ -95,6 +105,9 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Contact> contacts;
         std::vector<Zone> zones;
         std::vector<State> states;
+        std::vector<Slot> slots;
+        unsigned booked{}, promoted{}, cancelled{}, timedOut{}, deferrals{};
+        bool lookahead{};
         unsigned releases{}, expired{}, peak{}, simultaneous{};
         unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
         unsigned joined{}, approaches{}, guards{}, reentries{};
@@ -112,6 +125,9 @@ namespace Eugenix::Vulkan::Tutorial
             contacts.clear();
             zones.clear();
             states.clear();
+            slots.clear();
+            booked = promoted = cancelled = timedOut = deferrals = 0;
+            lookahead = false;
             releases = expired = peak = simultaneous = 0;
             batches = parallel = maxBatch = uncoordinated = 0;
             joined = approaches = guards = reentries = 0;
@@ -120,14 +136,112 @@ namespace Eugenix::Vulkan::Tutorial
             predictive = greenWave = false;
         }
 
-        void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false, Point flow = {})
+        // A slot protects one downstream movement. It never gives its
+        // holder a local rank or permission to enter the destination.
+        void refreshSlots(float dt)
+        {
+            std::erase_if(slots, [&](Slot& slot)
+            {
+                if (lookahead && slot.id < contacts.size())
+                {
+                    const auto& boat = contacts[slot.id];
+                    const auto& target = slot.target;
+                    const bool approaching = boat.request && boat.request->sameMovement(target);
+                    const bool enRoute = boat.upcoming && boat.upcoming->sameMovement(target) &&
+                        (!boat.request || (boat.request->center == slot.source &&
+                         std::any_of(zones.begin(), zones.end(), [&](const Zone& zone)
+                         {
+                             return zone.center == slot.source && zone.granted(slot.id);
+                         })));
+                    if (boat.visible && std::abs(boat.radius - slot.radius) < 1e-5f && (approaching || enRoute))
+                    {
+                        slot.remaining -= dt;
+                        if (slot.remaining > 0.f)
+                            return false;
+                        ++timedOut;
+                        return true;
+                    }
+                }
+                ++cancelled;
+                return true;
+            });
+        }
+
+        bool hasRoom(size_t id, const BoatNetwork::Junction& gate) const
+        {
+            const auto& boat = contacts[id];
+            for (const auto& slot : slots)
+                if (slot.id != id && slot.target.center == gate.center &&
+                    !gate.compatible(slot.target, boat.radius, slot.radius))
+                    return false;
+            return true;
+        }
+
+        // Distant branches should not hold up local traffic. Bound the
+        // reservation even if the approaching hull stops making progress.
+        float bookingWindow(const Contact& boat) const
+        {
+            if (!boat.upcoming || boat.upcoming->center == boat.request->center)
+                return 0.f;
+            const float length = distance(boat.position, boat.request->center) +
+                                 distance(boat.request->center, boat.upcoming->center);
+            const float speed = std::max(minimumApproach, boat.cruise - glm::length(current));
+            const float eta = length / speed;
+            return eta <= 8.f ? std::min(12.f, 3.f + 1.5f * eta) : 0.f;
+        }
+
+        bool canReserve(size_t id) const
+        {
+            const auto& boat = contacts[id];
+            if (!hasRoom(id, *boat.request))
+                return false;
+            if (bookingWindow(boat) == 0.f)
+                return true;
+            const auto& next = *boat.upcoming;
+            if (!hasRoom(id, next))
+                return false;
+            for (const auto& zone : zones)
+                if (zone.center == next.center)
+                {
+                    if (zone.recovering)
+                        return false;
+                    for (const auto& grant : zone.grants)
+                        if (!next.compatible(grant.movement, boat.radius, grant.radius))
+                            return false;
+                }
+            // Even a hull without a route can obstruct the exit.
+            for (size_t i = 0; i < contacts.size(); ++i)
+                if (i != id && contacts[i].visible &&
+                    distance(contacts[i].position, next.center) <= next.radius + contacts[i].radius)
+                    return false;
+            return true;
+        }
+
+        void reserveNext(size_t id, bool available)
+        {
+            const auto& boat = contacts[id];
+            // Consume a slot only on grant, never on approach or prediction.
+            promoted += unsigned(std::erase_if(slots, [&](const Slot& slot)
+            {
+                return slot.id == id && slot.target.sameMovement(*boat.request);
+            }));
+            const float window = available ? bookingWindow(boat) : 0.f;
+            if (window == 0.f)
+                return;
+            slots.push_back({id, boat.request->center, *boat.upcoming, boat.radius, window});
+            ++booked;
+        }
+
+        void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false,
+                     Point flow = {}, bool ahead = false)
         {
             predictive = forecast && shared;
             greenWave = predictive && pace;
             current = flow;
             states.resize(contacts.size());
-            // Only the next junction can be requested. Remove cancelled
-            // routes and disappearing hulls before assigning any new grants.
+            lookahead = predictive && ahead;
+            // Keep a single local queue per hull. Remove cancelled
+            // movements before validating downstream reservations.
             for (auto& zone : zones)
             {
                 std::erase_if(zone.line, [&](size_t i)
@@ -169,16 +283,20 @@ namespace Eugenix::Vulkan::Tutorial
             }
             std::erase_if(zones, [](const Zone& zone) { return zone.line.empty(); });
 
+            refreshSlots(dt);
+
             // Existing requests retain FIFO order. Simultaneous arrivals
             // are appended in hull order, independent of controller order.
             for (size_t i = 0; i < contacts.size(); ++i)
             {
                 states[i].speedLimit = 0.f;
                 states[i].recovering = false;
+                states[i].reserved = false;
                 const auto& gate = contacts[i].request;
                 if (!contacts[i].visible || !gate)
                 {
                     states[i].rank = -1;
+                    states[i].deferred = false;
                     states[i].slow = 0.f;
                     states[i].approaching = states[i].staged = false;
                     states[i].entry = states[i].clear = -1.f;
@@ -199,6 +317,8 @@ namespace Eugenix::Vulkan::Tutorial
 
             for (auto& zone : zones)
                 schedule(zone, dt, shared);
+            for (const auto& slot : slots)
+                states[slot.id].reserved = true;
 
             for (size_t i = 0; i < states.size(); ++i)
             {
@@ -314,6 +434,8 @@ namespace Eugenix::Vulkan::Tutorial
                 zone.grants.push_back({id, *boat.request, boat.radius, remaining, 0.f,
                                        idleBudget(zone, id, remaining), false, along <= zone.radius + boat.radius});
                 ++states[id].grants;
+                if (lookahead)
+                    reserveNext(id, !occupied || canReserve(id));
             };
 
             // An unannounced occupant stops further entries. A grant
@@ -374,6 +496,11 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 else if (!blocked)
                     return false;
+                if (lookahead)
+                    cancelled += unsigned(std::erase_if(slots, [&](const Slot& slot)
+                    {
+                        return slot.id == grant.id && slot.source == zone.center;
+                    }));
                 ++releases;
                 return true;
             });
@@ -396,7 +523,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (occupied && (occupied > 1 || id != occupant))
                         continue;
                     const auto& boat = contacts[id];
-                    if (!compatible(boat))
+                    if (!compatible(boat) || (lookahead && !occupied && !canReserve(id)))
                         continue;
                     issue(id);
                     if (!shared || occupied || zone.recovering)
@@ -434,7 +561,7 @@ namespace Eugenix::Vulkan::Tutorial
                         continue;
                     const auto& boat = contacts[id];
                     const auto& state = states[id];
-                    if (freeIn < 0.f || !state.onTrack || state.entry > freeIn || !compatible(boat) ||
+                    if ((lookahead && !canReserve(id)) || freeIn < 0.f || !state.onTrack || state.entry > freeIn || !compatible(boat) ||
                         std::any_of(zone.grants.begin(), zone.grants.end(),
                                     [&](const Grant& grant) { return !states[grant.id].onTrack; }))
                         break;
@@ -460,6 +587,9 @@ namespace Eugenix::Vulkan::Tutorial
                 state.rank = zone.granted(id) ? 0 : inside(id) ? -1 : ++waiting;
                 if (predictive)
                     state.measureStop(contacts[id].speed, dt);
+                const bool deferred = lookahead && state.waiting() && !canReserve(id);
+                deferrals += deferred && !state.deferred;
+                state.deferred = deferred;
                 const bool moving = state.approaching;
                 state.approaching = false;
                 if (!queued || !state.waiting())
@@ -484,7 +614,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const float target = greenWave && freeIn > 0.f ? (available - .025f) / (freeIn + .25f) : 0.f;
                     const bool canStart = !state.staged && gap >= 2.f * zone.radius &&
                                           (freeIn + .1f < state.entry || (greenWave && target >= .6f * boat.cruise));
-                    if (predictive && state.rank == 1 && !blocked && freeIn > 0.f && state.clear >= 0.f &&
+                    if (predictive && state.rank == 1 && !deferred && !blocked && freeIn > 0.f && state.clear >= 0.f &&
                         available > boat.braking && (moving || canStart))
                     {
                         state.approaching = state.staged = true;
@@ -537,6 +667,9 @@ namespace Eugenix::Vulkan::Tutorial
                             joined, approaches, queue, rolling, queue - rolling);
                 std::printf("glTF wave | enabled %d | paced %.3f | stops %u | stopped %.3f\n",
                             int(greenWave), paced, stops, stopped);
+                if (lookahead)
+                    std::printf("glTF lookahead | booked %u | promoted %u | cancelled %u | expired %u | active %zu | deferred %u\n",
+                                booked, promoted, cancelled, timedOut, slots.size(), deferrals);
                 std::printf("glTF recovery | extended %u | handoffs %u | cleared %u\n", extensions, handoffs, cleared);
                 if (greenWave)
                     std::printf("glTF currentGuard | guards %u | reentries %u | flow %.4f %.4f\n",
