@@ -113,6 +113,25 @@ const float limit = _vk.enabled.enableSamplerAnisotropy
 
 Если создание устройства завершилось ошибкой, контекст освобождает частично созданные объекты. При штатном завершении приложение вызывает `waitForShutdown`, освобождает ресурсы сэмпла, кеш и swapchain, затем уничтожает контекст и закрывает окно. Тест [DeviceContext](Tests/DeviceContextChecks.cpp) проверяет отказ при выборе GPU, опциональные возможности и повторное использование контекста.
 
+### Таблица функций расширений устройства
+
+[DeviceDispatch](Render/Vulkan/DeviceDispatch.h) хранится в `_vk.dispatch`. После успешного `vkCreateDevice` контекст [загружает функции](Render/Vulkan/DeviceDispatch.cpp) только для имён из `enabledExtensions`. Если создание устройства пришлось повторить без диагностики, таблица соответствует последней попытке. У каждого логического устройства своя таблица. Функции уровня экземпляра по-прежнему загружаются через `vkGetInstanceProcAddr`.
+
+Проверяйте включённые возможности через `_vk.enabled`, а наличие всех необходимых функций через соответствующую группу в `_vk.dispatch`. Например, `acceleration` отвечает за обычную сборку BLAS и TLAS. Для уплотнения дополнительно требуется `acceleration.canCompact()`. При недоступности OMM Bistro проверяет прозрачность в шейдере, при недоступности CLAS строит обычный BLAS из треугольников. Если отсутствуют команды descriptor heaps, сохраняется путь через descriptor sets.
+
+### Команды трассировки лучей
+
+[RayTracingEncoder](Render/Vulkan/RayTracingEncoder.h) получает командный буфер и ссылку на таблицу устройства. Он проверяет параметры и возвращает `Status`. Для BLAS и TLAS передавайте по одному диапазону на каждый элемент геометрии. Для OMM используется `buildMicromap`, для сборки и перемещения кластеров NV — `buildClusters`.
+
+```cpp
+const RayTracingEncoder encoder(cmd, vk.dispatch);
+EX_TRY(encoder.build(plan.info, plan.ranges));
+```
+
+[RayScene](Tests/GfxBenchmark/RayScene.h) управляет памятью и барьерами между сборкой BLAS, запросом размера и сборкой TLAS. Размер уплотнённой структуры считывается через `GpuQueryPool` после сигнала fence. После `compact` сцена обновляет адрес BLAS и перестраивает TLAS. Старое хранилище освобождается только после завершения копирования на GPU.
+
+[RayTracingEncoderChecks](Tests/RayTracingEncoderChecks.cpp) проверяет загрузку функций, неполные группы и параметры команд с подменой точек входа. На GPU используйте тесты `BistroRayBuild`, `BistroBlasCompaction`, `BistroOpacityMicromap`, `BistroClas` и `BistroDescriptorHeaps`. Доступность расширений зависит от видеокарты и драйвера.
+
 ## Владение ресурсами Vulkan
 
 Для создания ресурса в сэмпле передай `_vk`. Перегрузки с `VulkanDeviceInfo` используют версию API, запрошенную для этого запуска. Начиная с Vulkan 1.1 они запрашивают требования к отдельному выделению памяти. Перегрузки с `VkDevice` и таблицей типов памяти сохраняют базовый путь Vulkan 1.0.
@@ -434,8 +453,8 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks BarrierEncoderChecks ResourceBindingEncoderChecks CommandEncoderChecks ProfilingEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|BarrierEncoder|ResourceBindingEncoder|ShaderBuild|ShaderReflection|Materials|CommandEncoder|ProfilingEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks BarrierEncoderChecks ResourceBindingEncoderChecks CommandEncoderChecks ProfilingEncoderChecks RayTracingEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|BarrierEncoder|ResourceBindingEncoder|ShaderBuild|ShaderReflection|Materials|CommandEncoder|ProfilingEncoder|RayTracingEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.
