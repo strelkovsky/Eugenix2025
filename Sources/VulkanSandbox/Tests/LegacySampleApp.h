@@ -24,7 +24,32 @@ namespace Eugenix::Vulkan
 
 		virtual void onUiAttached() {}
 		virtual Status prepareSample() { return {}; }
-		virtual Status createPipeline(VkPipeline&, const fs::path&) { return {}; }
+		virtual Status createPipeline() { return {}; }
+
+		template<class Vertex>
+		Status createVertexPipeline(const char* vertex, const char* fragment, VkFrontFace frontFace)
+		{
+			Pipelines::Program program;
+			program.vertex = vertex;
+			program.fragment = fragment;
+			program.cull = VK_CULL_MODE_BACK_BIT;
+			program.clockwise = frontFace == VK_FRONT_FACE_CLOCKWISE;
+			program.formats[0] = _swapchain.ImageFormat();
+
+			const auto binding = Vertex::getBindingDescription();
+			program.vertexLayout.strides[binding.binding] = binding.stride;
+			program.vertexLayout.instanced[binding.binding] = binding.inputRate == VK_VERTEX_INPUT_RATE_INSTANCE;
+			for (const auto& a : Vertex::getAttributeDescriptions())
+				program.vertexLayout.attributes.push_back({ a.location, 0, a.offset, a.binding, a.format });
+
+			EX_ASSIGN(_pipeline, _pipelines.graphics(std::move(program), { _pipelineLayout, _renderPass }));
+			return {};
+		}
+
+		void bindSamplePipeline(VkCommandBuffer commands)
+		{
+			bindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, *_pipeline);
+		}
 		virtual Status updateFrame(uint32_t frameIndex) { return {}; }
 		virtual Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
 		virtual void destroySample() {}
@@ -44,10 +69,10 @@ namespace Eugenix::Vulkan
 
 		VkRenderPass _renderPass{};
 		VkPipelineLayout _pipelineLayout{};
-		VkPipeline _pipeline{};
 		std::vector<VkFramebuffer> _swapChainFramebuffers;
 
 	private:
+		const VkPipeline* _pipeline{};
 		std::deque<Buffer> _geometry;
 		std::chrono::steady_clock::time_point _animationStart;
 		uint64_t _animationFrame{};
@@ -61,6 +86,5 @@ namespace Eugenix::Vulkan
 		Status createFormatResources();
 		void destroyFormatResources();
 		Status createImageResources();
-		Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) final;
 	};
 } // namespace Eugenix::Vulkan

@@ -41,35 +41,16 @@ namespace Eugenix::Vulkan
 		if (!_vk.enabled.enableDynamicRendering)
 			EX_ASSIGN(_renderPass, DefaultRenderPass(_vk.device, _vk.allocator, _swapchain.ImageFormat()));
 
-		EX_TRY(createPipeline(_pipeline, _reload.directory()));
-		_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
+		EX_TRY(createPipeline());
 		_debug.name(VK_OBJECT_TYPE_RENDER_PASS, _renderPass, "Main render pass");
 		return {};
 	}
 
-	Result<size_t> LegacySampleApp::applyShaders(const fs::path& directory, const std::set<std::string>& changed)
-	{
-		if (!_pipeline || changed.empty())
-			return 0;
-
-		VkPipeline replacement{};
-		EX_TRY(createPipeline(replacement, directory));
-		auto ready = waitForFrames();
-		if (ready)
-		{
-			std::swap(_pipeline, replacement);
-			_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
-		}
-		_pipelineCache.release(replacement);
-		EX_TRY(ready);
-		return 1;
-	}
-
 	void LegacySampleApp::destroyFormatResources()
 	{
-		_pipelineCache.release(_pipeline);
+		_pipelines.clear();
 		vkDestroyRenderPass(_vk.device, _renderPass, _vk.allocator);
-		_pipeline = VK_NULL_HANDLE;
+		_pipeline = nullptr;
 		_renderPass = VK_NULL_HANDLE;
 	}
 

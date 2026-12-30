@@ -67,7 +67,8 @@ target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} 
 add_library(SandboxDevice OBJECT
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp
-    Render/Vulkan/FrameSubmission.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp)
+    Render/Vulkan/FrameSubmission.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
+    Render/Vulkan/Pipeline.cpp)
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
 target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
 set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
@@ -149,6 +150,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
                             Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
+                            Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Tests/ShaderReload.h
                             Render/Vulkan/Texture.h App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
@@ -334,6 +336,14 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(PipelineLibraryChecks Tests/PipelineLibraryChecks.cpp)
+    target_link_libraries(PipelineLibraryChecks PRIVATE SandboxDevice)
+    add_dependencies(PipelineLibraryChecks LegacyShaders)
+    add_test(NAME PipelineLibrary COMMAND PipelineLibraryChecks)
+    set_tests_properties(PipelineLibrary PROPERTIES RUN_SERIAL TRUE TIMEOUT 45
+        ENVIRONMENT "EUGENIX_VK_PIPELINE_CACHE=memory;VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
     add_executable(PipelineCatalogChecks Tests/PipelineCatalogChecks.cpp)
     target_compile_features(PipelineCatalogChecks PRIVATE cxx_std_23)

@@ -318,31 +318,11 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
     vkCmdPipelineBarrier2(cmd, &info);
 }
 
-Result<VkPipeline> createCompute(const std::string& name, const TextureTable* table, const fs::path& directory)
-{
-    VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
-    ci.layout = table ? table->layout : layout;
-    ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-    ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-    ci.stage.pName = "main";
-    ShaderModule module;
-    EX_TRY(module.load(_vk.device, nullptr, _reload.shaderPath(name, directory)));
-    ci.stage.module = module.Get();
-    VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
-    if (heaps)
-        heaps->configure(flags, ci, {&ci.stage, 1});
-    VkPipeline pipeline{};
-    EX_ASSIGN(pipeline, _pipelineCache.create(ci, {&name, 1}, table ? &table->description : nullptr));
-    _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, name.c_str());
-    return pipeline;
-}
-
 Status dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
-    auto& pipeline = kernels[name];
-    if (!pipeline)
-        EX_ASSIGN(pipeline, createCompute(name, table, _reload.directory()));
+    VkPipeline pipeline{};
+    EX_ASSIGN(pipeline, _pipelines.compute(name, pipelineTarget(table, VK_PIPELINE_BIND_POINT_COMPUTE)));
     _passes.begin(cmd, _stats.drawCalls, name, {x, y, z});
     bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
     EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));

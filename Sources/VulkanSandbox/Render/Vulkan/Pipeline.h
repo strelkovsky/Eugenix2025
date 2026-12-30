@@ -1,227 +1,146 @@
 #pragma once
 
-#include <array>
-#include "ShaderModule.h"
+#include "ResourceEvents.h"
 #include "Result.h"
-#include "PipelineCache.h"
-
-#include <glm/glm.hpp>
-
-#include "Vulkan.h"
+#include <array>
+#include <compare>
+#include <filesystem>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace Eugenix::Vulkan
 {
-	inline VkPipelineShaderStageCreateInfo ShaderStageInfo(VkShaderModule module, VkShaderStageFlagBits stage, const char* entryPoint = "main")
-	{
-		VkPipelineShaderStageCreateInfo shaderStageInfo{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
+    class DebugUtils;
+    class FrameSubmission;
+    class PipelineCache;
+    struct VulkanDeviceInfo;
 
-		shaderStageInfo.stage = stage;
-		shaderStageInfo.module = module;
-		shaderStageInfo.pName = entryPoint;
+    // The sample compiler resolves generated variants and tracks dependencies.
+    struct ShaderSource
+    {
+        virtual const std::filesystem::path& directory() const = 0;
+        virtual std::filesystem::path shaderPath(const std::string& stage, const std::filesystem::path& directory) = 0;
 
-		return shaderStageInfo;
-	}
+      protected:
+        ~ShaderSource() = default;
+    };
 
-	struct ShaderStageDesc
-	{
-		const ShaderModule& module;
-		VkShaderStageFlagBits stage{};
-		const char* entryPoint{ "main" };
-	};
+    namespace Pipelines
+    {
+        struct Layout;
 
-	[[nodiscard]] inline Result<VkPipelineLayout> CreatePipelineLayout(
-		VkDevice device,
-		const VkAllocationCallbacks* allocator,
-		const std::vector<VkDescriptorSetLayout> setLayouts = {},
-		const std::vector<VkPushConstantRange> pushConstants = {})
-	{
-		const auto pipelineLayoutInfo = VkPipelineLayoutCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.setLayoutCount = static_cast<uint32_t>(setLayouts.size()),
-			.pSetLayouts = setLayouts.data(),
-			// VkPushConstantRange - самый быстрый способ передачи данных из кода в шейдер
-			.pushConstantRangeCount = static_cast<uint32_t>(pushConstants.size()),
-			.pPushConstantRanges = pushConstants.data()
-		};
+        enum class Blend
+        {
+            Opaque,
+            Alpha,
+            AlphaAdd,
+            Add,
+            Weighted,
+            Premultiplied
+        };
+        enum class Stencil
+        {
+            None,
+            Mark,
+            Outline,
+            Volume,
+            Inside
+        };
 
-		VkPipelineLayout pipelineLayout{};
-		EX_TRY(checkResult(vkCreatePipelineLayout(device, &pipelineLayoutInfo, allocator, &pipelineLayout), "vkCreatePipelineLayout"));
+        struct VertexLayout
+        {
+            struct Attribute
+            {
+                uint32_t location, components, offset, binding;
+                VkFormat format = VK_FORMAT_UNDEFINED;
+                auto operator<=>(const Attribute&) const = default;
+            };
+            std::array<uint32_t, 4> strides{};
+            std::array<bool, 4> instanced{};
+            std::vector<Attribute> attributes;
+            auto operator<=>(const VertexLayout&) const = default;
+        };
 
-		return pipelineLayout;
-	}
+        struct Program
+        {
+            std::string vertex = "mesh.vert", fragment = "lit.frag", geometry, patch;
+            VkPrimitiveTopology topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+            Blend blend{};
+            Stencil stencil{};
+            VkCullModeFlags cull{};
+            bool depthWrite = true, wire = false;
+            std::array<VkFormat, ResourceEvents::maxColors> formats{};
+            VkFormat depth{};
+            VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
+            VertexLayout vertexLayout;
+            bool useDepth = true, clockwise = false;
+            VkCompareOp compare = VK_COMPARE_OP_LESS;
+            uint32_t patchVertices = 3;
+            float lineWidth = 1;
+            bool bias{};
+            bool usesTextureTable{};
+            bool meshShader{};
+            std::string task;
+            // Part of the pipeline key, including when rebuilding a shader after F5.
+            uint32_t meshGroupSize{}, taskGroupSize{}, taskEntryWords{2};
 
-	[[nodiscard]] inline Result<VkPipeline> CreatePipeline(
-		PipelineCache& cache,
-		std::vector<ShaderStageDesc> shaderStageDescs,
-		// TODO : лучше передавать тип вершины может?
-		const std::vector<VkVertexInputBindingDescription>& bindings,
-		// TODO : лучше передавать тип вершины может?
-		const std::vector<VkVertexInputAttributeDescription>& attributes,
-		VkFrontFace frontFace, // TODO : разобраться, почему разные frontFace в примерах треугольника и UBO. Посмотреть оригинал.
-		VkPipelineLayout layout,
-		VkRenderPass renderPass,
-		VkPipelineRenderingCreateInfo renderingInfo = {})
-	{
-		// STAGES
-		std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
-		shaderStages.reserve(shaderStageDescs.size());
-		std::vector<std::string> names;
-		for (const auto& s : shaderStageDescs)
-		{
-			shaderStages.push_back(ShaderStageInfo(s.module.Get(), s.stage, s.entryPoint));
-			names.push_back(s.module.name());
-		}
+            VkPrimitiveTopology inputTopology() const
+            {
+                return patch.empty() ? topology : VK_PRIMITIVE_TOPOLOGY_PATCH_LIST;
+            }
 
-		// VERTEX INPUT
-		const auto vertexInput = VkPipelineVertexInputStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.vertexBindingDescriptionCount = static_cast<uint32_t>(bindings.size()),
-			.pVertexBindingDescriptions = bindings.data(),
-			.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributes.size()),
-			.pVertexAttributeDescriptions = attributes.data()
-		};
+            auto operator<=>(const Program&) const = default;
+        };
 
-		// INPUT ASSEMBLY
-		const auto inputAssembly = VkPipelineInputAssemblyStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-			.primitiveRestartEnable = VK_FALSE
-		};
+        bool affected(const Program& program, const std::set<std::string>& changed);
 
-		// VIEWPORT
-		// Use dynamic state (?)
-		const auto viewportState = VkPipelineViewportStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.viewportCount = 1,
-			.pViewports = nullptr,
-			.scissorCount = 1,
-			.pScissors = nullptr
-		};
+        // These bindings stay valid until clear() or discardCompute(), including during reload.
+        struct Target
+        {
+            VkPipelineLayout layout{};
+            VkRenderPass renderPass{};
+            const Layout* extra{};
+            const VkShaderDescriptorSetAndBindingMappingInfoEXT* mapping{};
 
-		const auto rasterizationState = VkPipelineRasterizationStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.depthClampEnable = VK_FALSE,
-			.rasterizerDiscardEnable = VK_FALSE,
-			.polygonMode = VK_POLYGON_MODE_FILL,
-			.cullMode = VK_CULL_MODE_BACK_BIT,
-			//.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-			//.frontFace = VK_FRONT_FACE_CLOCKWISE,
-			.frontFace = frontFace,
-			.depthBiasEnable = VK_FALSE,
-			.depthBiasConstantFactor = 0.0f,
-			.depthBiasClamp = 0.0f,
-			.depthBiasSlopeFactor = 0.0f,
-			.lineWidth = 1.0f
-		};
+            auto operator<=>(const Target&) const = default;
+        };
+    }
 
-		const auto multisampleState = VkPipelineMultisampleStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-			.sampleShadingEnable = VK_FALSE,
-			.minSampleShading = 1.0f,
-			.pSampleMask = nullptr,
-			.alphaToCoverageEnable = VK_FALSE,
-			.alphaToOneEnable = VK_FALSE
-		};
+    class PipelineLibrary
+    {
+      public:
+        PipelineLibrary(const VulkanDeviceInfo& vk, PipelineCache& cache, const DebugUtils& debug, ShaderSource& source);
+        PipelineLibrary(const PipelineLibrary&) = delete;
+        PipelineLibrary& operator=(const PipelineLibrary&) = delete;
+        ~PipelineLibrary();
 
-		const auto depthStencilState = VkPipelineDepthStencilStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.depthTestEnable = VK_TRUE,
-			.depthWriteEnable = VK_TRUE,
-			.depthCompareOp = VK_COMPARE_OP_LESS,
-			.depthBoundsTestEnable = VK_FALSE,
-			.stencilTestEnable = VK_FALSE,
-			.front = {},
-			.back = {},
-			.minDepthBounds = 0.0f, 
-			.maxDepthBounds = 1.0f
-		};
+        // A graphics slot remains stable across reloads. Read its current handle when recording.
+        Result<const VkPipeline*> graphics(Pipelines::Program program, Pipelines::Target target);
+        Result<VkPipeline> compute(const std::string& name, Pipelines::Target target);
+        Result<size_t> reload(const std::filesystem::path& directory, const std::set<std::string>& changed,
+                              const FrameSubmission& submission);
+        void discardCompute(const std::string& name);
+        void clear();
 
-		std::vector<VkPipelineColorBlendAttachmentState> attachments(1);
-		attachments[0].blendEnable = VK_FALSE;
-		attachments[0].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
-		attachments[0].dstColorBlendFactor = VK_BLEND_FACTOR_ZERO;
-		attachments[0].colorBlendOp = VK_BLEND_OP_ADD;
-		attachments[0].srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-		attachments[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-		attachments[0].alphaBlendOp = VK_BLEND_OP_ADD;
-		attachments[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT |
-										VK_COLOR_COMPONENT_G_BIT |
-										VK_COLOR_COMPONENT_B_BIT |
-										VK_COLOR_COMPONENT_A_BIT;
+      private:
+        using GraphicsKey = std::pair<Pipelines::Program, Pipelines::Target>;
+        using ComputeKey = std::pair<std::string, Pipelines::Target>;
 
-		const auto colorBlendState = VkPipelineColorBlendStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.logicOpEnable = VK_FALSE,
-			.logicOp = VK_LOGIC_OP_COPY,
-			.attachmentCount = static_cast<uint32_t>(attachments.size()),
-			.pAttachments = attachments.data()
-		};
+        Result<VkPipeline> createGraphics(const GraphicsKey& key, const std::filesystem::path& directory);
+        Result<VkPipeline> createCompute(const ComputeKey& key, const std::filesystem::path& directory);
 
-		std::vector<VkDynamicState> dynamicStates =
-		{
-			VK_DYNAMIC_STATE_VIEWPORT,
-			VK_DYNAMIC_STATE_SCISSOR
-		};
+        const VulkanDeviceInfo& _vk;
+        PipelineCache& _cache;
+        const DebugUtils& _debug;
+        ShaderSource& _source;
+        std::map<GraphicsKey, VkPipeline> _graphics;
+        std::map<ComputeKey, VkPipeline> _compute;
+    };
 
-		const auto dynamicState = VkPipelineDynamicStateCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-			.pNext = nullptr,
-			.flags = 0,
-			.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-			.pDynamicStates = dynamicStates.data()
-		};
-
-		const auto pipelineInfo = VkGraphicsPipelineCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-			.pNext = (renderPass != VK_NULL_HANDLE) ? nullptr : &renderingInfo,
-			.flags = 0,
-
-			.stageCount = static_cast<uint32_t>(shaderStages.size()),
-			.pStages = shaderStages.data(),
-
-			.pVertexInputState = &vertexInput,
-			.pInputAssemblyState = &inputAssembly,
-			.pTessellationState = nullptr,
-			.pViewportState = &viewportState,
-			.pRasterizationState = &rasterizationState,
-			.pMultisampleState = &multisampleState,
-			.pDepthStencilState = &depthStencilState,
-			.pColorBlendState = &colorBlendState,
-			.pDynamicState = &dynamicState,
-
-			.layout = layout,
-			.renderPass = renderPass,
-			.subpass = 0,
-			.basePipelineHandle = nullptr,
-			.basePipelineIndex = 0
-		};
-
-		return cache.create(pipelineInfo, names);
-	}
+    Result<VkPipelineLayout> CreatePipelineLayout(
+        VkDevice device, const VkAllocationCallbacks* allocator,
+        const std::vector<VkDescriptorSetLayout>& setLayouts = {},
+        const std::vector<VkPushConstantRange>& pushConstants = {});
 } // namespace Eugenix::Vulkan

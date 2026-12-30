@@ -35,7 +35,7 @@ namespace Eugenix::Vulkan
 			vkCmdBeginRenderPass(cmdBuffer, &renderPassInfo, VK_SUBPASS_CONTENTS_INLINE);
 			++_stats.passes;
 
-			bindPipeline(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipeline);
+			bindSamplePipeline(cmdBuffer);
 
 			VkViewport viewport{};
 			viewport.x = 0.0f;
@@ -64,28 +64,10 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Status createPipeline(VkPipeline& pipeline, const fs::path& directory) override
+		Status createPipeline() override
 		{
-			ShaderModule vertShaderModule, fragShaderModule;
-			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.vert", directory)));
-			EX_TRY(fragShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.frag", directory)));
-
-			std::vector bindings = { Render::Vertex::getBindingDescription() };
-			std::vector attributes = { Render::Vertex::getAttributeDescriptions() };
-
-			EX_ASSIGN(pipeline, CreatePipeline(
-				_pipelineCache,
-				{
-					{ vertShaderModule, VK_SHADER_STAGE_VERTEX_BIT,   "main" },
-					{ fragShaderModule, VK_SHADER_STAGE_FRAGMENT_BIT, "main" },
-				},
-				bindings,
-				attributes,
-				VK_FRONT_FACE_CLOCKWISE,
-				_pipelineLayout,
-				_renderPass
-			));
-			return {};
+			return createVertexPipeline<Render::Vertex>(
+				"TriangleApp/main.vert", "TriangleApp/main.frag", VK_FRONT_FACE_CLOCKWISE);
 		}
 
 		VkBuffer _vertexBuffer{};

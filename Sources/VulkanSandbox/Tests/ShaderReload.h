@@ -15,7 +15,7 @@
 #endif
 #include <windows.h>
 #include "Render/Vulkan/Environment.h"
-#include "Render/Vulkan/Result.h"
+#include "Render/Vulkan/Pipeline.h"
 
 namespace Eugenix::Vulkan
 {
@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan
 
     // One compiler process per request. It can only write the candidate snapshot.
     // The render thread owns every Vulkan object and commits between submissions.
-    class ShaderReload
+    class ShaderReload final : public ShaderSource
     {
         fs::path scripts, source, bistroSource, workspace, candidate, active;
         std::set<std::string> stages;
@@ -187,9 +187,9 @@ namespace Eugenix::Vulkan
         }
 
         bool supported() const { return bistro || !stages.empty(); }
-        const fs::path& directory() const { return active; }
+        const fs::path& directory() const override { return active; }
 
-        fs::path shaderPath(const std::string& stage, const fs::path& directory)
+        fs::path shaderPath(const std::string& stage, const fs::path& directory) override
         {
             const bool legacy = stage.find('/') != std::string::npos;
             // Bistro.sources covers its generated variants. Shared stages such as

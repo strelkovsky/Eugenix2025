@@ -176,11 +176,23 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 
 [PresentationChecks](Tests/PresentationChecks.cpp) проверяет замену по нескольким событиям, повторное подключение после ошибки, ограничения захвата и порядок освобождения ресурсов. В Windows тест также сворачивает, восстанавливает и закрывает окно во время ожидания.
 
+## Пайплайны и перезагрузка шейдеров
+
+[PipelineLibrary](Render/Vulkan/Pipeline.h) хранит графические и вычислительные пайплайны одного сэмпла. [PipelineCache](Render/Vulkan/PipelineCache.h) обслуживает кеш драйвера, статистику создания и каталог инспектора. Оба семейства сэмплов используют [общую сборку](Render/Vulkan/Pipeline.cpp). [ShaderModule](Render/Vulkan/ShaderModule.h) освобождает временный модуль после создания пайплайна или при выходе по ошибке.
+
+- Для графики ключ включает `Pipelines::Program` с именами стадий, состояниями, форматами, раскладкой вершин и параметрами специализации. Для compute укажи имя стадии.
+- В обоих случаях `Pipelines::Target` учитывает layout, render pass, дополнительную раскладку текстур и отображение descriptor heap. Эти данные должны жить до освобождения пайплайна. Перед удалением таблицы лучевых запросов Bistro вызывает `discardCompute()`.
+- Старые примеры описывают входные данные через `createVertexPipeline<Vertex>()`. Метод `bindSamplePipeline()` читает актуальный дескриптор из стабильного слота библиотеки. После `clear()` ссылки на слоты недействительны.
+
+[ShaderReload](Tests/ShaderReload.h) отслеживает исходники и запускает компилятор. Библиотека получает пути к SPIR-V через `ShaderSource`. Она собирает все затронутые пайплайны отдельно и ждёт завершения отправленных кадров перед заменой. При ошибке удаляются только кандидаты. После успешной замены сэмпл получает `shadersReloaded()` и может сбросить зависимые данные сцены.
+
+[PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) создаёт два пайплайна с одинаковыми шейдерами и разными layout, имитирует ошибку загрузки второй замены и проверяет восстановление, повторную загрузку и очистку каталога.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks PipelineLibraryChecks PipelineCatalogChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

@@ -176,7 +176,8 @@ namespace Eugenix::Vulkan
         Status attachUi(VkRenderPass pass);
 
         ShaderReload _reload;
-        virtual Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) = 0;
+        PipelineLibrary _pipelines{_vk, _pipelineCache, _debug, _reload};
+        virtual void shadersReloaded(const std::set<std::string>&, const PipelineStats&) {}
         bool reloadEnabled() const;
 
         Status updateShaders();

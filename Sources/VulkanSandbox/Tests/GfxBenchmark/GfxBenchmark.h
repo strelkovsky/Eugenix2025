@@ -3161,20 +3161,11 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_rays)
                 return;
             // The cached ray pipeline uses the layout owned by this scene's table.
-            if (auto kernel = kernels.find(rayKernel()); kernel != kernels.end())
-            {
-                _pipelineCache.release(kernel->second);
-                kernels.erase(kernel);
-            }
+            _pipelines.discardCompute(rayKernel());
             _profiler.memory.lighting -= _rays->residentBytes();
             if (heaps)
                 heaps->invalidate();
             _rays.reset();
-        }
-
-        const TextureTable* computeTable(const std::string& name) const override
-        {
-            return _rays && name == rayKernel() ? &_rays->table : nullptr;
         }
 
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats& before) override

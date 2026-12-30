@@ -256,15 +256,9 @@ namespace Eugenix::Vulkan::Tutorial
             bindResources(cmd, &resources.info);
         }
 
-        void configure(VkPipelineCreateFlags2CreateInfoKHR& flags, auto& ci,
-                       std::span<VkPipelineShaderStageCreateInfo> stages) const
+        const VkShaderDescriptorSetAndBindingMappingInfoEXT* mapping(VkPipelineBindPoint point) const
         {
-            flags.flags = ci.flags | VK_PIPELINE_CREATE_2_DESCRIPTOR_HEAP_BIT_EXT;
-            flags.pNext = ci.pNext;
-            ci.pNext = &flags;
-            ci.layout = VK_NULL_HANDLE;
-            for (auto& stage : stages)
-                stage.pNext = &mappings[stage.stage == VK_SHADER_STAGE_COMPUTE_BIT];
+            return &mappings[point == VK_PIPELINE_BIND_POINT_COMPUTE];
         }
 
         void push(VkCommandBuffer cmd, uint32_t offset, const void* data, size_t size) const

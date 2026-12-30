@@ -79,8 +79,9 @@ def exercise(exe, folder, groups):
             grade = source / "BistroGrade.comp"
             grade.write_text(grade.read_text().replace("smoothstep(.18, .82", "smoothstep(.17, .82"))
             press(5)
-            # The CoC equation is shared by the half-resolution prefilter and full-resolution resolve.
-            wait("applied 9 stages | 9 pipelines")
+            # The shared sources also produce six SceneRenderer DoF/motion variants,
+            # glTF SSGI and local IBL. Only the nine Bistro pipelines are live.
+            wait("applied 17 stages | 9 pipelines")
             wait("Bistro grade cinema | LUT builds 2")
             wait("Bistro sky physical | LUT builds 2")
             wait("Bistro IBL on | convolutions 2 | LUT builds 2")

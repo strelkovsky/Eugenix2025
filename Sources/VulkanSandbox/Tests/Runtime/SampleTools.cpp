@@ -128,7 +128,11 @@ namespace Eugenix::Vulkan
         const bool failed = _reload.failed;
         EX_TRY(_reload.update(glfwGetTime(), [this](const auto& path, const auto& changed)
         {
-            return applyShaders(path, changed);
+            const auto before = _pipelineCache.stats();
+            auto result = _pipelines.reload(path, changed, _runtime->submission);
+            if (result && !changed.empty())
+                shadersReloaded(changed, before);
+            return result;
         }));
         if (_reload.bistro)
         {
