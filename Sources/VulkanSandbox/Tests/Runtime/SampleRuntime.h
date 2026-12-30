@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../VulkanSampleApp.h"
+#include "Render/Vulkan/FrameSubmission.h"
 #include "../MemoryInspector.h"
 #include "../ResourceHistoryPanel.h"
 #include "../RenderStatsPanel.h"
@@ -14,6 +15,9 @@ namespace Eugenix::Vulkan
     // out of every translation unit that derives from VulkanSampleApp.
     struct VulkanSampleApp::Runtime
     {
+        FrameSubmission submission;
+        std::vector<std::optional<RenderStats>> submitted;
+
         ResourceInspector inspector;
         MemoryInspector memory;
         PipelineInspector pipelines;

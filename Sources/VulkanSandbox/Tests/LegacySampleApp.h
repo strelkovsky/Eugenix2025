@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan
 		Result<> initializeResources() final;
 		Result<> createPresentation(bool formatChanged) final;
 		void releasePresentation() final;
-		Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) final;
+		Result<> recordFrame(const FrameContext& frame) final;
 		void releaseResources() final;
 
 		Result<> createFormatResources();

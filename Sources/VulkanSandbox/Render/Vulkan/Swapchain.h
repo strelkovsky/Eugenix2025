@@ -170,20 +170,14 @@ namespace Eugenix::Vulkan
 			_images.clear();
 		}
 
-		VkResult Present(
-			VkQueue presentQueue,
-			const std::vector<VkSemaphore>& renderFinishedSemaphores, 
-			uint32_t imageIndex)
+		VkResult Present(VkQueue presentQueue, VkSemaphore finished, uint32_t imageIndex) const
 		{
-			VkSwapchainKHR swapChains[] = { _swapchain };
 			VkPresentInfoKHR presentInfo{ VK_STRUCTURE_TYPE_PRESENT_INFO_KHR };
-			presentInfo.waitSemaphoreCount = static_cast<uint32_t>(renderFinishedSemaphores.size());
-			presentInfo.pWaitSemaphores = renderFinishedSemaphores.data();
+			presentInfo.waitSemaphoreCount = 1;
+			presentInfo.pWaitSemaphores = &finished;
 			presentInfo.swapchainCount = 1;
-			presentInfo.pSwapchains = swapChains;
+			presentInfo.pSwapchains = &_swapchain;
 			presentInfo.pImageIndices = &imageIndex;
-			presentInfo.pResults = nullptr;
-
 			return vkQueuePresentKHR(presentQueue, &presentInfo);
 		}
 

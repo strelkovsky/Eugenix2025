@@ -21,6 +21,8 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Runtime\*.h;$(MSBuildThisFileDirectory)Tests\ResourceSelection.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DeviceMemory.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\Buffer.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Image.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\Texture.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\FrameSubmission.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\FrameContext.h;$(MSBuildThisFileDirectory)Render\Vulkan\FrameSubmission.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\DeviceInfo.h;$(MSBuildThisFileDirectory)Render\Vulkan\Image.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Capture\Options.h;$(MSBuildThisFileDirectory)Tests\Benchmark\Options.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Tests\Runner\**\*.cpp" />

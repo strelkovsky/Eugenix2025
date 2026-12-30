@@ -21,26 +21,26 @@ Result<> initializeResources() final
     return prepare();
 }
 
-Result<> recordFrame(const FrameContext& frame, uint32_t index) final
+Result<> recordFrame(const FrameContext& frame) final
 {
     cmd = frame.commands;
     firstDispatch = true;
     debugCursor = 0;
-    EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[index], _swapchain.ImageViews()[index]));
-    drawUniforms[_frameIndex].reset();
+    EX_TRY(screen.attachSwapchainImage(_swapchain.Images()[frame.imageIndex], _swapchain.ImageViews()[frame.imageIndex]));
+    drawUniforms[frame.slot].reset();
     if (heaps)
-        heaps->begin(cmd, _frameIndex);
+        heaps->begin(cmd, frame.slot);
     else
     {
         descriptorCache.reset();
-        EX_TRY(checkResult(vkResetDescriptorPool(_vk.device, descriptorPools[_frameIndex], 0),
+        EX_TRY(checkResult(vkResetDescriptorPool(_vk.device, descriptorPools[frame.slot], 0),
                            "vkResetDescriptorPool"));
     }
-    EX_TRY(updateUi());
+    EX_TRY(updateUi(frame));
     EX_TRY(render());
     if (_maxGpuCheckpoints)
         EX_TRY(gpuCheckpoint(cmd)); // Separate the final scene pass from the UI and present transition.
-    _stats.dynamicUniforms = drawUniforms[_frameIndex].stats();
+    _stats.dynamicUniforms = drawUniforms[frame.slot].stats();
     EX_TRY(uniforms->write(&scene, sizeof(scene)));
     _debug.pass(cmd, "ImGui and presentation");
     beginRendering(std::array{&screen}, nullptr, true, nullptr, 0, false, "ImGui and presentation");

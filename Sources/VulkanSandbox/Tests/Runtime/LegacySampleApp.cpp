@@ -103,12 +103,12 @@ namespace Eugenix::Vulkan
 		_swapChainFramebuffers.clear();
 	}
 
-	Result<> LegacySampleApp::recordFrame(const FrameContext& frame, uint32_t imageIndex)
+	Result<> LegacySampleApp::recordFrame(const FrameContext& frame)
 	{
-		EX_TRY(updateUi());
+		EX_TRY(updateUi(frame));
 		if (!_animationFrame)
 			_animationStart = std::chrono::steady_clock::now();
-		EX_TRY(updateFrame(_frameIndex));
+		EX_TRY(updateFrame(frame.slot));
 		++_animationFrame;
 		// Legacy samples draw ImGui inside their single render pass.
 		if (_passes.recording())
@@ -123,7 +123,7 @@ namespace Eugenix::Vulkan
 				else
 					_passes.buffer(entry.buffer->handle());
 		}
-		EX_TRY(recordCommandBuffers(frame.commands, imageIndex));
+		EX_TRY(recordCommandBuffers(frame.commands, frame.imageIndex));
 		_passes.end(frame.commands, _stats.drawCalls);
 		inspectFrame(frame.commands);
 		return {};

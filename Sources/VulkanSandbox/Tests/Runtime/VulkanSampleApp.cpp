@@ -1,15 +1,13 @@
 #include "SampleRuntime.h"
 
-#include "Render/Vulkan/Synchroniztion.h"
 #include <chrono>
 #include <cstdio>
-#include <format>
 #include <utility>
 
 namespace Eugenix::Vulkan
 {
     VulkanSampleApp::VulkanSampleApp(const AppConfig& config, uint32_t count)
-        : SandboxApp(config), _runtime(std::make_unique<Runtime>()), _frames(count)
+        : SandboxApp(config), _runtime(std::make_unique<Runtime>()), _frameCount(count)
     {
         _config.vulkan.memoryBudget = config.vulkan.apiVersion >= VK_API_VERSION_1_1;
         _config.vulkan.cleanupPartialInit = true;
@@ -20,8 +18,8 @@ namespace Eugenix::Vulkan
 
     void VulkanSampleApp::useSingleFrame()
     {
-        if (!_commandPool)
-            _frames.resize(1);
+        if (!_runtime->submission.initialized())
+            _frameCount = 1;
     }
 
     void VulkanSampleApp::setFrameLimit(int count)
@@ -31,20 +29,17 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::waitForFrames() const
     {
-        for (const auto& frame : _frames)
-            EX_TRY(checkResult(vkWaitForFences(_vk.device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
-                               "vkWaitForFences"));
-        return {};
+        return _runtime->submission.waitForFrames();
     }
 
     Result<> VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
     {
-        return _uploads.add(_vk, *target, data, bytes);
+        return _runtime->submission.queueUpload(*target, data, bytes);
     }
 
     Result<> VulkanSampleApp::queueGeometry(Buffer& target, const void* data)
     {
-        return _uploads.add(_vk, target, data);
+        return _runtime->submission.queueGeometry(target, data);
     }
 
     Result<> VulkanSampleApp::onInit()
@@ -57,35 +52,8 @@ namespace Eugenix::Vulkan
         if (_vk.debugUtils && GetModuleHandleW(L"renderdoc.dll"))
             _debug.initialize(_vk.instance, _vk.device);
 
-        VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
-        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        poolInfo.queueFamilyIndex = _vk.graphicsFamily;
-        VkCommandPool pool{};
-        EX_TRY(checkResult(vkCreateCommandPool(_vk.device, &poolInfo, _vk.allocator, &pool),
-                           "vkCreateCommandPool"));
-        _commandPool = pool;
-        _debug.name(VK_OBJECT_TYPE_COMMAND_POOL, pool, "Frame command pool");
-
-        VkCommandBufferAllocateInfo allocInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-        allocInfo.commandPool = _commandPool;
-        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1;
-
-        for (uint32_t slot = 0; slot < frameCount(); ++slot)
-        {
-            auto& frame = _frames[slot];
-            EX_TRY(checkResult(vkAllocateCommandBuffers(_vk.device, &allocInfo, &frame.commands),
-                               "vkAllocateCommandBuffers"));
-            EX_ASSIGN(frame.imageAvailable, CreateSemaphore(_vk.device, _vk.allocator));
-            EX_ASSIGN(frame.completed, CreateFence(_vk.device, _vk.allocator, VK_FENCE_CREATE_SIGNALED_BIT));
-            if (_debug.namesEnabled())
-            {
-                _debug.name(VK_OBJECT_TYPE_COMMAND_BUFFER, frame.commands, std::format("Frame commands [{}]", slot).c_str());
-                _debug.name(VK_OBJECT_TYPE_SEMAPHORE, frame.imageAvailable, std::format("Acquired [{}]", slot).c_str());
-                _debug.name(VK_OBJECT_TYPE_FENCE, frame.completed, std::format("Completed [{}]", slot).c_str());
-            }
-        }
-
+        EX_TRY(_runtime->submission.initialize(_vk, frameCount(), _debug));
+        _runtime->submitted.resize(frameCount());
         EX_TRY(_timestamps.initialize(_vk, frameCount(), _maxGpuCheckpoints));
         _runtime->panel.visible = !_visualTest && _config.debug.showRenderStats;
         EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
@@ -97,21 +65,7 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::initPresentation(bool formatChanged)
     {
-        _renderFinished.resize(_swapchain.ImageCount());
-        for (auto& semaphore : _renderFinished)
-            EX_ASSIGN(semaphore, CreateSemaphore(_vk.device, _vk.allocator));
-
-        if (_debug.namesEnabled())
-        {
-            _debug.name(VK_OBJECT_TYPE_SWAPCHAIN_KHR, _swapchain.NativeHandle(), "Presentation");
-            for (uint32_t i = 0; i < _swapchain.ImageCount(); ++i)
-            {
-                const auto name = std::format("Swapchain image [{}]", i);
-                _debug.name(VK_OBJECT_TYPE_IMAGE, _swapchain.Images()[i], name.c_str());
-                _debug.name(VK_OBJECT_TYPE_IMAGE_VIEW, _swapchain.ImageViews()[i], name.c_str());
-                _debug.name(VK_OBJECT_TYPE_SEMAPHORE, _renderFinished[i], std::format("Rendered [{}]", i).c_str());
-            }
-        }
+        EX_TRY(_runtime->submission.attach(_swapchain, _debug));
         return createPresentation(formatChanged);
     }
 
@@ -125,9 +79,7 @@ namespace Eugenix::Vulkan
         tools.inspector.detach(_vk.device);
         _ui.detach();
         releasePresentation();
-        for (auto semaphore : _renderFinished)
-            vkDestroySemaphore(_vk.device, semaphore, _vk.allocator);
-        _renderFinished.clear();
+        tools.submission.detach();
     }
 
     Result<> VulkanSampleApp::recreateSwapchain()
@@ -146,7 +98,7 @@ namespace Eugenix::Vulkan
         if (_window.ShouldClose())
             return {};
 
-        EX_TRY(checkResult(vkDeviceWaitIdle(_vk.device), "vkDeviceWaitIdle"));
+        EX_TRY(_runtime->submission.waitIdle());
         const auto oldFormat = _swapchain.ImageFormat();
         destroyPresentation();
         _swapchain.Destroy(_vk.device, _vk.allocator);
@@ -160,7 +112,7 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::resolveFrame()
     {
-        auto& submitted = _frames[_frameIndex].submitted;
+        auto& submitted = _runtime->submitted[_frameIndex];
         if (!submitted)
             return {};
 
@@ -189,7 +141,7 @@ namespace Eugenix::Vulkan
             _frameIndex = (_frameIndex + 1) % frameCount();
         }
         return _runtime->benchmark->save(_vk.properties, _swapchain.Extent(), _swapchain.PresentMode(),
-                                frameCount(), _vk.validation);
+                                         frameCount(), _vk.validation);
     }
 
     Result<> VulkanSampleApp::onRender()
@@ -199,75 +151,59 @@ namespace Eugenix::Vulkan
             return {};
 
         if (_window.WasResized())
-        {
-            EX_TRY(recreateSwapchain());
-            return {};
-        }
+            return recreateSwapchain();
 
         deviceFault().beginFrame(_frameIndex);
-        auto& frame = _frames[_frameIndex];
-        EX_TRY(checkResult(vkWaitForFences(_vk.device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
-                           "vkWaitForFences"));
+        auto& submission = tools.submission;
+        EX_TRY(submission.waitForSlot(_frameIndex));
 
         tools.buffers.complete(_frameIndex);
         tools.inspector.complete(_vk.device, _frameIndex);
         EX_TRY(checkCapture(tools.capture.complete(_frameIndex)));
         EX_TRY(resolveFrame());
-        frame.uploads.clear();
 
         EX_TRY(checkRenderDoc(tools.renderDoc.begin(tools.capture.frame())));
-        uint32_t imageIndex{};
-        const auto acquired = vkAcquireNextImageKHR(_vk.device, _swapchain.NativeHandle(), UINT64_MAX,
-                                                    frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
-        if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
+        PresentationStatus acquired;
+        EX_ASSIGN(acquired, submission.acquire());
+        if (acquired == PresentationStatus::OutOfDate)
         {
             tools.renderDoc.discard();
-            EX_TRY(recreateSwapchain());
-            return {};
+            return recreateSwapchain();
         }
-        if (acquired != VK_SUBOPTIMAL_KHR)
-            EX_TRY(checkResult(acquired, "vkAcquireNextImageKHR"));
 
-        EX_TRY(checkResult(vkResetCommandBuffer(frame.commands, 0), "vkResetCommandBuffer"));
-        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
-        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         _stats = {};
         _stats.queue.sortOpaque = tools.panel.sortOpaque;
         _stats.queue.autoInstance = tools.panel.autoInstance;
         _stats.queue.frustumCulling = tools.panel.frustumCulling;
         _stats.descriptorCacheEnabled = tools.panel.descriptorCacheEnabled;
         const auto start = std::chrono::steady_clock::now();
-        EX_TRY(checkResult(vkBeginCommandBuffer(frame.commands, &begin), "vkBeginCommandBuffer"));
+        FrameContext frame;
+        EX_ASSIGN(frame, submission.begin());
         _commandState = {};
         _commandState.stats.enabled = tools.panel.cacheEnabled;
-        _timestamps.begin(frame.commands, _frameIndex);
+        _timestamps.begin(frame.commands, frame.slot);
         markPass(frame.commands, "Uploads");
         ResourceEvents::Scope events(tools.history.begin(), frame.commands);
-        frame.uploads.swap(_uploads);
-        EX_TRY(frame.uploads.record(frame.commands));
+        EX_TRY(submission.recordUploads());
         markPass(frame.commands, "Sample");
-        EX_TRY(recordFrame(frame, imageIndex));
+        EX_TRY(recordFrame(frame));
         markPass(frame.commands, "Frame end");
         _stats.bindings = _commandState.stats;
-        _timestamps.end(frame.commands, _frameIndex);
-        EX_TRY(checkCapture(tools.capture.record(frame.commands, _frameIndex, _swapchain, imageIndex,
-                                            _vk.device, _vk.memory)));
+        _timestamps.end(frame.commands, frame.slot);
+        EX_TRY(checkCapture(tools.capture.record(frame.commands, frame.slot, _swapchain, frame.imageIndex,
+                                                 _vk.device, _vk.memory)));
         _debug.endPass(frame.commands);
-        EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
+        EX_TRY(submission.end());
         _stats.cpuMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
-        // A skipped acquire must leave the fence signaled.
-        EX_TRY(checkResult(vkResetFences(_vk.device, 1, &frame.completed), "vkResetFences"));
-        EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
+        EX_TRY(submission.submit());
         _pipelineCache.catalog.submitted();
         deviceFault().submitted();
-        tools.capture.submitted(_frameIndex);
-        frame.submitted = _stats;
-        const auto presented =
-            _swapchain.Present(_vk.presentQueue, {_renderFinished[imageIndex]}, imageIndex);
-        if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
-            EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
+        tools.capture.submitted(frame.slot);
+        tools.submitted[frame.slot] = _stats;
+        PresentationStatus presented;
+        EX_ASSIGN(presented, submission.present());
 
         if (tools.renderDoc.active())
         {
@@ -276,17 +212,17 @@ namespace Eugenix::Vulkan
                 updateCaptureTitle(tools.capture.frame() - 1);
             EX_TRY(checkRenderDoc(std::move(status)));
         }
-        if (tools.benchmark && presented == VK_SUCCESS)
+        if (tools.benchmark && presented == PresentationStatus::Ready)
             tools.benchmark->presented();
-        if (presented != VK_ERROR_OUT_OF_DATE_KHR)
+        if (presented != PresentationStatus::OutOfDate)
             deviceFault().presented();
-        if (_firstPresent && presented != VK_ERROR_OUT_OF_DATE_KHR)
+        if (_firstPresent && presented != PresentationStatus::OutOfDate)
         {
             _firstPresent = false;
             const auto elapsed = std::chrono::steady_clock::now() - _runStart;
             std::printf("Startup first present %.3f ms\n", std::chrono::duration<double, std::milli>(elapsed).count());
         }
-        if (presented != VK_SUCCESS || acquired == VK_SUBOPTIMAL_KHR)
+        if (presented != PresentationStatus::Ready || acquired == PresentationStatus::Suboptimal)
             EX_TRY(recreateSwapchain());
 
         _frameIndex = (_frameIndex + 1) % frameCount();
@@ -294,41 +230,6 @@ namespace Eugenix::Vulkan
         if (_cameraRecorder.finished() || (_frameLimit > 0 && --_frameLimit == 0))
             glfwSetWindowShouldClose(_window.GetGLFWWindow(), true);
         return {};
-    }
-
-    Result<> VulkanSampleApp::submitFrame(const FrameContext& frame, VkSemaphore finished)
-    {
-        if (_vk.enabled.synchronization2)
-        {
-            VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
-            command.commandBuffer = frame.commands;
-            VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-            wait.semaphore = frame.imageAvailable;
-            wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
-            signal.semaphore = finished;
-            signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-            VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
-            submit.waitSemaphoreInfoCount = submit.commandBufferInfoCount =
-                submit.signalSemaphoreInfoCount = 1;
-            submit.pWaitSemaphoreInfos = &wait;
-            submit.pCommandBufferInfos = &command;
-            submit.pSignalSemaphoreInfos = &signal;
-            return checkResult(vkQueueSubmit2(_vk.graphicsQueue, 1, &submit, frame.completed),
-                               "vkQueueSubmit2");
-        }
-
-        const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        submit.waitSemaphoreCount = 1;
-        submit.pWaitSemaphores = &frame.imageAvailable;
-        submit.pWaitDstStageMask = &waitStage;
-        submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &frame.commands;
-        submit.signalSemaphoreCount = 1;
-        submit.pSignalSemaphores = &finished;
-
-        return checkResult(vkQueueSubmit(_vk.graphicsQueue, 1, &submit, frame.completed), "vkQueueSubmit");
     }
 
     Result<> VulkanSampleApp::onCleanup(bool idle)
@@ -343,16 +244,9 @@ namespace Eugenix::Vulkan
         auto camera = _cameraRecorder.stop();
         if (result && !camera)
             result = std::move(camera);
-        vkDestroyCommandPool(_vk.device, _commandPool, _vk.allocator);
-        for (auto& frame : _frames)
-        {
-            frame.uploads.clear();
-            vkDestroySemaphore(_vk.device, frame.imageAvailable, _vk.allocator);
-            vkDestroyFence(_vk.device, frame.completed, _vk.allocator);
-        }
-
-        _uploads.clear();
         destroyPresentation();
+        tools.submission.shutdown();
+        tools.submitted.clear();
         _ui.shutdown();
         _timestamps.shutdown(_vk.device);
         releaseResources();

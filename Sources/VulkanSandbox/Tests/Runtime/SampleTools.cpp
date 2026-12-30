@@ -203,10 +203,10 @@ namespace Eugenix::Vulkan
         return _ui.visible && !_runtime->benchmark && !_visualTest && !_runtime->renderDoc.automated();
     }
 
-    Result<> VulkanSampleApp::updateUi()
+    Result<> VulkanSampleApp::updateUi(const FrameContext& frame)
     {
         return _ui.update(
-            [this]() -> Result<>
+            [this, frame]() -> Result<>
             {
                 auto& tools = *_runtime;
                 const bool ctrl = ImGui::GetIO().KeyCtrl;
@@ -259,7 +259,7 @@ namespace Eugenix::Vulkan
                                               _vk.enabled.memoryBudget, list, tools.inspector);
                         if (tools.inspector.open)
                             tools.inspector.draw(list, _vk.device, _vk.memory,
-                                                 _frames[_frameIndex].commands, _frameIndex);
+                                                 frame.commands, frame.slot);
                         if (!tools.inspector.viewBuffer.empty())
                             tools.buffers.select(nullptr, std::exchange(tools.inspector.viewBuffer, {}));
                         tools.buffers.draw(list);
@@ -299,7 +299,7 @@ namespace Eugenix::Vulkan
                     tools.history.draw(tools.inspector, tools.draws);
                     if (tools.history.recording() && !_passes.calls.recording())
                         _passes.calls.start(tools.capture.frame());
-                    EX_TRY(_passes.start(_vk, frameCount(), _frames[_frameIndex].commands, _frameIndex,
+                    EX_TRY(_passes.start(_vk, frameCount(), frame.commands, frame.slot,
                                          tools.capture.frame()));
                 }
                 return {};

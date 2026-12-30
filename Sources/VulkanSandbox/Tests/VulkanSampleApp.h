@@ -10,7 +10,7 @@
 #include <utility>
 #include <vector>
 
-#include "Render/Vulkan/UploadBatch.h"
+#include "Render/Vulkan/FrameContext.h"
 #include "Render/Vulkan/CommandState.h"
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/GpuTimestamps.h"
@@ -28,16 +28,6 @@
 
 namespace Eugenix::Vulkan
 {
-    // A slot becomes writable again when its graphics submission completes.
-    struct FrameContext
-    {
-        VkCommandBuffer commands{};
-        VkSemaphore imageAvailable{};
-        VkFence completed{};
-        UploadBatch uploads;
-        std::optional<RenderStats> submitted;
-    };
-
     class VulkanSampleApp : public SandboxApp
     {
       public:
@@ -74,7 +64,7 @@ namespace Eugenix::Vulkan
 
         uint32_t frameCount() const
         {
-            return static_cast<uint32_t>(_frames.size());
+            return _frameCount;
         }
 
         // Called before resetting the current fence, only for edits to shared GPU state.
@@ -202,7 +192,7 @@ namespace Eugenix::Vulkan
         void inspectFrame(VkCommandBuffer cmd);
         bool inspectorsEnabled() const;
 
-        Result<> updateUi();
+        Result<> updateUi(const FrameContext& frame);
 
         Result<> queueUpload(Texture* target, const void* data, size_t bytes);
         Result<> queueGeometry(Buffer& target, const void* data);
@@ -216,19 +206,15 @@ namespace Eugenix::Vulkan
         virtual Result<> initializeResources() = 0;
         virtual Result<> createPresentation(bool formatChanged) = 0;
         virtual void releasePresentation() {}
-        virtual Result<> recordFrame(const FrameContext& frame, uint32_t imageIndex) = 0;
+        virtual Result<> recordFrame(const FrameContext& frame) = 0;
         virtual void releaseResources() = 0;
 
-        VkCommandPool _commandPool{};
-        UploadBatch _uploads;
+        uint32_t _frameCount;
         GpuTimestamps _timestamps;
         CommandState _commandState;
         int _frameLimit{};
         bool _firstPresent = true;
         bool _cameraActive{};
-        std::deque<FrameContext> _frames;
-        // Presentation can outlive the graphics fence. Reuse this semaphore by acquired image.
-        std::vector<VkSemaphore> _renderFinished;
 
         Result<> onInit() final;
         Result<> onRender() final;
@@ -239,7 +225,6 @@ namespace Eugenix::Vulkan
         Result<> recreateSwapchain();
 
         Result<> resolveFrame();
-        Result<> submitFrame(const FrameContext& frame, VkSemaphore finished);
         Result<> finishBenchmark();
 
         void updateCaptureTitle(int64_t capturedFrame = -1);

@@ -55,7 +55,8 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 | --- | --- |
 | [SandboxApp.cpp](App/SandboxApp.cpp) | Запуск, обработка событий, основной цикл, завершение приложения |
 | [Context.cpp](Render/Vulkan/Context.cpp) | Выбор GPU и очередей, расширения, создание экземпляра, поверхности и логического устройства, диагностика потери устройства |
-| [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Ресурсы кадров, swapchain, синхронизация, отправка команд, показ кадра и сбор результатов |
+| [FrameSubmission.cpp](Render/Vulkan/FrameSubmission.cpp) | Командные буферы, синхронизация, загрузки, отправка команд и показ изображения |
+| [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Цикл кадра, пересоздание swapchain, вызовы сэмпла и сбор результатов |
 | [SampleTools.cpp](Tests/Runtime/SampleTools.cpp) | Настройка инструментов, ImGui, инспекторы, перезагрузка шейдеров, запись и воспроизведение камеры |
 | [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, render pass, framebuffer и замена графического пайплайна |
 
@@ -117,11 +118,35 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 
 Тест [VulkanResources](Tests/VulkanResourceChecks.cpp) проверяет повторную инициализацию после отказа, привязку к общей памяти, освобождение ресурсов и восстановление пула после ошибки в плане.
 
+## Запись и отправка кадра
+
+[FrameSubmission](Render/Vulkan/FrameSubmission.h) управляет одним графическим пулом команд, первичными командными буферами, семафорами, fence и загрузками. [VulkanSampleApp](Tests/Runtime/VulkanSampleApp.cpp) выбирает очередной слот, передаёт результаты завершённого кадра инструментам и вызывает запись сэмпла. Этот же порядок используют [старые примеры](Tests/Runtime/LegacySampleApp.cpp) и [уроки](Tests/Tutorials/Frame.inl).
+
+[FrameContext](Render/Vulkan/FrameContext.h) действует во время вызова `recordFrame`. У него три поля.
+
+| Поле | Применение |
+| --- | --- |
+| `commands` | Записывай команды в уже открытый первичный командный буфер |
+| `slot` | Выбирай ресурсы кадра в работе, например буфер констант или пул дескрипторов |
+| `imageIndex` | Выбирай изображение swapchain, его представление и соответствующий framebuffer |
+
+При двух кадрах в работе и трёх изображениях swapchain слот 0 может отрисовывать изображение 2. Семафор получения изображения и fence принадлежат слоту. Семафор завершения рендеринга принадлежит изображению, поскольку очередь показа может продолжить работу после сигнала fence графической очереди.
+
+1. `waitForSlot` ждёт предыдущую отправку этого слота и освобождает её промежуточные буферы. Приложение читает результаты GPU до повторной записи.
+2. `acquire` получает изображение. Если swapchain устарел, приложение пересоздаёт его и повторяет тот же слот. При `Suboptimal` полученное изображение проходит обычную отправку и показ до пересоздания.
+3. `begin` возвращает контекст записи. После `recordUploads` новые запросы загрузки попадут в следующий кадр. Приложение записывает сэмпл и захват, затем вызывает `end`.
+4. `submit` сбрасывает fence непосредственно перед отправкой. Только успешная отправка ставит слот на ожидание. При включённой `synchronization2` используется `vkQueueSubmit2`, в остальных случаях `vkQueueSubmit`.
+5. `present` ставит изображение в очередь показа. При изменении размера окна приложение ждёт завершения работы устройства, отключает старый swapchain и подключает новый. Пул команд и ресурсы слотов сохраняются.
+
+Вызов `waitForFrames()` из сэмпла допустим во время записи для изменения общих ресурсов, например при замене пайплайна. Он ждёт только отправленные команды. Перед уничтожением ресурсов показа требуется также дождаться очереди показа.
+
+[FrameSubmissionChecks](Tests/FrameSubmissionChecks.cpp) проверяет оба способа отправки с одним и двумя слотами, порядок вызовов, повторное подключение swapchain и содержимое буфера после двух последовательных загрузок.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.
