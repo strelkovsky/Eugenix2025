@@ -55,7 +55,7 @@ struct TerrainWindow
 
     vec3 origin() const { return vec3(center.x, 0, center.y) * width; }
 
-    Result<> updateHorizon(const Terrain& terrain, InstancedScene& scene)
+    Status updateHorizon(const Terrain& terrain, InstancedScene& scene)
     {
         const auto offset = origin();
         scene.graph.setLocal(terrain.horizonNode + 1, translate(mat4(1), offset));
@@ -314,7 +314,7 @@ struct TerrainWindow
 
 std::optional<TerrainWindow> _window;
 
-Result<> prepareWindow(const Assets::Gltf::Scene& source)
+Status prepareWindow(const Assets::Gltf::Scene& source)
 {
     auto& w = _window.emplace();
     auto& terrain = *_terrain;
@@ -373,7 +373,7 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
     return {};
 }
 
-Result<> installPage(size_t slot, glm::ivec2 cell)
+Status installPage(size_t slot, glm::ivec2 cell)
 {
     auto& w = *_window;
     auto& page = w.pages[slot];
@@ -429,7 +429,7 @@ Result<> installPage(size_t slot, glm::ivec2 cell)
     return {};
 }
 
-Result<> streamTerrain(vec3 eye)
+Status streamTerrain(vec3 eye)
 {
     auto& w = *_window;
     // Bound the conversion to integer grid coordinates and preserve the

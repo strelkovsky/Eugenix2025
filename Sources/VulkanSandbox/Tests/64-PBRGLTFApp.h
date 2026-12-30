@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"PBRGLTF.vert", "PBRGLTF.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             auto model = Sandbox::Pbr::Load(Sandbox::Pbr::Asset::DamagedHelmet);
             if (!model)
@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.3f;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -88,7 +88,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPBRGLTF(_settings);
             return {};

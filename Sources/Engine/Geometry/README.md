@@ -38,7 +38,7 @@ if (!Tutorial::UploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat
     return false;
 ```
 
-В [Vulkan](../../VulkanSandbox/Tests/Tutorials/RasterLesson.h) метод `RasterLesson::uploadGeometry` заполняет `Mesh` и возвращает ошибку через `Result<>`.
+В [Vulkan](../../VulkanSandbox/Tests/Tutorials/RasterLesson.h) метод `RasterLesson::uploadGeometry` заполняет `Mesh` и возвращает ошибку через `Status`.
 
 ```cpp
 EX_TRY(uploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat::TangentSpace,

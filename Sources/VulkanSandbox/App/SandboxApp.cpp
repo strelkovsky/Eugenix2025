@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan
 		return EXIT_SUCCESS;
 	}
 
-	Result<> SandboxApp::initRuntime()
+	Status SandboxApp::initRuntime()
 	{
 		DeviceDiagnostics diagnostics{};
 		EX_ASSIGN(diagnostics, VulkanDeviceContext::diagnosticsFromEnvironment());
@@ -48,7 +48,7 @@ namespace Eugenix::Vulkan
 		return _presentation.initialize(_vk, _window, _config.window.automated);
 	}
 
-	Result<> SandboxApp::runLoop()
+	Status SandboxApp::runLoop()
 	{
 		auto previousTime = std::chrono::steady_clock::now();
 		while (!_window.ShouldClose())
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan
 		return {};
 	}
 
-	void SandboxApp::shutdown(bool clientStarted, Result<>& status, std::string_view sample)
+	void SandboxApp::shutdown(bool clientStarted, Status& status, std::string_view sample)
 	{
 		if (_vk.device)
 		{

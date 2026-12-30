@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         bool animate{};
         float speed = 1;
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(0, 0, 0, 1);
@@ -50,7 +50,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             EX_TRY(stream->write(points.data(), sizeof(points)));
             start(false);
@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Pass<vec4> program{{"simple_pos.vert", "simple_pos.frag"}};
         std::array<uintmax_t, 2> sizes{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.2f, .3f, .3f, 1);
@@ -93,7 +93,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if constexpr (Inspect)
             {
@@ -106,7 +106,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             start(false);
             use(program);
@@ -142,7 +142,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Pass<ObjectData> program{hasMaps ? textured() : solid()};
         Texture *brick{}, *second{}, *sky{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.2f, 0, .2f, 1);
@@ -184,7 +184,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
                     program.program.wire = !program.program.wire;
         }
 
-        Result<> drawObject(const IndexedMesh& shape, float x, vec4 tint, Texture* map = nullptr)
+        Status drawObject(const IndexedMesh& shape, float x, vec4 tint, Texture* map = nullptr)
         {
             const bool rotated = Kind == SceneKind::Camera && x > 0;
             program.params.model =
@@ -196,7 +196,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return indexed(shape.count);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
             start();

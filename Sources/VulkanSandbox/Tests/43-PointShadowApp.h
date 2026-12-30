@@ -43,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _z{};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _settings.lightPosition.z = 1.8f * std::sin(_time);
             }
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto& objects = Sandbox::Scenes::PointShadowRoom();
 
@@ -118,7 +118,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPointShadow(_settings);
             return {};

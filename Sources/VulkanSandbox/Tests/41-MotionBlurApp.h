@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<ScreenParams> _screen{{"MotionBlur_screen.vert", "MotionBlur_screen.frag"}};
         Texture *_sceneColor{}, *_velocity{};
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             _historyValid = false;
             EX_ASSIGN(_sceneColor, texture(extent));
@@ -47,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createMesh());
@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += dt;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto viewProjection =
@@ -118,14 +118,14 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawMotionBlur(_settings);
             return {};
         }
 
       private:
-        Result<> createMesh()
+        Status createMesh()
         {
 
             std::vector<MotionBlur41::Vertex> vertices;

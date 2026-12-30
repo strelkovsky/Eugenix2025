@@ -44,7 +44,7 @@ struct Exposure
     }
 };
 
-static Result<> meterExposure(RasterLesson& app, Exposure& meter, Inputs& display, const Push& sky)
+static Status meterExposure(RasterLesson& app, Exposure& meter, Inputs& display, const Push& sky)
 {
     const auto& settings = meter.settings;
     if (!(settings.compensation >= -3.f && settings.compensation <= 3.f &&

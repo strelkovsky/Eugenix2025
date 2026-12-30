@@ -119,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return flags | cone;
         }
 
-        Result<> build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
+        Status build(std::span<const Assets::MeshVertex> vertices, std::span<uint32_t> indices,
                        std::span<const Part> primitives, std::span<const Part> materials, bool packGeometry,
                        std::span<const Material> coneMaterials, ConeLayout cones, bool compact, MeshletOrder order,
                        MeshletBuild mode, uint32_t maxTriangles, std::span<const uint8_t> rayLevels,

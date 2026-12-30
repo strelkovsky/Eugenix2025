@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::array<VkDeviceSize, 4> offsets{};
         Buffer* indices{};
 
-        Result<> vertices(uint32_t binding, Buffer* data, uint32_t stride, VkDeviceSize offset = 0)
+        Status vertices(uint32_t binding, Buffer* data, uint32_t stride, VkDeviceSize offset = 0)
         {
             if (binding >= streams.size())
                 return fail(ErrorKind::InvalidState, "Invalid vertex binding");
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
         virtual void update(float dt) {}
 
         // After camera playback and resize, while ImGui still accepts overlays.
-        virtual Result<> prepareView() { return {}; }
+        virtual Status prepareView() { return {}; }
 
         void moveCamera(Camera& camera, float dt)
         {
@@ -84,7 +84,7 @@ namespace Eugenix::Vulkan::Tutorial
         Eugenix::Scene::Camera* _lessonCamera{};
         bool _cameraCut{};
 
-        Result<> controls() final
+        Status controls() final
         {
             auto& io = ImGui::GetIO();
             std::fill_n(keys, GLFW_KEY_LAST + 1, false);
@@ -145,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial
             return Math::OrthoNO(l, r, b, t, n, f);
         }
 
-        Result<> uploadGeometry(const Geometry::MeshData& data, Geometry::VertexFormat format, Mesh& mesh,
+        Status uploadGeometry(const Geometry::MeshData& data, Geometry::VertexFormat format, Mesh& mesh,
                                 uint32_t& indexCount)
         {
             if (data.vertices.empty() || data.indices.empty())
@@ -153,7 +153,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_ASSIGN(mesh.indices, upload(data.indices));
             indexCount = static_cast<uint32_t>(data.indices.size());
-            return Geometry::WithVertices(data, format, [&](const auto& stream, auto layout) -> Result<>
+            return Geometry::WithVertices(data, format, [&](const auto& stream, auto layout) -> Status
             {
                 Buffer* vertices{};
                 EX_ASSIGN(vertices, upload(stream));
@@ -165,7 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
             });
         }
 
-        Result<> uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
+        Status uploadGeometry(const Geometry::Result& data, Geometry::VertexFormat format, Mesh& mesh,
                                 uint32_t& indexCount)
         {
             if (!data)
@@ -211,18 +211,18 @@ namespace Eugenix::Vulkan::Tutorial
             const char* shader;
             T params{};
         };
-        template <class T> Result<> run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
+        template <class T> Status run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
         {
             EX_ASSIGN(bindings.constants, writeUniforms(&kernel.params, sizeof(T)));
             EX_TRY(dispatch(kernel.shader, bindings, {}, x, y, z));
             return {};
         }
-        Result<> bindDraw()
+        Status bindDraw()
         {
             return bindDraw(*active, bindings);
         }
 
-        Result<> bindDraw(Program pipeline, Inputs& inputs)
+        Status bindDraw(Program pipeline, Inputs& inputs)
         {
             EX_ASSIGN(inputs.constants, writeUniforms(parameters, parameterSize));
             pipeline.clockwise = true;
@@ -248,14 +248,14 @@ namespace Eugenix::Vulkan::Tutorial
             }
             return {};
         }
-        Result<> vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
+        Status vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
         {
             EX_TRY(bindDraw());
             issueDraw(cmd, n, instances, first, 0);
             _stats.draw(n, instances, active->inputTopology());
             return {};
         }
-        Result<> drawTintedScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        Status drawTintedScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
         {
             for (const auto& object : objects)
             {
@@ -268,7 +268,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawQueue(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
+        Status drawQueue(auto& pass, Render::RenderQueue& queue, uint32_t indexCount)
         {
             using namespace Sandbox::Scenes;
             using Params = decltype(pass.params);
@@ -326,7 +326,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawHDRScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
+        Status drawHDRScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
         {
             for (const auto& object : objects)
             {
@@ -338,7 +338,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
+        Status indexed(uint32_t n, uint32_t instances = 1, uint32_t first = 0, int base = 0)
         {
             EX_TRY(bindDraw());
             drawIndexedBound(n, instances, first, base);
@@ -352,7 +352,7 @@ namespace Eugenix::Vulkan::Tutorial
             issueIndexed(cmd, n, instances, first, base, firstInstance);
             _stats.draw(n, instances, active->inputTopology());
         }
-        Result<> present() override
+        Status present() override
         {
             Push pushData;
             pushData.mode.x = encodedOutput;

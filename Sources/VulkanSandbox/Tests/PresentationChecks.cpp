@@ -27,7 +27,7 @@ namespace
     {
         explicit Probe(const Swapchain& target) : chain(target) {}
 
-        Result<> attachPresentation(bool formatChanged) override
+        Status attachPresentation(bool formatChanged) override
         {
             valid &= !active && chain.NativeHandle() && chain.ImageCount() &&
                      chain.ImageViews().size() == chain.ImageCount() && chain.Extent().width && chain.Extent().height;

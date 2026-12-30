@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"ParallaxMapping.vert", "ParallaxMapping.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateQuad(4, 4), Geometry::VertexFormat::TangentSpace,
@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -91,7 +91,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawParallaxMapping(_settings);
             return {};

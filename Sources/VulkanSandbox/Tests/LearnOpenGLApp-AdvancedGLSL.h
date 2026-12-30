@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramBParams> _programB{{"AdvancedGLSL_programB.vert", "AdvancedGLSL_programB.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createGeometry());
@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.04f, 0.06f, 0.09f, 1.0f);
@@ -75,14 +75,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawAdvancedGLSL(_settings);
             return {};
         }
 
       private:
-        Result<> createGeometry()
+        Status createGeometry()
         {
 
             const std::array<glm::vec3, 6> vertices = {{{-0.75f, -0.65f, 0.0f},
@@ -99,14 +99,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createCameraBuffer()
+        Status createCameraBuffer()
         {
 
             EX_ASSIGN(_cameraBuffer, frameStorage(sizeof(LearnAdvancedGLSLData::CameraMatrices)));
             return {};
         }
 
-        Result<> drawPanel(auto& program, const glm::vec3& position, bool backFace)
+        Status drawPanel(auto& program, const glm::vec3& position, bool backFace)
         {
             auto model = glm::translate(glm::mat4(1.0f), position);
             const float rotation = _angle + (backFace ? glm::pi<float>() : 0.0f);

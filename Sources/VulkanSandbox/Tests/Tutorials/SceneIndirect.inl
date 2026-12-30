@@ -1,5 +1,5 @@
 // The descriptor array is immutable for the lifetime of the uploaded scene.
-Result<> prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysicalDeviceLimits& limits)
+Status prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysicalDeviceLimits& limits)
 {
     struct alignas(16) Material
     {
@@ -144,7 +144,7 @@ void buildBatches(InstancedScene& scene)
 }
 
 // Hi-Z rejects against the farthest surface. SSR walks the nearest depth of the final camera pass.
-static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool reflections)
+static Status allocatePyramid(RasterLesson& app, Texture*& pyramid, bool reflections)
 {
     const auto size = app.color->extent;
     const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
@@ -157,7 +157,7 @@ static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool refle
     return {};
 }
 
-static Result<> buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* pyramid, bool reflections)
+static Status buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* pyramid, bool reflections)
 {
     app.sample(depth);
     pyramid->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
@@ -176,7 +176,7 @@ static Result<> buildDepthPyramid(RasterLesson& app, Texture* depth, Texture* py
 }
 
 // Camera-only depth. The material table and alpha test are identical to the shadow pass.
-Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rasterVP, vec3 eye,
+Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rasterVP, vec3 eye,
                         const DynamicUniformSlice& constants)
 {
     auto& gpu = scene.gpu;
@@ -220,7 +220,7 @@ Result<> filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& ra
     return app.dispatch("BistroGltfOcclusion.comp", filter, {}, count);
 }
 
-Result<> compactCommands(RasterLesson& app, const auto& gpu, const Push& pass, uint32_t views)
+Status compactCommands(RasterLesson& app, const auto& gpu, const Push& pass, uint32_t views)
 {
     using Access = PassInspector::Access;
     const Inputs compact{.vertices = gpu.commands, .instances = gpu.compacted, .extra = gpu.counts,
@@ -230,7 +230,7 @@ Result<> compactCommands(RasterLesson& app, const auto& gpu, const Push& pass, u
     return app.dispatch("BistroGltfCompact.comp", compact, pass, 1, views);
 }
 
-Result<> cullLate(RasterLesson& app, InstancedScene& scene)
+Status cullLate(RasterLesson& app, InstancedScene& scene)
 {
     using Access = PassInspector::Access;
     auto& gpu = scene.gpu;
@@ -347,7 +347,7 @@ struct alignas(16) Cull
 static_assert(sizeof(Cull) == 640 && offsetof(Cull, limits) == 496);
 
 template<class Root>
-Result<> scatterGrass(RasterLesson& app, InstancedScene& scene, Buffer* sourceTransforms,
+Status scatterGrass(RasterLesson& app, InstancedScene& scene, Buffer* sourceTransforms,
                       uint32_t sourceBase, Root rootFor)
 {
     using Access = PassInspector::Access;
@@ -386,7 +386,7 @@ Result<> scatterGrass(RasterLesson& app, InstancedScene& scene, Buffer* sourceTr
     return {};
 }
 
-Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const mat4& rasterVP)
+Status cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view, const mat4& rasterVP)
 {
     using Batch = InstancedScene::Batch;
     using Transform = InstancedScene::Transform;
@@ -505,7 +505,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.showGroundLod), int(state.split)}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
     const auto& grass = scene.grass;
-    const auto selectLevels = [&](uint32_t first, uint32_t size) -> Result<>
+    const auto selectLevels = [&](uint32_t first, uint32_t size) -> Status
     {
         const Inputs lod{.vertices = sourceTransforms, .instances = gpu.groups, .extra = gpu.lodHistory,
                          .constants = gpu.constants,
@@ -721,7 +721,7 @@ Result<> cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView
     return {};
 }
 
-Result<> drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap,
+Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap,
                       SceneDrawStats& stats, ScenePass stage, uint32_t tile)
 {
     const bool depthOnly = isShadow(stage);

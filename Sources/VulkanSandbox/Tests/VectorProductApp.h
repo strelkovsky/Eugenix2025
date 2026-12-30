@@ -97,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
             _plain.preview = _nv.preview = {};
         }
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             if (!_mode.empty() && _mode != L"auto" && _mode != L"compute" && _mode != L"portable")
                 return fail(ErrorKind::Initialization, "EUGENIX_VK_VECTOR must be auto, compute or portable");
@@ -127,7 +127,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> verify(Kernel& kernel, const char* label)
+        Status verify(Kernel& kernel, const char* label)
         {
             std::span<uint32_t> data;
             EX_ASSIGN(data, kernel.readback->mapped<uint32_t>());
@@ -157,7 +157,7 @@ namespace Eugenix::Vulkan::Tutorial
             list.add("Cooperative products", _nv.output);
         }
 
-        Result<> runKernel(Kernel& kernel, const char* name)
+        Status runKernel(Kernel& kernel, const char* name)
         {
             markPass(cmd, name);
             using Access = PassInspector::Access;
@@ -167,7 +167,7 @@ namespace Eugenix::Vulkan::Tutorial
             return gpuCheckpoint(cmd);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             // The readback slot's fence has signaled. Read back once, outside the measured intervals.
             if (!_verified && _recorded && _frameIndex == _readbackSlot)
@@ -278,7 +278,7 @@ namespace Eugenix::Vulkan::Tutorial
             ImGui::Text("%.2f us", time);
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             const auto display = ImGui::GetIO().DisplaySize;
             ImGui::SetNextWindowPos({display.x * .5f, display.y * .5f}, ImGuiCond_Always, {.5f, .5f});

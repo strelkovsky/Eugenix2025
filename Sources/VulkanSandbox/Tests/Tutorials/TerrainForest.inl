@@ -58,7 +58,7 @@ void prepareForest(uint32_t limit)
     }
 }
 
-Result<> updateForest(Terrain& terrain, InstancedScene& scene)
+Status updateForest(Terrain& terrain, InstancedScene& scene)
 {
     const auto& species = terrain.grove->trees;
     const auto& box = scene.ranges[species.mesh].bounds;

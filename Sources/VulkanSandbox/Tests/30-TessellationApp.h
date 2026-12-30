@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Tessellation.vert", "Tessellation.frag", "", "Tessellation"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             int patchVertices = 0, maxLevel = 0;
@@ -69,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             start();
@@ -104,14 +104,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawTessellation(_settings, _maxTessLevel);
             return {};
         }
 
       private:
-        Result<> createTerrain()
+        Status createTerrain()
         {
 
             using TessellationTutorial::Vertex;

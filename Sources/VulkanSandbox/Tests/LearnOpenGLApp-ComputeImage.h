@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<ComputeParams> _compute{"ComputeImage_compute.comp"};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_ASSIGN(_texture, texture({imageWidth, imageHeight}));
@@ -38,7 +38,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += std::min(deltaTime, 0.1f);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawComputeImage(_settings, imageWidth, imageHeight);
             return {};

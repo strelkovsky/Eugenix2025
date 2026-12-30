@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan
         Texture& operator=(const Texture&) = delete;
         ~Texture();
 
-        Result<> init(const VulkanDeviceInfo& vk, VkExtent2D size, VkFormat format, uint32_t layers = 1,
+        Status init(const VulkanDeviceInfo& vk, VkExtent2D size, VkFormat format, uint32_t layers = 1,
                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
                       BarrierMode mode = BarrierMode::Synchronization2, VkImageUsageFlags extraUsage = 0,
                       std::source_location origin = std::source_location::current())
@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan
                               origin, vk.enabled.apiVersion >= VK_API_VERSION_1_1);
         }
 
-        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+        Status init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
                       VkFormat format, uint32_t layers = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
                       uint32_t levels = 1, BarrierMode mode = BarrierMode::Synchronization2,
                       VkImageUsageFlags extraUsage = 0, std::source_location origin = std::source_location::current())
@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan
         static constexpr auto volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
-        Result<> initVolume(const VulkanDeviceInfo& vk, VkExtent3D size, VkFormat format = hdr,
+        Status initVolume(const VulkanDeviceInfo& vk, VkExtent3D size, VkFormat format = hdr,
                             BarrierMode mode = BarrierMode::Synchronization2,
                             std::source_location origin = std::source_location::current());
 
@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan
         VkDeviceSize allocationBytes() const { return _storage.allocation().size(); }
         VkDeviceSize bindingBytes() const { return _storage.requirements().memory.size; }
 
-        Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView,
+        Status attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView,
                                       BarrierMode mode = BarrierMode::Synchronization2)
         {
             if (!borrowedView)
@@ -193,7 +193,7 @@ namespace Eugenix::Vulkan
             unsigned _count{};
         };
 
-        Result<> upload(VkCommandBuffer cmd, const Buffer& source)
+        Status upload(VkCommandBuffer cmd, const Buffer& source)
         {
             if (isBC5OrBC7(format))
             {
@@ -328,14 +328,14 @@ namespace Eugenix::Vulkan
         BarrierMode mode = BarrierMode::Synchronization2;
         uint32_t depthSlices = 1;
 
-        Result<> initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+        Status initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
                             VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels,
                             BarrierMode mode, VkImageUsageFlags extraUsage, std::source_location origin, bool extended);
-        Result<> createImage(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+        Status createImage(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                              const VkImageCreateInfo& ci, BarrierMode mode, std::source_location origin, bool extended);
-        Result<> prepare(VkDevice device, const VkImageCreateInfo& ci, BarrierMode mode, bool extended);
-        Result<> bindImage(const DeviceAllocation& allocation, VkDeviceSize offset = 0);
-        Result<> createViews(bool storageMips = false);
+        Status prepare(VkDevice device, const VkImageCreateInfo& ci, BarrierMode mode, bool extended);
+        Status bindImage(const DeviceAllocation& allocation, VkDeviceSize offset = 0);
+        Status createViews(bool storageMips = false);
         void destroyViews();
 
         // The original samples do not request the synchronization2 device feature.

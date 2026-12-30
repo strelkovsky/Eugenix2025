@@ -26,7 +26,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"GammaCorrection.vert", "GammaCorrection.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -77,14 +77,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawGammaCorrection(_settings);
             return {};
         }
 
       private:
-        Result<> createTextures()
+        Status createTextures()
         {
             const auto floor = Sandbox::Patterns::GammaFloor();
             EX_ASSIGN(_srgbTexture, pixels(floor, VK_FORMAT_R8G8B8A8_SRGB, true));

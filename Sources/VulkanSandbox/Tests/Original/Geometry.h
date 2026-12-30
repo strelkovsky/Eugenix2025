@@ -47,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Mesh mesh;
         uint32_t count{};
 
-        Result<> init(Result<Buffer*> vertexData, Result<Buffer*> indexData, bool textured = false)
+        Status init(Result<Buffer*> vertexData, Result<Buffer*> indexData, bool textured = false)
         {
             if (!vertexData)
                 return std::unexpected(vertexData.error());
@@ -94,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         explicit FlyCamera(vec3 eye = {}, float pitch = 0) : camera(eye, {0, 1, 0}, -90, pitch, 2, .1f) {}
 
-        Result<> apply(Inputs& inputs, Scene& scene, VkExtent2D extent)
+        Status apply(Inputs& inputs, Scene& scene, VkExtent2D extent)
         {
             CameraData matrices{
                 camera.CalculateViewMatrix(),

@@ -70,7 +70,7 @@ bool measureResolution() const
     return sceneView() && !focusView() && !blurView() && !(_bloom.settings.enabled && _bloom.settings.preview);
 }
 
-Result<> selectResolution()
+Status selectResolution()
 {
     const int next = canScale() ? _drs.level : 0;
     if (_activeLevel != next)

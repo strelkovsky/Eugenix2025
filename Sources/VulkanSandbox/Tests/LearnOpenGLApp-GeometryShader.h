@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                   "GeometryShader_normalProgram.geom"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             using namespace LearnGeometryShaderData;
@@ -74,7 +74,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -131,14 +131,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawGeometryShader(_settings);
             return {};
         }
 
       private:
-        Result<> createPoints()
+        Status createPoints()
         {
 
             using LearnGeometryShaderData::PointVertex;
@@ -155,7 +155,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createMesh()
+        Status createMesh()
         {
 
             using LearnGeometryShaderData::MeshVertex;

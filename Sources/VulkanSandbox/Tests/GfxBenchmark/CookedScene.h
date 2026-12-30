@@ -10,7 +10,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         float budget = .003f;
         bool adaptive{};
 
-        Result<> configure()
+        Status configure()
         {
             const auto mode = environment("EUGENIX_BISTRO_RT_LOD");
             if (!mode.empty() && mode != "auto" && mode != "off")
@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             }
         }
 
-        Result<> quantize()
+        Status quantize()
         {
             if (!model.grid)
             {
@@ -141,7 +141,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> fitSpheres(std::span<Part> parts)
+        Status fitSpheres(std::span<Part> parts)
         {
             // Use each referenced LOD0 vertex once, regardless of triangle valence.
             // Filtered meshes can retain unused vertices when fetch optimization is off.
@@ -169,7 +169,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> cook(const fs::path& directory, const CookOptions& options)
+        Status cook(const fs::path& directory, const CookOptions& options)
         {
             model.optimization = options.optimization;
             model.filter = options.filter;

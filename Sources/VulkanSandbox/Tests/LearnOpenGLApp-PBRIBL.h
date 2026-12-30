@@ -48,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
             list.add("BRDF lookup", _brdf);
         }
 
-        Result<> precomputeEnvironment()
+        Status precomputeEnvironment()
         {
             _diffuse->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
             bindings.output = _diffuse;
@@ -83,7 +83,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _ready = false;
         }
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Sandbox::Scenes::PBRSphereMesh().data, Geometry::VertexFormat::PositionNormal,
@@ -104,7 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -145,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPBRIBL(_settings);
             return {};

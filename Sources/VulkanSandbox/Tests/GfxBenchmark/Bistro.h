@@ -112,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     // Keep Assimp's depth-first draw order within each material, including repeated node references.
     using MaterialMeshes = std::vector<std::vector<const aiMesh*>>;
 
-    inline Result<> collectMeshes(const aiScene& scene, const aiNode& node, MaterialMeshes& groups)
+    inline Status collectMeshes(const aiScene& scene, const aiNode& node, MaterialMeshes& groups)
     {
         for (unsigned i = 0; i < node.mNumMeshes; ++i)
         {
@@ -128,7 +128,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes,
+    inline Status appendGroup(Model& model, uint32_t material, const std::vector<const aiMesh*>& meshes,
                                 Geometry::LodErrorMode lodError)
     {
         const auto primitiveStart = uint32_t(model.primitives.size());
@@ -216,7 +216,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
     // Keep LOD0 contiguous for shadows, the reflection probe and the reference run.
     // Pack the other levels in primitive order so adjacent draws can still merge.
-    inline Result<> packLods(Model& model)
+    inline Status packLods(Model& model)
     {
         size_t total = model.indices.size();
         for (const auto& indices : model.lodIndices)
@@ -238,7 +238,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         return {};
     }
 
-    inline Result<> read(const fs::path& directory, Model& model, bool packVertices,
+    inline Status read(const fs::path& directory, Model& model, bool packVertices,
                          Geometry::LodErrorMode lodError)
     {
         Assimp::Importer importer;
@@ -449,7 +449,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     };
 
     // Decode small batches on workers. Vulkan resource creation stays on the render thread.
-    inline Result<> loadMaps(std::span<const Map> maps, const TextureCache& cache, auto upload)
+    inline Status loadMaps(std::span<const Map> maps, const TextureCache& cache, auto upload)
     {
         constexpr size_t batch = 12;
         while (!maps.empty())

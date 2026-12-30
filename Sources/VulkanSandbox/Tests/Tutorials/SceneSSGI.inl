@@ -1,5 +1,5 @@
 // Included by SceneRenderer. Share the opaque depth, normals and motion when available.
-static Result<> prepareSSGI(RasterLesson& app, GlobalIllumination& gi, bool temporalHiZ,
+static Status prepareSSGI(RasterLesson& app, GlobalIllumination& gi, bool temporalHiZ,
                             bool sharedSurface, float focalPixels)
 {
     if (!(gi.radius > 0.f && std::isfinite(gi.radius) && focalPixels > 0.f && std::isfinite(focalPixels) &&
@@ -23,7 +23,7 @@ static Result<> prepareSSGI(RasterLesson& app, GlobalIllumination& gi, bool temp
     return {};
 }
 
-static Result<> resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* depth, Texture* normals,
+static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* depth, Texture* normals,
                             Texture* motion, float focalPixels, Params p)
 {
     auto& t = gi.targets;

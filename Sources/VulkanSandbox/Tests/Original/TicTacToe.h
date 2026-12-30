@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Board game;
         bool editor{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(109 / 255.f, 225 / 255.f, 210 / 255.f, 1);
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         static constexpr float distanceToBoard = 4.f, fov = 60.f;
 
-        Result<> drawPiece(const IndexedMesh& shape, vec2 position, vec3 rgb)
+        Status drawPiece(const IndexedMesh& shape, vec2 position, vec3 rgb)
         {
             program.params.model = translate(mat4(1), vec3(position, 0));
             program.params.albedo = vec4(rgb / 255.f, 1);
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return indexed(shape.count);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             CameraData data{translate(mat4(1), vec3(0, 0, -distanceToBoard)),
                             glm::perspectiveRH(radians(fov), float(width()) / height(), .1f, 100.f)};

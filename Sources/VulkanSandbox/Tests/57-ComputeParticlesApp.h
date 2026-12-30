@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<ComputeProgramParams> _computeProgram{"ComputeParticles_computeProgram.comp"};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_ASSIGN(_positions, storage(maxParticles * sizeof(glm::vec4), nullptr));
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             _clock.Accumulate(deltaTime, _settings.paused);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             bindings.vertices = _positions;
@@ -120,7 +120,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (Sandbox::UI::DrawComputeParticles(_settings, maxParticles))
             {
@@ -131,7 +131,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> resetParticles()
+        Status resetParticles()
         {
             const auto [positions, velocities] = Sandbox::Simulation::Particles::MakeParticles();
             EX_TRY(_positions->write(positions.data(), positions.size() * sizeof(positions[0])));

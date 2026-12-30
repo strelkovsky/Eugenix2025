@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan
 		}
 
 	protected:
-		Result<> prepareSample() override
+		Status prepareSample() override
 		{
 			EX_TRY(createPipelineLayout());
 			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::triangleVertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			Texture target;
 			EX_TRY(target.attachSwapchainImage(_swapchain.Images()[imageIndex],
@@ -105,13 +105,13 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createPipelineLayout()
+		Status createPipelineLayout()
 		{
 			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator));
 			return {};
 		}
 
-		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
+		Status createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
 			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.vert", directory)));

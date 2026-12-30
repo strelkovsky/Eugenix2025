@@ -35,7 +35,7 @@ namespace Eugenix::Vulkan
 		{
 		}
 	protected:
-		Result<> prepareSample() override
+		Status prepareSample() override
 		{
 			EX_TRY(createDescriptorSetLayout());
 			EX_TRY(createPipelineLayout());
@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		Result<> updateFrame(uint32_t frameIndex) override
+		Status updateFrame(uint32_t frameIndex) override
 		{
 			const float time = animationTime();
 
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
 			VkRenderPassBeginInfo renderPassInfo{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
@@ -121,13 +121,13 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createPipelineLayout()
+		Status createPipelineLayout()
 		{
 			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _descriptorSetLayout }));
 			return {};
 		}
 
-		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
+		Status createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
 			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("UBO/main_ubo_textured.vert", directory)));
@@ -151,7 +151,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createDescriptorSetLayout()
+		Status createDescriptorSetLayout()
 		{
 			std::vector<VkDescriptorSetLayoutBinding> vkBindings
 			{
@@ -170,7 +170,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createUniformBuffers()
+		Status createUniformBuffers()
 		{
 			for (size_t i = 0; i < frameCount(); ++i)
 			{
@@ -180,7 +180,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createTextureImage()
+		Status createTextureImage()
 		{
 			ImageData image;
 			EX_ASSIGN(image, loadRgba("Textures/wood.jpg"));
@@ -190,7 +190,7 @@ namespace Eugenix::Vulkan
 			return queueUpload(&*_texture, image.pixels.get(), image.size());
 		}
 
-		Result<> createTextureSampler()
+		Status createTextureSampler()
 		{
 			EX_ASSIGN(_textureSampler, CreateSampler(
 				_vk.device,
@@ -204,7 +204,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createDescriptorPool()
+		Status createDescriptorPool()
 		{
 			std::vector<VkDescriptorPoolSize> poolSizes
 			{
@@ -224,7 +224,7 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createDescriptorSets()
+		Status createDescriptorSets()
 		{
 			std::vector<VkDescriptorSetLayout> layouts(frameCount(), _descriptorSetLayout);
 			VkDescriptorSetAllocateInfo allocInfo{};

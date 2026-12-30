@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial
         uint32_t _nextGlyph{};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_ASSIGN(_vertices, frameStorage(maxGlyphs * 6 * sizeof(glm::vec4)));
@@ -48,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -72,14 +72,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawTextRendering(_settings);
             return {};
         }
 
       private:
-        Result<> loadGlyphs()
+        Status loadGlyphs()
         {
             const std::string font = TUTORIAL_FONT;
             FT_Library library{};
@@ -121,7 +121,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawText(std::string_view text, float x, float baseline, float scale, const glm::vec3& color)
+        Status drawText(std::string_view text, float x, float baseline, float scale, const glm::vec3& color)
         {
             _program.params.textColor = color;
             for (unsigned char c : text)

@@ -14,11 +14,11 @@ namespace Eugenix::Vulkan
         Image& operator=(const Image&) = delete;
         ~Image() { reset(); }
 
-        Result<> create(VkDevice device, const VkImageCreateInfo& info, bool extended);
-        Result<> borrow(VkImage image);
-        Result<> allocate(const VkPhysicalDeviceMemoryProperties& properties,
+        Status create(VkDevice device, const VkImageCreateInfo& info, bool extended);
+        Status borrow(VkImage image);
+        Status allocate(const VkPhysicalDeviceMemoryProperties& properties,
                           const VkMemoryRequirements& requirements, Memory::Resource resource);
-        Result<> bind(const DeviceAllocation& allocation, VkDeviceSize offset = 0);
+        Status bind(const DeviceAllocation& allocation, VkDeviceSize offset = 0);
         void reset();
 
         VkImage handle() const { return _image; }

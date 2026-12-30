@@ -11,7 +11,7 @@ struct CaptureList
     Buffer* stream{};
 };
 
-Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, CaptureList& list,
+Status prepareCaptureList(RasterLesson& app, const InstancedScene& scene, CaptureList& list,
                             Buffer*& stream, bool staticOnly, const Params* reflected = nullptr)
 {
     auto& batches = list.batches;
@@ -75,7 +75,7 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
     return {};
 }
 
-Result<> drawCaptureList(RasterLesson& app, const InstancedScene& scene, const CaptureList& list,
+Status drawCaptureList(RasterLesson& app, const InstancedScene& scene, const CaptureList& list,
                          const Params& p, bool depthOnly, Texture* sunDepth, uint32_t* drawCount = nullptr)
 {
     const auto& batches = list.batches;
@@ -109,7 +109,7 @@ static vec4 localShadowParams(const InstancedScene& scene)
 // Rows follow the compacted light array. A spot occupies column zero, a
 // point occupies six columns in Math::Cubemap::Faces order. The viewport
 // has positive height, matching the UV axes in BistroLocalShadows.glsl.
-Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const CaptureList* probe = nullptr)
+Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const CaptureList* probe = nullptr)
 {
     const bool lamps = scene.localShadowWeight() > 0.f;
     const bool shelter = weather.active();
@@ -161,7 +161,7 @@ Result<> updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Capt
     app.select(scene.mesh);
     app.bindings = {.instances = list.stream};
     app.begin({}, cache.atlas);
-    Result<> result{};
+    Status result{};
     if (shelter)
     {
         const VkRect2D rect{{0, int32_t(rows)}, {shelterTile, shelterTile}};

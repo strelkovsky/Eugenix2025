@@ -11,7 +11,7 @@
 namespace Eugenix::Vulkan::Visual
 {
     // Compare the displayed 8-bit RGB values. Swapchain alpha carries no scene information.
-    inline Result<> compare(const std::filesystem::path& reference, const std::filesystem::path& current,
+    inline Status compare(const std::filesystem::path& reference, const std::filesystem::path& current,
                             const std::filesystem::path& difference, unsigned tolerance)
     {
         ImageData a, b;

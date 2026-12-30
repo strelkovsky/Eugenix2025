@@ -26,14 +26,14 @@ namespace Eugenix::Vulkan::Capture
 {
     using Microsoft::WRL::ComPtr;
 
-    static Result<> check(HRESULT hr, const char* operation)
+    static Status check(HRESULT hr, const char* operation)
     {
         if (FAILED(hr))
             return fail(ErrorKind::Asset, std::format("Capture {} failed (HRESULT 0x{:08X})", operation, DWORD(hr)));
         return {};
     }
 
-    static Result<> directory(const std::filesystem::path& path)
+    static Status directory(const std::filesystem::path& path)
     {
         std::error_code ec;
         std::filesystem::create_directories(path.parent_path(), ec);
@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan::Capture
         return {};
     }
 
-    static Result<> screenshot(Job& job)
+    static Status screenshot(Job& job)
     {
         EX_TRY(directory(job.screenshot));
         ComPtr<IWICImagingFactory> factory;
@@ -79,7 +79,7 @@ namespace Eugenix::Vulkan::Capture
         unsigned _width{}, _height{}, _frames{};
         bool _started{};
 
-        Result<> open(const Job& job)
+        Status open(const Job& job)
         {
             if (!_started)
             {
@@ -106,7 +106,7 @@ namespace Eugenix::Vulkan::Capture
             // H.264 requires even dimensions. Duplicate the last column/row for odd window sizes.
             _width = (job.width + 1) & ~1u;
             _height = (job.height + 1) & ~1u;
-            auto mediaType = [&](IMFMediaType* type, const GUID& subtype) -> Result<>
+            auto mediaType = [&](IMFMediaType* type, const GUID& subtype) -> Status
             {
                 EX_TRY(check(type->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Video), "video type"));
                 EX_TRY(check(type->SetGUID(MF_MT_SUBTYPE, subtype), "video subtype"));
@@ -139,7 +139,7 @@ namespace Eugenix::Vulkan::Capture
                 MFShutdown();
         }
 
-        Result<> finish()
+        Status finish()
         {
             if (!_writer)
                 return {};
@@ -150,7 +150,7 @@ namespace Eugenix::Vulkan::Capture
             return {};
         }
 
-        Result<> append(const Job& job)
+        Status append(const Job& job)
         {
             if (_writer && job.video != _path)
                 EX_TRY(finish());
@@ -190,7 +190,7 @@ namespace Eugenix::Vulkan::Capture
         (void)finish();
     }
 
-    Result<> Writer::push(Job job)
+    Status Writer::push(Job job)
     {
         std::unique_lock lock(_mutex);
         if (!_worker)
@@ -208,7 +208,7 @@ namespace Eugenix::Vulkan::Capture
         return {};
     }
 
-    Result<> Writer::finish()
+    Status Writer::finish()
     {
         if (!_worker)
             return {};
@@ -222,7 +222,7 @@ namespace Eugenix::Vulkan::Capture
         _worker = nullptr;
         _stop = false;
         _jobs.clear();
-        return std::exchange(_result, Result<>{});
+        return std::exchange(_result, Status{});
     }
 
     unsigned __stdcall Writer::run(void* context)
@@ -234,7 +234,7 @@ namespace Eugenix::Vulkan::Capture
     void Writer::encode()
     {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-        auto process = [&]() -> Result<>
+        auto process = [&]() -> Status
         {
             EX_TRY(check(com, "COM initialization"));
             Movie movie;

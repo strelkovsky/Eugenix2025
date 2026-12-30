@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         VkDeviceSize bottomSize{}, scratchSize{}, scratchAlignment{};
         uint32_t count{}, vertexCount{};
 
-        Result<> init(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       const ClusterGeometry& data, std::span<const uint8_t> opaque,
                       VkBuildAccelerationStructureFlagsKHR flags, Buffer& clas, Buffer& positions)
         {
@@ -173,7 +173,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> bindBottom(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
+        Status bindBottom(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
                             VkDeviceAddress target)
         {
             if (target % bottomAlignment)
@@ -201,7 +201,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         // The build fence makes the per-cluster sizes available on the host. A move
         // needs only their aligned sum, not the conservative initial build bound.
-        Result<> prepareMove(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
+        Status prepareMove(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
                              VkDeviceSize original)
         {
             const VkDeviceSize mask = clusterAlignment - 1;

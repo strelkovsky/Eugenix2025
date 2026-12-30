@@ -378,7 +378,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         double elapsedMs{};
         uint64_t bytes{};
 
-        Result<> prepare(const fs::path& directory, const CookOptions& options, CookedScene& scene)
+        Status prepare(const fs::path& directory, const CookOptions& options, CookedScene& scene)
         {
             using namespace std::chrono;
             const auto mode = environment("EUGENIX_BISTRO_GEOMETRY_CACHE");

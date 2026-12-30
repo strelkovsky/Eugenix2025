@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _hdrColor{};
         Texture* _brightColor{};
         std::array<Texture*, 2> _blurColor{};
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             EX_ASSIGN(_hdrColor, texture(extent));
             _bloomWidth = (width() + 1) / 2;
@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -71,7 +71,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -145,7 +145,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawBloom(_settings);
             return {};

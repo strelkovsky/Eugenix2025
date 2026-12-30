@@ -23,10 +23,10 @@ namespace Eugenix::Vulkan
 		void resources(ResourceCatalog& list) override;
 
 		virtual void onUiAttached() {}
-		virtual Result<> prepareSample() { return {}; }
-		virtual Result<> createPipeline(VkPipeline&, const fs::path&) { return {}; }
-		virtual Result<> updateFrame(uint32_t frameIndex) { return {}; }
-		virtual Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
+		virtual Status prepareSample() { return {}; }
+		virtual Status createPipeline(VkPipeline&, const fs::path&) { return {}; }
+		virtual Status updateFrame(uint32_t frameIndex) { return {}; }
+		virtual Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
 		virtual void destroySample() {}
 
 		template <typename T>
@@ -52,15 +52,15 @@ namespace Eugenix::Vulkan
 		std::chrono::steady_clock::time_point _animationStart;
 		uint64_t _animationFrame{};
 
-		Result<> initializeResources() final;
-		Result<> createPresentation(bool formatChanged) final;
+		Status initializeResources() final;
+		Status createPresentation(bool formatChanged) final;
 		void releasePresentation() final;
-		Result<> recordFrame(const FrameContext& frame) final;
+		Status recordFrame(const FrameContext& frame) final;
 		void releaseResources() final;
 
-		Result<> createFormatResources();
+		Status createFormatResources();
 		void destroyFormatResources();
-		Result<> createImageResources();
+		Status createImageResources();
 		Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) final;
 	};
 } // namespace Eugenix::Vulkan

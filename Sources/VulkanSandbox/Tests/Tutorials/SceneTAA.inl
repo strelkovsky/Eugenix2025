@@ -56,7 +56,7 @@ void prepareJitter(RasterLesson& app, TemporalAA& taa, mat4& rasterVP) const
     }
 }
 
-static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, MotionStream& stream, Texture*& target)
+static Status prepareMotion(RasterLesson& app, const InstancedScene& scene, MotionStream& stream, Texture*& target)
 {
     if (!target)
         EX_ASSIGN(target, app.texture(app.color->extent));
@@ -85,7 +85,7 @@ static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, Mo
     return stream.previousTransforms->write(stream.previousWorld.data(), count * sizeof(mat4));
 }
 
-static Result<> resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, const mat4& rasterVP,
+static Status resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, const mat4& rasterVP,
                            bool exportMotion)
 {
     auto& t = taa.targets;

@@ -27,7 +27,7 @@ void applyWeather(Params& p, bool capture) const
 
 Pass<Params> streaks{{"BistroRain.vert", "BistroGltfRain.frag"}};
 
-Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* lighting,
+Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* lighting,
                      TemporalAA* taa, Texture* motion, Params p, vec2 matter, bool splash)
 {
     const auto size = app.result->extent;
@@ -80,7 +80,7 @@ Result<> drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture*
                     writes | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
     }
     app.begin({app.result}, taa ? nullptr : depth, true);
-    Result<> drawn{};
+    Status drawn{};
     if (taa && matter.x > 0.f)
         drawn = drawWaterParticles(app, grains, matter, size, taa->targets.jitter);
     if (drawn && splash)

@@ -109,7 +109,7 @@ namespace Eugenix::Vulkan::Tutorial
         Eugenix::Scene::Camera camera{{0, 0, 4}};
         Eugenix::Scene::FirstPersonController controller{.speed = 2.5f, .pitchLimit = glm::degrees(1.55f)};
 
-        Result<> updateLights()
+        Status updateLights()
         {
             auto span = lightBuffer->mapped<vec4>();
             if (!span)
@@ -138,7 +138,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> prepareScene()
+        Status prepareScene()
         {
             background = {{.1f, .1f, .1f, 1}};
             EX_ASSIGN(cube, mesh(box()));
@@ -197,7 +197,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawSuit(const mat4& model, const Program& p)
+        Status drawSuit(const mat4& model, const Program& p)
         {
             for (auto [shape, texture, highlight] : suit)
                 EX_TRY(object(shape, model, vec4(1), 0, p,
@@ -205,7 +205,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawScene(Program p = {})
+        Status drawScene(Program p = {})
         {
             EX_TRY(updateLights());
             p.wire = wireframe;

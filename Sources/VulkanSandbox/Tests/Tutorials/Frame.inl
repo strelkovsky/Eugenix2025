@@ -1,8 +1,8 @@
-virtual Result<> prepare() = 0;
-virtual Result<> render() = 0;
-virtual Result<> resize() = 0;
+virtual Status prepare() = 0;
+virtual Status render() = 0;
+virtual Status resize() = 0;
 
-Result<> createPresentation(bool) final
+Status createPresentation(bool) final
 {
     extent = _swapchain.Extent();
     screen.format = _swapchain.ImageFormat();
@@ -16,7 +16,7 @@ void releasePresentation() final
     screen.detachSwapchainImage();
 }
 
-Result<> initializeResources() final
+Status initializeResources() final
 {
     extent = _swapchain.Extent();
     screen.format = _swapchain.ImageFormat();
@@ -26,7 +26,7 @@ Result<> initializeResources() final
     return prepare();
 }
 
-Result<> recordFrame(const FrameContext& frame) final
+Status recordFrame(const FrameContext& frame) final
 {
     cmd = frame.commands;
     firstDispatch = true;

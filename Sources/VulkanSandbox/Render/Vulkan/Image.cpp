@@ -2,7 +2,7 @@
 
 namespace Eugenix::Vulkan
 {
-    Result<> Image::create(VkDevice device, const VkImageCreateInfo& info, bool extended)
+    Status Image::create(VkDevice device, const VkImageCreateInfo& info, bool extended)
     {
         if (_image || !device || !info.extent.width || !info.extent.height || !info.extent.depth ||
             !info.arrayLayers || !info.mipLevels || info.format == VK_FORMAT_UNDEFINED)
@@ -16,7 +16,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> Image::borrow(VkImage image)
+    Status Image::borrow(VkImage image)
     {
         if (_device || !image)
             return fail(ErrorKind::InvalidState, "Invalid borrowed image");
@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> Image::allocate(const VkPhysicalDeviceMemoryProperties& properties,
+    Status Image::allocate(const VkPhysicalDeviceMemoryProperties& properties,
                              const VkMemoryRequirements& requirements, Memory::Resource resource)
     {
         if (!_device || _bound)
@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> Image::bind(const DeviceAllocation& allocation, VkDeviceSize offset)
+    Status Image::bind(const DeviceAllocation& allocation, VkDeviceSize offset)
     {
         if (!_device || _bound || !allocation.fits(_device, _requirements.memory, offset))
             return fail(ErrorKind::InvalidState, "Invalid image memory binding");

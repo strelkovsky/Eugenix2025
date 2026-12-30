@@ -113,7 +113,7 @@ namespace Eugenix::Vulkan
 		return fail(ErrorKind::Initialization, "EUGENIX_VK_DEVICE_FAULT must be off, on or checkpoints");
 	}
 
-	Result<> VulkanDeviceContext::initialize(const Window& window, const VulkanConfig& request,
+	Status VulkanDeviceContext::initialize(const Window& window, const VulkanConfig& request,
 		DeviceDiagnostics diagnostics, VkAllocationCallbacks* allocator)
 	{
 		if (_info.instance)
@@ -150,7 +150,7 @@ namespace Eugenix::Vulkan
 		return status;
 	}
 
-	bool VulkanDeviceContext::waitForShutdown(Result<>& status, std::string_view sample)
+	bool VulkanDeviceContext::waitForShutdown(Status& status, std::string_view sample)
 	{
 		if (!_info.device)
 			return false;
@@ -185,7 +185,7 @@ namespace Eugenix::Vulkan
 		_faultDirectory.clear();
 	}
 
-	Result<> VulkanDeviceContext::createInstance(const Window& window, uint32_t apiVersion)
+	Status VulkanDeviceContext::createInstance(const Window& window, uint32_t apiVersion)
 	{
 #if EUGENIX_DEBUG
 		constexpr bool enableValidationLayers = true;
@@ -325,7 +325,7 @@ namespace Eugenix::Vulkan
 		return {};
 	}
 
-	Result<> VulkanDeviceContext::selectDevice(const VulkanConfig& request, DeviceDiagnostics diagnostics)
+	Status VulkanDeviceContext::selectDevice(const VulkanConfig& request, DeviceDiagnostics diagnostics)
 	{
 		uint32_t count{};
 		EX_TRY(checkResult(vkEnumeratePhysicalDevices(_info.instance, &count, nullptr), "vkEnumeratePhysicalDevices"));

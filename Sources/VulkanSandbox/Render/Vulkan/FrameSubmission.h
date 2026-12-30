@@ -21,26 +21,26 @@ namespace Eugenix::Vulkan
         FrameSubmission& operator=(const FrameSubmission&) = delete;
         ~FrameSubmission();
 
-        Result<> initialize(const VulkanDeviceInfo& vk, uint32_t count, const DebugUtils& debug);
+        Status initialize(const VulkanDeviceInfo& vk, uint32_t count, const DebugUtils& debug);
         bool initialized() const { return _pool != VK_NULL_HANDLE; }
-        Result<> attach(const Swapchain& swapchain, const DebugUtils& debug);
-        Result<> waitIdle() const;
+        Status attach(const Swapchain& swapchain, const DebugUtils& debug);
+        Status waitIdle() const;
 
         // The caller drains presentation before detach or shutdown (unless the device was lost).
         void detach();
         void shutdown();
 
-        Result<> waitForSlot(uint32_t slot);
-        Result<> waitForFrames() const;
+        Status waitForSlot(uint32_t slot);
+        Status waitForFrames() const;
         Result<PresentationStatus> acquire();
         Result<FrameContext> begin();
-        Result<> recordUploads();
-        Result<> end();
-        Result<> submit();
+        Status recordUploads();
+        Status end();
+        Status submit();
         Result<PresentationStatus> present();
 
-        Result<> queueUpload(Texture& target, const void* data, size_t bytes);
-        Result<> queueGeometry(Buffer& target, const void* data);
+        Status queueUpload(Texture& target, const void* data, size_t bytes);
+        Status queueGeometry(Buffer& target, const void* data);
 
       private:
         enum class Phase { Idle, Available, Acquired, Recording, Executable, Submitted, Failed };
@@ -54,9 +54,9 @@ namespace Eugenix::Vulkan
             UploadBatch uploads;
         };
 
-        Result<> createSlots(uint32_t count, const DebugUtils& debug);
-        Result<> wait(const Slot& slot) const;
-        Result<> submitCommands(const Slot& slot, VkSemaphore finished) const;
+        Status createSlots(uint32_t count, const DebugUtils& debug);
+        Status wait(const Slot& slot) const;
+        Status submitCommands(const Slot& slot, VkSemaphore finished) const;
 
         const VulkanDeviceInfo* _vk{};
         const Swapchain* _swapchain{};

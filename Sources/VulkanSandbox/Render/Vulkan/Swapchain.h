@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan
         ~Swapchain();
 
         // The caller must drain the queues and release dependent resources before replacement.
-        Result<> replace(const VulkanDeviceInfo& vk, VkExtent2D framebuffer);
+        Status replace(const VulkanDeviceInfo& vk, VkExtent2D framebuffer);
         void reset();
 
         VkResult Present(VkQueue presentQueue, VkSemaphore finished, uint32_t imageIndex) const;
@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan
         const std::vector<VkImageView>& ImageViews() const { return _imageViews; }
 
       private:
-        Result<> createViews();
+        Status createViews();
 
         VkDevice _device{};
         const VkAllocationCallbacks* _allocator{};

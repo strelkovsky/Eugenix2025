@@ -65,7 +65,7 @@ namespace Eugenix::Vulkan::Capture
         }
 
         // Called after waiting for this slot's fence, before the next acquire.
-        Result<> complete(unsigned index)
+        Status complete(unsigned index)
         {
             if (!_pending.empty() && _pending.front() == index)
             {
@@ -81,7 +81,7 @@ namespace Eugenix::Vulkan::Capture
             return {};
         }
 
-        Result<> record(VkCommandBuffer cmd, unsigned index, const Swapchain& swapchain, unsigned image,
+        Status record(VkCommandBuffer cmd, unsigned index, const Swapchain& swapchain, unsigned image,
                         VkDevice device, const VkPhysicalDeviceMemoryProperties& memory)
         {
             if (_frame == _options.shotFrame && !_options.screenshot.empty())
@@ -152,10 +152,10 @@ namespace Eugenix::Vulkan::Capture
             ++_frame;
         }
 
-        Result<> finish(bool idle)
+        Status finish(bool idle)
         {
             // Flush in submission order, even when the last frame used slot zero.
-            Result<> result;
+            Status result;
             while (idle && result && !_pending.empty())
                 result = complete(_pending.front());
             for (auto& slot : _slots)

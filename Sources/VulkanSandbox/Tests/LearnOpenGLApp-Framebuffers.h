@@ -13,7 +13,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> present() override
+        Status present() override
         {
             EX_TRY(SampleApp::present());
             // The second quad occupies [-.3,.3] by [.7,1] in the original NDC.
@@ -22,14 +22,14 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(SampleApp::present());
             return {};
         }
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(prepareScene());
             enabled = false;
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             begin({color}, depth);
             Program p;
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 enabled = !enabled;

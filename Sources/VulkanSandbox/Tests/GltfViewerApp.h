@@ -200,7 +200,7 @@ namespace Eugenix::Vulkan::Tutorial
             return pixels(w, h, hdr, texels.data(), texels.size() * sizeof(uvec2), true);
         }
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             const auto& props = _vk.properties;
             const float limit = _vk.enabled.enableSamplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.f;
@@ -365,7 +365,7 @@ namespace Eugenix::Vulkan::Tutorial
             _scene.emission = _initialEmission;
             if (_foliageMaterial >= 0)
                 EX_TRY(_scene.markFoliage(size_t(_foliageMaterial)));
-            const auto setLeaves = [&](size_t index, const Imaging::ImageData& leaf) -> Result<>
+            const auto setLeaves = [&](size_t index, const Imaging::ImageData& leaf) -> Status
             {
                 EX_TRY(_scene.markFoliage(index));
                 auto& material = _scene.materials[index];
@@ -386,7 +386,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 const auto& grove = *_terrain->grove;
                 _scene.impostorPixels = grove.impostorPixels;
-                const auto loadPlant = [&](const Grove::Species& species, bool tree) -> Result<>
+                const auto loadPlant = [&](const Grove::Species& species, bool tree) -> Status
                 {
                     if (!species.limit)
                         return {};
@@ -568,7 +568,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             resetResolution();
             _meter.reset();
@@ -1175,7 +1175,7 @@ namespace Eugenix::Vulkan::Tutorial
             return normalize(vec3(cos(angle), _elevation, sin(angle)));
         }
 
-        Result<> prepareView() override
+        Status prepareView() override
         {
             if (_drs.enabled)
                 EX_TRY(selectResolution());
@@ -1275,7 +1275,7 @@ namespace Eugenix::Vulkan::Tutorial
             return perspectiveNO(radians(verticalFov), float(width()) / height(), _reflections.nearPlane, cameraFar);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto projection = sceneProjection();
             const auto camera = _camera.CalculateViewMatrix();
@@ -1601,7 +1601,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool blurView() const { return _blur.settings.diagnostic() && !focusView(); }
 
-        Result<> prepareDisplay(float focalPixels)
+        Status prepareDisplay(float focalPixels)
         {
             auto& push = _displayPush;
             auto& inputs = _displayInputs;
@@ -1708,7 +1708,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> present() override
+        Status present() override
         {
             std::string shader = _displayInputs.cube ? "BistroSceneIBL" : "BistroScenePresent";
             if (_displayInputs.textures[1])
@@ -1755,7 +1755,7 @@ namespace Eugenix::Vulkan::Tutorial
             graph.setVisible(id, edit.visible && (!root || id == 0 || _grid));
         }
 
-        Result<> layoutGrid()
+        Status layoutGrid()
         {
             auto& graph = _scene.graph;
             if (_grid && graph.size() == _treeSize)
@@ -1886,7 +1886,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             auto& hud = _dashboard;
             hud.viewerSize = {};

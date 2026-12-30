@@ -38,7 +38,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ScreenParams> _screen{{"WeightedOIT_screen.vert", "WeightedOIT_screen.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             VkExtent2D size{targetWidth, targetHeight};
@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -104,14 +104,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawWeightedOIT(_settings);
             return {};
         }
 
       private:
-        Result<> draw(auto& program, const glm::vec4& rect, float depth, const glm::vec4& tint)
+        Status draw(auto& program, const glm::vec4& rect, float depth, const glm::vec4& tint)
         {
             program.params.rect = rect;
             program.params.depth = depth;

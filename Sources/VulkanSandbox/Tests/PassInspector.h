@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan
         bool recording() const { return _frame != nullptr || calls.recording(); }
         bool active() const { return _pass != nullptr || calls.active(); }
 
-        Result<> start(const VulkanDeviceInfo& vk, uint32_t count,
+        Status start(const VulkanDeviceInfo& vk, uint32_t count,
                        VkCommandBuffer cmd, unsigned slot, uint64_t number)
         {
             if (!open || _history.paused())
@@ -158,7 +158,7 @@ namespace Eugenix::Vulkan
             _frame = nullptr;
         }
 
-        Result<> complete(VkDevice device, unsigned slot, std::optional<double> gpuMs, double cpuMs)
+        Status complete(VkDevice device, unsigned slot, std::optional<double> gpuMs, double cpuMs)
         {
             if (_slots.empty() || !_slots[slot])
                 return {};

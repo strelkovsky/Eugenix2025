@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
         };
         Pass<ScreenProgramParams> _screenProgram{
             {"AntiAliasing_screenProgram.vert", "AntiAliasing_screenProgram.frag"}};
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             _targetWidth = std::max(1, width() >> _settings.resolutionIndex);
             _targetHeight = std::max(1, height() >> _settings.resolutionIndex);
@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
 
@@ -82,7 +82,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(_targetWidth) / float(_targetHeight), 0.1f, 100.0f) *
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (Sandbox::UI::DrawAntiAliasing(_settings, _supportedSamples, _targetWidth, _targetHeight))
                 targetsDirty = true;
@@ -124,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> drawScene()
+        Status drawScene()
         {
             clearColor(0.015f, 0.025f, 0.05f, 1.0f);
 

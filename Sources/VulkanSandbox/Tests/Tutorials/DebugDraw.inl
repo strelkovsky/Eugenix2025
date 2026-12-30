@@ -3,7 +3,7 @@
 std::vector<Buffer*> debugPages;
 size_t debugCursor{};
 
-Result<> drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = false)
+Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = false)
 {
     if (!lines.LineCount())
         return {};

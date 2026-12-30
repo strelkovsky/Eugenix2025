@@ -26,7 +26,7 @@ namespace Eugenix::Vulkan
         view = {};
     }
 
-    Result<> Texture::initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+    Status Texture::initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                                  VkExtent2D size, VkFormat format, uint32_t layers, VkSampleCountFlagBits samples,
                                  uint32_t levels, BarrierMode mode, VkImageUsageFlags extraUsage,
                                  std::source_location origin, bool extended)
@@ -70,7 +70,7 @@ namespace Eugenix::Vulkan
         return createImage(device, properties, ci, mode, origin, extended);
     }
 
-    Result<> Texture::initVolume(const VulkanDeviceInfo& vk, VkExtent3D size, VkFormat format,
+    Status Texture::initVolume(const VulkanDeviceInfo& vk, VkExtent3D size, VkFormat format,
                                  BarrierMode mode, std::source_location origin)
     {
         if (size.depth < 2 || isBC5OrBC7(format) || format == depthFormat || format == VK_FORMAT_D32_SFLOAT)
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan
         return createImage(vk.device, vk.memory, ci, mode, origin, vk.enabled.apiVersion >= VK_API_VERSION_1_1);
     }
 
-    Result<> Texture::prepare(VkDevice device, const VkImageCreateInfo& ci, BarrierMode mode, bool extended)
+    Status Texture::prepare(VkDevice device, const VkImageCreateInfo& ci, BarrierMode mode, bool extended)
     {
         EX_TRY(_storage.create(device, ci, extended));
         this->mode = mode;
@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> Texture::createImage(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+    Status Texture::createImage(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                                   const VkImageCreateInfo& ci, BarrierMode mode, std::source_location origin,
                                   bool extended)
     {
@@ -126,13 +126,13 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> Texture::bindImage(const DeviceAllocation& allocation, VkDeviceSize offset)
+    Status Texture::bindImage(const DeviceAllocation& allocation, VkDeviceSize offset)
     {
         EX_TRY(_storage.bind(allocation, offset));
         return createViews();
     }
 
-    Result<> Texture::createViews(bool storageMips)
+    Status Texture::createViews(bool storageMips)
     {
         auto info = viewDescription();
         auto create = [&]() -> Result<VkImageView>

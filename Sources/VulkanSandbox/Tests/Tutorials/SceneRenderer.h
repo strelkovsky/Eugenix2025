@@ -443,11 +443,11 @@ namespace Eugenix::Vulkan::Tutorial
             const Imaging::ImageData *splat{}, *detail{};
         };
 
-        Result<> uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
+        Status uploadGltf(RasterLesson& app, InstancedScene& output, const Assets::Gltf::Scene& source,
                             const mat4& root = mat4(1), const Relief* relief = nullptr,
                             const GrassPatch* grass = nullptr, const Ground* ground = nullptr);
 
-        Result<> upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
+        Status upload(RasterLesson& app, StaticScene& output, std::span<const SceneObject> objects,
                         std::vector<SceneMaterial> materials)
         {
             StaticScene scene;
@@ -462,7 +462,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Standalone forward path with analytic sky lighting. The probe variant needs
         // no precomputed environment, descriptor indexing or benchmark-specific data.
-        Result<> forward(RasterLesson& app, const StaticScene& scene, const SceneView& view,
+        Status forward(RasterLesson& app, const StaticScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats)
         {
             shadow.program.vertex = "BistroShadow.vert";
@@ -476,7 +476,7 @@ namespace Eugenix::Vulkan::Tutorial
             });
         }
 
-        Result<> configureIndirect(RasterLesson& app, InstancedScene& scene)
+        Status configureIndirect(RasterLesson& app, InstancedScene& scene)
         {
             const auto& features = app._vk.enabled.features;
             if (!features.drawIndirectFirstInstance || !graphicsCompute(app))
@@ -500,7 +500,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+        Status forward(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                          const Sun& sun, Texture* shadowMap, SceneDrawStats& stats, Environment* environment = nullptr,
                          ScreenReflections* ssr = nullptr, TemporalAA* taa = nullptr, AmbientOcclusion* ao = nullptr,
                          ContactShadows* contacts = nullptr, VolumetricLighting* volume = nullptr,
@@ -677,7 +677,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        static Result<> bindMaterial(RasterLesson& app, Pass<Params>& pass, const SceneMaterial& m,
+        static Status bindMaterial(RasterLesson& app, Pass<Params>& pass, const SceneMaterial& m,
                                      Texture* shadowMap, uint32_t materialMask = 0xf)
         {
             auto& bindings = app.bindings;
@@ -692,7 +692,7 @@ namespace Eugenix::Vulkan::Tutorial
             return app.bindDraw();
         }
 
-        Result<> draw(RasterLesson& app, const RenderScene& scene, const SceneView& view,
+        Status draw(RasterLesson& app, const RenderScene& scene, const SceneView& view,
                       Texture* shadowMap, SceneDrawStats& stats)
         {
             app.use(surface);
@@ -757,7 +757,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawShadows(RasterLesson& app, const RenderScene& scene, const Params& p,
+        Status drawShadows(RasterLesson& app, const RenderScene& scene, const Params& p,
                              const mat4& projection, Casters casters = Casters::All)
         {
             app.use(shadow);
@@ -820,7 +820,7 @@ namespace Eugenix::Vulkan::Tutorial
                     stats.indirect, stats.bindless, stats.split};
         }
 
-        static Result<> prepareShadows(RasterLesson& app, InstancedScene& scene, Texture* map)
+        static Status prepareShadows(RasterLesson& app, InstancedScene& scene, Texture* map)
         {
             auto& stats = scene.stats;
             if (stats.split && (map->format != VK_FORMAT_D32_SFLOAT || map->samples != VK_SAMPLE_COUNT_1_BIT ||
@@ -889,7 +889,7 @@ namespace Eugenix::Vulkan::Tutorial
             vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, count, copies.data());
         }
 
-        Result<> recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
+        Status recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
                                const Sun& sun, Texture* shadowMap, auto record, InstancedScene* instances = nullptr,
                                Environment* environment = nullptr, ScreenReflections* ssr = nullptr,
                                TemporalAA* taa = nullptr, const mat4* rasterVP = nullptr,
@@ -951,7 +951,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const bool partial = mask != (1u << count) - 1;
                     app.bindings = {};
                     app.begin({}, target, restore || partial);
-                    Result<> result{};
+                    Status result{};
                     auto light = p;
                     for (uint32_t i = 0; i < count; ++i)
                     {
@@ -1388,7 +1388,7 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneContacts.inl"
 #include "SceneVolume.inl"
 
-        Result<> bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
+        Status bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
                                       bool depthOnly, Texture* planar = nullptr)
         {
             app.push(material.factors);
@@ -1410,7 +1410,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
-        Result<> drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
+        Status drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                                Texture* shadowMap, SceneDrawStats& stats, ScenePass stage, uint32_t tile)
         {
             const bool depthOnly = isShadow(stage);

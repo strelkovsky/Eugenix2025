@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<NormalProgramParams> _normalProgram{"ComputeCloth_normalProgram.comp"};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createBuffers());
@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
             _clock.Accumulate(deltaTime, _settings.paused);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const int steps = _settings.paused ? 0 : _clock.Consume();
@@ -112,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (Sandbox::UI::DrawComputeCloth(_settings))
             {
@@ -123,7 +123,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createBuffers()
+        Status createBuffers()
         {
 
             constexpr size_t bytes = gridSize * gridSize * sizeof(glm::vec4);
@@ -153,7 +153,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> resetCloth()
+        Status resetCloth()
         {
             const auto [positions, velocities] = Sandbox::Simulation::Cloth::MakeCloth();
             for (auto& buffer : _positions)

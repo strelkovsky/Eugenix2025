@@ -140,7 +140,7 @@ namespace Eugenix::Vulkan
         explicit RenderGraphCompiler(size_t images, size_t buffers = 0)
             : _imported(images), _shapes(images), _sizes(buffers, VK_WHOLE_SIZE), _buffers(buffers) {}
 
-        Result<> describeImage(Image image, uint32_t levels, uint32_t layers)
+        Status describeImage(Image image, uint32_t levels, uint32_t layers)
         {
             if (image >= _shapes.size() || !levels || levels > 32 || !layers || layers == VK_REMAINING_ARRAY_LAYERS)
                 return fail(ErrorKind::Initialization, "Invalid image dimensions");
@@ -148,7 +148,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        Result<> describeBuffer(size_t slot, VkDeviceSize bytes)
+        Status describeBuffer(size_t slot, VkDeviceSize bytes)
         {
             if (slot >= _sizes.size() || !bytes || bytes == VK_WHOLE_SIZE || _transientBuffers.contains(slot))
                 return fail(ErrorKind::Initialization, "Invalid buffer size");
@@ -156,7 +156,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        Result<> transientBuffer(size_t slot, VkDeviceSize bytes, VkBufferUsageFlags usage)
+        Status transientBuffer(size_t slot, VkDeviceSize bytes, VkBufferUsageFlags usage)
         {
             constexpr auto allowed = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                      VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
@@ -169,7 +169,7 @@ namespace Eugenix::Vulkan
         }
 
         // Version zero belongs to the caller. An empty scope denotes an already visible input.
-        Result<> importBuffer(size_t slot, BufferScope previous = {})
+        Status importBuffer(size_t slot, BufferScope previous = {})
         {
             if (slot >= _buffers.size() || _buffers[slot] || _transientBuffers.contains(slot) || (previous != BufferScope{} && !previous.valid()))
                 return fail(ErrorKind::Initialization, "Invalid graph buffer import");
@@ -177,7 +177,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        Result<> importImage(Image image, Import usage = Import::Sampled)
+        Status importImage(Image image, Import usage = Import::Sampled)
         {
             if (image >= _imported.size() || usage == Import::None || _imported[image] != Import::None)
                 return fail(ErrorKind::Initialization, "Invalid graph import");
@@ -186,7 +186,7 @@ namespace Eugenix::Vulkan
         }
 
         // Opt in only for graph-local, fully overwritten 2D color/storage images.
-        Result<> transientImage(Image image, VkExtent2D extent, VkFormat format)
+        Status transientImage(Image image, VkExtent2D extent, VkFormat format)
         {
             if (image >= _shapes.size() || !extent.width || !extent.height ||
                 (format != VK_FORMAT_R16G16B16A16_SFLOAT && format != VK_FORMAT_R32_SFLOAT) ||
@@ -500,7 +500,7 @@ namespace Eugenix::Vulkan
         }
 
       private:
-        Result<> planTransientBuffers(Plan& plan) const
+        Status planTransientBuffers(Plan& plan) const
         {
             for (const auto& [slot, usage] : _transientBuffers)
             {
@@ -529,7 +529,7 @@ namespace Eugenix::Vulkan
 
         std::map<size_t, VkBufferUsageFlags> _transientBuffers;
 
-        Result<> planTransients(Plan& plan) const
+        Status planTransients(Plan& plan) const
         {
             std::vector<GraphTransientSlot> live;
             for (const auto& [image, request] : _transients)

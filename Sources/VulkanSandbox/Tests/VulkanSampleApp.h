@@ -54,7 +54,7 @@ namespace Eugenix::Vulkan
         void configureCapture(const Capture::Options& options, std::string_view key,
                               Capture::RenderDocOptions renderDoc = {});
 
-        Result<> configureCamera(const Capture::CameraOptions& options, std::string_view key, unsigned fps);
+        Status configureCamera(const Capture::CameraOptions& options, std::string_view key, unsigned fps);
         void configureBenchmark(const Benchmark::Options& options, unsigned fps);
         void configureVisualTest(unsigned fps);
         void setFrameLimit(int count);
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan
         }
 
         // Called before resetting the current fence, only for edits to shared GPU state.
-        Result<> waitForFrames() const;
+        Status waitForFrames() const;
 
         // Timings belong to this completed submission, including its optional GPU query.
         virtual void onFrameComplete(RenderStats&, std::span<const double>) {}
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan
         // Set before Run() to reserve additional timestamps per frame in flight.
         uint32_t _maxGpuCheckpoints{};
 
-        Result<> gpuCheckpoint(VkCommandBuffer cmd)
+        Status gpuCheckpoint(VkCommandBuffer cmd)
         {
             return _timestamps.checkpoint(cmd, _frameIndex);
         }
@@ -173,13 +173,13 @@ namespace Eugenix::Vulkan
                 vkCmdBindIndexBuffer(cmd, buffer, offset, type);
         }
 
-        Result<> attachUi(VkRenderPass pass);
+        Status attachUi(VkRenderPass pass);
 
         ShaderReload _reload;
         virtual Result<size_t> applyShaders(const fs::path& directory, const std::set<std::string>& changed) = 0;
         bool reloadEnabled() const;
 
-        Result<> updateShaders();
+        Status updateShaders();
 
         virtual void showShaderError() {}
 
@@ -192,21 +192,21 @@ namespace Eugenix::Vulkan
         void inspectFrame(VkCommandBuffer cmd);
         bool inspectorsEnabled() const;
 
-        Result<> updateUi(const FrameContext& frame);
+        Status updateUi(const FrameContext& frame);
 
-        Result<> queueUpload(Texture* target, const void* data, size_t bytes);
-        Result<> queueGeometry(Buffer& target, const void* data);
+        Status queueUpload(Texture* target, const void* data, size_t bytes);
+        Status queueGeometry(Buffer& target, const void* data);
 
       private:
         struct Runtime;
         std::unique_ptr<Runtime> _runtime;
 
-        virtual Result<> controls() { return {}; }
+        virtual Status controls() { return {}; }
 
-        virtual Result<> initializeResources() = 0;
-        virtual Result<> createPresentation(bool formatChanged) = 0;
+        virtual Status initializeResources() = 0;
+        virtual Status createPresentation(bool formatChanged) = 0;
         virtual void releasePresentation() {}
-        virtual Result<> recordFrame(const FrameContext& frame) = 0;
+        virtual Status recordFrame(const FrameContext& frame) = 0;
         virtual void releaseResources() = 0;
 
         uint32_t _frameCount;
@@ -216,19 +216,19 @@ namespace Eugenix::Vulkan
         bool _firstPresent = true;
         bool _cameraActive{};
 
-        Result<> onInit() final;
-        Result<> onRender() final;
-        Result<> onCleanup(bool idle) final;
+        Status onInit() final;
+        Status onRender() final;
+        Status onCleanup(bool idle) final;
 
-        Result<> attachPresentation(bool formatChanged) final;
+        Status attachPresentation(bool formatChanged) final;
         void detachPresentation() final;
 
-        Result<> resolveFrame();
-        Result<> finishBenchmark();
+        Status resolveFrame();
+        Status finishBenchmark();
 
         void updateCaptureTitle(int64_t capturedFrame = -1);
-        Result<> cameraStatus(Result<> status);
-        Result<> checkRenderDoc(Result<> status);
-        Result<> checkCapture(Result<> status);
+        Status cameraStatus(Status status);
+        Status checkRenderDoc(Status status);
+        Status checkCapture(Status status);
     };
 } // namespace Eugenix::Vulkan

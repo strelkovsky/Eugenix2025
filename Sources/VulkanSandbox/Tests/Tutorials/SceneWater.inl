@@ -343,7 +343,7 @@ static mat4 mirrorVP(const mat4& vp, float level)
 
 // Read the uncompressed commands from the previous use of this frame slot.
 // No GPU wait or count readback is needed to submit the current reflection.
-Result<> mirrorFeedback(RasterLesson& app, InstancedScene& scene, float pixels, bool air)
+Status mirrorFeedback(RasterLesson& app, InstancedScene& scene, float pixels, bool air)
 {
     auto& targets = air ? scene.waterTargets.shore : static_cast<InstancedScene::CaptureStats&>(scene.waterTargets);
     auto& mirror = air ? scene.shore : scene.mirror;
@@ -380,7 +380,7 @@ Result<> mirrorFeedback(RasterLesson& app, InstancedScene& scene, float pixels, 
 
 // Reuse the main view's unculled input and material groups, never its
 // visible list, Hi-Z pyramid, transition history or shadow command slots.
-Result<> cullWater(RasterLesson& app, InstancedScene& scene, const Params& p,
+Status cullWater(RasterLesson& app, InstancedScene& scene, const Params& p,
                    const mat4& vp, vec3 eye, bool air)
 {
     using Access = PassInspector::Access;
@@ -478,7 +478,7 @@ using MirrorAction = InstancedScene::WaterTargets::Action;
 
 // The query surrounds the actual transparent draw, after opaque depth is
 // complete. Read only the slot whose frame fence has already signalled.
-static Result<> waterVisibility(RasterLesson& app, InstancedScene& scene)
+static Status waterVisibility(RasterLesson& app, InstancedScene& scene)
 {
     auto& t = scene.waterTargets;
     const auto slot = app._frameIndex;
@@ -567,7 +567,7 @@ static bool canReprojectMirror(const MirrorKey& capture, MirrorKey current)
     return current == capture;
 }
 
-Result<> reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& stableVP)
+Status reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& stableVP)
 {
     auto& t = scene.waterTargets;
     if (!t.reprojected)
@@ -625,7 +625,7 @@ vec4 captureAnimation(const InstancedScene& scene, const Params& p) const
             p.clouds.y, p.clouds.z};
 }
 
-Result<> finishCaptureSlot(RasterLesson& app, InstancedScene& scene, bool air)
+Status finishCaptureSlot(RasterLesson& app, InstancedScene& scene, bool air)
 {
     auto& slot = (air ? scene.shore : scene.mirror).completed[app._frameIndex];
     if (slot.count)
@@ -657,7 +657,7 @@ static bool captureDue(const HeightField::Shading& shading, uint32_t age, bool a
     return animated && age + 1 >= uint32_t(shading.reflectionInterval);
 }
 
-Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
+Status scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
                         const Environment* env, bool enabled, uint32_t& bottomPeriod)
 {
     auto& t = scene.waterTargets;
@@ -750,7 +750,7 @@ Result<> scheduleMirror(RasterLesson& app, InstancedScene& scene, const Params& 
 // The shore is sampled through its original wide projection. Pitch changes
 // alone do not rotate this camera. Depth correction in traceShore also
 // compensates for small translations since the last actual capture.
-Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
+Status scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p, const mat4& stableVP,
                        const Environment* env, bool enabled, uint32_t bottomPeriod)
 {
     auto& t = scene.waterTargets;
@@ -818,7 +818,7 @@ Result<> scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p
 }
 
 // Two separate output streams allow both culling jobs to run before rasterization.
-Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
+Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
                       const Environment* env, const Params& p, const mat4& cameraVP, bool air = false)
 {
     auto& targets = scene.waterTargets;
@@ -905,7 +905,7 @@ Result<> captureWater(RasterLesson& app, InstancedScene& scene, Texture* lightin
     return {};
 }
 
-static Result<> drawWaterParticles(RasterLesson& app, const Inputs& inputs, vec2 matter, VkExtent2D extent, vec2 jitter)
+static Status drawWaterParticles(RasterLesson& app, const Inputs& inputs, vec2 matter, VkExtent2D extent, vec2 jitter)
 {
     Program motes{"BistroWaterParticles.vert", "BistroWaterParticles.frag"};
     motes.blend = Blend::Add;
@@ -918,7 +918,7 @@ static Result<> drawWaterParticles(RasterLesson& app, const Inputs& inputs, vec2
 
 // Read opaque HDR before both the refracted snapshot and the undistorted
 // BLEND fallback. Never feed this view-dependent result into the mirror cache.
-static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
+static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* depth,
                              Texture* lighting, const Environment* env, Params p, vec2 matter, bool temporal,
                              float waterline)
 {
@@ -995,7 +995,7 @@ static Result<> scatterWater(RasterLesson& app, InstancedScene& scene, Texture* 
 
 // Keep the dry HDR view and its coverage until the lens has crossed the
 // interface. The split is resolved before the transparent lake and TAA.
-static Result<> resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture* opaque,
+static Status resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture* opaque,
                                  Texture* depth, const Params& p, float radius)
 {
     auto& target = scene.waterTargets.waterline;
@@ -1015,7 +1015,7 @@ static Result<> resolveWaterline(RasterLesson& app, InstancedScene& scene, Textu
     return {};
 }
 
-static Result<> prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Texture* depth,
+static Status prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Texture* depth,
                                    const Environment* env, Params& p)
 {
     auto& targets = scene.waterTargets;

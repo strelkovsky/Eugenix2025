@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Buffer* cameraBuffer{};
         Pass<ObjectData> program{textured()};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.5f, .5f, .5f, 1);
@@ -54,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const vec2 size(width(), height());
             CameraData data{translate(mat4(1), vec3(size * .5f + pan, 0)),

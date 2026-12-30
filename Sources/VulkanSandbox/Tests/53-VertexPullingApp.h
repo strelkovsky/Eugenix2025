@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"VertexPulling_pullingProgram.vert", "VertexPulling_pullingProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             using VertexPullingTutorial::Vertex;
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -86,14 +86,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawVertexPulling(_settings);
             return {};
         }
 
       private:
-        Result<> drawPanel(auto& program, Mesh& vertexArray, const glm::mat4& viewProjection, float x)
+        Status drawPanel(auto& program, Mesh& vertexArray, const glm::mat4& viewProjection, float x)
         {
 
             const auto model = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, 0.0f)) *

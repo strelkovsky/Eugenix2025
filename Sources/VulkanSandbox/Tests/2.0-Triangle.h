@@ -12,7 +12,7 @@ namespace Eugenix::Vulkan
 	class TriangleApp final : public LegacySampleApp
 	{
 	protected:
-		Result<> prepareSample() override
+		Status prepareSample() override
 		{
 			EX_TRY(createPipelineLayout());
 			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::triangleVertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
@@ -20,7 +20,7 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
 			VkRenderPassBeginInfo renderPassInfo{ VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO };
@@ -58,13 +58,13 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Result<> createPipelineLayout()
+		Status createPipelineLayout()
 		{
 			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator));
 			return {};
 		}
 
-		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
+		Status createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
 			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.vert", directory)));

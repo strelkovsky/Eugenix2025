@@ -15,7 +15,7 @@ namespace Eugenix::Vulkan
         ImGuiLayer(const ImGuiLayer&) = delete;
         ImGuiLayer& operator=(const ImGuiLayer&) = delete;
 
-        Result<> initialize(GLFWwindow* window)
+        Status initialize(GLFWwindow* window)
         {
             _context = ImGui::CreateContext();
             ImGui::GetIO().IniFilename = nullptr;
@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        Result<> attach(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, uint32_t family,
+        Status attach(VkInstance instance, VkPhysicalDevice gpu, VkDevice device, uint32_t family,
                         VkQueue queue, VkFormat format, uint32_t imageCount, uint32_t apiVersion,
                         VkRenderPass pass, VkPipelineCache cache)
         {
@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        template <class Controls> Result<> update(Controls controls)
+        template <class Controls> Status update(Controls controls)
         {
             ImGui_ImplVulkan_NewFrame();
             ImGui_ImplGlfw_NewFrame();

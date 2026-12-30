@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"Instancing_asteroidProgram.vert", "Instancing_asteroidProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createQuads());
@@ -52,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -115,14 +115,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawInstancing(_settings, maxInstances, _drawCalls, _submissionMs);
             return {};
         }
 
       private:
-        Result<> createQuads()
+        Status createQuads()
         {
 
             using Sandbox::Simulation::Instancing::QuadVertex;
@@ -141,7 +141,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createAsteroidField()
+        Status createAsteroidField()
         {
 
             using Sandbox::Simulation::Instancing::MeshVertex;

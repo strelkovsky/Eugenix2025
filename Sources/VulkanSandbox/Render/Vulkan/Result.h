@@ -16,7 +16,9 @@ namespace Eugenix::Vulkan
         VkResult result = VK_SUCCESS;
     };
 
-    template<class T = void>
+    using Status = std::expected<void, Error>;
+
+    template<class T>
     using Result = std::expected<T, Error>;
 
     inline std::unexpected<Error> fail(ErrorKind kind, std::string message, VkResult result = VK_SUCCESS)
@@ -24,7 +26,7 @@ namespace Eugenix::Vulkan
         return std::unexpected(Error{kind, std::move(message), result});
     }
 
-    [[nodiscard]] inline Result<> checkResult(VkResult result, const char* operation)
+    [[nodiscard]] inline Status checkResult(VkResult result, const char* operation)
     {
         if (result != VK_SUCCESS)
             return fail(ErrorKind::Vulkan, operation, result);

@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan
             return value == State::Active ? "active" : value == State::Pending ? "pending" : "cached";
         }
 
-        Result<> save(const Path& path) const
+        Status save(const Path& path) const
         {
             if (!valid())
                 return fail(ErrorKind::InvalidState, "Inconsistent graph memory snapshot");

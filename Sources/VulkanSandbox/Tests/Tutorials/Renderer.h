@@ -285,7 +285,7 @@ namespace Eugenix::Vulkan::Tutorial
         // Resolve logical slots after acquiring this frame's buffers. No Vulkan handles
         // or command-buffer state are retained by a cached plan.
         template<class Step, size_t N>
-        Result<> recordBufferBarriers(const Step& step, const std::array<Buffer*, N>& slots)
+        Status recordBufferBarriers(const Step& step, const std::array<Buffer*, N>& slots)
         {
             for (const auto& use : step.pass.buffers)
                 if (use.slot >= N || !slots[use.slot] || !use.range.fits(slots[use.slot]->size()))
@@ -326,7 +326,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         template<class Resolve>
-        Result<> recordImageBarriers(std::span<GraphImageLayouts::Barrier> barriers, Resolve resolve)
+        Status recordImageBarriers(std::span<GraphImageLayouts::Barrier> barriers, Resolve resolve)
         {
             if (barriers.empty())
                 return {};
@@ -565,7 +565,7 @@ namespace Eugenix::Vulkan::Tutorial
             stages.reserve(5);
             std::vector<std::string> names;
             std::deque<ShaderModule> modules;
-            auto add = [&](VkShaderStageFlagBits type, const std::string& name) -> Result<>
+            auto add = [&](VkShaderStageFlagBits type, const std::string& name) -> Status
             {
                 VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
                 stage.stage = type;

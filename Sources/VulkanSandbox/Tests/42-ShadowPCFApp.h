@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"ShadowPCF_sceneProgram.vert", "ShadowPCF_sceneProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
@@ -48,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_settings.animate)
                 _time += dt;
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto objects = Sandbox::Scenes::PCFScene(_time);
 
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawShadowPCF(_settings);
             return {};

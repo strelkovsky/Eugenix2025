@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan
         bool scalar{};
         float low{}, high{};
 
-        Result<> copy(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkCommandBuffer cmd,
+        Status copy(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkCommandBuffer cmd,
                       const Buffer& source, size_t offset)
         {
             _bytes = std::min(pageSize, source.size() - offset);
@@ -46,7 +46,7 @@ namespace Eugenix::Vulkan
             finish(cmd);
         }
 
-        Result<> copy(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status copy(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       VkCommandBuffer cmd, Texture& source, unsigned mip, unsigned layer)
         {
             if (source.samples != VK_SAMPLE_COUNT_1_BIT)
@@ -114,7 +114,7 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        Result<> resolve()
+        Status resolve()
         {
             std::span<unsigned char> data;
             EX_ASSIGN(data, _readback->mapped<unsigned char>());
@@ -168,7 +168,7 @@ namespace Eugenix::Vulkan
         VkExtent2D _source{}, _preview{};
         bool _raw{}, _single{};
 
-        Result<> reserve(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory)
+        Status reserve(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory)
         {
             if (_readback && _readback->size() >= _bytes)
                 return {};

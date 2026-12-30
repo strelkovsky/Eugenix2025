@@ -27,22 +27,22 @@ namespace Eugenix::Vulkan
         _frameLimit = count;
     }
 
-    Result<> VulkanSampleApp::waitForFrames() const
+    Status VulkanSampleApp::waitForFrames() const
     {
         return _runtime->submission.waitForFrames();
     }
 
-    Result<> VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
+    Status VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
     {
         return _runtime->submission.queueUpload(*target, data, bytes);
     }
 
-    Result<> VulkanSampleApp::queueGeometry(Buffer& target, const void* data)
+    Status VulkanSampleApp::queueGeometry(Buffer& target, const void* data)
     {
         return _runtime->submission.queueGeometry(target, data);
     }
 
-    Result<> VulkanSampleApp::onInit()
+    Status VulkanSampleApp::onInit()
     {
         if (inspectorsEnabled())
             Memory::Tracker::attach(_vk.device);
@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan
         return _presentation.attach(*this);
     }
 
-    Result<> VulkanSampleApp::attachPresentation(bool formatChanged)
+    Status VulkanSampleApp::attachPresentation(bool formatChanged)
     {
         EX_TRY(_runtime->submission.attach(_swapchain, _debug));
         return createPresentation(formatChanged);
@@ -82,7 +82,7 @@ namespace Eugenix::Vulkan
         tools.submission.detach();
     }
 
-    Result<> VulkanSampleApp::resolveFrame()
+    Status VulkanSampleApp::resolveFrame()
     {
         auto& submitted = _runtime->submitted[_frameIndex];
         if (!submitted)
@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> VulkanSampleApp::finishBenchmark()
+    Status VulkanSampleApp::finishBenchmark()
     {
         if (!_runtime->benchmark->allPresented())
             return fail(ErrorKind::InvalidState, "Benchmark interrupted before the last frame");
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan
                                          frameCount(), _vk.validation);
     }
 
-    Result<> VulkanSampleApp::onRender()
+    Status VulkanSampleApp::onRender()
     {
         auto& tools = *_runtime;
         deviceFault().beginFrame(_frameIndex);
@@ -198,7 +198,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> VulkanSampleApp::onCleanup(bool idle)
+    Status VulkanSampleApp::onCleanup(bool idle)
     {
         auto& tools = *_runtime;
         auto renderDoc = tools.renderDoc.finish();

@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"BindlessTextures_bindlessProgram.vert", "BindlessTextures_bindlessProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createTextures());
@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -91,7 +91,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawBindlessTextures(_settings, textureCount, _available, "Use descriptor array",
                                               "Sampled image array indexing unavailable");
@@ -99,7 +99,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createTextures()
+        Status createTextures()
         {
             for (int index = 0; index < textureCount; ++index)
             {

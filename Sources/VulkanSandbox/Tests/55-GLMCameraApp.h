@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"GLMCamera_objectProgram.vert", "GLMCamera_objectProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             _camera.Reset();
             return {};
@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan::Tutorial
             _lessonCamera = &_camera.Pose();
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
@@ -81,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawInertialCamera(_settings, _camera);
             return {};

@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"AdvancedData.vert", "AdvancedData.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_ASSIGN(_source, storage(totalBytes, nullptr));
@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
             _copyPending = true;
             return {};
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             // Both sides retain their last values until explicitly edited or copied.
@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawAdvancedData(_settings, positionsBytes, colorsBytes, _dirty, _copyPending);
             return {};
@@ -72,7 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                            0.0f,   0.0f,   0.45f, 0.0f};
         static constexpr size_t positionsBytes = sizeof(positions), colorsBytes = sizeof(positions),
                                 totalBytes = positionsBytes + colorsBytes;
-        Result<> setupVao(Mesh& vao, Buffer* buffer)
+        Status setupVao(Mesh& vao, Buffer* buffer)
         {
             EX_TRY(vao.vertices(0, buffer, 3 * sizeof(float)));
             EX_TRY(vao.vertices(1, buffer, 3 * sizeof(float), positionsBytes));
@@ -80,7 +80,7 @@ namespace Eugenix::Vulkan::Tutorial
             vao.attribute(1, 3, 0, 1);
             return {};
         }
-        Result<> updateColors()
+        Status updateColors()
         {
 
             const std::array<float, 9> colors = {_settings.color.x,
@@ -105,7 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_source->write(colors.data(), colorsBytes, positionsBytes));
             return {};
         }
-        Result<> copyBuffer()
+        Status copyBuffer()
         {
             EX_TRY(_source->copyTo(cmd, *_copy));
             barrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,

@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan
         return {req.memoryRequirements, flags.requiresDedicatedAllocation != 0};
     }
 
-    Result<> DeviceAllocation::allocate(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+    Status DeviceAllocation::allocate(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                                         const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags,
                                         Memory::Resource resource, bool dedicated)
     {

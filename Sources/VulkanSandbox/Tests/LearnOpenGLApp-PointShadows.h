@@ -50,7 +50,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                 "PointShadows_depthProgram.geom"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -69,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto& objects = Sandbox::Scenes::PointShadowRoom();
 
@@ -136,7 +136,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPointShadows(_settings, shadowSize);
             return {};

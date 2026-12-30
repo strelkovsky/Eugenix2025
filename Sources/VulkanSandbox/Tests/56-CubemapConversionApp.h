@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"CubemapConversion.vert", "CubemapConversion.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createTextures());
@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -55,14 +55,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawCubemapConversion(_settings);
             return {};
         }
 
       private:
-        Result<> createTextures()
+        Status createTextures()
         {
             const auto panorama = Sandbox::Environment::SkyPanorama();
             EX_ASSIGN(_panorama, pixels(panorama, VK_FORMAT_R8G8B8A8_UNORM));

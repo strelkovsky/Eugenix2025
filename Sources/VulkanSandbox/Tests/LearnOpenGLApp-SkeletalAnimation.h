@@ -30,7 +30,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"SkeletalAnimation.vert", "SkeletalAnimation.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createMesh());
@@ -46,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -78,14 +78,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawSkeletalAnimation(_settings, _time);
             return {};
         }
 
       private:
-        Result<> createMesh()
+        Status createMesh()
         {
             using LearnSkeletalData::Vertex;
             constexpr int segments = 48;

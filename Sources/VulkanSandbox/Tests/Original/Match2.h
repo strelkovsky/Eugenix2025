@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Buffer* cameraBuffer{};
         Pass<ObjectData> program{solid()};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(22 / 255.f, 97 / 255.f, 14 / 255.f, 1);
@@ -66,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             ImGui::GetForegroundDrawList()->AddText({12, 12}, IM_COL32_WHITE, text.c_str());
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const vec2 size(width(), height());
             const float zoom = fit(size);

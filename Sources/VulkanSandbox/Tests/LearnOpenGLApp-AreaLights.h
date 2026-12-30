@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"AreaLights.vert", "AreaLights.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(loadTable(_matrix, "ltc1.bin"));
@@ -41,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -76,14 +76,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawAreaLights(_settings);
             return {};
         }
 
       private:
-        Result<> loadTable(Texture*& texture, const char* filename)
+        Status loadTable(Texture*& texture, const char* filename)
         {
 
             std::array<float, 64 * 64 * 4> data{};

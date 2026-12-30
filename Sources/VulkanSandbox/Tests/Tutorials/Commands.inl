@@ -11,7 +11,7 @@ static constexpr VkDescriptorType descriptorType(uint32_t slot)
     return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 }
 
-Result<> createSetBindings()
+Status createSetBindings()
 {
     VkDescriptorSetLayoutBinding entries[18]{};
     for (uint32_t i = 0; i < std::size(entries); i++)
@@ -53,7 +53,7 @@ Result<> createSetBindings()
     return {};
 }
 
-Result<> createBindings()
+Status createBindings()
 {
     std::array<VkSamplerCreateInfo, DescriptorHeaps::samplerCount> filters{};
     VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -158,7 +158,7 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
     return set;
 }
 
-Result<> bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
+Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
 {
     DescriptorKey key;
     key.buffers[0] = in.constants.descriptor.buffer ? in.constants.descriptor : uniforms->descriptor();
@@ -290,7 +290,7 @@ template <class T = Push> void push(const T& values)
         vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
 }
 
-Result<> draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
+Status draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
               uint32_t instances = 1)
 {
     VkPipeline active{};
@@ -337,7 +337,7 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     return pipeline;
 }
 
-Result<> dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
+Status dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
     auto& pipeline = kernels[name];

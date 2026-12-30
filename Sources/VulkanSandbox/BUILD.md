@@ -68,6 +68,21 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 
 При сбое после начала `onInit()` очистка должна корректно работать и с частично созданными ресурсами. [RuntimeInitFailure](Tests/Runtime/InitFailure.cmake) проверяет возврат в консоль и повторный запуск после двух видов отказа. Обычное переключение сэмплов проверяет `TestRunnerMenu`.
 
+## Статус операции и возвращаемые значения
+
+В [Result.h](Render/Vulkan/Result.h) определены два варианта возврата ошибки без исключений. Если при успехе функция только завершает операцию, используй `Status`. Для результата с полезным значением укажи тип явно, например `Result<FrameContext>` или `Result<VkPipeline>`. В обоих случаях ошибка содержит категорию, сообщение и при наличии исходный `VkResult`.
+
+```cpp
+Status record(FrameSubmission& submission)
+{
+    FrameContext frame;
+    EX_ASSIGN(frame, submission.begin());
+    EX_TRY(submission.recordUploads());
+    // Record draw commands into frame.commands.
+    return submission.end();
+}
+```
+
 ## Контекст устройства Vulkan
 
 [SandboxApp](App/SandboxApp.h) создаёт один [VulkanDeviceContext](Render/Vulkan/Context.h) на запуск сэмпла. Контекст владеет экземпляром Vulkan, отладочным обработчиком, поверхностью и логическим устройством. Он выбирает адаптер и очереди, согласует возможности и подключает диагностику. Окно, swapchain и кеш пайплайнов остаются у приложения.

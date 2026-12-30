@@ -63,7 +63,7 @@ static bool checkContext(const Eugenix::Window& window)
     auto duplicate = context.initialize(window, request, DeviceDiagnostics::Fault);
     CHECK(!duplicate && duplicate.error().kind == ErrorKind::InvalidState && vk.device == original);
 
-    Result<> status;
+    Status status;
     CHECK(context.waitForShutdown(status, "DeviceContext") && status);
     context.destroy();
     context.destroy();

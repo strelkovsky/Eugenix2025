@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* localShadowAtlas() const { return localMaps.atlas; }
         uint32_t localShadowBuilds() const { return localMaps.builds; }
 
-        Result<> packLights()
+        Status packLights()
         {
             packedLights = {};
             if (emission.material < -1 || (emission.material >= 0 && size_t(emission.material) >= materials.size()) ||
@@ -152,7 +152,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Call before configureIndirect() snapshots the material table. The same
         // sidedness is used by forward shading, camera depth and all shadow views.
-        Result<> markFoliage(size_t index)
+        Status markFoliage(size_t index)
         {
             if (index >= materials.size())
                 return fail(ErrorKind::Asset, "Invalid glTF foliage material index");
@@ -658,7 +658,7 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<uint64_t> revisions;
         std::vector<Transform> ordered;
 
-        Result<> update()
+        Status update()
         {
             EX_TRY(packLights());
             stats = {};

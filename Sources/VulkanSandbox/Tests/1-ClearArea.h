@@ -7,7 +7,7 @@ namespace Eugenix::Vulkan
 	class ClearAreaApp final : public LegacySampleApp
 	{
 	private:
-		Result<> recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
 		{
 			// DefaultRenderPass clears its color attachment on load. No pipeline is needed.
 			const VkClearValue clearColor{ {{ 0.025f, 0.085f, 0.18f, 1.0f }} };

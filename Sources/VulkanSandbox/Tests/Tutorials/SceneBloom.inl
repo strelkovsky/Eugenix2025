@@ -21,7 +21,7 @@ struct Bloom
     Buffer* neutral{};
 };
 
-static Result<> prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, const Push& sky)
+static Status prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, const Push& sky)
 {
     const auto& s = bloom.settings;
     if (!s.active())
@@ -55,7 +55,7 @@ static Result<> prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, c
     const float exposure = display.instances ? 0.f : sky.params.x;
 
     const auto pass = [&](const char* shader, Texture* target, Inputs inputs, vec4 params,
-                          Blend blend = Blend::Opaque) -> Result<>
+                          Blend blend = Blend::Opaque) -> Status
     {
         if (inputs.instances)
             inputs.storageAccess[1] = PassInspector::Access::Input;

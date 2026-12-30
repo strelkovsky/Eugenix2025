@@ -6,13 +6,13 @@ namespace Eugenix::Vulkan::Tutorial
     {
       protected:
         using SampleApp::SampleApp;
-        Result<> prepareEnvironment()
+        Status prepareEnvironment()
         {
             const auto directory = fs::path(SANDBOX_ASSETS) / "Textures/Skybox";
             EX_ASSIGN(environment, loadCubemap(Sandbox::SkyboxPaths(directory)));
             return {};
         }
-        Result<> beginEnvironment()
+        Status beginEnvironment()
         {
             begin({color}, depth);
             EX_TRY(fullscreen("sky.frag", {.cube = environment}));

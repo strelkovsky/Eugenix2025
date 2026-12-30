@@ -29,8 +29,8 @@ namespace Eugenix::Vulkan::Capture
         Writer& operator=(const Writer&) = delete;
         ~Writer();
 
-        Result<> push(Job job);
-        Result<> finish();
+        Status push(Job job);
+        Status finish();
 
       private:
         static unsigned __stdcall run(void* context);
@@ -40,6 +40,6 @@ namespace Eugenix::Vulkan::Capture
         std::condition_variable _changed;
         std::deque<Job> _jobs;
         bool _stop{};
-        Result<> _result;
+        Status _result;
     };
 } // namespace Eugenix::Vulkan::Capture

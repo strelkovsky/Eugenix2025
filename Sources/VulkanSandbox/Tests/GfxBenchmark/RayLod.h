@@ -22,7 +22,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return original ? 100. * (1. - double(triangles) / original) : 0.;
         }
 
-        Result<> prepare(CookedScene& scene)
+        Status prepare(CookedScene& scene)
         {
             const auto& model = scene.model;
 
@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
       private:
         // The disk cache keeps the reference LOD0 topology. Reuse the raster meshlet
         // boundaries and reconstruct only the local 8-bit indices of selected levels.
-        Result<> repack(CookedScene& scene, std::span<const uint8_t> selected) const
+        Status repack(CookedScene& scene, std::span<const uint8_t> selected) const
         {
             const auto& model = scene.model;
             auto& dst = scene.clusters;

@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             list.gbuffer(_normal, _albedo, _position, _uv);
         }
 
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
 
             EX_ASSIGN(_position, texture(extent));
@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Sandbox::Scenes::DeferredCube().data, Geometry::VertexFormat::Textured,
@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.45f;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto viewProjection =
@@ -105,7 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             for (int key = 0; key < 5; ++key)
                 if (ImGui::IsKeyPressed(ImGuiKey(ImGuiKey_1 + key), false))

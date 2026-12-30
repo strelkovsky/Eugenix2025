@@ -16,7 +16,7 @@ namespace Eugenix::Vulkan::Capture
         enum class Mode { Idle, Record, Play };
 
       public:
-        Result<> configure(const CameraOptions& options, std::string_view key,
+        Status configure(const CameraOptions& options, std::string_view key,
                            const std::filesystem::path& directory, unsigned fps, bool bounded)
         {
             _key = key;
@@ -38,7 +38,7 @@ namespace Eugenix::Vulkan::Capture
         bool automated() const { return _automated; }
         bool finished() const { return _finished; }
 
-        Result<> beginFrame(bool toggleRecord, bool togglePlay)
+        Status beginFrame(bool toggleRecord, bool togglePlay)
         {
             if (!_automated && (toggleRecord || togglePlay))
             {
@@ -95,7 +95,7 @@ namespace Eugenix::Vulkan::Capture
             return cut;
         }
 
-        Result<> submitted()
+        Status submitted()
         {
             if (!active())
                 return {};
@@ -115,7 +115,7 @@ namespace Eugenix::Vulkan::Capture
             return {};
         }
 
-        Result<> stop()
+        Status stop()
         {
             const auto previous = std::exchange(_mode, Mode::Idle);
             if (previous == Mode::Record)
@@ -144,7 +144,7 @@ namespace Eugenix::Vulkan::Capture
             std::printf("Camera recording | %ls\n", path.c_str());
         }
 
-        Result<> play(const std::filesystem::path& path)
+        Status play(const std::filesystem::path& path)
         {
             EX_TRY(_track.load(path, _key));
             _mode = Mode::Play;

@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"SceneGraph.vert", "SceneGraph.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(createCube());
@@ -46,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.45f;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -70,14 +70,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawSceneGraph(_settings, _visible, _tested);
             return {};
         }
 
       private:
-        Result<> drawNode(const LearnSceneGraphData::Node& node, const glm::mat4& parent)
+        Status drawNode(const LearnSceneGraphData::Node& node, const glm::mat4& parent)
         {
             const auto world = parent * node.local;
             if (node.renderable)
@@ -132,7 +132,7 @@ namespace Eugenix::Vulkan::Tutorial
             _root.children.push_back(parent);
         }
 
-        Result<> createCube()
+        Status createCube()
         {
             const std::array<glm::vec3, 8> p = {{{-1, -1, -1},
                                                  {1, -1, -1},

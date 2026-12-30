@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return image;
         }
 
-        Result<> add(const Geometry& data, const mat4& model, const fs::path& path)
+        Status add(const Geometry& data, const mat4& model, const fs::path& path)
         {
             auto& part = parts.emplace_back();
             part.model = model;
@@ -41,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> tinyModel(const fs::path& path, const mat4& model, const fs::path& overrideMap = {})
+        Status tinyModel(const fs::path& path, const mat4& model, const fs::path& overrideMap = {})
         {
             tinyobj::ObjReader reader;
             tinyobj::ObjReaderConfig config;
@@ -81,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> assimpModel(const fs::path& path, const mat4& model)
+        Status assimpModel(const fs::path& path, const mat4& model)
         {
             Assimp::Importer importer;
             auto scene = Assets::ReadScene(importer, path, Assets::ObjFlags);
@@ -107,7 +107,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.5f, .5f, .5f, 1);
@@ -134,7 +134,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             moveCamera(eye.camera, dt);
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if constexpr (!Tiny)
             {
@@ -148,7 +148,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
             start();

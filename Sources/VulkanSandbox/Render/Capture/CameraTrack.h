@@ -26,7 +26,7 @@ namespace Eugenix::Vulkan::Capture
       public:
         static constexpr size_t limit = 500000;
 
-        Result<> append(CameraKey key)
+        Status append(CameraKey key)
         {
             if (_keys.size() >= limit || !std::isfinite(key.seconds) || key.seconds > 86400 ||
                 (_keys.empty() ? key.seconds != 0 : key.seconds <= _keys.back().seconds) ||
@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan::Capture
             return result;
         }
 
-        Result<> load(const std::filesystem::path& path, std::string_view sampleId)
+        Status load(const std::filesystem::path& path, std::string_view sampleId)
         {
             std::ifstream in(path);
             in.imbue(std::locale::classic());
@@ -98,7 +98,7 @@ namespace Eugenix::Vulkan::Capture
             return {};
         }
 
-        Result<> save(const std::filesystem::path& path, std::string_view sampleId) const
+        Status save(const std::filesystem::path& path, std::string_view sampleId) const
         {
             if (_keys.empty())
                 return fail(ErrorKind::InvalidState, "No camera poses recorded");

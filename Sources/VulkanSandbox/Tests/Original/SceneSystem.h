@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         };
         std::vector<Object> objects;
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             EX_ASSIGN(eye.buffer, frameStorage(sizeof(CameraData)));
@@ -66,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             moveCamera(eye.camera, dt);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
             start();

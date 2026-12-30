@@ -9,13 +9,13 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         Actor _mesh, _mesh2;
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(load(_mesh, "box_terrain/box_terrain.obj"));
             EX_TRY(load(_mesh2, "Vanguard.dae"));
             return {};
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             startScene();
             EX_TRY(renderMesh(_mesh, {0.0f, -0.5f, 0.0f}, {}, 1.0f));

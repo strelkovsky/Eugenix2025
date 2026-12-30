@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             list.gbuffer(_normal, _albedo, _position, _uv);
         }
 
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
 
             EX_ASSIGN(_position, texture(extent));
@@ -83,7 +83,7 @@ namespace Eugenix::Vulkan::Tutorial
         Texture* _lighting{};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Sandbox::Scenes::DeferredCube().data, Geometry::VertexFormat::Textured,
@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += dt;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto viewProjection =
@@ -171,7 +171,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawDeferredStencil(_settings, _camera);
             return {};

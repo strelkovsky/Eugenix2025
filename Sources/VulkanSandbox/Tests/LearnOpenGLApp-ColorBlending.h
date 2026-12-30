@@ -13,7 +13,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(prepareScene());
             EX_ASSIGN(windowMap,
@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             namespace Scene = Sandbox::Scenes::Blending;
 
@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             editLights();
             return {};

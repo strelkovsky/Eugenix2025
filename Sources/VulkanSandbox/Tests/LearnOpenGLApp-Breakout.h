@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ScreenParams> _screen{{"Breakout_screen.vert", "Breakout_screen.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(createTargets());
             EX_TRY(resetGame());
@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
                          _settings.sound ? Breakout::PlayTone : nullptr);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             using namespace Breakout;
             if (width() <= 0 || height() <= 0)
@@ -97,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (!ImGui::GetIO().WantCaptureKeyboard)
             {
@@ -114,7 +114,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createTargets()
+        Status createTargets()
         {
             EX_ASSIGN(_sceneTexture,
                       texture({uint32_t(Breakout::canvasWidth), uint32_t(Breakout::canvasHeight)}));
@@ -122,7 +122,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawSprite(glm::vec2 position, glm::vec2 size, const glm::vec4& color, bool circle = false)
+        Status drawSprite(glm::vec2 position, glm::vec2 size, const glm::vec4& color, bool circle = false)
         {
             _sprite.params.rect = glm::vec4(position, size);
             _sprite.params.tint = color;
@@ -131,7 +131,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> resetGame()
+        Status resetGame()
         {
             const auto path = fs::path(TUTORIAL_ASSETS) / "LearnBreakout" /
                               ("level" + std::to_string(_settings.level + 1) + ".txt");

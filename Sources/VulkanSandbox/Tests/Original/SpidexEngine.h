@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Mesh triangle;
         Pass<vec4> program{{"simple_pos.vert", "simple_pos.frag"}};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             const std::vector<vec3> points{{-.5f, -.5f, 0}, {.5f, -.5f, 0}, {0, .5f, 0}};
@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             ImGui::EndMainMenuBar();
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             menu();
             if (showProperties)
@@ -117,7 +117,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             start(false);
             use(program);

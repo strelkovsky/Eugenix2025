@@ -7,7 +7,7 @@ static void bindEnvironment(RasterLesson& app, const Environment& env, bool loca
                           local ? env.probes[1].filtered : env.source};
 }
 
-Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, Environment& env)
+Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, Environment& env)
 {
     env.refreshed = 0;
     if (env.mode == ProbeMode::Global)
@@ -65,7 +65,7 @@ Result<> updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, 
     leaves.apply(p);
     p.localShadow = localShadowParams(scene);
     p.shafts = materialSampling(0.f, app.materialAnisotropy); // Probes use native resolution.
-    const auto draw = [&](bool depthOnly) -> Result<>
+    const auto draw = [&](bool depthOnly) -> Status
     {
         auto& pass = depthOnly ? shadow : surface;
         pass.params = p;

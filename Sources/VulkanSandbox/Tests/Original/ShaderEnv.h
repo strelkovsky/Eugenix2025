@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         std::string selected;
         bool prepared{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.2f, .3f, .3f, 1);
@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             ImGui::SetNextWindowSize(ImVec2(310, 150), ImGuiCond_FirstUseEver);
             ImGui::Begin("ShaderEnv");
@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             start(false);
             // Validate every configured program against the active render target on the first frame.

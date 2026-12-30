@@ -12,14 +12,14 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(prepareScene());
             enabled = false;
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             begin({color}, depth);
             Program p;
@@ -29,7 +29,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_F2, false))
                 enabled = !enabled;

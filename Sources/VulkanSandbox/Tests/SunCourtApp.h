@@ -29,7 +29,7 @@ namespace Eugenix::Vulkan::Tutorial
                           pixel.data(), pixel.size());
         }
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             // sRGB albedo, perceptual roughness and metallic.
             struct FinishData
@@ -139,7 +139,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, dt);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto projection = perspectiveNO(radians(50.f), float(width()) / height(), .08f, 100.f);
             const SceneView view{.stableVP = projection * _camera.CalculateViewMatrix(),
@@ -154,14 +154,14 @@ namespace Eugenix::Vulkan::Tutorial
             return _renderer.forward(*this, _scene, view, {direction, light}, _shadow, _draws);
         }
 
-        Result<> present() override
+        Status present() override
         {
             Push push;
             push.params.x = _exposure;
             return fullscreen("BistroScenePresent.frag", {.textures = {result}}, push);
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             ImGui::SetNextWindowPos({16, 16}, ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Sun Court", nullptr, ImGuiWindowFlags_AlwaysAutoResize))

@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"FresnelEnvironment_objectProgram.vert", "FresnelEnvironment_objectProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateSphere(64, 48, 1.6f), Geometry::VertexFormat::PositionNormal,
@@ -47,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -79,7 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawFresnelEnvironment(_settings);
             return {};

@@ -40,7 +40,7 @@ struct MotionBlur
     }
 };
 
-static Result<> resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& display, Push sky)
+static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& display, Push sky)
 {
     auto& t = blur.targets;
     const auto& s = blur.settings.shutter;
@@ -72,7 +72,7 @@ static Result<> resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& d
                       {t.correction, 1.f / extent.width, 1.f / extent.height}, t.skyToPrevious};
     DynamicUniformSlice constants;
     EX_ASSIGN(constants, app.writeUniforms(&frame, sizeof(frame)));
-    const auto pass = [&](const char* shader, Texture* target, Inputs inputs) -> Result<>
+    const auto pass = [&](const char* shader, Texture* target, Inputs inputs) -> Status
     {
         inputs.constants = constants;
         app.begin({target});

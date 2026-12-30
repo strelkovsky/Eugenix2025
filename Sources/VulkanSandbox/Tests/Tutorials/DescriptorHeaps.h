@@ -32,7 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::span<std::byte> mapped;
             bool local{};
 
-            Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkDeviceSize bytes,
+            Status init(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkDeviceSize bytes,
                           VkDeviceSize reserved, VkDeviceSize alignment, bool preferLocal)
             {
                 const auto size = bytes + reserved + alignment - 1;
@@ -170,7 +170,7 @@ namespace Eugenix::Vulkan::Tutorial
                 slot.invalidate();
         }
 
-        Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       uint32_t frames, uint32_t maxDraws, uint32_t constants, bool cacheDescriptors,
                       bool preferLocal, const std::array<VkSampler, samplerCount>& filters,
                       const std::array<VkSamplerCreateInfo, samplerCount>& descriptions)
@@ -275,7 +275,7 @@ namespace Eugenix::Vulkan::Tutorial
             pushData(cmd, &info);
         }
 
-        Result<> table(std::span<Texture* const> textures, VkDeviceAddress tlas = 0)
+        Status table(std::span<Texture* const> textures, VkDeviceAddress tlas = 0)
         {
             if (textures.empty() || textures.size() > (tlas ? tlasSlot - rayBase : rayBase))
                 return fail(ErrorKind::InvalidState, "Invalid descriptor heap texture table");
@@ -303,7 +303,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> bind(VkCommandBuffer cmd, const DescriptorKey& key, const auto& in)
+        Status bind(VkCommandBuffer cmd, const DescriptorKey& key, const auto& in)
         {
             if (used == rows)
                 return fail(ErrorKind::InvalidState, "Per-frame descriptor heap exhausted");

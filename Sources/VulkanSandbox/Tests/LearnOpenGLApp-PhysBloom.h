@@ -48,7 +48,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"PhysBloom_compositeProgram.vert", "PhysBloom_compositeProgram.frag"}};
         Texture* _hdrColor{};
         std::array<Texture*, 5> _mipColor{};
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             EX_ASSIGN(_hdrColor, texture(extent));
             auto size = extent;
@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -77,7 +77,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -147,7 +147,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPhysBloom(_settings);
             return {};

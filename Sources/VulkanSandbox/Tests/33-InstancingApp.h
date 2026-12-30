@@ -24,7 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Instancing.vert", "Instancing.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
             Sandbox::Simulation::Instancing::UpdateGrid(_matrices, _settings.gridSide, _time);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             start();
@@ -87,7 +87,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawInstancedGrid(_settings, maxGridSide, _matrices.size(), _drawCalls,
                                            _submissionMs);
@@ -95,7 +95,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createInstanceBuffer()
+        Status createInstanceBuffer()
         {
 
             EX_ASSIGN(_instanceBuffer, frameStorage(sizeof(glm::mat4) * maxGridSide * maxGridSide));

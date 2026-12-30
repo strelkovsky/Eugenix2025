@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan
         }
 
         // Rebuild only after this slot's fence, never while a recorded draw uses its buffers.
-        Result<> rebuild(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+        Status rebuild(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                          const std::vector<GraphTransientBuffer>& requests, bool reuse, auto&& beforeAllocate,
                          std::source_location origin = std::source_location::current())
         {
@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan
         }
 
       private:
-        Result<> build(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+        Status build(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                        const std::vector<GraphTransientBuffer>& requests, bool reuse, auto&& beforeAllocate,
                        std::source_location origin)
         {

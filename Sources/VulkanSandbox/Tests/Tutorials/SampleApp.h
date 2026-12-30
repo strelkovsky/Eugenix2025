@@ -24,12 +24,12 @@ namespace Eugenix::Vulkan::Tutorial
             setFrameLimit(frames);
         }
 
-        virtual Result<> prepareSample()
+        virtual Status prepareSample()
         {
             return {};
         }
         bool targetsDirty{}, flipTargetPreviews{};
-        Result<> refreshTargets()
+        Status refreshTargets()
         {
             if (targetsDirty)
             {
@@ -47,16 +47,16 @@ namespace Eugenix::Vulkan::Tutorial
             return color->extent.width != extent.width || color->extent.height != extent.height;
         }
 
-        virtual Result<> resizeSample()
+        virtual Status resizeSample()
         {
             return {};
         }
-        virtual Result<> drawSample() = 0;
-        virtual Result<> drawGui()
+        virtual Status drawSample() = 0;
+        virtual Status drawGui()
         {
             return {};
         }
-        virtual Result<> present()
+        virtual Status present()
         {
             EX_TRY(fullscreen("present.frag", {.textures = {result}}));
             return {};
@@ -153,7 +153,7 @@ namespace Eugenix::Vulkan::Tutorial
             return texture;
         }
 
-        Result<> object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})
+        Status object(Buffer* data, mat4 transform, vec4 tint, int kind = 0, Program p = {}, Inputs in = {})
         {
             in.vertices = data;
             Push pushData;
@@ -165,7 +165,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> fullscreen(std::string fragment, Inputs inputs = {}, Push data = {},
+        Status fullscreen(std::string fragment, Inputs inputs = {}, Push data = {},
                             Blend blend = Blend::Opaque)
         {
             Program p{"screen.vert", fragment};
@@ -222,14 +222,14 @@ namespace Eugenix::Vulkan::Tutorial
         const int shaderVariant;
         size_t permanentImages{};
 
-        Result<> prepare() final
+        Status prepare() final
         {
             EX_TRY(prepareSample());
             permanentImages = images.size();
             return {};
         }
 
-        Result<> resize() final
+        Status resize() final
         {
             if (heaps)
                 heaps->invalidate();
@@ -250,7 +250,7 @@ namespace Eugenix::Vulkan::Tutorial
             elapsed += delta;
         }
 
-        Result<> controls() override
+        Status controls() override
         {
             auto& io = ImGui::GetIO();
             EX_TRY(drawGui());
@@ -264,7 +264,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> render() final
+        Status render() final
         {
             result = color;
 

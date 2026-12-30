@@ -74,7 +74,7 @@ namespace Eugenix::Vulkan
             _fixedStep = 1.f / options.fps;
     }
 
-    Result<> VulkanSampleApp::configureCamera(const Capture::CameraOptions& options, std::string_view key, unsigned fps)
+    Status VulkanSampleApp::configureCamera(const Capture::CameraOptions& options, std::string_view key, unsigned fps)
     {
         EX_TRY(_cameraRecorder.configure(options, key, _runtime->capture.directory(), fps, _frameLimit > 0));
         if (_cameraRecorder.automated())
@@ -102,7 +102,7 @@ namespace Eugenix::Vulkan
         return _runtime->renderDoc.ready();
     }
 
-    Result<> VulkanSampleApp::attachUi(VkRenderPass pass)
+    Status VulkanSampleApp::attachUi(VkRenderPass pass)
     {
         return _ui.attach(_vk.instance, _vk.physicalDevice, _vk.device, _vk.graphicsFamily,
                           _vk.graphicsQueue, _swapchain.ImageFormat(), _swapchain.ImageCount(),
@@ -114,7 +114,7 @@ namespace Eugenix::Vulkan
         return _reload.supported() && !_runtime->benchmark && !_visualTest && !_runtime->renderDoc.automated();
     }
 
-    Result<> VulkanSampleApp::updateShaders()
+    Status VulkanSampleApp::updateShaders()
     {
         if (!reloadEnabled())
             return {};
@@ -203,10 +203,10 @@ namespace Eugenix::Vulkan
         return _ui.visible && !_runtime->benchmark && !_visualTest && !_runtime->renderDoc.automated();
     }
 
-    Result<> VulkanSampleApp::updateUi(const FrameContext& frame)
+    Status VulkanSampleApp::updateUi(const FrameContext& frame)
     {
         return _ui.update(
-            [this, frame]() -> Result<>
+            [this, frame]() -> Status
             {
                 auto& tools = *_runtime;
                 const bool ctrl = ImGui::GetIO().KeyCtrl;
@@ -317,7 +317,7 @@ namespace Eugenix::Vulkan
         glfwSetWindowTitle(_window.GetGLFWWindow(), title.c_str());
     }
 
-    Result<> VulkanSampleApp::cameraStatus(Result<> status)
+    Status VulkanSampleApp::cameraStatus(Status status)
     {
         if (!status)
         {
@@ -337,7 +337,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> VulkanSampleApp::checkRenderDoc(Result<> status)
+    Status VulkanSampleApp::checkRenderDoc(Status status)
     {
         if (status || _runtime->renderDoc.automated())
             return status;
@@ -348,7 +348,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> VulkanSampleApp::checkCapture(Result<> status)
+    Status VulkanSampleApp::checkCapture(Status status)
     {
         if (status || _runtime->capture.automated() || status.error().result != VK_SUCCESS)
             return status;

@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
         };
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             const std::array shapes = {
                 Geometry::CreateBox(2, 2, 2),
@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_settings.autoRotate)
                 _autoAngle = std::fmod(_autoAngle + dt * _settings.speed * 360.0f, 360.0f);
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             clearColor(0.045f, 0.065f, 0.095f, 1.0f);
             start();
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawTweakUI(_settings, _camera, _autoAngle, _meshes);
             return {};

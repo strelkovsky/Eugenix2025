@@ -35,7 +35,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"PNTriangles.vert", "PNTriangles.frag", "", "PNTriangles"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             int patchVertices = 0, maxLevel = 0;
@@ -65,7 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _angle += deltaTime * 0.35f;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             start();
@@ -84,14 +84,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawPNTriangles(_settings, _maxTessLevel);
             return {};
         }
 
       private:
-        Result<> drawModel(const glm::vec3& position, bool curved, float level, const glm::vec3& color)
+        Status drawModel(const glm::vec3& position, bool curved, float level, const glm::vec3& color)
         {
 
             const auto world = glm::translate(glm::mat4(1.0f), position) *
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createIcosahedron()
+        Status createIcosahedron()
         {
 
             using PNTrianglesTutorial::Vertex;

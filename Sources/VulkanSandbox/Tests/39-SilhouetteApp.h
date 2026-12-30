@@ -35,7 +35,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                           "Silhouette_silhouetteProgram.geom"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(createCube());
 
@@ -60,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             start();
@@ -104,7 +104,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (ImGui::IsKeyPressed(ImGuiKey_Tab, false))
                 _settings.showSilhouette = !_settings.showSilhouette;
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> createCube()
+        Status createCube()
         {
 
             using Vertex = Geometry::PositionNormalVertex;

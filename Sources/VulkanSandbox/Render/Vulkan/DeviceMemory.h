@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan
         DeviceAllocation& operator=(const DeviceAllocation&) = delete;
         ~DeviceAllocation() { reset(); }
 
-        Result<> allocate(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+        Status allocate(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                           const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags,
                           Memory::Resource resource, bool dedicated = false);
         void reset();

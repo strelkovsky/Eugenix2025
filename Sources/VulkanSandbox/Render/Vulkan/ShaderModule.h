@@ -19,7 +19,7 @@ namespace Eugenix::Vulkan
                 vkDestroyShaderModule(_device, _module, _allocator);
         }
 
-        Result<> load(VkDevice device, const VkAllocationCallbacks* allocator,
+        Status load(VkDevice device, const VkAllocationCallbacks* allocator,
                       const std::filesystem::path& path)
         {
             if (_module)

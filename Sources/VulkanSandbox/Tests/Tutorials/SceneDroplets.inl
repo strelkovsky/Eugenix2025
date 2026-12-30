@@ -63,7 +63,7 @@ bool dropletsActive(const RainDroplets& drops) const
     return drops.clearance > 0.f && (rain || drops.drain.age < 1.f);
 }
 
-Result<> resolveDroplets(RasterLesson& app, RainDroplets& drops, Inputs& display, const Push& sky) const
+Status resolveDroplets(RasterLesson& app, RainDroplets& drops, Inputs& display, const Push& sky) const
 {
     const auto& s = drops.settings;
     if (!(s.density >= 0.f && s.density <= 1.f && s.refraction >= 0.f && s.refraction <= 2.f))

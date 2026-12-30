@@ -1,5 +1,5 @@
 // Included by SceneRenderer. The depth hierarchy is built after both visibility passes.
-static Result<> prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool temporalHiZ)
+static Status prepareSSR(RasterLesson& app, ScreenReflections& ssr, bool temporalHiZ)
 {
     if (!(ssr.nearPlane > 0 && ssr.maxDistance > 0 && ssr.thickness > 0))
         return fail(ErrorKind::InvalidState, "Expected positive SSR near plane, distance and thickness");
@@ -58,7 +58,7 @@ void prepareSSRHistory(RasterLesson& app, const InstancedScene& scene, const Env
     t.key = key;
 }
 
-static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Texture* trace, Params p)
+static Status denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Texture* trace, Params p)
 {
     auto& t = ssr.targets;
     app.sample(trace);
@@ -108,7 +108,7 @@ static Result<> denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* d
     return {};
 }
 
-static Result<> resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Params p)
+static Status resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* depth, Params p)
 {
     const auto& t = ssr.targets;
     EX_TRY(buildDepthPyramid(app, depth, t.pyramid, true));

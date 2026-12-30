@@ -30,7 +30,7 @@ namespace Eugenix::Vulkan
         shutdown();
     }
 
-    Result<> FrameSubmission::initialize(const VulkanDeviceInfo& vk, uint32_t count, const DebugUtils& debug)
+    Status FrameSubmission::initialize(const VulkanDeviceInfo& vk, uint32_t count, const DebugUtils& debug)
     {
         if (_vk || !count || !vk.device || !vk.graphicsQueue || !vk.presentQueue)
             return fail(ErrorKind::InvalidState, "Invalid frame submission initialization");
@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> FrameSubmission::createSlots(uint32_t count, const DebugUtils& debug)
+    Status FrameSubmission::createSlots(uint32_t count, const DebugUtils& debug)
     {
         VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -77,7 +77,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> FrameSubmission::attach(const Swapchain& swapchain, const DebugUtils& debug)
+    Status FrameSubmission::attach(const Swapchain& swapchain, const DebugUtils& debug)
     {
         if (!_vk || _phase != Phase::Idle || _swapchain || !swapchain.NativeHandle() || !swapchain.ImageCount())
             return fail(ErrorKind::InvalidState, "Invalid frame submission swapchain");
@@ -134,28 +134,28 @@ namespace Eugenix::Vulkan
         _phase = Phase::Idle;
     }
 
-    Result<> FrameSubmission::waitIdle() const
+    Status FrameSubmission::waitIdle() const
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "Missing frame submission device");
         return checkResult(vkDeviceWaitIdle(_vk->device), "vkDeviceWaitIdle");
     }
 
-    Result<> FrameSubmission::wait(const Slot& slot) const
+    Status FrameSubmission::wait(const Slot& slot) const
     {
         if (!slot.inFlight)
             return {};
         return checkResult(vkWaitForFences(_vk->device, 1, &slot.completed, VK_TRUE, UINT64_MAX), "vkWaitForFences");
     }
 
-    Result<> FrameSubmission::waitForFrames() const
+    Status FrameSubmission::waitForFrames() const
     {
         for (const auto& slot : _slots)
             EX_TRY(wait(slot));
         return {};
     }
 
-    Result<> FrameSubmission::waitForSlot(uint32_t index)
+    Status FrameSubmission::waitForSlot(uint32_t index)
     {
         if (_phase != Phase::Idle || !_swapchain || index >= _slots.size())
             return fail(ErrorKind::InvalidState, "Frame slot is unavailable");
@@ -202,21 +202,21 @@ namespace Eugenix::Vulkan
         return _frame;
     }
 
-    Result<> FrameSubmission::queueUpload(Texture& target, const void* data, size_t bytes)
+    Status FrameSubmission::queueUpload(Texture& target, const void* data, size_t bytes)
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "No device for texture upload");
         return _pending.add(*_vk, target, data, bytes);
     }
 
-    Result<> FrameSubmission::queueGeometry(Buffer& target, const void* data)
+    Status FrameSubmission::queueGeometry(Buffer& target, const void* data)
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "No device for geometry upload");
         return _pending.add(*_vk, target, data);
     }
 
-    Result<> FrameSubmission::recordUploads()
+    Status FrameSubmission::recordUploads()
     {
         if (_phase != Phase::Recording || _uploadsRecorded)
             return fail(ErrorKind::InvalidState, "Invalid upload recording");
@@ -227,7 +227,7 @@ namespace Eugenix::Vulkan
         return uploads.record(_frame.commands);
     }
 
-    Result<> FrameSubmission::end()
+    Status FrameSubmission::end()
     {
         if (_phase != Phase::Recording)
             return fail(ErrorKind::InvalidState, "No frame recording to end");
@@ -236,7 +236,7 @@ namespace Eugenix::Vulkan
         return {};
     }
 
-    Result<> FrameSubmission::submit()
+    Status FrameSubmission::submit()
     {
         if (_phase != Phase::Executable || !_swapchain)
             return fail(ErrorKind::InvalidState, "Frame is not ready for submission");
@@ -262,7 +262,7 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> FrameSubmission::submitCommands(const Slot& slot, VkSemaphore finished) const
+    Status FrameSubmission::submitCommands(const Slot& slot, VkSemaphore finished) const
     {
         if (_vk->enabled.synchronization2)
         {

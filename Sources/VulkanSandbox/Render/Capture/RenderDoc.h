@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan::Capture
         bool active() const { return _active; }
         bool automated() const { return _options.frame >= 0; }
 
-        Result<> initialize(VkInstance instance)
+        Status initialize(VkInstance instance)
         {
             if (!_options.enabled)
                 return {};
@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Capture
                 _requested = true;
         }
 
-        Result<> begin(int64_t frame)
+        Status begin(int64_t frame)
         {
             if (!_requested && (!automated() || frame != _options.frame))
                 return {};
@@ -96,7 +96,7 @@ namespace Eugenix::Vulkan::Capture
             }
         }
 
-        Result<> end()
+        Status end()
         {
             _active = false;
             uint32_t length{};
@@ -125,7 +125,7 @@ namespace Eugenix::Vulkan::Capture
             return {};
         }
 
-        Result<> finish()
+        Status finish()
         {
             discard();
             if (automated() && !_saved)

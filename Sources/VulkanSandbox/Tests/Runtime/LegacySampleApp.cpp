@@ -18,12 +18,12 @@ namespace Eugenix::Vulkan
 			list.add(std::format("{} geometry", ResourceCatalog::type(buffer)), &buffer);
 	}
 
-	Result<> LegacySampleApp::initializeResources()
+	Status LegacySampleApp::initializeResources()
 	{
 		return prepareSample();
 	}
 
-	Result<> LegacySampleApp::createPresentation(bool formatChanged)
+	Status LegacySampleApp::createPresentation(bool formatChanged)
 	{
 		if (formatChanged)
 		{
@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan
 		return {};
 	}
 
-	Result<> LegacySampleApp::createFormatResources()
+	Status LegacySampleApp::createFormatResources()
 	{
 		if (!_vk.enabled.enableDynamicRendering)
 			EX_ASSIGN(_renderPass, DefaultRenderPass(_vk.device, _vk.allocator, _swapchain.ImageFormat()));
@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan
 		_renderPass = VK_NULL_HANDLE;
 	}
 
-	Result<> LegacySampleApp::createImageResources()
+	Status LegacySampleApp::createImageResources()
 	{
 		if (_vk.enabled.enableDynamicRendering)
 			return {};
@@ -103,7 +103,7 @@ namespace Eugenix::Vulkan
 		_swapChainFramebuffers.clear();
 	}
 
-	Result<> LegacySampleApp::recordFrame(const FrameContext& frame)
+	Status LegacySampleApp::recordFrame(const FrameContext& frame)
 	{
 		EX_TRY(updateUi(frame));
 		if (!_animationFrame)

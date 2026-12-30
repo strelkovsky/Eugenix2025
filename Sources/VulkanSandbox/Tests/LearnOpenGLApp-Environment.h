@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ObjectParams> _object{{"Environment_object.vert", "Environment_object.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateSphere(48, 32, 1.35f), Geometry::VertexFormat::PositionNormal,
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             moveCamera(_camera, dt);
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto view = _camera.CalculateViewMatrix();
@@ -66,7 +66,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawEnvironment(_settings);
             return {};

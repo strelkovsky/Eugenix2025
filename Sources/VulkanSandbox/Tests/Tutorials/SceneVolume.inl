@@ -1,6 +1,6 @@
 // Included by SceneRenderer. Volume visibility uses the final opaque depth
 // and the same (possibly restored) directional atlas as the forward pass.
-static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, bool sharedDepth,
+static Status prepareVolume(RasterLesson& app, VolumetricLighting& volume, bool sharedDepth,
                               const InstancedScene& scene)
 {
     if (!(volume.density >= 0.f && volume.density <= 1.f && volume.range > 0.f && volume.range <= 40.f &&
@@ -23,7 +23,7 @@ static Result<> prepareVolume(RasterLesson& app, VolumetricLighting& volume, boo
     return {};
 }
 
-static Result<> prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& p)
+static Status prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& p)
 {
     const auto sun = vec3(p.sun);
     const auto right = normalize(cross(vec3(0, 1, 0), sun));
@@ -55,7 +55,7 @@ static Result<> prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params
     return {};
 }
 
-static Result<> resolveVolume(RasterLesson& app, const VolumetricLighting& volume, Texture* depth,
+static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume, Texture* depth,
                               Texture* shadowMap, const TemporalAA* taa, Environment* env,
                               const InstancedScene& scene, Params p)
 {

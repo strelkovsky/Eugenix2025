@@ -27,7 +27,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Viewer only. Level zero borrows the renderer's trilinear samplers.
         // Ordinary bindings use the same pairs even if bindless is unavailable.
-        Result<> prepareFilters(VkDevice device, VkSampler repeat, VkSampler clamp, float limit)
+        Status prepareFilters(VkDevice device, VkSampler repeat, VkSampler clamp, float limit)
         {
             filters.push_back({repeat, clamp});
             VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
                        std::min(limits.maxPerStageResources, indexing.maxPerStageUpdateAfterBindResources);
         }
 
-        Result<> init(VkDevice device, VkDescriptorSetLayout base, VkPushConstantRange range,
+        Status init(VkDevice device, VkDescriptorSetLayout base, VkPushConstantRange range,
                       VkSampler sampler, std::span<Texture* const> textures, uint32_t capacity,
                       VkAccelerationStructureKHR scene = {}, VkSampler clampSampler = {})
         {

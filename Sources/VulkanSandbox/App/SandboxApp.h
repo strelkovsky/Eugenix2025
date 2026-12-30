@@ -44,10 +44,10 @@ namespace Eugenix::Vulkan
 		const VulkanDeviceInfo& _vk{ _context.info() };
 		DeviceFault& deviceFault() { return _context.fault(); }
 
-		virtual Result<> onInit() = 0;
-		virtual Result<> onCleanup(bool) { return {}; }
+		virtual Status onInit() = 0;
+		virtual Status onCleanup(bool) { return {}; }
 		virtual void onUpdate(float) {}
-		virtual Result<> onRender() { return {}; }
+		virtual Status onRender() { return {}; }
 
 		float _fixedStep{};
 
@@ -61,8 +61,8 @@ namespace Eugenix::Vulkan
 		const Swapchain& _swapchain{ _presentation.swapchain() };
 
 	private:
-		Result<> initRuntime();
-		Result<> runLoop();
-		void shutdown(bool clientStarted, Result<>& status, std::string_view sample);
+		Status initRuntime();
+		Status runLoop();
+		void shutdown(bool clientStarted, Status& status, std::string_view sample);
 	};
 } // namespace Eugenix::Vulkan

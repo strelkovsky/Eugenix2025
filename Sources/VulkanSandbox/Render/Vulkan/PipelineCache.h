@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan
         size_t loadedBytes() const { return _loaded; }
         double initMs() const { return _initMs; }
 
-        Result<> init(VkDevice device, const VkPhysicalDeviceProperties& gpu, bool feedback,
+        Status init(VkDevice device, const VkPhysicalDeviceProperties& gpu, bool feedback,
                       const VkAllocationCallbacks* allocator)
         {
             _device = device;

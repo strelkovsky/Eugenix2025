@@ -9,21 +9,21 @@ namespace Eugenix::Vulkan
     class UploadBatch
     {
       public:
-        Result<> add(const VulkanDeviceInfo& vk, Texture& target, const void* data, size_t size)
+        Status add(const VulkanDeviceInfo& vk, Texture& target, const void* data, size_t size)
         {
             if (!target.handle())
                 return fail(ErrorKind::InvalidState, "Missing texture upload target");
             return stage(vk, nullptr, &target, data, size);
         }
 
-        Result<> add(const VulkanDeviceInfo& vk, Buffer& target, const void* data)
+        Status add(const VulkanDeviceInfo& vk, Buffer& target, const void* data)
         {
             if (!(target.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
                 return fail(ErrorKind::InvalidState, "Buffer upload requires transfer destination usage");
             return stage(vk, &target, nullptr, data, target.size());
         }
 
-        Result<> record(VkCommandBuffer cmd)
+        Status record(VkCommandBuffer cmd)
         {
             bool geometry = false;
             for (auto& item : _items)
@@ -70,7 +70,7 @@ namespace Eugenix::Vulkan
             Buffer* buffer{};
             Texture* texture{};
         };
-        Result<> stage(const VulkanDeviceInfo& vk, Buffer* buffer, Texture* texture, const void* data, size_t size)
+        Status stage(const VulkanDeviceInfo& vk, Buffer* buffer, Texture* texture, const void* data, size_t size)
         {
             if (!data || !size)
                 return fail(ErrorKind::InvalidState, "Missing upload data");

@@ -25,7 +25,7 @@ namespace Eugenix::Vulkan
     class DynamicUniformLayout
     {
       public:
-        Result<> init(const VkPhysicalDeviceLimits& limits, VkDeviceSize capacity)
+        Status init(const VkPhysicalDeviceLimits& limits, VkDeviceSize capacity)
         {
             const auto alignment = limits.minUniformBufferOffsetAlignment;
             if (!capacity || capacity > UINT32_MAX || !alignment || alignment > UINT32_MAX ||
@@ -74,7 +74,7 @@ namespace Eugenix::Vulkan
     class DynamicUniformBuffer
     {
       public:
-        Result<> init(const VulkanDeviceInfo& vk, VkDeviceSize capacity, bool addressable = false)
+        Status init(const VulkanDeviceInfo& vk, VkDeviceSize capacity, bool addressable = false)
         {
             DynamicUniformLayout layout;
             EX_TRY(layout.init(vk.properties.limits, capacity));

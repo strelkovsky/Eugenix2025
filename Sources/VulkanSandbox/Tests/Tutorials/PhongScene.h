@@ -107,7 +107,7 @@ namespace Eugenix::Vulkan::Tutorial
             p.points[0] = {-2.5f, y, 0, .5f};
             p.points[1] = {2.5f, y, 0, 0};
         }
-        Result<> load(Actor& actor, const fs::path& filename, bool animated = false)
+        Status load(Actor& actor, const fs::path& filename, bool animated = false)
         {
             auto path = fs::path(SANDBOX_ASSETS) / "Models" / filename;
             auto dataResult = actor.model.load(path, animated, false);
@@ -167,7 +167,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             return {};
         }
-        Result<> renderMesh(Actor& actor, vec3 position, vec3 rotation, float factor)
+        Status renderMesh(Actor& actor, vec3 position, vec3 rotation, float factor)
         {
             auto& p = _lighting.params;
             auto world = translate(mat4(1), position);

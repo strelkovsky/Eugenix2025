@@ -22,7 +22,7 @@ void onDebugUI() override
 }
 
 // VulkanSandbox
-Result<> drawGui() override
+Status drawGui() override
 {
     Sandbox::UI::DrawSSAO(_settings);
     return {};

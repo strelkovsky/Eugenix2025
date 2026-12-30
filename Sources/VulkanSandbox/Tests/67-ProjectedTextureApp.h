@@ -38,7 +38,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"ProjectedTexture_sceneProgram.vert", "ProjectedTexture_sceneProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto& objects = Sandbox::Scenes::ProjectorScene();
 
@@ -109,7 +109,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawProjectedTexture(_settings);
             return {};

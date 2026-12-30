@@ -62,7 +62,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return &temp->links[range];
         }
 
-        Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       std::span<const Part> groups, std::span<const Material> materials,
                       std::span<const RayRange> ranges)
         {
@@ -180,7 +180,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
         template <class Dispatch, class Barrier>
-        Result<> record(VkCommandBuffer cmd, std::span<const Part> groups,
+        Status record(VkCommandBuffer cmd, std::span<const Part> groups,
                         std::span<const Material> materials, std::span<const RayRange> ranges,
                         Buffer* vertices, Buffer* indices, bool packed,
                         Dispatch dispatch, Barrier barrier)

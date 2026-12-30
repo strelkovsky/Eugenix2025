@@ -282,7 +282,7 @@ namespace Eugenix::Vulkan::Browser
       public:
         bool open{};
 
-        Result<> initialize(const VulkanDeviceInfo& vk, const Catalog& catalog)
+        Status initialize(const VulkanDeviceInfo& vk, const Catalog& catalog)
         {
             EX_TRY(_gpu.query(vk));
             _reports.reserve(catalog.tests.size());

@@ -75,7 +75,7 @@ namespace Eugenix::Vulkan
                     }
                 }
 
-                const auto independent = [&](Texture*& target) -> Result<>
+                const auto independent = [&](Texture*& target) -> Status
                 {
                     if (target && (target->extent.width != slot.extent.width ||
                                    target->extent.height != slot.extent.height || target->format != slot.format))

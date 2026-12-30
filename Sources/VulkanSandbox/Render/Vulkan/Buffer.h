@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan
         Buffer& operator=(const Buffer&) = delete;
         ~Buffer();
 
-        Result<> init(const VulkanDeviceInfo& vk, size_t bytes, VkBufferUsageFlags usage,
+        Status init(const VulkanDeviceInfo& vk, size_t bytes, VkBufferUsageFlags usage,
                       const void* initial = nullptr, BufferMemory placement = BufferMemory::HostCoherent,
                       std::source_location origin = std::source_location::current())
         {
@@ -29,7 +29,7 @@ namespace Eugenix::Vulkan
                               vk.enabled.apiVersion >= VK_API_VERSION_1_1);
         }
 
-        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
+        Status init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
                       VkBufferUsageFlags usage, const void* initial = nullptr,
                       BufferMemory placement = BufferMemory::HostCoherent,
                       std::source_location origin = std::source_location::current())
@@ -84,7 +84,7 @@ namespace Eugenix::Vulkan
             return std::span<T>{static_cast<T*>(data), bytes / sizeof(T)};
         }
 
-        Result<> write(const void* source, size_t length, size_t offset = 0)
+        Status write(const void* source, size_t length, size_t offset = 0)
         {
             if (!data || !source || offset > bytes || length > bytes - offset)
                 return fail(ErrorKind::InvalidState, "Buffer upload exceeds allocation");
@@ -98,7 +98,7 @@ namespace Eugenix::Vulkan
             vkCmdBindVertexBuffers(cmd, binding, 1, &buffer, &offset);
         }
 
-        Result<> copyTo(VkCommandBuffer cmd, Buffer& destination) const
+        Status copyTo(VkCommandBuffer cmd, Buffer& destination) const
         {
             if (!buffer || device != destination.device || &destination == this || bytes > destination.bytes ||
                 !(destination.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
@@ -111,11 +111,11 @@ namespace Eugenix::Vulkan
 
       private:
         friend class TransientBufferPool;
-        Result<> initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+        Status initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                             size_t bytes, VkBufferUsageFlags usage, const void* initial,
                             BufferMemory placement, std::source_location origin, bool extended);
         Result<ResourceRequirements> create(VkDevice device, size_t bytes, VkBufferUsageFlags usage, bool extended);
-        Result<> bind(const DeviceAllocation& allocation, const VkMemoryRequirements& requirements, VkDeviceSize offset);
+        Status bind(const DeviceAllocation& allocation, const VkMemoryRequirements& requirements, VkDeviceSize offset);
 
         VkDevice device{};
         size_t bytes{};

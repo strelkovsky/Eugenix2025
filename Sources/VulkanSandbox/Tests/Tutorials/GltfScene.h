@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial
 
     // One upload per (image, encoding, addressing mode). The same image
     // can provide both linear metallic/roughness and occlusion data.
-    inline Result<> SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
+    inline Status SceneRenderer::uploadGltf(RasterLesson& app, InstancedScene& output,
                                              const Assets::Gltf::Scene& source, const mat4& root,
                                              const Relief* relief, const GrassPatch* grass,
                                              const Ground* ground)

@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         static constexpr auto write = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
         static constexpr auto compactSize = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
 
-        Result<> allocate(Build& plan, Structure& target, VkAccelerationStructureTypeKHR type,
+        Status allocate(Build& plan, Structure& target, VkAccelerationStructureTypeKHR type,
                           const VkPhysicalDeviceMemoryProperties& memory)
         {
             auto& info = plan.info;
@@ -82,7 +82,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> createStorage(Structure& target, VkAccelerationStructureTypeKHR type, VkDeviceSize size,
+        Status createStorage(Structure& target, VkAccelerationStructureTypeKHR type, VkDeviceSize size,
                                const VkPhysicalDeviceMemoryProperties& memory)
         {
             EX_TRY(target.storage.init(device, memory, size,
@@ -112,7 +112,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         // A compact copy has a new device address. Rebuild the same one-instance TLAS
         // in place, keeping the descriptor table and pipeline layout intact.
-        Result<> prepareTop(VkAccelerationStructureKHR blas, VkPhysicalDevice gpu,
+        Status prepareTop(VkAccelerationStructureKHR blas, VkPhysicalDevice gpu,
                             const VkPhysicalDeviceMemoryProperties& memory)
         {
             VkAccelerationStructureDeviceAddressInfoKHR address{
@@ -152,7 +152,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             build(cmd, 1, &plan.info, &ranges);
         }
 
-        Result<> prepareCopy(VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status prepareCopy(VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                              uint32_t frame)
         {
             VkDeviceSize size{};
@@ -224,7 +224,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             vkDestroyQueryPool(device, sizeQuery, nullptr);
         }
 
-        Result<> init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
                       std::span<const Material> materials, std::span<const RayRange> ranges,
                       const Buffer& vertices, const Buffer& indices,

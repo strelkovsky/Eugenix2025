@@ -10,7 +10,7 @@ namespace Eugenix::Vulkan::Tutorial
 
       private:
         Actor _mesh, _mesh2, _mesh3, _mesh5, _lightMesh, _skinnedMesh, _skinnedMesh2;
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(load(_mesh, "ceramic_vase/antique_ceramic_vase.obj"));
             EX_TRY(load(_mesh2, "spider/spider.obj"));
@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(load(_skinnedMesh2, "boblampclean.md5mesh"));
             return {};
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             startScene();
             EX_TRY(renderMesh(_mesh, {-0.2f, 0.0f, 0.0f}, {0.0f, elapsed, 0.0f}, 0.5f));
@@ -35,7 +35,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawSkeletalLighting(_lightMode, _showNormals, _animateLights);
             return {};

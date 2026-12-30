@@ -11,14 +11,14 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       private:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(prepareScene());
             EX_TRY(prepareEnvironment());
             return {};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             EX_TRY(beginEnvironment());
             EX_TRY(drawScene());

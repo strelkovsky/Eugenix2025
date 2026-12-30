@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Clearcoat.vert", "Clearcoat.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             auto model = Sandbox::Pbr::Load(Sandbox::Pbr::Asset::ClearcoatWicker);
             if (!model)
@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -102,7 +102,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawClearcoat(_settings, _factors.coatRoughness);
             return {};

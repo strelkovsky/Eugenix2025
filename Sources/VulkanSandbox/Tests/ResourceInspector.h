@@ -148,7 +148,7 @@ namespace Eugenix::Vulkan
                     continue;
                 if (!_snapshot)
                     _snapshot.emplace();
-                Result<> status;
+                Status status;
                 if (auto* image = entry.image)
                 {
                     if (!formatName(image->format))
@@ -428,7 +428,7 @@ namespace Eugenix::Vulkan
             }
         }
 
-        Result<> upload(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
+        Status upload(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
                         VkCommandBuffer cmd, unsigned slot)
         {
             constexpr auto side = Snapshot::side;

@@ -15,7 +15,7 @@ struct DepthOfField
     bool active() const { return settings.enabled && (settings.visualize || settings.pupil > 0.f); }
 };
 
-static Result<> resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& display, const Push& sky,
+static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& display, const Push& sky,
                              float focalPixels, float nearPlane, float farPlane)
 {
     auto& t = effect.targets;

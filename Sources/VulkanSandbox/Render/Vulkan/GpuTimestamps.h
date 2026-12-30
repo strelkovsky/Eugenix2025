@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan
     class GpuTimestamps
     {
       public:
-        Result<> initialize(const VulkanDeviceInfo& vk, uint32_t frameCount, uint32_t maxCheckpoints = 0)
+        Status initialize(const VulkanDeviceInfo& vk, uint32_t frameCount, uint32_t maxCheckpoints = 0)
         {
             if (vk.graphicsFamily >= vk.queues.size())
                 return fail(ErrorKind::InvalidState, "Invalid graphics queue family");
@@ -59,7 +59,7 @@ namespace Eugenix::Vulkan
         }
 
         // Reserve the last query for the end of the frame. Never read reset, unwritten queries.
-        Result<> checkpoint(VkCommandBuffer cmd, uint32_t slot)
+        Status checkpoint(VkCommandBuffer cmd, uint32_t slot)
         {
             if (!_pool || _stride == 2)
                 return {};

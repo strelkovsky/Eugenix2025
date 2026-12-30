@@ -5,7 +5,7 @@
 
 namespace Eugenix::Vulkan
 {
-    Result<> Presentation::initialize(const VulkanDeviceInfo& vk, Window& window, bool automated)
+    Status Presentation::initialize(const VulkanDeviceInfo& vk, Window& window, bool automated)
     {
         if (_vk || !vk.device || !window.GetGLFWWindow())
             return fail(ErrorKind::InvalidState, "Invalid presentation initialization");
@@ -19,7 +19,7 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> Presentation::attach(Client& client)
+    Status Presentation::attach(Client& client)
     {
         if (!_swapchain.NativeHandle() || _client)
             return fail(ErrorKind::InvalidState, "Invalid presentation client");
@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan
         return connect(true);
     }
 
-    Result<> Presentation::connect(bool formatChanged)
+    Status Presentation::connect(bool formatChanged)
     {
         auto status = _client->attachPresentation(formatChanged);
         if (!status)
@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan
         _pending = false;
     }
 
-    Result<> Presentation::requestRebuild()
+    Status Presentation::requestRebuild()
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "Missing presentation device");
@@ -88,7 +88,7 @@ namespace Eugenix::Vulkan
         return false;
     }
 
-    Result<> Presentation::replace()
+    Status Presentation::replace()
     {
         auto* handle = _window->GetGLFWWindow();
         while (!_window->ShouldClose())

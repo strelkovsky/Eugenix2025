@@ -30,7 +30,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"QuadTessellation.vert", "QuadTessellation.frag", "", "QuadTessellation"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             int maxPatchVertices = 0;
@@ -60,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
@@ -103,7 +103,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawQuadTessellation(_settings, _maxLevel);
             return {};

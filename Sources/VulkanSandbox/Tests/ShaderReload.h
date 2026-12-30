@@ -163,7 +163,7 @@ namespace Eugenix::Vulkan
                 fs::remove_all(workspace, ec);
         }
 
-        Result<> init()
+        Status init()
         {
             auto mode = bistro ? environmentVariable(L"EUGENIX_BISTRO_HOT_RELOAD") : L"";
             if (mode.empty())
@@ -236,7 +236,7 @@ namespace Eugenix::Vulkan
             requested = true;
         }
 
-        Result<> update(double now, auto apply)
+        Status update(double now, auto apply)
         {
             scan(now);
             if (!worker)

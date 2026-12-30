@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"DirectionalShadow_previewProgram.vert", "DirectionalShadow_previewProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_settings.animate)
                 _angle += dt * 0.5f;
         }
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto objects = Sandbox::Scenes::DirectionalShadowScene(_angle);
 
@@ -103,7 +103,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawDirectionalShadow(_settings, shadowSize);
             return {};

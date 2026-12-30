@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan
         reset();
     }
 
-    Result<> Swapchain::replace(const VulkanDeviceInfo& vk, VkExtent2D framebuffer)
+    Status Swapchain::replace(const VulkanDeviceInfo& vk, VkExtent2D framebuffer)
     {
         if (!vk.device || !vk.surface || (_device && _device != vk.device))
             return fail(ErrorKind::InvalidState, "Invalid swapchain device or surface");
@@ -130,7 +130,7 @@ namespace Eugenix::Vulkan
         return status;
     }
 
-    Result<> Swapchain::createViews()
+    Status Swapchain::createViews()
     {
         uint32_t count{};
         EX_TRY(checkResult(vkGetSwapchainImagesKHR(_device, _swapchain, &count, nullptr), "vkGetSwapchainImagesKHR"));

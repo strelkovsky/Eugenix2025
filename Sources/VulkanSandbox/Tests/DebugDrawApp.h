@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan::Tutorial
         float time = .35f, vectorLength = .27f;
         size_t testedCount{}, overlayCount{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             encodedOutput = true;
             clearColor(.046f, .068f, .105f, 1);
@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
                 time += dt;
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             if (!showPanel)
                 return {};
@@ -188,7 +188,7 @@ namespace Eugenix::Vulkan::Tutorial
                 pose();
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const mat4 view = camera.CalculateViewMatrix();
             const float aspect = float(width()) / height();

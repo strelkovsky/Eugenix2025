@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
         float exposure = .93f;
         bool showLighting{};
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             auto box = Geometry::CreateBox();
             auto sphere = Geometry::CreateSphere(12, 6, .5f);
@@ -110,7 +110,7 @@ namespace Eugenix::Vulkan::Tutorial
                                {1,.32f,.055f}, 2.8f * flash.w};
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             auto& game = controlsState.game;
             game.prepare(float(width())/height());
@@ -124,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
             return renderer.forward(*this, scene, view, {sun,light}, sunDepth, draws);
         }
 
-        Result<> present() override
+        Status present() override
         {
             Push push{};
             push.params.x = exposure;
@@ -138,7 +138,7 @@ namespace Eugenix::Vulkan::Tutorial
                 list.add("Game light shadows", atlas);
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             controlsState.hud();
             if (!showLighting)

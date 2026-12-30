@@ -44,7 +44,7 @@ namespace Eugenix::Vulkan::Tutorial
         Kernel<AverageProgramParams> _averageProgram{"HDRToneMapping_averageProgram.comp"};
         Texture* _hdrColor{};
         Buffer* _tileSums{};
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
             EX_ASSIGN(_hdrColor, texture(extent));
             _hdrColor->nearest = true;
@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::PositionNormal,
@@ -72,7 +72,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto viewProjection =
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawHDRToneMapping(_settings);
             return {};

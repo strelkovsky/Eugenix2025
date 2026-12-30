@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan
 		}
 
 	protected:
-		Result<> onInit() override
+		Status onInit() override
 		{
 			return {};
 		}

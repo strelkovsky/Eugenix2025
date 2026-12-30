@@ -152,7 +152,7 @@ namespace Eugenix::Vulkan
             // A singleton may become smaller with ALIAS_BIT, so use the smaller
             // requirement until a second member fixes the region's creation flags.
             Blocks candidate;
-            const auto search = [&](auto&& self, size_t index) -> Result<>
+            const auto search = [&](auto&& self, size_t index) -> Status
             {
                 if (stats.visited >= budget)
                 {

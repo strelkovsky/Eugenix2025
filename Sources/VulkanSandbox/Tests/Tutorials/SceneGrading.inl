@@ -19,7 +19,7 @@ static Result<Texture*> createGradeLut(RasterLesson& app)
     return app.persistentVolume({size, size, size}, hdr);
 }
 
-static Result<> bakeGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture* lut)
+static Status bakeGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture* lut)
 {
     const auto& look = grade.look;
     Push values;
@@ -37,7 +37,7 @@ static Result<> bakeGrading(RasterLesson& app, Bistro::ColorGrading& grade, Text
 
 // The six 2D slots can all be occupied by HDR, TAA, clouds and bloom.
 // Binding 13 is a fixed four-element table. Only its first entry is sampled.
-static Result<> prepareGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture*& lut, Inputs& display)
+static Status prepareGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture*& lut, Inputs& display)
 {
     if (!lut)
         EX_ASSIGN(lut, createGradeLut(app));

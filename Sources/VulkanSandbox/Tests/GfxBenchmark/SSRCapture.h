@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                    (submitted - warmup) % 15 == 7;
         }
 
-        Result<> begin(uint32_t slot, unsigned index, unsigned view, bool ggx)
+        Status begin(uint32_t slot, unsigned index, unsigned view, bool ggx)
         {
             if (pendingSlot != UINT32_MAX)
                 return fail(ErrorKind::InvalidState, "SSR capture still pending");
@@ -41,7 +41,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> complete(uint32_t slot)
+        Status complete(uint32_t slot)
         {
             if (pendingSlot != slot)
                 return {};

@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"IndirectRendering.vert", "IndirectRendering.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(createGeometry());
             EX_TRY(createDrawBuffers());
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
@@ -95,14 +95,14 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawIndirectRendering(_settings, maxDraws);
             return {};
         }
 
       private:
-        Result<> createGeometry()
+        Status createGeometry()
         {
             using Sandbox::Simulation::Indirect::vertices;
             using Sandbox::Simulation::Indirect::indices;
@@ -116,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> createDrawBuffers()
+        Status createDrawBuffers()
         {
             EX_ASSIGN(_drawCommands, frameStorage(sizeof(_batch.commands)));
             EX_ASSIGN(_objects, frameStorage(sizeof(_batch.objects)));

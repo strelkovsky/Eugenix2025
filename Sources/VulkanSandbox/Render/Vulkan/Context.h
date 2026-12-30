@@ -26,19 +26,19 @@ namespace Eugenix::Vulkan
 
 		static Result<DeviceDiagnostics> diagnosticsFromEnvironment();
 
-		Result<> initialize(const Window& window, const VulkanConfig& request, DeviceDiagnostics diagnostics,
+		Status initialize(const Window& window, const VulkanConfig& request, DeviceDiagnostics diagnostics,
 			VkAllocationCallbacks* allocator = nullptr);
 
 		// Wait before releasing child resources. Preserve the first failure for the device fault report.
-		bool waitForShutdown(Result<>& status, std::string_view sample);
+		bool waitForShutdown(Status& status, std::string_view sample);
 		void destroy();
 
 		const VulkanDeviceInfo& info() const { return _info; }
 		DeviceFault& fault() { return _fault; }
 
 	private:
-		Result<> createInstance(const Window& window, uint32_t apiVersion);
-		Result<> selectDevice(const VulkanConfig& request, DeviceDiagnostics diagnostics);
+		Status createInstance(const Window& window, uint32_t apiVersion);
+		Status selectDevice(const VulkanConfig& request, DeviceDiagnostics diagnostics);
 		bool createDevice(VulkanDeviceInfo& candidate, DeviceDiagnostics diagnostics);
 
 		VulkanDeviceInfo _info;

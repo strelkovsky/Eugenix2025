@@ -33,7 +33,7 @@ namespace Eugenix::Vulkan::Tutorial
             {"EndlessGrid_objectProgram.vert", "EndlessGrid_objectProgram.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             return {};
         }
@@ -43,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
@@ -79,7 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawEndlessGrid(_settings);
             return {};

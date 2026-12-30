@@ -58,7 +58,7 @@ namespace Eugenix::Vulkan::Benchmark
 
         bool allPresented() const { return _presented == _total; }
 
-        Result<> save(const VkPhysicalDeviceProperties& gpu, VkExtent2D extent, VkPresentModeKHR mode,
+        Status save(const VkPhysicalDeviceProperties& gpu, VkExtent2D extent, VkPresentModeKHR mode,
                       unsigned inFlight, bool validation) const
         {
             if (!allPresented() || _completed != _total)

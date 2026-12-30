@@ -31,7 +31,7 @@ namespace Eugenix::Vulkan
         return requirements;
     }
 
-    Result<> Buffer::bind(const DeviceAllocation& allocation, const VkMemoryRequirements& requirements,
+    Status Buffer::bind(const DeviceAllocation& allocation, const VkMemoryRequirements& requirements,
                           VkDeviceSize offset)
     {
         if (!buffer || !allocation.fits(device, requirements, offset))
@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan
         return checkResult(vkBindBufferMemory(device, buffer, allocation.handle(), offset), "vkBindBufferMemory");
     }
 
-    Result<> Buffer::initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+    Status Buffer::initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
                                 size_t bytes, VkBufferUsageFlags usage, const void* initial,
                                 BufferMemory placement, std::source_location origin, bool extended)
     {

@@ -28,7 +28,7 @@ namespace Eugenix::Vulkan::Tutorial
         friend class SceneRenderer;
 
         // Bake transforms once and keep each material's index ranges contiguous for both passes.
-        Result<> build(std::span<const SceneObject> objects, Geometry::MeshData& data)
+        Status build(std::span<const SceneObject> objects, Geometry::MeshData& data)
         {
             if (objects.empty())
                 return fail(ErrorKind::Asset, "Static scene is empty");

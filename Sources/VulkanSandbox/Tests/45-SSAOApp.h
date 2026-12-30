@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
             list.transient("SSAO filtered", _filtered);
         }
 
-        Result<> resizeSample() override
+        Status resizeSample() override
         {
 
             EX_ASSIGN(_normal, texture(extent));
@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Geometry::CreateBox(2, 2, 2), Geometry::VertexFormat::Textured,
@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _time += dt;
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             const auto view = _camera.CalculateViewMatrix();
@@ -129,7 +129,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             return {};
         }
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawSSAO(_settings);
             return {};

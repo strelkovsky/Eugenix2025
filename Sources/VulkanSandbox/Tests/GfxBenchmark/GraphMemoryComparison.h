@@ -20,7 +20,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         using Path = Capture::Path;
 
       public:
-        Result<> configure(Path directory, std::string_view frames)
+        Status configure(Path directory, std::string_view frames)
         {
             _directory = std::move(directory);
             while (!frames.empty())
@@ -40,7 +40,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        Result<> captureRequested(const Frame& frame)
+        Status captureRequested(const Frame& frame)
         {
             if (!_requested.empty() && _requested.erase(frame.number))
             {
@@ -150,7 +150,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         }
 
       private:
-        Result<> save(const Capture& capture)
+        Status save(const Capture& capture)
         {
             const auto name = std::format("bistro-{}-{:08}.rgmem", capture.session, capture.frame.number);
             const auto path = _directory / name;

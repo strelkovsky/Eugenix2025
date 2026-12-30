@@ -125,7 +125,7 @@ static bool supportsIBL(const RasterLesson& app)
     return (format.optimalTilingFeatures & required) == required && graphicsCompute(app);
 }
 
-static Result<> integrateBRDF(RasterLesson& app, Texture* target)
+static Status integrateBRDF(RasterLesson& app, Texture* target)
 {
     target->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
     EX_TRY(app.dispatch("BistroBRDF.comp", {.output = target, .sync = ComputeSync::ImageTransition},
@@ -136,7 +136,7 @@ static Result<> integrateBRDF(RasterLesson& app, Texture* target)
 
 // The same convolution serves captured Bistro probes and the viewer's HDR environment.
 // One output level stores E/pi. A mip chain stores successive GGX roughness levels.
-static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* target, bool keepCoverage = false)
+static Status filterEnvironment(RasterLesson& app, Texture* source, Texture* target, bool keepCoverage = false)
 {
     struct alignas(16) Bake
     {
@@ -161,7 +161,7 @@ static Result<> filterEnvironment(RasterLesson& app, Texture* source, Texture* t
     return {};
 }
 
-static Result<> drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise, Texture* target)
+static Status drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise, Texture* target)
 {
     Inputs inputs{.textures = {nullptr, noise}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
@@ -174,7 +174,7 @@ static Result<> drawCloudLayer(RasterLesson& app, const Params& p, Texture* nois
     return {};
 }
 
-static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun,
+static Status renderClouds(RasterLesson& app, Environment& env, const SceneView& view, const Sun& sun,
                              bool projectShadows)
 {
     auto& c = env.clouds;
@@ -220,7 +220,7 @@ static Result<> renderClouds(RasterLesson& app, Environment& env, const SceneVie
     return drawCloudLayer(app, p, c.noise, c.layer);
 }
 
-static Result<> bakeSky(RasterLesson& app, Environment& env, float elevationSin)
+static Status bakeSky(RasterLesson& app, Environment& env, float elevationSin)
 {
     if (!env.skyView)
         EX_ASSIGN(env.skyView, app.persistentTexture({256, 128}, hdr));
@@ -248,7 +248,7 @@ static Result<> bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     return {};
 }
 
-static Result<> bakeEnvironment(RasterLesson& app, Environment& env, const Sun& sun)
+static Status bakeEnvironment(RasterLesson& app, Environment& env, const Sun& sun)
 {
     if (!(env.intensity > 0.f) || !std::isfinite(env.intensity) || !std::isfinite(env.yaw))
         return fail(ErrorKind::InvalidState, "Expected finite IBL rotation and positive intensity");

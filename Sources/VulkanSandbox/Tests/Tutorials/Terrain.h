@@ -622,7 +622,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
         }
 
-        Result<> populate(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
+        Status populate(Assets::Gltf::Scene& scene, const mat4& fit, float halfHeight,
                           GrassPatch* grass, bool plants, RoomMaterials& slots)
         {
             Geometry::MeshData ground;

@@ -30,7 +30,7 @@ namespace Eugenix::Vulkan::Browser
         VkDescriptorSet _previews{};
         bool _firstFrame = true;
 
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
             EX_TRY(_inspector.initialize(_vk, _catalog));
             auto& style = ImGui::GetStyle();
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Browser
             _atlas.reset();
         }
 
-        Result<> recordCommandBuffers(VkCommandBuffer cmd, uint32_t image) override
+        Status recordCommandBuffers(VkCommandBuffer cmd, uint32_t image) override
         {
             VkClearValue clear{};
             VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
@@ -267,7 +267,7 @@ namespace Eugenix::Vulkan::Browser
             }
         }
 
-        Result<> controls() override
+        Status controls() override
         {
             const auto size = ImGui::GetIO().DisplaySize;
             const bool compact = size.x < 850 || size.y < 530;

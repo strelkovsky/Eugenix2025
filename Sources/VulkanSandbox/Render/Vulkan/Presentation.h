@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan
       public:
         struct Client
         {
-            virtual Result<> attachPresentation(bool formatChanged) = 0;
+            virtual Status attachPresentation(bool formatChanged) = 0;
             virtual void detachPresentation() = 0;
 
           protected:
@@ -22,9 +22,9 @@ namespace Eugenix::Vulkan
         };
 
         // Device and window outlive the session. Attach only after preparing the sample.
-        Result<> initialize(const VulkanDeviceInfo& vk, Window& window, bool automated);
-        Result<> attach(Client& client);
-        Result<> requestRebuild();
+        Status initialize(const VulkanDeviceInfo& vk, Window& window, bool automated);
+        Status attach(Client& client);
+        Status requestRebuild();
         // False skips the update and draw on a rebuild or close.
         Result<bool> prepare();
         const Swapchain& swapchain() const { return _swapchain; }
@@ -34,8 +34,8 @@ namespace Eugenix::Vulkan
         void shutdown();
 
       private:
-        Result<> replace();
-        Result<> connect(bool formatChanged);
+        Status replace();
+        Status connect(bool formatChanged);
 
         Swapchain _swapchain;
         const VulkanDeviceInfo* _vk{};

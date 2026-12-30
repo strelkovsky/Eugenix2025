@@ -1,5 +1,5 @@
 // Included by SceneRenderer. Trace against the final opaque depth, including MASK.
-static Result<> prepareContacts(RasterLesson& app, ContactShadows& contacts, bool temporalHiZ,
+static Status prepareContacts(RasterLesson& app, ContactShadows& contacts, bool temporalHiZ,
                                 bool sharedSurface, float focalPixels)
 {
     if (!(contacts.length > 0.f && std::isfinite(contacts.length) && contacts.thickness > 0.f &&
@@ -17,7 +17,7 @@ static Result<> prepareContacts(RasterLesson& app, ContactShadows& contacts, boo
     return {};
 }
 
-static Result<> resolveContacts(RasterLesson& app, const ContactShadows& contacts, Texture* depth,
+static Status resolveContacts(RasterLesson& app, const ContactShadows& contacts, Texture* depth,
                                 Texture* normals, float focalPixels, const TemporalAA* taa, Params p)
 {
     auto* sunlight = contacts.targets.sunlight;

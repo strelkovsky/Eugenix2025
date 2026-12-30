@@ -44,7 +44,7 @@ namespace Eugenix::Vulkan
                    vectors.supports(width, stage);
         }
 
-        Result<> query(const VulkanDeviceInfo& vk)
+        Status query(const VulkanDeviceInfo& vk)
         {
             *this = {};
             const auto instance = vk.instance;

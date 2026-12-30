@@ -1,6 +1,6 @@
 // Included by SceneRenderer. The opaque raster pass supplies full-resolution
 // normals, indirect diffuse radiance and (for temporal accumulation) motion.
-Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOcclusion& ao,
+Status prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOcclusion& ao,
                      bool temporalHiZ, bool reflections, bool jittered, float focalPixels) const
 {
     if (!(ao.radius > 0.f && std::isfinite(ao.radius) && focalPixels > 0.f && std::isfinite(focalPixels) &&
@@ -31,7 +31,7 @@ Result<> prepareGTAO(RasterLesson& app, const InstancedScene& scene, AmbientOccl
 
 // Both visibility effects remove only their own lighting term. Each load
 // depends on the preceding color writes, including the other effect's blend.
-static Result<> blendLighting(RasterLesson& app, const char* shader, const Inputs& inputs, bool show)
+static Status blendLighting(RasterLesson& app, const char* shader, const Inputs& inputs, bool show)
 {
     app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -42,7 +42,7 @@ static Result<> blendLighting(RasterLesson& app, const char* shader, const Input
     return result;
 }
 
-static Result<> resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* depth, Texture* normals,
+static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* depth, Texture* normals,
                             Texture* motion, float focalPixels, Params p)
 {
     auto& t = ao.targets;

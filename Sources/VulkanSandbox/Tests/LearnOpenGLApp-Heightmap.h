@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pass<ProgramParams> _program{{"Heightmap.vert", "Heightmap.frag"}};
 
       protected:
-        Result<> prepareSample() override
+        Status prepareSample() override
         {
 
             EX_TRY(uploadGeometry(Sandbox::Heightmap::CreateTerrain(), Geometry::VertexFormat::PositionNormal,
@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial
             moveCamera(_camera, deltaTime);
         }
 
-        Result<> drawSample() override
+        Status drawSample() override
         {
 
             if (width() <= 0 || height() <= 0)
@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Result<> drawGui() override
+        Status drawGui() override
         {
             Sandbox::UI::DrawHeightmap(_settings, _indexCount);
             return {};
