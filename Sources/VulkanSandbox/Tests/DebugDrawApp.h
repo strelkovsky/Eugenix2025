@@ -196,7 +196,7 @@ namespace Eugenix::Vulkan::Tutorial
             // The GLM Camera sample shader remaps OpenGL clip depth. DebugDraw accepts Vulkan depth directly.
             solid.params.viewProjection = perspectiveNO(radians(42.f), aspect, .1f, 100.f) * view;
             solid.params.model = model;
-            start();
+            EX_TRY(start());
             use(solid);
             EX_TRY(vertices(36));
 

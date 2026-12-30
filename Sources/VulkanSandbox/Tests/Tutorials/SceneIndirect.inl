@@ -187,7 +187,7 @@ Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rast
     const auto count = scene.stats.commands;
     constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
     app.select(scene.mesh);
-    app.begin({}, scene.occlusion.depth);
+    EX_TRY(app.begin({}, scene.occlusion.depth));
     cameraDepth.params.vp = rasterVP;
     cameraDepth.params.eye = eye;
     cameraDepth.params.positionStep = scene.windTimes();

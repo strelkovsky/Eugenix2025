@@ -4,7 +4,6 @@
 
 
 #include "LegacySampleApp.h"
-#include "Render/Vulkan/Texture.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
 
@@ -44,69 +43,12 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) override
+		void recordDraws(VkCommandBuffer cmdBuffer) override
 		{
-			Texture target;
-			EX_TRY(target.attachSwapchainImage(_swapchain.Images()[imageIndex],
-				_swapchain.ImageViews()[imageIndex], BarrierMode::Core));
-			target.transition(cmdBuffer, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-
-			VkClearValue clearColor = { {{0.0f, 0.0f, 0.0f, 1.0f}} };
-
-			// Здесь будет немного больше кода, потому что, то, что мы заполняли раньше в коде создания прохода
-			// рендеринга, теперь нужно заполнить здесь.
-			VkRenderingInfo passInfo = { VK_STRUCTURE_TYPE_RENDERING_INFO };
-			// флаги нужны, если вы хотите разделить один проход рендеринга на две части и выполнить часть работы в других
-			// командных буферах и тд.
-			//passInfo.flags = ...
-			// область рендеринга у нас уже есть (см ниже), поэтому мы просто скопируем ее сюда. 
-			passInfo.renderArea.offset = { 0, 0 };
-			passInfo.renderArea.extent = _swapchain.Extent();
-			// кажется, мы не используем слои.
-			passInfo.layerCount = 1;
-
-			VkRenderingAttachmentInfo colorAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-			colorAttachment.imageView = target.view;
-			colorAttachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-			colorAttachment.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-			colorAttachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-			colorAttachment.clearValue = clearColor;
-
-			//VkRenderingAttachmentInfo depthAttachment = { VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO };
-
-			// теперь, когда RenderPass нет, нам нужно сообщить драйверу, что мы рендерим на определенные цветовые цели.
-			passInfo.colorAttachmentCount = 1;
-			// итак, у нас есть вывод цвета.
-			passInfo.pColorAttachments = &colorAttachment;
-
-			// ???
-			//passInfo.pDepthAttachment = &depthAttachment;
-
-			vkCmdBeginRendering(cmdBuffer, &passInfo);
-			++_stats.passes;
-
 			bindSamplePipeline(cmdBuffer);
-
-			VkViewport viewport{};
-			viewport.x = 0.0f;
-			viewport.y = 0.0f;
-			viewport.width = static_cast<float>(_swapchain.Extent().width);
-			viewport.height = static_cast<float>(_swapchain.Extent().height);
-
-			VkRect2D scissor{};
-			scissor.offset = { 0, 0 };
-			scissor.extent = _swapchain.Extent();
-
-			vkCmdSetViewport(cmdBuffer, 0, 1, &viewport);
-			vkCmdSetScissor(cmdBuffer, 0, 1, &scissor);
 			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
 			issueDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
 			_stats.draw(static_cast<uint32_t>(Render::triangleVertices.size()));
-			_ui.draw(cmdBuffer);
-			vkCmdEndRendering(cmdBuffer);
-			target.transition(cmdBuffer, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
-
-			return {};
 		}
 
 		Status createPipelineLayout()

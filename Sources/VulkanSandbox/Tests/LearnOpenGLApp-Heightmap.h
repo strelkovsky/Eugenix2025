@@ -46,7 +46,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera.CalculateViewMatrix();
 
             clearColor(0.035f, 0.055f, 0.08f, 1.0f);
-            start();
+            EX_TRY(start());
             use(_program);
             _program.params.viewProjection = viewProjection;
             _program.params.heightScale = _settings.heightScale;

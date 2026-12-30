@@ -151,7 +151,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
-            start();
+            EX_TRY(start());
             use(program);
             for (const auto& part : parts)
             {

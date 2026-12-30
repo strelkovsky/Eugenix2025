@@ -52,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(run(_compute, (imageWidth + 7) / 8, (imageHeight + 7) / 8));
 
             sample(_texture);
-            start(false);
+            EX_TRY(start(false));
             bindings.output = nullptr;
             use(_screen);
 

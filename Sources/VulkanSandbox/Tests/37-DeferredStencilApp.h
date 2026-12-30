@@ -107,7 +107,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
-            begin({_position, _albedo, _normal, _uv}, depth);
+            EX_TRY(begin({_position, _albedo, _normal, _uv}, depth));
 
             clearColor(0, 0, 0, 0);
             use(_geometryProgram);
@@ -127,7 +127,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_albedo);
             sample(_uv);
             bindings.textures = {_position, _albedo, _normal, _uv};
-            begin({_lighting}, depth, false, nullptr, 0, true);
+            EX_TRY(begin({_lighting}, depth, false, nullptr, 0, true));
 
             if (_settings.directional)
             {
@@ -162,7 +162,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             end();
             sample(_lighting);
-            start(false);
+            EX_TRY(start(false));
             use(_presentProgram);
             bindings.textures[0] = _lighting;
             select(_screenVao);

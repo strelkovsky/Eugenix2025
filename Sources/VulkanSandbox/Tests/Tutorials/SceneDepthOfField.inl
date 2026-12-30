@@ -47,7 +47,7 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& disp
     EX_ASSIGN(inputs.constants, app.writeUniforms(params.data(), sizeof(params)));
     if (!s.visualize)
     {
-        app.begin({t.packed});
+        EX_TRY(app.begin({t.packed}));
         auto filtered = app.fullscreen(ibl ? "BistroSceneIBLDofPrefilter.frag" : "BistroSceneDofPrefilter.frag",
                                        inputs, sky);
         app.end();
@@ -55,7 +55,7 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& disp
             return filtered;
 
         app.sample(t.packed);
-        app.begin({t.farLayer, t.nearLayer});
+        EX_TRY(app.begin({t.farLayer, t.nearLayer}));
         auto gathered = app.fullscreen("BistroBokeh.frag", {.textures = {t.packed}, .constants = inputs.constants});
         app.end();
         if (!gathered)
@@ -66,7 +66,7 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& disp
     // The CoC view returns before sampling the layers, but still needs valid descriptors.
     inputs.textures[3] = s.visualize ? source : t.nearLayer;
     inputs.textures[4] = s.visualize ? source : t.farLayer;
-    app.begin({t.resolved});
+    EX_TRY(app.begin({t.resolved}));
     auto resolved = app.fullscreen(ibl ? "BistroSceneIBLDofResolve.frag" : "BistroSceneDofResolve.frag", inputs, sky);
     app.end();
     if (!resolved)

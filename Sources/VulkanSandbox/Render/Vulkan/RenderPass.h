@@ -1,88 +1,71 @@
 #pragma once
 
+#include "ResourceEvents.h"
 #include "Result.h"
+#include "Texture.h"
 
-#include "Vulkan.h"
+#include <array>
+#include <span>
+#include <vector>
 
 namespace Eugenix::Vulkan
 {
-	// TMP
-	// Уswapchain - onlyФ pass
-	[[nodiscard]] inline Result<VkRenderPass> DefaultRenderPass(
-		VkDevice device,
-		const VkAllocationCallbacks* allocator,
-		VkFormat imageFormat)
-	{
-		const auto colorAttachmentDesc = VkAttachmentDescription
-		{
-			.flags = 0,
-			.format = imageFormat,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR,
-			.storeOp = VK_ATTACHMENT_STORE_OP_STORE,
-			.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE,
-			.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			// PRESENT_SRC Ч хотим, чтобы к концу рендер-пасса картинка была в лейауте дл€ презента.
-			.finalLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR
-		};
-		
-		const auto colorAttachmentRef = VkAttachmentReference
-		{
-			.attachment = 0,
-			.layout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
-		};
+    struct Swapchain;
 
-		const auto subpassDesc = VkSubpassDescription
-		{
-			.flags = 0,
-			.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
-			.inputAttachmentCount = 0,
-			.pInputAttachments = nullptr,
-			.colorAttachmentCount = 1,
-			.pColorAttachments = &colorAttachmentRef,
-			.pResolveAttachments = nullptr,
-			.pDepthStencilAttachment = nullptr,
-			.preserveAttachmentCount = 0,
-			.pPreserveAttachments = nullptr
-		};
+    // Borrowed for the duration of beginRendering(). Resolve applies to color slot zero.
+    struct RenderTargets
+    {
+        std::span<Texture* const> colors{};
+        Texture* depth{};
+        Texture* resolve{};
+        VkClearColorValue clear{};
+        bool load{};
+        bool preserveDepth{};
+        uint32_t face{};
+        bool singleFace{};
+    };
 
-		const auto subpassDependency = VkSubpassDependency
-		{
-			// VK_SUBPASS_EXTERNAL Ч всЄ, что было до рендер-пасса (например, vkAcquireNextImageKHR и всЄ остальное).
-			.srcSubpass = VK_SUBPASS_EXTERNAL,
-			// dstSubpass = 0 Ч первый (и единственный) subpass.
-			.dstSubpass = 0,
-			// srcStageMask = COLOR_ATTACHMENT_OUTPUT, srcAccessMask = None Ч говорим: Упосле всех операций, которые могли писать цвет в это изображение вне рендер-пассаФ.
-			.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-			.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-			.srcAccessMask = 0,
-			.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-			.dependencyFlags = 0
-		};
+    struct RenderTargetFormats
+    {
+        std::array<VkFormat, ResourceEvents::maxColors> formats{};
+        VkFormat depth{};
+        VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
+    };
 
-		const auto renderPassInfo = VkRenderPassCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO,
-			.pNext = nullptr,
-			.attachmentCount = 1,
-			.pAttachments = &colorAttachmentDesc,
-			.subpassCount = 1, 
-			.pSubpasses = &subpassDesc,
-			.dependencyCount = 1,
-			.pDependencies = &subpassDependency
-		};
+    enum class AttachmentTransitions { Immediate, Batched, Prepared };
 
-		VkRenderPass vkRenderPass{ VK_NULL_HANDLE };
-		EX_TRY(checkResult(vkCreateRenderPass(device, &renderPassInfo, allocator, &vkRenderPass), "vkCreateRenderPass"));
+    [[nodiscard]] Result<RenderTargetFormats> beginRendering(VkCommandBuffer commands, const RenderTargets& targets,
+        AttachmentTransitions transitions = AttachmentTransitions::Immediate, std::span<Texture* const> inputs = {});
+    void endRendering(VkCommandBuffer commands);
 
-		return vkRenderPass;
-	}
+    [[nodiscard]] Result<VkRenderPass> DefaultRenderPass(VkDevice device, const VkAllocationCallbacks* allocator,
+                                                       VkFormat imageFormat);
 
-	inline VkRenderPass MsaaWithPostProcessPass()
-	{
-		VkRenderPass vkRenderPass{ VK_NULL_HANDLE };
+    // One clear/draw/present pass. Detach after draining frames and before replacing swapchain views.
+    class SwapchainPass
+    {
+      public:
+        SwapchainPass() = default;
+        SwapchainPass(const SwapchainPass&) = delete;
+        SwapchainPass& operator=(const SwapchainPass&) = delete;
+        ~SwapchainPass() { reset(); }
 
-		return vkRenderPass;
-	}
+        Status attach(const VulkanDeviceInfo& vk, const Swapchain& swapchain);
+        void detach();
+        void reset();
+        VkRenderPass renderPass() const { return _pass; }
+
+        Status begin(VkCommandBuffer commands, uint32_t image, VkClearColorValue clear);
+        Status end();
+
+      private:
+        VkDevice _device{};
+        const VkAllocationCallbacks* _allocator{};
+        VkRenderPass _pass{};
+        VkFormat _format{};
+        std::vector<VkFramebuffer> _framebuffers;
+        const Swapchain* _swapchain{};
+        Texture _screen;
+        VkCommandBuffer _commands{};
+    };
 } // namespace Eugenix::Vulkan

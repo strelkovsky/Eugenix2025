@@ -946,11 +946,11 @@ namespace Eugenix::Vulkan::Tutorial
                 // A partial update must preserve the untouched tiles. Dynamic depth always loads
                 // the freshly restored static tiles, even on a full atlas rebuild.
                 const uint32_t count = instances ? instances->stats.tileCount : 1;
-                const auto depthPass = [&](Texture* target, ScenePass pass, uint32_t mask, bool restore)
+                const auto depthPass = [&](Texture* target, ScenePass pass, uint32_t mask, bool restore) -> Status
                 {
                     const bool partial = mask != (1u << count) - 1;
                     app.bindings = {};
-                    app.begin({}, target, restore || partial);
+                    EX_TRY(app.begin({}, target, restore || partial));
                     Status result{};
                     auto light = p;
                     for (uint32_t i = 0; i < count; ++i)
@@ -1217,11 +1217,12 @@ namespace Eugenix::Vulkan::Tutorial
                 colors[count++] = motion;
             const auto beginCamera = [&](bool load)
             {
-                app.beginTargets({colors.data(), count}, depth, load);
+                return app.beginTargets({.colors = {colors.data(), count}, .depth = depth,
+                                         .clear = app.background, .load = load});
             };
             if (temporal)
             {
-                beginCamera(false);
+                EX_TRY(beginCamera(false));
                 auto early = record(p, ScenePass::Early, 0);
                 app.end();
                 if (!early)
@@ -1232,7 +1233,7 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                             VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
             }
-            beginCamera(temporal);
+            EX_TRY(beginCamera(temporal));
             const bool rain = instances && weather.rain > 0.f;
             const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter ||
                                   waterline > 0.f || splash;
@@ -1331,7 +1332,7 @@ namespace Eugenix::Vulkan::Tutorial
                     auto* source = waterSnapshot ? t.snapshot : t.reflection();
                     app.bindings.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
                 }
-                app.begin({app.result}, depth, true);
+                EX_TRY(app.begin({app.result}, depth, true));
                 auto transparent = record(p, ScenePass::Transparent, 0);
                 app.end();
                 if (!transparent)

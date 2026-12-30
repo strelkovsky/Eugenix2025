@@ -195,7 +195,7 @@ namespace Eugenix::Vulkan::Tutorial
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }
-            begin({color});
+            EX_TRY(begin({color}));
             end();
             return {};
         }

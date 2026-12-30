@@ -83,7 +83,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             clearColor(0.04f, 0.055f, 0.085f, 1.0f);
-            start();
+            EX_TRY(start());
 
             if (_settings.mode == 0)
             {

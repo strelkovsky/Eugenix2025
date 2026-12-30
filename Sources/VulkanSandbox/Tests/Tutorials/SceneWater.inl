@@ -595,7 +595,7 @@ Status reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& sta
     Inputs inputs{.textures = {t.planar, t.planarDepth}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&history, sizeof(history)));
     app.sampleTogether({t.planar, t.planarDepth});
-    app.begin({t.reprojected});
+    EX_TRY(app.begin({t.reprojected}));
     auto warped = app.fullscreen("BistroWaterReproject.frag", inputs);
     app.end();
     if (!warped)
@@ -862,7 +862,7 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
 
     const auto background = app.background;
     app.clearColor(0, 0, 0, 0);
-    app.begin({color}, depth);
+    EX_TRY(app.begin({color}, depth));
     app.background = background;
     SceneDrawStats draws{};
     const auto pass = air ? ScenePass::Shore : ScenePass::Reflection;
@@ -971,7 +971,7 @@ static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* de
             if (!t.shafts)
                 EX_ASSIGN(t.shafts, app.texture(mirrorExtent(app.color->extent, false), hdr));
             Inputs rays{.textures = {depth, lighting}, .constants = inputs.constants};
-            app.begin({t.shafts});
+            EX_TRY(app.begin({t.shafts}));
             auto integrated = app.fullscreen("BistroWaterShafts.frag", rays, air);
             app.end();
             if (!integrated)
@@ -982,7 +982,7 @@ static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* de
     }
     else
         EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({target});
+    EX_TRY(app.begin({target}));
     auto drawn = app.fullscreen(shader, inputs, air);
     if (drawn && !temporal && matter.x > 0.f)
         drawn = drawWaterParticles(app, inputs, matter, target->extent, vec2(0.f));
@@ -1006,7 +1006,7 @@ static Status resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
     Push lens{};
     lens.color = vec4(radius, scene.groundShading.underwaterIOR, p.waterOptics.y, 0.f);
-    app.begin({target});
+    EX_TRY(app.begin({target}));
     auto drawn = app.fullscreen("BistroWaterline.frag", inputs, lens);
     app.end();
     if (!drawn)
@@ -1032,7 +1032,7 @@ static Status prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Textu
         app.sampleTogether({app.result, depth});
         Inputs inputs{.textures = {app.result, depth}};
         EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-        app.begin({targets.snapshot});
+        EX_TRY(app.begin({targets.snapshot}));
         auto copied = app.fullscreen("BistroWaterSnapshot.frag", inputs);
         app.end();
         if (!copied)

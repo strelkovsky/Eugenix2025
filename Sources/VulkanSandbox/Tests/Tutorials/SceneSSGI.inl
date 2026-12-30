@@ -32,7 +32,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     p.settings = {gi.radius, focalPixels, float(t.frames % 64), 8.f};
     Inputs trace{.textures = {nullptr, normals, nullptr, depth, app.color}};
     EX_ASSIGN(trace.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({t.raw});
+    EX_TRY(app.begin({t.raw}));
     auto traced = app.fullscreen("BistroGltfSSGI.frag", trace);
     app.end();
     if (!traced)
@@ -49,7 +49,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     const vec4 temporal(weight, 0, 0, 0);
     Inputs filter{.textures = {gi.temporal ? motion : t.raw, normals, nullptr, depth, t.raw, previous}};
     EX_ASSIGN(filter.constants, app.writeUniforms(&temporal, sizeof(temporal)));
-    app.begin({filtered});
+    EX_TRY(app.begin({filtered}));
     auto denoised = app.fullscreen("BistroGltfSSGIFilter.frag", filter);
     app.end();
     if (!denoised)

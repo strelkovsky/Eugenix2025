@@ -120,7 +120,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_ready)
                 EX_TRY(precomputeEnvironment());
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
 
             bindings.textures = {_diffuse, _specular, _brdf};
             use(_program);

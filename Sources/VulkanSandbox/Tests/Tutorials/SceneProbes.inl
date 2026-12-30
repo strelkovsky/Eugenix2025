@@ -81,7 +81,7 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
     };
 
     // Do not bake moving shadows or camera-dependent CSM into the static radiance.
-    app.begin({}, env.shadow);
+    EX_TRY(app.begin({}, env.shadow));
     auto depth = draw(true);
     app.end();
     if (!depth)
@@ -99,7 +99,7 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
         for (int face = 0; face < 6; ++face)
         {
             app.clearColor(0, 0, 0, 0);
-            app.begin({env.capture}, env.depth, false, nullptr, face);
+            EX_TRY(app.begin({env.capture}, env.depth, false, nullptr, face));
             app.background = background;
             p.vp = faces[face];
             auto result = draw(false);

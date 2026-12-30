@@ -53,7 +53,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Status drawSample() override
         {
             EX_TRY(stream->write(points.data(), sizeof(points)));
-            start(false);
+            EX_TRY(start(false));
             use(program);
             select(triangle);
             EX_TRY(vertices(3));
@@ -108,7 +108,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         Status drawSample() override
         {
-            start(false);
+            EX_TRY(start(false));
             use(program);
             select(square.mesh);
             EX_TRY(indexed(square.count));
@@ -199,7 +199,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
-            start();
+            EX_TRY(start());
             if constexpr (Kind == SceneKind::Skybox)
                 EX_TRY(fullscreen("sky.frag", {.cube = sky}));
             if constexpr (Kind == SceneKind::Camera || Kind == SceneKind::Uniforms)

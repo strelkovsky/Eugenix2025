@@ -85,7 +85,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto projection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
 
-            begin({_position, _normal, _albedo}, depth);
+            EX_TRY(begin({_position, _normal, _albedo}, depth));
             clearColor(0, 0, 0, 0);
             use(_geometry);
             _geometry.params.view = view;
@@ -99,7 +99,7 @@ namespace Eugenix::Vulkan::Tutorial
             select(_screenVao);
             bindings.textures[0] = _position;
             bindings.textures[1] = _normal;
-            begin({_raw});
+            EX_TRY(begin({_raw}));
             use(_ao);
             _ao.params.projection = projection;
             _ao.params.radius = _settings.radius;
@@ -107,14 +107,14 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(vertices(3));
             end();
             sample(_raw);
-            begin({_filtered});
+            EX_TRY(begin({_filtered}));
             use(_blur);
             bindings.textures[2] = _raw;
             _blur.params.radius = _settings.radius;
             EX_TRY(vertices(3));
             end();
             sample(_filtered);
-            start(false);
+            EX_TRY(start(false));
             use(_final);
             bindings.textures[2] = _albedo;
             bindings.textures[3] = _raw;

@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _previousBone = bone;
                 _previousViewProjection = viewProjection;
             }
-            begin({_sceneColor, _velocity}, depth);
+            EX_TRY(begin({_sceneColor, _velocity}, depth));
 
             clearAttachment(0, {{0.025f, 0.035f, 0.055f, 1.f}}, extent);
             use(_scene);
@@ -103,7 +103,7 @@ namespace Eugenix::Vulkan::Tutorial
             end();
             sample(_sceneColor);
             sample(_velocity);
-            start(false);
+            EX_TRY(start(false));
             use(_screen);
             _screen.params.mode = _settings.mode;
             _screen.params.strength = _settings.strength;

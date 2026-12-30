@@ -270,7 +270,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             EX_TRY(drawSample());
             sample(result);
-            begin({&screen});
+            EX_TRY(begin({&screen}));
             EX_TRY(present());
             if (_queueDebug.lines.LineCount())
             {

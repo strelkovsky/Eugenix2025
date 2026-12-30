@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Status beginEnvironment()
         {
-            begin({color}, depth);
+            EX_TRY(begin({color}, depth));
             EX_TRY(fullscreen("sky.frag", {.cube = environment}));
             return {};
         }

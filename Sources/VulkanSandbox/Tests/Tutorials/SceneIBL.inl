@@ -165,7 +165,7 @@ static Status drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise,
 {
     Inputs inputs{.textures = {nullptr, noise}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({target});
+    EX_TRY(app.begin({target}));
     auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
     app.end();
     if (!traced)
@@ -193,7 +193,7 @@ static Status renderClouds(RasterLesson& app, Environment& env, const SceneView&
             EX_ASSIGN(c.noise, app.persistentTexture({256, 256}, VK_FORMAT_R8G8B8A8_UNORM));
             c.noise->repeat = true;
         }
-        app.begin({c.noise});
+        EX_TRY(app.begin({c.noise}));
         auto generated = app.fullscreen("BistroCloudNoise.frag");
         app.end();
         if (!generated)
@@ -234,7 +234,7 @@ static Status bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     p.settings = {float(env.skyView->extent.width), float(env.skyView->extent.height), 0.f, 0.f};
     Inputs inputs{};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({env.skyView});
+    EX_TRY(app.begin({env.skyView}));
     auto traced = app.fullscreen("BistroSkyView.frag", inputs);
     app.end();
     if (!traced)

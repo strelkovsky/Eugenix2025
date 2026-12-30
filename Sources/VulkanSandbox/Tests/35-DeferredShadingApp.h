@@ -69,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            begin({_position, _albedo, _normal, _uv}, depth);
+            EX_TRY(begin({_position, _albedo, _normal, _uv}, depth));
 
             clearColor(0, 0, 0, 0);
 
@@ -97,7 +97,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_albedo);
             sample(_uv);
             bindings.textures = {_position, _albedo, _normal, _uv};
-            start(false);
+            EX_TRY(start(false));
             select(_screenVao);
             EX_TRY(vertices(3));
 

@@ -52,7 +52,7 @@ namespace Eugenix::Vulkan::Tutorial
         Status drawSample() override
         {
 
-            start();
+            EX_TRY(start());
             const auto viewProjection =
                 perspectiveNO(glm::radians(50.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();

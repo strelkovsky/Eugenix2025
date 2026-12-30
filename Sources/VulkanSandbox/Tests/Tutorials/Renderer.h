@@ -16,6 +16,7 @@
 #include "Render/Vulkan/TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
+#include "Render/Vulkan/RenderPass.h"
 #include "Render/Vulkan/GraphImageLayouts.h"
 #include "Render/Vulkan/DynamicUniformBuffer.h"
 #include "Render/Vulkan/Pipeline.h"
@@ -158,7 +159,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Buffer* uniforms{};
-        Program pass;
+        RenderTargetFormats pass;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
 
         VkBufferUsageFlags addressUsage() const
@@ -300,35 +301,38 @@ namespace Eugenix::Vulkan::Tutorial
                 batch.add(target, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
-        void begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
-                   Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                   std::span<Texture* const> sampleBefore = {}, bool singleFace = false)
+        Status begin(std::initializer_list<Texture*> colors, Texture* depth = nullptr, bool load = false,
+                     Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
+                     std::span<Texture* const> sampleBefore = {}, bool singleFace = false)
         {
-            ++_stats.passes;
-            beginRendering(colors, depth, load, resolve, face, preserveDepth, {}, sampleBefore, singleFace);
+            return beginTargets({colors, depth, resolve, background, load, preserveDepth, uint32_t(face), singleFace},
+                                sampleBefore);
         }
 
         // The frame graph has already prepared these attachments outside rendering.
-        void beginPrepared(std::initializer_list<Texture*> colors, Texture* depth, bool load)
+        Status beginPrepared(std::initializer_list<Texture*> colors, Texture* depth, bool load)
         {
-            ++_stats.passes;
-            beginRendering(colors, depth, load, nullptr, 0, false, {}, {}, false, true);
+            return beginTargets({.colors = colors, .depth = depth, .clear = background, .load = load}, {}, true);
         }
 
-        void beginTargets(std::span<Texture* const> colors, Texture* depth, bool load)
+        Status beginTargets(const RenderTargets& targets, std::span<Texture* const> inputs = {}, bool prepared = false)
         {
+            const auto transitions = prepared ? AttachmentTransitions::Prepared :
+                                     batchBarriers ? AttachmentTransitions::Batched : AttachmentTransitions::Immediate;
+            EX_TRY(beginRendering(targets, transitions, inputs));
             ++_stats.passes;
-            beginRendering(colors, depth, load);
+            return {};
         }
 
-        void beginRendering(std::span<Texture* const> colors, Texture* depth, bool load,
-                            Texture* resolve = nullptr, int face = 0, bool preserveDepth = false,
-                            std::string_view label = {}, std::span<Texture* const> sampleBefore = {},
-                            bool singleFace = false, bool prepared = false)
+        Status beginRendering(const RenderTargets& targets, AttachmentTransitions transitions,
+                              std::span<Texture* const> inputs, std::string_view label = {})
         {
             if (_passes.recording())
-            {
                 _passes.begin(cmd, _stats.drawCalls, label);
+            EX_ASSIGN(pass, Vulkan::beginRendering(cmd, targets, transitions, inputs));
+            const auto& [colors, depth, resolve, clear, load, preserveDepth, face, singleFace] = targets;
+            if (_passes.recording())
+            {
                 for (auto* color : colors)
                 {
                     if (color == &screen)
@@ -346,82 +350,12 @@ namespace Eugenix::Vulkan::Tutorial
                 if (load || preserveDepth)
                     _passes.image(depth, PassInspector::Access::Input);
             }
-            pass = {};
-            auto target = colors.size() ? *colors.begin() : depth;
-            auto size = target->extent;
-            pass.samples = target->samples;
-            VkRenderingInfo info{VK_STRUCTURE_TYPE_RENDERING_INFO};
-            info.renderArea.extent = size;
-            info.layerCount = colors.size() ? 1u : depth->layers;
-            if (!prepared)
-            {
-                Texture::Batch batch(cmd, batchBarriers);
-                for (auto* input : sampleBefore)
-                    batch.add(input, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                for (auto* t : colors)
-                {
-                    if (singleFace)
-                        batch.addFace(t, uint32_t(face));
-                    else
-                        batch.add(t, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                }
-                if (resolve)
-                    batch.add(resolve, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-                if (depth)
-                    batch.add(depth, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-            }
-
-            VkRenderingAttachmentInfo color[ResourceEvents::maxColors]{};
-            for (auto t : colors)
-            {
-                pass.formats[info.colorAttachmentCount] = t->format;
-                auto& out = color[info.colorAttachmentCount++];
-                out.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-                out.imageView = t->layers == 6 ? t->faces[face] : t->view;
-                out.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-                out.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
-                out.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                if (colors.size() == 1)
-                    out.clearValue.color = background;
-            }
-            if (resolve)
-            {
-                color[0].resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-                color[0].resolveImageView = resolve->view;
-                color[0].resolveImageLayout = resolve->layout;
-            }
-            info.pColorAttachments = color;
-            VkRenderingAttachmentInfo z{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-            if (depth)
-            {
-                pass.depth = depth->format;
-                z.imageView = depth->view;
-                z.imageLayout = depth->layout;
-                z.loadOp = (load || preserveDepth) ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
-                z.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-                z.clearValue.depthStencil = {1, 0};
-                info.pDepthAttachment = &z;
-                if (depth->format == depthFormat)
-                    info.pStencilAttachment = &z;
-            }
-            unsigned slot = 0;
-            for (auto* colorTarget : colors)
-                ResourceEvents::attachment(cmd, slot++, colorTarget->handle(), load,
-                                           colorTarget->layers == 6 ? unsigned(face) : 0u, 1,
-                                           resolve ? resolve->handle() : VK_NULL_HANDLE);
-            if (depth)
-                ResourceEvents::attachment(cmd, ResourceEvents::depthSlot, depth->handle(),
-                                           load || preserveDepth, 0, info.layerCount);
-            vkCmdBeginRendering(cmd, &info);
-            VkViewport vp{0, 0, float(size.width), float(size.height), 0, 1};
-            vkCmdSetViewport(cmd, 0, 1, &vp);
-            vkCmdSetScissor(cmd, 0, 1, &info.renderArea);
+            return {};
         }
 
         void end()
         {
-            vkCmdEndRendering(cmd);
-            ResourceEvents::endRendering(cmd);
+            Vulkan::endRendering(cmd);
             _passes.end(cmd, _stats.drawCalls);
         }
 

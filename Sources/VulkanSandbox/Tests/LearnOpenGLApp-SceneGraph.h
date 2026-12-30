@@ -60,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             _root.children.back().local = glm::rotate(glm::mat4(1.0f), _angle, glm::vec3(0, 1, 0));
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
             use(_program);
             _program.params.viewProjection = viewProjection;
             select(_array);

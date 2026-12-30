@@ -51,7 +51,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            start();
+            EX_TRY(start());
 
             const auto view = _camera.CalculateViewMatrix();
             const auto projection =

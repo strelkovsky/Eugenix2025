@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
                             glm::orthoRH(0.f, size.x, size.y, 0.f, -1.f, 1.f)};
             EX_TRY(cameraBuffer->write(&data, sizeof(data)));
             bindings.camera = cameraBuffer;
-            start(false);
+            EX_TRY(start(false));
             use(program);
             select(tile.mesh);
             for (const auto& cell : map.tiles)

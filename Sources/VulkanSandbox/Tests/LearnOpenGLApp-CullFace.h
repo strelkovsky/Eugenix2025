@@ -21,7 +21,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status drawSample() override
         {
-            begin({color}, depth);
+            EX_TRY(begin({color}, depth));
             Program p;
             p.cull = enabled ? (mode ? VK_CULL_MODE_FRONT_BIT : VK_CULL_MODE_BACK_BIT) : 0;
             EX_TRY(drawScene(p));

@@ -57,7 +57,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             clearColor(0.06f, 0.08f, 0.12f, 1.0f);
-            start();
+            EX_TRY(start());
 
             const bool bindless = _available && _settings.useBindless;
             if (bindless)

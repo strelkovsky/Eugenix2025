@@ -69,7 +69,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         Status drawSample() override
         {
             EX_TRY(eye.apply(bindings, scene, extent));
-            start();
+            EX_TRY(start());
             EX_TRY(fullscreen("sky.frag", {.cube = sky}));
             use(program);
             for (const auto& object : objects)

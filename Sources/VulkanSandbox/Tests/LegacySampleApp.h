@@ -42,7 +42,7 @@ namespace Eugenix::Vulkan
 			for (const auto& a : Vertex::getAttributeDescriptions())
 				program.vertexLayout.attributes.push_back({ a.location, 0, a.offset, a.binding, a.format });
 
-			EX_ASSIGN(_pipeline, _pipelines.graphics(std::move(program), { _pipelineLayout, _renderPass }));
+			EX_ASSIGN(_pipeline, _pipelines.graphics(std::move(program), { _pipelineLayout, _target.renderPass() }));
 			return {};
 		}
 
@@ -51,7 +51,8 @@ namespace Eugenix::Vulkan
 			bindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, *_pipeline);
 		}
 		virtual Status updateFrame(uint32_t frameIndex) { return {}; }
-		virtual Status recordCommandBuffers(VkCommandBuffer cmdBuffer, uint32_t imageIndex) = 0;
+		virtual VkClearColorValue clearColor() const { return {{0, 0, 0, 1}}; }
+		virtual void recordDraws(VkCommandBuffer) {}
 		virtual void destroySample() {}
 
 		template <typename T>
@@ -67,11 +68,10 @@ namespace Eugenix::Vulkan
 			return geometry.handle();
 		}
 
-		VkRenderPass _renderPass{};
 		VkPipelineLayout _pipelineLayout{};
-		std::vector<VkFramebuffer> _swapChainFramebuffers;
 
 	private:
+		SwapchainPass _target;
 		const VkPipeline* _pipeline{};
 		std::deque<Buffer> _geometry;
 		std::chrono::steady_clock::time_point _animationStart;
@@ -82,9 +82,5 @@ namespace Eugenix::Vulkan
 		void releasePresentation() final;
 		Status recordFrame(const FrameContext& frame) final;
 		void releaseResources() final;
-
-		Status createFormatResources();
-		void destroyFormatResources();
-		Status createImageResources();
 	};
 } // namespace Eugenix::Vulkan

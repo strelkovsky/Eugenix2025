@@ -54,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial
             encodedOutput = true;
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
             use(_program);
             _program.params.viewProjection = viewProjection;
 

@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             clearColor(0.015f, 0.025f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
             if (_settings.exercise == 0)
             {
                 _quadProgram.program.useDepth = false;

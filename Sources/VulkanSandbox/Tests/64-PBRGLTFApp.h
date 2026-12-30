@@ -60,7 +60,7 @@ namespace Eugenix::Vulkan::Tutorial
             encodedOutput = true;
 
             clearColor(0.055f, 0.065f, 0.085f, 1.0f);
-            start();
+            EX_TRY(start());
             const auto projection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
             use(_program);

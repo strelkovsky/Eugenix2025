@@ -20,7 +20,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status drawSample() override
         {
-            begin({color}, depth);
+            EX_TRY(begin({color}, depth));
             Program p;
             p.stencil = Stencil::Mark;
             EX_TRY(drawScene(p));

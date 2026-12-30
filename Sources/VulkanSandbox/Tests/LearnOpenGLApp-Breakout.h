@@ -56,7 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             clearColor(0.025f, 0.04f, 0.08f, 1.0f);
-            begin({_sceneTexture});
+            EX_TRY(begin({_sceneTexture}));
             use(_sprite);
 
             bindings.textures[0] = _spriteTexture;
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_sceneTexture);
 
             clearColor(0.0f, 0.0f, 0.0f, 1.0f);
-            start(false);
+            EX_TRY(start(false));
             use(_screen);
 
             _screen.params.effect = _settings.effect;

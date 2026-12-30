@@ -17,7 +17,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
         Status drawSample() override
         {
-            startScene();
+            EX_TRY(startScene());
             EX_TRY(renderMesh(_mesh, {0.0f, -0.5f, 0.0f}, {}, 1.0f));
             EX_TRY(renderMesh(_mesh2, {0.0f, 0.0f, 0.0f}, {glm::radians(-90.0f), 0.0f, 0.0f}, 1.0f));
             end();

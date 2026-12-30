@@ -119,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         Status drawSample() override
         {
-            start(false);
+            EX_TRY(start(false));
             use(program);
             select(triangle);
             EX_TRY(vertices(3));

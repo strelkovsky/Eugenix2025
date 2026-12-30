@@ -81,7 +81,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _settings.lightPosition +
                 glm::vec3(_settings.animateLight ? 1.2f * std::cos(_time * 0.6f) : 0.0f, 0.0f,
                           _settings.animateLight ? 1.2f * std::sin(_time * 0.6f) : 0.0f);
-            begin({}, _depthCube);
+            EX_TRY(begin({}, _depthCube));
 
             use(_depthProgram);
             _depthProgram.params.lightPosition = lightPosition;
@@ -94,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_depthCube);
 
             clearColor(0.035f, 0.050f, 0.075f, 1.0f);
-            start();
+            EX_TRY(start());
 
             bindings.textures[0] = _depthCube;
             if (_settings.viewMode >= 3)

@@ -39,7 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
             alpha.blend = Blend::Alpha;
             alpha.depthWrite = false;
 
-            begin({color}, depth);
+            EX_TRY(begin({color}, depth));
             for (const auto batch : _queue.Batches(_stats.queue, order))
             {
                 switch (batch.front().material)

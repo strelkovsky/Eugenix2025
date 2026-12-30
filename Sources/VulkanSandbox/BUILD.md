@@ -60,7 +60,8 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 | [Swapchain.cpp](Render/Vulkan/Swapchain.cpp) | Выбор параметров поверхности, создание и освобождение представлений, показ изображения |
 | [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Цикл кадра, вызовы сэмпла и сбор результатов |
 | [SampleTools.cpp](Tests/Runtime/SampleTools.cpp) | Настройка инструментов, ImGui, инспекторы, перезагрузка шейдеров, запись и воспроизведение камеры |
-| [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, render pass, framebuffer и замена графического пайплайна |
+| [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, запись команд сэмпла и ImGui, замена графического пайплайна |
+| [RenderPass.cpp](Render/Vulkan/RenderPass.cpp) | Управление проходами и framebuffer, проверка вложений и переходы изображений |
 
 Каждый экземпляр приложения владеет своим [Runtime](Tests/Runtime/SampleRuntime.h). Заголовок с реализациями инспекторов, захвата и записи замеров нужен только двум файлам в `Tests/Runtime`. Сэмплам доступны защищённые методы и данные базового класса. Шаблон загрузки геометрии и часто вызываемые обёртки команд остались в заголовках.
 
@@ -176,6 +177,27 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 
 [PresentationChecks](Tests/PresentationChecks.cpp) проверяет замену по нескольким событиям, повторное подключение после ошибки, ограничения захвата и порядок освобождения ресурсов. В Windows тест также сворачивает, восстанавливает и закрывает окно во время ожидания.
 
+## Проходы и цели рендеринга
+
+[SwapchainPass](Render/Vulkan/RenderPass.h) обслуживает старые примеры и браузер. Для обычного прохода он создаёт `VkRenderPass` и по одному framebuffer на представление swapchain. `detach()` освобождает framebuffer до замены представлений. При сохранении формата следующий `attach()` использует прежний проход. `reset()` освобождает и сам проход. Завершения работы GPU перед отключением дожидается `Presentation`.
+
+В режиме dynamic rendering класс заимствует изображение на время записи, выполняет явные переходы в режим цветового вложения и показа. Для этого достаточно обычных барьеров Vulkan. В обоих режимах `LegacySampleApp` задаёт цвет очистки через `clearColor()`, вызывает `recordDraws()` и рисует ImGui внутри одного прохода.
+
+[RenderTargets](Render/Vulkan/RenderPass.h) описывает вложения одного динамического прохода. Текстуры и массив указателей принадлежат вызывающему коду. Массив должен оставаться доступным до возврата из `beginRendering()`, а сами ресурсы должны жить до завершения команд на GPU.
+
+| Параметр | Поведение |
+| --- | --- |
+| `colors`, `depth` | Размер задаёт первое цветовое вложение либо глубина. Все вложения должны покрывать эту область и иметь одинаковое число выборок. Для прохода только с глубиной используются все её слои. |
+| `clear`, `load`, `preserveDepth` | Одно цветовое вложение очищается заданным цветом, несколько очищаются нулями. `load` сохраняет цвет и глубину, `preserveDepth` позволяет сохранить только глубину. |
+| `resolve` | Результат MSAA из первого цветового вложения записывается в одно обычное изображение того же формата. |
+| `face`, `singleFace` | Для кубической карты выбирается представление грани. При `singleFace` барьер охватывает только эту грань. После записи всех граней вызывающий код завершает переходы всей карты. |
+
+[Реализация прохода](Render/Vulkan/RenderPass.cpp) проверяет вложения до записи команд и возвращает форматы и число выборок для пайплайна. В режиме `Immediate` переходы выполняются по отдельности. `Batched` объединяет совместимые переходы входных текстур и вложений. При `Prepared` переходами управляет Render Graph. В этом режиме проверяются ожидаемые layouts, повторные барьеры исключены.
+
+В уроках используй `EX_TRY(start())` или `EX_TRY(begin({color}, depth))` и соответствующий `end()`. [Renderer](Tests/Tutorials/Renderer.h) ведёт счётчики и передаёт информацию инспекторам. В уроках ImGui загружает содержимое экрана в отдельном проходе перед показом.
+
+[RenderPassChecks](Tests/RenderPassChecks.cpp) записывает и отправляет команды на GPU для Vulkan 1.0 и 1.3. Проверяются повторное подключение swapchain, ошибочные вызовы, несколько цветовых вложений, глубина и трафарет, отдельная грань кубической карты, загрузка после подготовки графом и resolve при поддержке MSAA 4×. Тест сверяет количество барьеров и читает пиксель с GPU после повторной загрузки цвета.
+
 ## Пайплайны и перезагрузка шейдеров
 
 [PipelineLibrary](Render/Vulkan/Pipeline.h) хранит графические и вычислительные пайплайны одного сэмпла. [PipelineCache](Render/Vulkan/PipelineCache.h) обслуживает кеш драйвера, статистику создания и каталог инспектора. Оба семейства сэмплов используют [общую сборку](Render/Vulkan/Pipeline.cpp). [ShaderModule](Render/Vulkan/ShaderModule.h) освобождает временный модуль после создания пайплайна или при выходе по ошибке.
@@ -206,8 +228,8 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks RenderPassChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

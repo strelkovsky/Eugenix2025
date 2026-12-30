@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
                                glm::vec3(_settings.animateLight ? 1.5f * std::sin(_time) : 0.0f, 0.0f, 0.0f);
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
 
             bindings.textures[0] = _normalMap;
             use(_program);

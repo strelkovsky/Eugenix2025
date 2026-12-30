@@ -44,7 +44,7 @@ static Status prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& 
 
     Inputs inputs{.textures = {nullptr, clouds.noise}};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({clouds.shadow});
+    EX_TRY(app.begin({clouds.shadow}));
     auto projected = app.fullscreen("BistroCloudShadow.frag", inputs);
     app.end();
     if (!projected)
@@ -88,9 +88,9 @@ static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume,
     }
     EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
     if (local)
-        app.begin({visibility, local});
+        EX_TRY(app.begin({visibility, local}));
     else
-        app.begin({visibility});
+        EX_TRY(app.begin({visibility}));
     auto traced = app.fullscreen(local ? "BistroGltfVolumeLocal.frag" : "BistroGltfVolume.frag", inputs);
     app.end();
     if (!traced)
@@ -109,7 +109,7 @@ static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume,
     app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    app.begin({app.result}, nullptr, !volume.debug());
+    EX_TRY(app.begin({app.result}, nullptr, !volume.debug()));
     const auto resolve = local ? "BistroGltfVolumeLocalResolve.frag" : "BistroGltfVolumeResolve.frag";
     auto resolved = app.fullscreen(resolve, inputs, {},
                                    volume.debug() ? Blend::Opaque : Blend::Premultiplied);

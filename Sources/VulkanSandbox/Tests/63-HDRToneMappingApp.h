@@ -80,7 +80,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera.CalculateViewMatrix();
 
             clearColor(0.015f, 0.020f, 0.035f, 1.0f);
-            begin({_hdrColor}, depth);
+            EX_TRY(begin({_hdrColor}, depth));
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;
             _sceneProgram.params.lightIntensity = _settings.lightIntensity;
@@ -101,7 +101,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             encodedOutput = true;
 
-            start(false);
+            EX_TRY(start(false));
             use(_toneProgram);
 
             _toneProgram.params.method = _settings.method;

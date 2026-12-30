@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
 
         Status drawSample() override
         {
-            start(false);
+            EX_TRY(start(false));
             // Validate every configured program against the active render target on the first frame.
             if (!prepared)
             {

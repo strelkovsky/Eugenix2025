@@ -47,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             clearColor(0.075f, 0.09f, 0.12f, 1.0f);
-            start();
+            EX_TRY(start());
 
             const auto viewProjection =
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 300.0f) *

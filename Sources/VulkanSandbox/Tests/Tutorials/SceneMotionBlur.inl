@@ -75,7 +75,7 @@ static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& dis
     const auto pass = [&](const char* shader, Texture* target, Inputs inputs) -> Status
     {
         inputs.constants = constants;
-        app.begin({target});
+        EX_TRY(app.begin({target}));
         auto result = app.fullscreen(shader, inputs, sky);
         app.end();
         if (!result)

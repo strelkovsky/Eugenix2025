@@ -82,7 +82,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
                             glm::perspectiveRH(radians(fov), float(width()) / height(), .1f, 100.f)};
             EX_TRY(cameraBuffer->write(&data, sizeof(data)));
             bindings.camera = cameraBuffer;
-            start();
+            EX_TRY(start());
             use(program);
             EX_TRY(drawPiece(grid, vec2(0), {255, 169, 85}));
             for (int i = 0; i < Board::count; ++i)

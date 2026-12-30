@@ -90,7 +90,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera.CalculateViewMatrix();
 
             clearColor(0.005f, 0.008f, 0.015f, 1.0f);
-            begin({_hdrColor}, depth);
+            EX_TRY(begin({_hdrColor}, depth));
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;
             _sceneProgram.params.lightIntensity = _settings.lightIntensity;
@@ -105,7 +105,7 @@ namespace Eugenix::Vulkan::Tutorial
             Texture* source = _hdrColor;
             for (size_t i = 0; i < _mipColor.size(); ++i)
             {
-                begin({_mipColor[i]});
+                EX_TRY(begin({_mipColor[i]}));
 
                 bindings.textures[0] = source;
                 EX_TRY(vertices(3));
@@ -119,7 +119,7 @@ namespace Eugenix::Vulkan::Tutorial
             _blurProgram.params.filterRadius = _settings.filterRadius;
             for (int i = int(_mipColor.size()) - 2; i >= 0; --i)
             {
-                begin({_mipColor[i]}, nullptr, true);
+                EX_TRY(begin({_mipColor[i]}, nullptr, true));
 
                 bindings.textures[0] = _mipColor[i + 1];
                 EX_TRY(vertices(3));
@@ -127,7 +127,7 @@ namespace Eugenix::Vulkan::Tutorial
                 sample(_mipColor[i]);
             }
 
-            start(false);
+            EX_TRY(start(false));
 
             encodedOutput = true;
 

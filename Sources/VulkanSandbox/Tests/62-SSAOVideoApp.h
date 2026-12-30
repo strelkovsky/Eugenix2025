@@ -93,7 +93,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
             const auto inverseProjection = glm::inverse(projection);
 
-            begin({_normal, _albedo}, _position);
+            EX_TRY(begin({_normal, _albedo}, _position));
 
             clearColor(0.0f, 0.0f, 0.0f, 0.0f);
 
@@ -111,7 +111,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings.textures[0] = _position;
             bindings.textures[1] = _normal;
             bindings.textures[2] = _noise;
-            begin({_raw});
+            EX_TRY(begin({_raw}));
             use(_ao);
 
             _ao.params.projection = projection;
@@ -124,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             end();
             sample(_raw);
-            begin({_filtered});
+            EX_TRY(begin({_filtered}));
             use(_blur);
 
             _blur.params.inverseProjection = inverseProjection;
@@ -135,7 +135,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             end();
             sample(_filtered);
-            start(false);
+            EX_TRY(start(false));
             use(_final);
             bindings.textures[2] = _albedo;
             bindings.textures[3] = _raw;

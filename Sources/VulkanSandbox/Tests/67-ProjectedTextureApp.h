@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            begin({}, _depthMap);
+            EX_TRY(begin({}, _depthMap));
 
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = projectorViewProjection;
@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_depthMap);
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
             bindings.compareMask = 2;
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;

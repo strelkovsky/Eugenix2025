@@ -93,7 +93,7 @@ Status resolveDroplets(RasterLesson& app, RainDroplets& drops, Inputs& display, 
             {drops.drain.age, s.exitDrops, float(drops.drain.exits % 1024), drops.clearance},
             drops.port};
     EX_ASSIGN(inputs.constants, app.writeUniforms(&frame, sizeof(frame)));
-    app.begin({drops.resolved});
+    EX_TRY(app.begin({drops.resolved}));
     auto drawn = app.fullscreen(display.cube ? "BistroSceneIBLDroplets.frag" : "BistroSceneDroplets.frag",
                                 inputs, sky);
     app.end();

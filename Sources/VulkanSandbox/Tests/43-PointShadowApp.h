@@ -76,7 +76,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (int face = 0; face < 6; ++face)
             {
                 clearColor(lightFar * 4.f, 0, 0, 0);
-                begin({_shadowCube}, _z, false, nullptr, face);
+                EX_TRY(begin({_shadowCube}, _z, false, nullptr, face));
                 _shadowProgram.params.lightViewProjection = shadowMatrices[face];
                 EX_TRY(drawTintedScene(_shadowProgram, objects, _indexCount));
                 end();
@@ -84,7 +84,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             sample(_shadowCube);
             clearColor(0.035f, 0.05f, 0.075f, 1);
-            start();
+            EX_TRY(start());
             bindings.textures[0] = _shadowCube;
             if (_settings.viewMode > 0)
             {

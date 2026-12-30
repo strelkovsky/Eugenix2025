@@ -36,7 +36,7 @@ static Status blendLighting(RasterLesson& app, const char* shader, const Inputs&
     app.barrier(VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                 VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    app.begin({app.color}, nullptr, !show);
+    EX_TRY(app.begin({app.color}, nullptr, !show));
     auto result = app.fullscreen(shader, inputs, {}, show ? Blend::Opaque : Blend::Add);
     app.end();
     return result;
@@ -50,7 +50,7 @@ static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* dept
     p.settings = {ao.radius, focalPixels, float(t.frames % 8), 0.f};
     Inputs trace{.textures = {nullptr, normals, nullptr, depth}};
     EX_ASSIGN(trace.constants, app.writeUniforms(&p, sizeof(p)));
-    app.begin({t.raw});
+    EX_TRY(app.begin({t.raw}));
     auto traced = app.fullscreen("BistroGTAO.frag", trace);
     app.end();
     if (!traced)
@@ -68,7 +68,7 @@ static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* dept
         Inputs history{.textures = {motion, nullptr, nullptr, depth, t.raw, previous}};
         EX_ASSIGN(history.constants, app.writeUniforms(&temporal, sizeof(temporal)));
         filtered = t.history[write];
-        app.begin({filtered});
+        EX_TRY(app.begin({filtered}));
         auto accumulated = app.fullscreen("BistroGltfGTAOTemporal.frag", history);
         app.end();
         if (!accumulated)

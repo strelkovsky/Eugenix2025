@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             clearColor(0.04f, 0.06f, 0.09f, 1.0f);
-            start();
+            EX_TRY(start());
 
             LearnAdvancedGLSLData::CameraMatrices matrices;
             matrices.projection = perspectiveNO(glm::radians(_settings.fieldOfView),

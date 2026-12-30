@@ -84,7 +84,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _camera.CalculateViewMatrix();
 
             clearColor(0.005f, 0.008f, 0.015f, 1.0f);
-            begin({_hdrColor}, depth);
+            EX_TRY(begin({_hdrColor}, depth));
             use(_sceneProgram);
             _sceneProgram.params.viewProjection = viewProjection;
             _sceneProgram.params.lightIntensity = _settings.lightIntensity;
@@ -94,7 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_hdrColor);
 
             select(_screenArray);
-            begin({_brightColor});
+            EX_TRY(begin({_brightColor}));
             bindings.textures[0] = _hdrColor;
             use(_extractProgram);
 
@@ -108,14 +108,14 @@ namespace Eugenix::Vulkan::Tutorial
 
             for (int i = 0; i < _settings.iterations; ++i)
             {
-                begin({_blurColor[0]});
+                EX_TRY(begin({_blurColor[0]}));
                 bindings.textures[0] = source;
                 _blurProgram.params.direction = glm::vec2(1.0f, 0.0f);
                 EX_TRY(vertices(3));
                 end();
                 sample(_blurColor[0]);
 
-                begin({_blurColor[1]});
+                EX_TRY(begin({_blurColor[1]}));
                 bindings.textures[0] = _blurColor[0];
                 _blurProgram.params.direction = glm::vec2(0.0f, 1.0f);
                 EX_TRY(vertices(3));
@@ -124,7 +124,7 @@ namespace Eugenix::Vulkan::Tutorial
                 source = _blurColor[1];
             }
 
-            start(false);
+            EX_TRY(start(false));
 
             encodedOutput = true;
 

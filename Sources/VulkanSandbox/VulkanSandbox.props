@@ -24,6 +24,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\FrameSubmission.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Pipeline.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClInclude Remove="..\..\Sources\VulkanSandbox\Tests\Tutorials\DescriptorCache.h;..\..\Sources\VulkanSandbox\Tests\Tutorials\DescriptorHeaps.h;..\..\Sources\VulkanSandbox\Tests\Tutorials\TextureTable.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.h;$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorCache.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorHeaps.h;$(MSBuildThisFileDirectory)Render\Vulkan\TextureTable.h" />

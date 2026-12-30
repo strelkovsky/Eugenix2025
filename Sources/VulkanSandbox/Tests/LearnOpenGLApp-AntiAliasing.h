@@ -93,18 +93,18 @@ namespace Eugenix::Vulkan::Tutorial
             select(_meshArray);
 
             clearColor(0.015f, 0.025f, 0.05f, 1.0f);
-            begin({_single}, _singleZ);
+            EX_TRY(begin({_single}, _singleZ));
             EX_TRY(drawScene());
             end();
             sample(_single);
             if (!_supportedSamples.empty())
             {
-                begin({_multi}, _multiZ, false, _resolved);
+                EX_TRY(begin({_multi}, _multiZ, false, _resolved));
                 EX_TRY(drawScene());
                 end();
                 sample(_resolved);
             }
-            begin({color});
+            EX_TRY(begin({color}));
             bindings.textures = {_single, _resolved};
             use(_screenProgram);
             _screenProgram.params.viewMode = _settings.viewMode;

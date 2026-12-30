@@ -86,21 +86,7 @@ namespace Eugenix::Vulkan::Browser
             _atlas.reset();
         }
 
-        Status recordCommandBuffers(VkCommandBuffer cmd, uint32_t image) override
-        {
-            VkClearValue clear{};
-            VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-            pass.renderPass = _renderPass;
-            pass.framebuffer = _swapChainFramebuffers[image];
-            pass.renderArea.extent = _swapchain.Extent();
-            pass.clearValueCount = 1;
-            pass.pClearValues = &clear;
-            vkCmdBeginRenderPass(cmd, &pass, VK_SUBPASS_CONTENTS_INLINE);
-            ++_stats.passes;
-            _ui.draw(cmd);
-            vkCmdEndRenderPass(cmd);
-            return {};
-        }
+        VkClearColorValue clearColor() const override { return {}; }
 
         static constexpr auto ink = IM_COL32(232, 241, 255, 255);
         static constexpr auto muted = IM_COL32(82, 100, 133, 255);

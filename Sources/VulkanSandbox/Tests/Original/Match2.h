@@ -73,7 +73,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
             CameraData data{mat4(1), glm::orthoRH(0.f, size.x, 0.f, size.y, -1.f, 1.f)};
             EX_TRY(cameraBuffer->write(&data, sizeof(data)));
             bindings.camera = cameraBuffer;
-            start();
+            EX_TRY(start());
             use(program);
             select(card.mesh);
             for (int i = 0; i < Game::count; ++i)

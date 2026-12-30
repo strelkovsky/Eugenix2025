@@ -47,7 +47,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f);
 
             clearColor(0, 0, 0, 1);
-            start();
+            EX_TRY(start());
             _background.inputs.textures[0] = _object.inputs.textures[0] = _environment;
             _background.program.useDepth = false;
             use(_background);

@@ -188,9 +188,9 @@ namespace Eugenix::Vulkan::Tutorial
             ResourceEvents::clear(cmd, aspect == VK_IMAGE_ASPECT_COLOR_BIT ? index : ResourceEvents::depthSlot);
             vkCmdClearAttachments(cmd, 1, &attachment, 1, &area);
         }
-        void start(bool withDepth = true)
+        Status start(bool withDepth = true)
         {
-            begin({color}, withDepth ? depth : nullptr);
+            return begin({color}, withDepth ? depth : nullptr);
         }
         void select(const Mesh& mesh)
         {

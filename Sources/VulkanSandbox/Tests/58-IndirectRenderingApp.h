@@ -54,7 +54,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_batch.count == 0)
             {
                 // Still clear the target when the entire grid leaves the frustum.
-                start();
+                EX_TRY(start());
                 end();
                 return {};
             }
@@ -63,7 +63,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_settings.indirect)
                 EX_TRY(_drawCommands->write(_batch.commands.data(), _batch.count * sizeof(_batch.commands[0])));
 
-            start();
+            EX_TRY(start());
             bindings.vertices = _objects;
             use(_program);
             _program.params.viewProjection = viewProjection;

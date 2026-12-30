@@ -56,19 +56,19 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             clearColor(0.035f, 0.055f, 0.09f, 1.0f);
 
-            begin({_opaqueColor}, _depth);
+            EX_TRY(begin({_opaqueColor}, _depth));
             select(_array);
             use(_opaque);
             EX_TRY(draw(_opaque, {-0.12f, -0.8f, 0.24f, 1.6f}, -0.2f, {0.24f, 0.25f, 0.27f, 1.0f}));
 
             const bool weighted = _settings.mode != 0;
             end();
-            begin({_accumulation, _revealage}, _depth, false, nullptr, 0, true);
+            EX_TRY(begin({_accumulation, _revealage}, _depth, false, nullptr, 0, true));
             clearAttachment(1, {{1, 1, 1, 1}}, {targetWidth, targetHeight});
             if (!weighted)
             {
                 end();
-                begin({_opaqueColor}, _depth, true);
+                EX_TRY(begin({_opaqueColor}, _depth, true));
             }
             _transparent.program.depthWrite = false;
             _transparent.program.blend = weighted ? Blend::Weighted : Blend::Alpha;
@@ -89,7 +89,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_opaqueColor);
             sample(_accumulation);
             sample(_revealage);
-            start(false);
+            EX_TRY(start(false));
 
             use(_screen);
 

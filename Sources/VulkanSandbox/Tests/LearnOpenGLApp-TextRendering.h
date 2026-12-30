@@ -55,7 +55,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start(false);
+            EX_TRY(start(false));
             use(_program);
             _program.params.viewportSize = glm::vec2(float(width()), float(height()));
 

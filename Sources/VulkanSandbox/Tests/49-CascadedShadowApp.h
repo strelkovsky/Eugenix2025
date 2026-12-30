@@ -79,7 +79,7 @@ namespace Eugenix::Vulkan::Tutorial
             select(_meshVao);
             for (size_t i = 0; i < _shadows.size(); ++i)
             {
-                begin({}, _shadows[i]);
+                EX_TRY(begin({}, _shadows[i]));
                 _depthProgram.params.lightViewProjection = lightVP[i];
                 EX_TRY(drawTintedScene(_depthProgram, objects, _indexCount));
                 end();
@@ -87,7 +87,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             clearColor(0.045f, 0.065f, 0.095f, 1);
-            start();
+            EX_TRY(start());
             for (int i = 0; i < 4; ++i)
                 bindings.textures[i] = _shadows[i];
             if (_settings.viewMode >= 3)

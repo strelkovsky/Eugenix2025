@@ -160,7 +160,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
     const auto& list = probe ? *probe : camera;
     app.select(scene.mesh);
     app.bindings = {.instances = list.stream};
-    app.begin({}, cache.atlas);
+    EX_TRY(app.begin({}, cache.atlas));
     Status result{};
     if (shelter)
     {

@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
                                glm::translate(glm::mat4(1.0f), glm::vec3(-2, 0, 0));
 
             clearColor(0.025f, 0.035f, 0.055f, 1.0f);
-            start();
+            EX_TRY(start());
             use(_program);
             _program.params.viewProjection = viewProjection;
             _program.params.bones[0] = root;

@@ -49,7 +49,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             clearColor(0.035f, 0.055f, 0.09f, 1);
-            start(false);
+            EX_TRY(start(false));
             use(_program);
             _program.params.xOffset = -0.48f;
             select(_sourceVao);

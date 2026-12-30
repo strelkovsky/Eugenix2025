@@ -68,7 +68,7 @@ add_library(SandboxDevice OBJECT
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
-    Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp)
+    Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp Render/Vulkan/RenderPass.cpp)
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
 target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
 set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
@@ -151,7 +151,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Tests/ShaderReload.h
-                            Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h
+                            Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
                             Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
                             Render/Vulkan/Texture.h App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h
@@ -207,6 +207,12 @@ if(BUILD_TESTING)
     target_compile_features(DeviceFaultChecks PRIVATE cxx_std_23)
     target_link_libraries(DeviceFaultChecks PRIVATE Vulkan::Headers)
     add_test(NAME DeviceFault COMMAND DeviceFaultChecks)
+
+    add_executable(RenderPassChecks Tests/RenderPassChecks.cpp)
+    target_link_libraries(RenderPassChecks PRIVATE SandboxDevice)
+    add_test(NAME RenderPass COMMAND RenderPassChecks)
+    set_tests_properties(RenderPass PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(DescriptorSetChecks Tests/DescriptorSetChecks.cpp)
     target_link_libraries(DescriptorSetChecks PRIVATE SandboxDevice)

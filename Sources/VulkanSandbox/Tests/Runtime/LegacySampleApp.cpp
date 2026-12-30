@@ -27,61 +27,23 @@ namespace Eugenix::Vulkan
 	{
 		if (formatChanged)
 		{
-			destroyFormatResources();
-			EX_TRY(createFormatResources());
+			_pipelines.clear();
+			_pipeline = nullptr;
 		}
-		EX_TRY(createImageResources());
-		EX_TRY(attachUi(_renderPass));
-		onUiAttached();
-		return {};
-	}
-
-	Status LegacySampleApp::createFormatResources()
-	{
-		if (!_vk.enabled.enableDynamicRendering)
-			EX_ASSIGN(_renderPass, DefaultRenderPass(_vk.device, _vk.allocator, _swapchain.ImageFormat()));
-
-		EX_TRY(createPipeline());
-		_debug.name(VK_OBJECT_TYPE_RENDER_PASS, _renderPass, "Main render pass");
-		return {};
-	}
-
-	void LegacySampleApp::destroyFormatResources()
-	{
-		_pipelines.clear();
-		vkDestroyRenderPass(_vk.device, _renderPass, _vk.allocator);
-		_pipeline = nullptr;
-		_renderPass = VK_NULL_HANDLE;
-	}
-
-	Status LegacySampleApp::createImageResources()
-	{
-		if (_vk.enabled.enableDynamicRendering)
-			return {};
-
-		_swapChainFramebuffers.resize(_swapchain.ImageCount());
-		VkFramebufferCreateInfo info{ VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
-		info.renderPass = _renderPass;
-		info.attachmentCount = 1;
-		info.width = _swapchain.Extent().width;
-		info.height = _swapchain.Extent().height;
-		info.layers = 1;
-
-		for (size_t i = 0; i < _swapChainFramebuffers.size(); ++i)
+		EX_TRY(_target.attach(_vk, _swapchain));
+		if (formatChanged)
 		{
-			info.pAttachments = &_swapchain.ImageViews()[i];
-			VkFramebuffer framebuffer{};
-			EX_TRY(checkResult(vkCreateFramebuffer(_vk.device, &info, _vk.allocator, &framebuffer), "vkCreateFramebuffer"));
-			_swapChainFramebuffers[i] = framebuffer;
+			EX_TRY(createPipeline());
+			_debug.name(VK_OBJECT_TYPE_RENDER_PASS, _target.renderPass(), "Main render pass");
 		}
+		EX_TRY(attachUi(_target.renderPass()));
+		onUiAttached();
 		return {};
 	}
 
 	void LegacySampleApp::releasePresentation()
 	{
-		for (auto framebuffer : _swapChainFramebuffers)
-			vkDestroyFramebuffer(_vk.device, framebuffer, _vk.allocator);
-		_swapChainFramebuffers.clear();
+		_target.detach();
 	}
 
 	Status LegacySampleApp::recordFrame(const FrameContext& frame)
@@ -104,7 +66,11 @@ namespace Eugenix::Vulkan
 				else
 					_passes.buffer(entry.buffer->handle());
 		}
-		EX_TRY(recordCommandBuffers(frame.commands, frame.imageIndex));
+		EX_TRY(_target.begin(frame.commands, frame.imageIndex, clearColor()));
+		++_stats.passes;
+		recordDraws(frame.commands);
+		_ui.draw(frame.commands);
+		EX_TRY(_target.end());
 		_passes.end(frame.commands, _stats.drawCalls);
 		inspectFrame(frame.commands);
 		return {};
@@ -112,7 +78,9 @@ namespace Eugenix::Vulkan
 
 	void LegacySampleApp::releaseResources()
 	{
-		destroyFormatResources();
+		_pipelines.clear();
+		_pipeline = nullptr;
+		_target.reset();
 		vkDestroyPipelineLayout(_vk.device, _pipelineLayout, _vk.allocator);
 		destroySample();
 

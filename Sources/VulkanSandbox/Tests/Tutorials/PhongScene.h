@@ -91,10 +91,10 @@ namespace Eugenix::Vulkan::Tutorial
             if (_animateLights)
                 _time += dt;
         }
-        void startScene()
+        Status startScene()
         {
             clearColor(.3f, .3f, .3f, 1);
-            start();
+            EX_TRY(start());
             use(_lighting);
             auto& p = _lighting.params;
             p.eye = _camera.Position();
@@ -106,6 +106,7 @@ namespace Eugenix::Vulkan::Tutorial
             const float y = 4.f + 4.f * std::sin(_time);
             p.points[0] = {-2.5f, y, 0, .5f};
             p.points[1] = {2.5f, y, 0, 0};
+            return {};
         }
         Status load(Actor& actor, const fs::path& filename, bool animated = false)
         {

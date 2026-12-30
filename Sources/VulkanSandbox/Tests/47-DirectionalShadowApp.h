@@ -68,7 +68,7 @@ namespace Eugenix::Vulkan::Tutorial
                 perspectiveNO(glm::radians(45.0f), float(width()) / float(height()), 0.1f, 100.0f) *
                 _camera.CalculateViewMatrix();
 
-            begin({}, _shadowMap);
+            EX_TRY(begin({}, _shadowMap));
             use(_depthProgram);
             _depthProgram.params.lightViewProjection = lightVP;
             select(_meshVao);
@@ -77,7 +77,7 @@ namespace Eugenix::Vulkan::Tutorial
             sample(_shadowMap);
 
             clearColor(0.045f, 0.065f, 0.095f, 1);
-            start();
+            EX_TRY(start());
             bindings.textures[0] = _shadowMap;
             if (_settings.viewMode == 1)
             {

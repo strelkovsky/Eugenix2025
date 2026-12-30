@@ -79,7 +79,7 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
         app.barrier(stages, writes, stages,
                     writes | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
     }
-    app.begin({app.result}, taa ? nullptr : depth, true);
+    EX_TRY(app.begin({app.result}, taa ? nullptr : depth, true));
     Status drawn{};
     if (taa && matter.x > 0.f)
         drawn = drawWaterParticles(app, grains, matter, size, taa->targets.jitter);
