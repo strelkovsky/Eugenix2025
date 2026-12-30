@@ -39,12 +39,10 @@ namespace Eugenix::Vulkan
 		}
 
 	private:
-		void recordDraws(VkCommandBuffer cmdBuffer) override
+		void recordDraws(SampleEncoder& encoder) override
 		{
-			bindSamplePipeline(cmdBuffer);
-			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
-			issueDraw(cmdBuffer, static_cast<uint32_t>(Render::triangleVertices.size()), 1, 0, 0);
-			_stats.draw(static_cast<uint32_t>(Render::triangleVertices.size()));
+			encoder.bindVertex(0, _vertexBuffer);
+			encoder.draw(static_cast<uint32_t>(Render::triangleVertices.size()));
 		}
 
 		Status createPipelineLayout()

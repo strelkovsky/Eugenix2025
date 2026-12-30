@@ -169,8 +169,7 @@ Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rast
     Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream, .mesh = &scene.mesh};
     EX_TRY(app.bindDraw(cameraDepth.program, cameraDepth.params, inputs));
     // The middle slice contains the current frustum survivors, including empty LOD slots.
-    app.issueIndirect(app.cmd, gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
-    ++app._stats.drawCalls;
+    app._encoder.drawIndexedIndirect(gpu.commands->handle(), VkDeviceSize(count) * stride, count, stride);
     scope.finish();
     EX_TRY(buildDepthPyramid(app, scene.occlusion.depth, scene.occlusion.pyramid, false));
 
@@ -714,9 +713,8 @@ Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap
 
         auto* compacted = reflected ? mirror.compacted : gpu.compacted;
         auto* counts = reflected ? mirror.counts : gpu.counts;
-        app.issueIndirectCount(app.cmd, compacted->handle(), view * count * stride,
-                               counts->handle(), view * sizeof(uint32_t), count, uint32_t(stride));
-        ++app._stats.drawCalls;
+        app._encoder.drawIndexedIndirectCount(compacted->handle(), view * count * stride,
+                                              counts->handle(), view * sizeof(uint32_t), count, uint32_t(stride));
         if (depthOnly)
             ++scene.stats.shadowDraws;
         else
@@ -744,8 +742,7 @@ Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap
         EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly, inputs));
         const auto offset = (view * count + first) * stride;
         auto* commands = reflected ? mirror.commands : gpu.commands;
-        app.issueIndirect(app.cmd, commands->handle(), offset, end - first, uint32_t(stride));
-        ++app._stats.drawCalls;
+        app._encoder.drawIndexedIndirect(commands->handle(), offset, end - first, uint32_t(stride));
         if (depthOnly)
             ++scene.stats.shadowDraws;
         else

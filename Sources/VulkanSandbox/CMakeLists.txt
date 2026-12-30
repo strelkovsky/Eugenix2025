@@ -145,7 +145,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/RenderPassScope.h Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
                             Render/Vulkan/Texture.h Render/Vulkan/Sampler.h Render/Vulkan/Resources.h
                             App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
-                            Tests/Runner/TestRunner.h Tests/Tutorials/PassBindings.h
+                            Tests/Runner/TestRunner.h Tests/Runtime/CommandEncoder.h Tests/Tutorials/PassBindings.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
         set(probe "${CMAKE_CURRENT_BINARY_DIR}/HeaderChecks/${stem}.cpp")
@@ -354,6 +354,10 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(CommandEncoderChecks Tests/CommandEncoderChecks.cpp)
+    target_link_libraries(CommandEncoderChecks PRIVATE SandboxBuildConfig)
+    add_test(NAME CommandEncoder COMMAND CommandEncoderChecks)
 
     add_executable(PassBindingsChecks Tests/PassBindingsChecks.cpp)
     target_link_libraries(PassBindingsChecks PRIVATE SandboxDevice)

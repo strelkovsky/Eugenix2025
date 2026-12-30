@@ -146,16 +146,31 @@ template <class T = Push> void push(const T& values)
         vkCmdPushConstants(cmd, drawBindings.layout(), VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
 }
 
+// All graphics paths bind the topology used for input primitive statistics.
+// Debug lines need push constants only, so they skip descriptor preparation.
+Status bindProgram(Program program, const Inputs* inputs = nullptr)
+{
+    const auto topology = program.inputTopology();
+    const bool usesTable = program.usesTextureTable;
+    VkPipeline pipeline{};
+    EX_ASSIGN(pipeline, graphics(std::move(program)));
+    _encoder.bindGraphics(pipeline, topology);
+    if (inputs)
+        EX_TRY(bind(*inputs));
+    if (usesTable && !heaps)
+    {
+        textureTable.bind(cmd);
+        _stats.bindSet(textureTable.size, 0);
+    }
+    return {};
+}
+
 Status draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,
               uint32_t instances = 1)
 {
-    VkPipeline active{};
-    EX_ASSIGN(active, graphics(program));
-    bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
-    EX_TRY(bind(inputs));
+    EX_TRY(bindProgram(program, &inputs));
     push(values);
-    issueDraw(cmd, count, instances, 0, 0);
-    _stats.draw(count, instances, program.inputTopology());
+    _encoder.draw(count, instances);
     return {};
 }
 
@@ -184,7 +199,7 @@ Status dispatch(const std::string& name, const Inputs& inputs, const Push& value
     EX_ASSIGN(pipeline, _pipelines.compute(name, pipelineTarget(table, VK_PIPELINE_BIND_POINT_COMPUTE)));
     EX_TRY(_passes.record(cmd, _stats.drawCalls, name, [&]() -> Status
     {
-        bindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        _encoder.bindCompute(pipeline);
         EX_TRY(bind(inputs, VK_PIPELINE_BIND_POINT_COMPUTE));
         if (table && !heaps)
         {
@@ -199,8 +214,7 @@ Status dispatch(const std::string& name, const Inputs& inputs, const Push& value
                     VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
             firstDispatch = false;
         }
-        issueDispatch(cmd, x, y, z);
-        ++_stats.dispatches;
+        _encoder.dispatch(x, y, z);
         return {};
     }, {x, y, z}));
     if (inputs.sync == ComputeSync::IndirectInstances)

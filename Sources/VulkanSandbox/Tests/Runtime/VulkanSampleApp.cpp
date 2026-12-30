@@ -148,16 +148,13 @@ namespace Eugenix::Vulkan
         const auto start = std::chrono::steady_clock::now();
         FrameContext frame;
         EX_ASSIGN(frame, submission.begin());
-        _commandState = {};
-        _commandState.stats.enabled = tools.panel.cacheEnabled;
         _timestamps.begin(frame.commands, frame.slot);
         markPass(frame.commands, "Uploads");
         ResourceEvents::Scope events(tools.history.begin(), frame.commands);
         EX_TRY(submission.recordUploads());
         markPass(frame.commands, "Sample");
-        EX_TRY(recordFrame(frame));
+        EX_TRY(_encoder.record(frame.commands, tools.panel.cacheEnabled, [&] { return recordFrame(frame); }));
         markPass(frame.commands, "Frame end");
-        _stats.bindings = _commandState.stats;
         _timestamps.end(frame.commands, frame.slot);
         EX_TRY(checkCapture(tools.capture.record(frame.commands, frame.slot, _swapchain, frame.imageIndex,
                                                  _vk.device, _vk.memory)));

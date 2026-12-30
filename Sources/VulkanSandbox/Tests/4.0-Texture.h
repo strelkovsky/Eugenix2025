@@ -71,18 +71,16 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		void recordDraws(VkCommandBuffer cmdBuffer) override
+		void recordDraws(SampleEncoder& encoder) override
 		{
-			bindSamplePipeline(cmdBuffer);
-			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
-			bindIndexBuffer(cmdBuffer, _indexBuffer, 0, VK_INDEX_TYPE_UINT16);
-			_uniforms.bind(cmdBuffer, _pipelineLayout, _frameIndex);
+			encoder.bindVertex(0, _vertexBuffer);
+			encoder.bindIndex(_indexBuffer, VK_INDEX_TYPE_UINT16);
+			_uniforms.bind(encoder.commands(), _pipelineLayout, _frameIndex);
 			_passes.calls.buffer(_uniforms.buffer(_frameIndex).handle(), DrawTrace::Access::Input, 0);
 			_passes.calls.image(_texture->handle(), DrawTrace::Access::Input, 0, 0, 1);
 			_stats.bindSet(1, 1);
 
-			issueIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
-			_stats.draw(static_cast<uint32_t>(Render::quad_indices.size()));
+			encoder.drawIndexed(static_cast<uint32_t>(Render::quad_indices.size()));
 		}
 
 		Status createPipelineLayout()

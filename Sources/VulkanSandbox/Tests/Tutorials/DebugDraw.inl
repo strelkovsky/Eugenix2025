@@ -24,9 +24,7 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
         if (points.empty())
             continue;
         program.useDepth = mode == DebugDraw::Depth::Tested;
-        VkPipeline pipeline{};
-        EX_ASSIGN(pipeline, graphics(program));
-        bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+        EX_TRY(bindProgram(program));
         push({viewProjection});
 
         while (!points.empty())
@@ -43,8 +41,7 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
             const VkDeviceSize offset = first * sizeof(Point);
             auto* buffer = debugPages[page];
             EX_TRY(buffer->write(points.data(), count * sizeof(Point), offset));
-            const VkBuffer handle = buffer->handle();
-            bindVertexBuffer(cmd, 0, handle, offset);
+            _encoder.bindVertex(0, buffer->handle(), offset);
             // Reuse the same uploaded vertices in each tile of the G-buffer preview.
             for (int i = 0; i < (fourViews ? 4 : 1); ++i)
             {
@@ -54,8 +51,7 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
                     const VkViewport tile{(i % 2) * w, (i / 2) * h, w, h, 0, 1};
                     vkCmdSetViewport(cmd, 0, 1, &tile);
                 }
-                issueDraw(cmd, uint32_t(count), 1, 0, 0);
-                _stats.draw(uint32_t(count), 1, program.topology);
+                _encoder.draw(uint32_t(count));
             }
             debugCursor += count;
             points = points.subspan(count);

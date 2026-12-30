@@ -251,37 +251,25 @@ namespace Eugenix::Vulkan::Tutorial
                 for (uint32_t i = 0; i < mesh->streams.size(); ++i)
                 {
                     if (auto stream = mesh->streams[i])
-                        bindVertexBuffer(cmd, i, stream->handle(), mesh->offsets[i]);
+                        _encoder.bindVertex(i, stream->handle(), mesh->offsets[i]);
                 }
                 if (mesh->indices)
-                    bindIndexBuffer(cmd, mesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
+                    _encoder.bindIndex(mesh->indices->handle(), VK_INDEX_TYPE_UINT32);
             }
-            VkPipeline active{};
-            EX_ASSIGN(active, graphics(pipeline));
-            bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
-            EX_TRY(bind(inputs));
-            boundTopology = pipeline.inputTopology();
-            if (pipeline.usesTextureTable && !heaps)
-            {
-                textureTable.bind(cmd);
-                _stats.bindSet(textureTable.size, 0);
-            }
-            return {};
+            return bindProgram(std::move(pipeline), &inputs);
         }
         template <class T> Status vertices(const Program& program, const T& params, const Inputs& inputs,
                                            uint32_t count, uint32_t instances = 1)
         {
             EX_TRY(bindDraw(program, params, inputs));
-            issueDraw(cmd, count, instances, 0, 0);
-            _stats.draw(count, instances, boundTopology);
+            _encoder.draw(count, instances);
             return {};
         }
 
         Status vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
         {
             EX_TRY(bindDraw());
-            issueDraw(cmd, n, instances, first, 0);
-            _stats.draw(n, instances, boundTopology);
+            _encoder.draw(n, instances, first);
             return {};
         }
         Status drawTintedScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
@@ -327,8 +315,7 @@ namespace Eugenix::Vulkan::Tutorial
                     auto inputs = bindings;
                     inputs.instances = sceneInstances;
                     EX_TRY(bindSelected(std::move(variant), inputs));
-                    issueIndexed(cmd, indexCount, count, 0, 0, instanceCursor);
-                    _stats.draw(indexCount, count, pass.program.inputTopology());
+                    _encoder.drawIndexed(indexCount, count, 0, 0, instanceCursor);
                     instanceCursor += count;
                     ++stats.instancedDraws;
                     stats.instancedItems += count;
@@ -378,8 +365,7 @@ namespace Eugenix::Vulkan::Tutorial
         void drawIndexedBound(uint32_t n, uint32_t instances, uint32_t first, int base,
                               uint32_t firstInstance = 0)
         {
-            issueIndexed(cmd, n, instances, first, base, firstInstance);
-            _stats.draw(n, instances, boundTopology);
+            _encoder.drawIndexed(n, instances, first, base, firstInstance);
         }
         Status present() override
         {
@@ -396,7 +382,6 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* sceneInstances{};
         uint32_t instanceCursor{};
         const Mesh* boundMesh{};
-        VkPrimitiveTopology boundTopology{};
         const Program* active{};
         const void* parameters{};
         size_t parameterSize{};

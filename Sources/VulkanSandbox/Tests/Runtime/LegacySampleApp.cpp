@@ -69,7 +69,9 @@ namespace Eugenix::Vulkan
 			}
 			EX_TRY(_target.begin(frame.commands, frame.imageIndex, clearColor()));
 			++_stats.passes;
-			recordDraws(frame.commands);
+			if (_pipeline)
+				_encoder.bindGraphics(*_pipeline, VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST);
+			recordDraws(_encoder);
 			_ui.draw(frame.commands);
 			return _target.end();
 		}));

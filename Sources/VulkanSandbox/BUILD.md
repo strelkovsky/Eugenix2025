@@ -193,6 +193,27 @@ EX_ASSIGN(image, texture.descriptor(sampler));
 
 [FrameSubmissionChecks](Tests/FrameSubmissionChecks.cpp) проверяет оба способа отправки с одним и двумя слотами, порядок вызовов, повторное подключение swapchain и переиспользование страниц и содержимое буфера после трёх последовательных загрузок.
 
+### Запись команд отрисовки и compute
+
+[CommandEncoder](Tests/Runtime/CommandEncoder.h) работает внутри `recordFrame` с уже открытым первичным командным буфером. Сэмплы используют `_encoder`, старые примеры получают тот же объект в `recordDraws(SampleEncoder& encoder)`. Началом и завершением командного буфера, отправкой и ожиданием по-прежнему управляет `FrameSubmission`.
+
+```cpp
+void recordDraws(SampleEncoder& encoder) override
+{
+    encoder.bindVertex(0, _vertexBuffer);
+    encoder.bindIndex(_indexBuffer, VK_INDEX_TYPE_UINT16);
+    encoder.drawIndexed(static_cast<uint32_t>(Render::quad_indices.size()));
+}
+```
+
+[LegacySampleApp](Tests/Runtime/LegacySampleApp.cpp) привязывает пайплайн перед вызовом этого метода, если сэмпл создал его. В учебном рендерере [bindProgram](Tests/Tutorials/Commands.inl) выбирает графический пайплайн и топологию, затем привязывает ресурсы прохода. Привязка compute-пайплайна хранится отдельно. Для собственных операций с дескрипторами доступен `encoder.commands()` на время записи. Привязки пайплайна, вершин и индексов проводи через энкодер, чтобы кеш отражал состояние Vulkan.
+
+При каждом вызове `record` энкодер сбрасывает [CommandState](Render/Vulkan/CommandState.h), даже при повторном использовании того же `VkCommandBuffer`. Вложенная запись возвращает `InvalidState`. После возврата из функции записи, в том числе по ошибке, энкодер сохраняет счётчики привязок и освобождает ссылку на командный буфер.
+
+- [DrawTrace](Tests/DrawTrace.h) получает логические привязки и команды, включая попадания в кеш. Каталог пайплайнов считает фактически записанные `vkCmdBindPipeline`.
+- `draw` и `drawIndexed` учитывают число экземпляров и топологию в [RenderStats](Tests/RenderStats.h). Для indirect и mesh-команд энкодер увеличивает `drawCalls` один раз за вызов. Число примитивов и экземпляров сэмпл получает из известных аргументов или после чтения результатов GPU.
+- [CommandEncoderChecks](Tests/CommandEncoderChecks.cpp) подменяет точки входа Vulkan в отдельной тестовой программе. Проверяются параметры команд, статистика, трассировка и повторная запись после ошибки без создания устройства.
+
 ## Загрузка данных на GPU
 
 [UploadBatch](Render/Vulkan/UploadBatch.cpp) копирует данные CPU в постоянно отображённые страницы памяти `HostCoherent`. После успешного вызова `queueGeometry()` или `queueUpload()` исходный массив можно освободить. Объект назначения и его ресурс должны оставаться действительными до завершения отправки на GPU.
@@ -235,7 +256,7 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 
 [SwapchainPass](Render/Vulkan/RenderPass.h) обслуживает старые примеры и браузер. Для обычного прохода он создаёт `VkRenderPass` и по одному framebuffer на представление swapchain. `detach()` освобождает framebuffer до замены представлений. При сохранении формата следующий `attach()` использует прежний проход. `reset()` освобождает и сам проход. Завершения работы GPU перед отключением дожидается `Presentation`.
 
-В режиме dynamic rendering класс заимствует изображение на время записи, выполняет явные переходы в режим цветового вложения и показа. Для этого достаточно обычных барьеров Vulkan. В обоих режимах `LegacySampleApp` задаёт цвет очистки через `clearColor()`, вызывает `recordDraws()` и рисует ImGui внутри одного прохода.
+В режиме dynamic rendering класс заимствует изображение на время записи, выполняет явные переходы в режим цветового вложения и показа. Для этого достаточно обычных барьеров Vulkan. В обоих режимах `LegacySampleApp` задаёт цвет очистки через `clearColor()`, вызывает `recordDraws(encoder)` и рисует ImGui внутри одного прохода.
 
 [RenderTargets](Render/Vulkan/RenderPass.h) описывает вложения одного динамического прохода. Текстуры и массив указателей принадлежат вызывающему коду. Массив должен оставаться доступным до возврата из `beginRendering()`, а сами ресурсы должны жить до завершения команд на GPU.
 
@@ -324,7 +345,7 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 
 - Для графики ключ включает `Pipelines::Program` с именами стадий, состояниями, форматами, раскладкой вершин и параметрами специализации. Для compute укажи имя стадии.
 - В обоих случаях `Pipelines::Target` учитывает layout, render pass, дополнительную раскладку текстур и отображение descriptor heap. Эти данные должны жить до освобождения пайплайна. Перед удалением таблицы лучевых запросов Bistro вызывает `discardCompute()`.
-- Старые примеры описывают входные данные через `createVertexPipeline<Vertex>()`. Метод `bindSamplePipeline()` читает актуальный дескриптор из стабильного слота библиотеки. После `clear()` ссылки на слоты недействительны.
+- Старые примеры описывают входные данные через `createVertexPipeline<Vertex>()`. Перед `recordDraws` базовый класс читает актуальный пайплайн из стабильного слота библиотеки. После `clear()` ссылки на слоты недействительны.
 
 [ShaderReload](Tests/ShaderReload.h) отслеживает исходники и запускает компилятор. Библиотека получает пути к SPIR-V через `ShaderSource`. Она создаёт копию кеша со ссылками на неизменённые модули, исключает из неё изменённые стадии, собирает все затронутые пайплайны отдельно и ждёт завершения отправленных кадров перед заменой. При ошибке удаляются только кандидаты. После успешной замены сэмпл получает `shadersReloaded()` и может сбросить зависимые данные сцены.
 
@@ -348,8 +369,8 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|Materials|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks CommandEncoderChecks DrawTraceChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|Materials|CommandEncoder|DrawTrace|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

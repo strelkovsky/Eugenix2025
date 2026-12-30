@@ -46,13 +46,9 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		void bindSamplePipeline(VkCommandBuffer commands)
-		{
-			bindPipeline(commands, VK_PIPELINE_BIND_POINT_GRAPHICS, *_pipeline);
-		}
 		virtual Status updateFrame(uint32_t frameIndex) { return {}; }
 		virtual VkClearColorValue clearColor() const { return {{0, 0, 0, 1}}; }
-		virtual void recordDraws(VkCommandBuffer) {}
+		virtual void recordDraws(SampleEncoder&) {}
 		virtual void destroySample() {}
 
 		template <typename T>
