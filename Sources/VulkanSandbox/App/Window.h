@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 #include "Engine/Core/Platform.h"
 
@@ -92,6 +93,7 @@ namespace Eugenix
 		void Shutdown()
 		{
 			glfwDestroyWindow(_window);
+			_window = nullptr;
 			glfwTerminate();
 		}
 
@@ -105,11 +107,13 @@ namespace Eugenix
 			glfwPollEvents();
 		}
 
-		std::vector<const char*> RequiredExtensions()
+		std::vector<const char*> RequiredExtensions() const
 		{
 			uint32_t glfwExtensionCount{};
 			const auto glfwExtensions = glfwGetRequiredInstanceExtensions(&glfwExtensionCount);
 
+			if (!glfwExtensions)
+				return {};
 			return std::vector<const char*>(glfwExtensions, glfwExtensions + glfwExtensionCount);
 		}
 

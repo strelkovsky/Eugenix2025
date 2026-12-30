@@ -32,8 +32,7 @@ namespace Eugenix::Vulkan::Browser
 
         Result<> prepareSample() override
         {
-            EX_TRY(_inspector.initialize(_instance, _physicalDevice, _surface, *_queueFamilyIndices.graphics,
-                                         *_queueFamilyIndices.present, _properties2KHR, _catalog));
+            EX_TRY(_inspector.initialize(_vk, _catalog));
             auto& style = ImGui::GetStyle();
             style.WindowPadding = {0, 0};
             style.FramePadding = {12, 10};
@@ -62,7 +61,7 @@ namespace Eugenix::Vulkan::Browser
             const auto format = _swapchain.ImageFormat();
             const bool srgb = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB;
             _atlas.emplace();
-            EX_TRY(_atlas->init(_device, _deviceMemoryProperties, {uint32_t(image->width), uint32_t(image->height)},
+            EX_TRY(_atlas->init(_vk.device, _vk.memory, {uint32_t(image->width), uint32_t(image->height)},
                                 srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
                                 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
             EX_TRY(queueUpload(&*_atlas, image->pixels.get(), image->size()));
@@ -70,7 +69,7 @@ namespace Eugenix::Vulkan::Browser
             VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
             info.magFilter = info.minFilter = VK_FILTER_LINEAR;
             info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            EX_TRY(checkResult(vkCreateSampler(_device, &info, nullptr, &_sampler), "Browser sampler"));
+            EX_TRY(checkResult(vkCreateSampler(_vk.device, &info, nullptr, &_sampler), "Browser sampler"));
             return {};
         }
 
@@ -83,7 +82,7 @@ namespace Eugenix::Vulkan::Browser
 
         void destroySample() override
         {
-            vkDestroySampler(_device, _sampler, nullptr);
+            vkDestroySampler(_vk.device, _sampler, nullptr);
             _atlas.reset();
         }
 

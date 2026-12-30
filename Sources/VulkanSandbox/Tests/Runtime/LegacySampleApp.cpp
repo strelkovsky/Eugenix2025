@@ -38,8 +38,8 @@ namespace Eugenix::Vulkan
 
 	Result<> LegacySampleApp::createFormatResources()
 	{
-		if (!_config.vulkan.enableDynamicRendering)
-			EX_ASSIGN(_renderPass, DefaultRenderPass(_device, _allocator, _swapchain.ImageFormat()));
+		if (!_vk.enabled.enableDynamicRendering)
+			EX_ASSIGN(_renderPass, DefaultRenderPass(_vk.device, _vk.allocator, _swapchain.ImageFormat()));
 
 		EX_TRY(createPipeline(_pipeline, _reload.directory()));
 		_debug.name(VK_OBJECT_TYPE_PIPELINE, _pipeline, _config.window.title.c_str());
@@ -68,14 +68,14 @@ namespace Eugenix::Vulkan
 	void LegacySampleApp::destroyFormatResources()
 	{
 		_pipelineCache.release(_pipeline);
-		vkDestroyRenderPass(_device, _renderPass, _allocator);
+		vkDestroyRenderPass(_vk.device, _renderPass, _vk.allocator);
 		_pipeline = VK_NULL_HANDLE;
 		_renderPass = VK_NULL_HANDLE;
 	}
 
 	Result<> LegacySampleApp::createImageResources()
 	{
-		if (_config.vulkan.enableDynamicRendering)
+		if (_vk.enabled.enableDynamicRendering)
 			return {};
 
 		_swapChainFramebuffers.resize(_swapchain.ImageCount());
@@ -90,7 +90,7 @@ namespace Eugenix::Vulkan
 		{
 			info.pAttachments = &_swapchain.ImageViews()[i];
 			VkFramebuffer framebuffer{};
-			EX_TRY(checkResult(vkCreateFramebuffer(_device, &info, _allocator, &framebuffer), "vkCreateFramebuffer"));
+			EX_TRY(checkResult(vkCreateFramebuffer(_vk.device, &info, _vk.allocator, &framebuffer), "vkCreateFramebuffer"));
 			_swapChainFramebuffers[i] = framebuffer;
 		}
 		return {};
@@ -99,7 +99,7 @@ namespace Eugenix::Vulkan
 	void LegacySampleApp::releasePresentation()
 	{
 		for (auto framebuffer : _swapChainFramebuffers)
-			vkDestroyFramebuffer(_device, framebuffer, _allocator);
+			vkDestroyFramebuffer(_vk.device, framebuffer, _vk.allocator);
 		_swapChainFramebuffers.clear();
 	}
 
@@ -132,7 +132,7 @@ namespace Eugenix::Vulkan
 	void LegacySampleApp::releaseResources()
 	{
 		destroyFormatResources();
-		vkDestroyPipelineLayout(_device, _pipelineLayout, _allocator);
+		vkDestroyPipelineLayout(_vk.device, _pipelineLayout, _vk.allocator);
 		destroySample();
 
 		_geometry.clear();

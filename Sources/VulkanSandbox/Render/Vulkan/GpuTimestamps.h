@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeviceInfo.h"
 #include "Result.h"
 #include <cstdint>
 #include <optional>
@@ -20,20 +21,13 @@ namespace Eugenix::Vulkan
     class GpuTimestamps
     {
       public:
-        Result<> initialize(VkPhysicalDevice gpu, VkDevice device, uint32_t family, uint32_t frameCount,
-                            uint32_t maxCheckpoints = 0)
+        Result<> initialize(const VulkanDeviceInfo& vk, uint32_t frameCount, uint32_t maxCheckpoints = 0)
         {
-            uint32_t count{};
-            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, nullptr);
-            std::vector<VkQueueFamilyProperties> families(count);
-            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, families.data());
-            if (family >= count)
+            if (vk.graphicsFamily >= vk.queues.size())
                 return fail(ErrorKind::InvalidState, "Invalid graphics queue family");
 
-            VkPhysicalDeviceProperties properties{};
-            vkGetPhysicalDeviceProperties(gpu, &properties);
-            _validBits = families[family].timestampValidBits;
-            _period = properties.limits.timestampPeriod;
+            _validBits = vk.queues[vk.graphicsFamily].timestampValidBits;
+            _period = vk.properties.limits.timestampPeriod;
             if (!_validBits || _period <= 0)
                 return {};
 
@@ -45,7 +39,7 @@ namespace Eugenix::Vulkan
             _intervals.resize(_stride - 1);
             info.queryCount = _stride * frameCount;
             VkQueryPool pool{};
-            EX_TRY(checkResult(vkCreateQueryPool(device, &info, nullptr, &pool), "vkCreateQueryPool"));
+            EX_TRY(checkResult(vkCreateQueryPool(vk.device, &info, nullptr, &pool), "vkCreateQueryPool"));
             _pool = pool;
             return {};
         }

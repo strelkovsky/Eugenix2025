@@ -21,14 +21,14 @@ namespace Eugenix::Vulkan
         bool recording() const { return _frame != nullptr || calls.recording(); }
         bool active() const { return _pass != nullptr || calls.active(); }
 
-        Result<> start(VkPhysicalDevice gpu, VkDevice device, uint32_t family, uint32_t count,
+        Result<> start(const VulkanDeviceInfo& vk, uint32_t count,
                        VkCommandBuffer cmd, unsigned slot, uint64_t number)
         {
             if (!open || _history.paused())
                 return {};
             if (_slots.empty())
             {
-                EX_TRY(_queries.initialize(gpu, device, family, count, 2 * limit));
+                EX_TRY(_queries.initialize(vk, count, 2 * limit));
                 _slots.resize(count);
             }
             _slot = slot;

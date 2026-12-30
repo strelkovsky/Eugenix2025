@@ -10,9 +10,9 @@ Result<> prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysi
     static_assert(sizeof(Material) == 96 && offsetof(Material, maps) == 64);
 
     constexpr uint32_t capacity = 512; // BistroGltf.glsl
-    const auto& vk = app._config.vulkan;
+    const auto& vk = app._vk.enabled;
     if (!vk.descriptorIndexing || !vk.drawIndirectCount || !vk.features.multiDrawIndirect ||
-        app.heaps || app.textureTable.layout || !TextureTable::supported(app._physicalDevice, capacity, app.localShadowBinding) ||
+        app.heaps || app.textureTable.layout || !TextureTable::supported(app._vk.physicalDevice, capacity, app.localShadowBinding) ||
         scene.materials.empty() || scene.materials.size() > limits.maxStorageBufferRange / sizeof(Material))
         return {};
 
@@ -42,7 +42,7 @@ Result<> prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysi
     }
 
     EX_ASSIGN(scene.gpu.materialTable, app.storage(materials.size() * sizeof(Material), materials.data()));
-    EX_TRY(app.textureTable.init(app._device, app.Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
+    EX_TRY(app.textureTable.init(app._vk.device, app.Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
                                  app.materialSampler(), textures, capacity, {}, app.sampler));
     scene.bindless = true;
     return {};
@@ -150,7 +150,7 @@ static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool refle
     const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
     const uint32_t levels = std::bit_width(std::max(half.width, half.height));
     pyramid = &app.images.emplace_back();
-    EX_TRY(pyramid->init(app._device, app._deviceMemoryProperties, half, VK_FORMAT_R32_SFLOAT,
+    EX_TRY(pyramid->init(app._vk.device, app._vk.memory, half, VK_FORMAT_R32_SFLOAT,
                          1, VK_SAMPLE_COUNT_1_BIT, reflections ? std::min(7u, levels) : levels,
                          app.imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
     pyramid->nearest = true;

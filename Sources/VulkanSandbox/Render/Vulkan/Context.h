@@ -1,59 +1,49 @@
 #pragma once
 
-#include "Vulkan.h"
+#include <filesystem>
+#include <string_view>
+
+#include "DeviceFault.h"
+#include "Result.h"
+#include "DeviceInfo.h"
+
+namespace Eugenix
+{
+	class Window;
+}
 
 namespace Eugenix::Vulkan
 {
-	class Context final
+	enum class DeviceDiagnostics { Off, Fault, Checkpoints };
+
+	class VulkanDeviceContext final
 	{
 	public:
-		bool Init(/*Config*/)
-		{
-			//m_createInfo = createInfo;
-			//VK_CHECK_FALSE(volkInitialize());
+		VulkanDeviceContext() = default;
+		~VulkanDeviceContext();
+		VulkanDeviceContext(const VulkanDeviceContext&) = delete;
+		VulkanDeviceContext& operator=(const VulkanDeviceContext&) = delete;
 
-			if (!initInstance()) return false;
-			if (!selectPhysicalDevice()) return false;
-			if (!initLogicalDevice()) return false;
+		static Result<DeviceDiagnostics> diagnosticsFromEnvironment();
 
-			return true;
-		}
+		Result<> initialize(const Window& window, const VulkanConfig& request, DeviceDiagnostics diagnostics,
+			VkAllocationCallbacks* allocator = nullptr);
 
-		void Cleanup()
-		{
-			if (_device) vkDeviceWaitIdle(_device);
-			if (_instance /* && m_createInfo.enableValidationLayers */ && vkDestroyDebugUtilsMessengerEXT)
-				vkDestroyDebugUtilsMessengerEXT(_instance, m_callback, nullptr);
+		// Wait before releasing child resources. Preserve the first failure for the device fault report.
+		bool waitForShutdown(Result<>& status, std::string_view sample);
+		void destroy();
 
-			if (_device) vkDestroyDevice(_device, nullptr);
-			if (_instance) vkDestroyInstance(_instance, nullptr);
-		}
-
-		VkDevice         GetDevice() const { return _device; }
-		VkPhysicalDevice GetPhysicalDevice() const { return _physicalDevice; }
-		VkInstance       GetInstance() const { return _instance; }
+		const VulkanDeviceInfo& info() const { return _info; }
+		DeviceFault& fault() { return _fault; }
 
 	private:
-		static VKAPI_ATTR VkBool32 VKAPI_CALL debugCallback(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT, const VkDebugUtilsMessengerCallbackDataEXT* callbackData, void*);
+		Result<> createInstance(const Window& window, uint32_t apiVersion);
+		Result<> selectDevice(const VulkanConfig& request, DeviceDiagnostics diagnostics);
+		bool createDevice(VulkanDeviceInfo& candidate, DeviceDiagnostics diagnostics);
 
-		bool initInstance();
-		bool selectPhysicalDevice();
-		//QueueInfo getQueue(VkQueueFlagBits flags) const;
-		bool initLogicalDevice();
-
-		VkInstance _instance{ VK_NULL_HANDLE };
-
-		VkPhysicalDevice _physicalDevice{ VK_NULL_HANDLE };
-
-		VkDevice _device{ VK_NULL_HANDLE };
-
-		VkDebugUtilsMessengerEXT           m_callback{ VK_NULL_HANDLE };  // The debug callback
-
-		// Core features
-		VkPhysicalDeviceFeatures2        m_deviceFeatures{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2 };
-		VkPhysicalDeviceVulkan11Features m_features11{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
-		VkPhysicalDeviceVulkan12Features m_features12{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
-		VkPhysicalDeviceVulkan13Features m_features13{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
-		VkPhysicalDeviceVulkan14Features m_features14{ .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_4_FEATURES };
+		VulkanDeviceInfo _info;
+		VkDebugUtilsMessengerEXT _debugMessenger{};
+		DeviceFault _fault;
+		std::filesystem::path _faultDirectory;
 	};
 } // namespace Eugenix::Vulkan

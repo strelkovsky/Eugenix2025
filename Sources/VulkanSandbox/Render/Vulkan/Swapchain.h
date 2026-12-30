@@ -6,6 +6,7 @@
 #include "App/Window.h"
 
 #include "Vulkan.h"
+#include "DeviceInfo.h"
 #include "Resources.h"
 
 namespace Eugenix::Vulkan
@@ -59,16 +60,12 @@ namespace Eugenix::Vulkan
 
 		static constexpr int MAX_FRAMES_IN_FLIGHT = 2;
 
-		Result<> Create(
-			VkPhysicalDevice physicalDevice, 
-			VkDevice device, 
-			VkSurfaceKHR surface, 
-			const Window& window, 
-			const QueueFamilyIndices& familyIndices,
-			const VkAllocationCallbacks* allocator,
-			std::optional<VkImageUsageFlags> forcedImageUsage = std::nullopt, // VK_IMAGE_USAGE_TRANSFER_DST_BIT to render images to a separate image first; e.g. post-processing;
-			std::optional<VkPresentModeKHR> forcedPresentMode = std::nullopt)
+		Result<> Create(const VulkanDeviceInfo& vk, const Window& window)
 		{
+			const auto physicalDevice = vk.physicalDevice;
+			const auto device = vk.device;
+			const auto surface = vk.surface;
+			const auto allocator = vk.allocator;
 			VkSurfaceCapabilitiesKHR surfaceCaps;
 			if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice, surface, &surfaceCaps) != VK_SUCCESS)
 				return fail(ErrorKind::Initialization, "Swapchain creation failed");
@@ -111,17 +108,17 @@ namespace Eugenix::Vulkan
 				.imageColorSpace = format.colorSpace,
 				.imageExtent = _extent,
 				.imageArrayLayers = 1,
-				.imageUsage = forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+				.imageUsage = vk.enabled.forcedImageUsage.value_or(VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
 				              (surfaceCaps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
 				.preTransform = surfaceCaps.currentTransform,
 				.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
-				.presentMode = forcedPresentMode.value_or(presentMode),
+				.presentMode = vk.enabled.forcedPresentMode.value_or(presentMode),
 				.clipped = VK_TRUE
 			};
 
-			uint32_t queueFamilyIndices[] = { *familyIndices.graphics, *familyIndices.present};
+			uint32_t queueFamilyIndices[] = { vk.graphicsFamily, vk.presentFamily };
 
-			if (*familyIndices.graphics != *familyIndices.present)
+			if (vk.graphicsFamily != vk.presentFamily)
 			{
 				// images can be used across multiple queue families without explicit ownership transfers
 				swapchainInfo.imageSharingMode = VK_SHARING_MODE_CONCURRENT; 
@@ -174,8 +171,7 @@ namespace Eugenix::Vulkan
 		}
 
 		VkResult Present(
-			VkDevice device,      // TODO : cache it in this class on creation
-			VkQueue presentQueue, // TODO : cache it in this class on creation
+			VkQueue presentQueue,
 			const std::vector<VkSemaphore>& renderFinishedSemaphores, 
 			uint32_t imageIndex)
 		{

@@ -485,7 +485,7 @@ static Result<> waterVisibility(RasterLesson& app, InstancedScene& scene)
     if (t.pending[slot])
     {
         uint64_t samples{};
-        const auto result = vkGetQueryPoolResults(app._device, scene.waterQueries, slot, 1, sizeof(samples),
+        const auto result = vkGetQueryPoolResults(app._vk.device, scene.waterQueries, slot, 1, sizeof(samples),
                                                    &samples, sizeof(samples), VK_QUERY_RESULT_64_BIT);
         if (result != VK_NOT_READY)
             EX_TRY(checkResult(result, "vkGetQueryPoolResults (water visibility)"));

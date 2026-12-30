@@ -43,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto& target = buffers.emplace_back();
             const auto transfer = initial ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-            EX_TRY(target.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | transfer,
+            EX_TRY(target.init(_vk.device, _vk.memory, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | transfer,
                                nullptr, BufferMemory::DeviceLocal));
             if (initial)
                 EX_TRY(queueGeometry(target, initial));
@@ -102,17 +102,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (!_mode.empty() && _mode != L"auto" && _mode != L"compute" && _mode != L"portable")
                 return fail(ErrorKind::Initialization, "EUGENIX_VK_VECTOR must be auto, compute or portable");
 
-            uint32_t count{};
-            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, nullptr);
-            std::vector<VkQueueFamilyProperties> families(count);
-            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, families.data());
-            if (!(families[*_queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT))
+            if (!_vk.graphicsSupportsCompute())
                 return fail(ErrorKind::Unsupported, "Vector product needs a compute-capable graphics queue");
 
-            _cooperative = _config.vulkan.fp16VectorWidth == width;
-            _baseline = _config.vulkan.shaderFloat16 ? "VectorProduct_HALF_MATH.comp" : "VectorProduct.comp";
+            _cooperative = _vk.enabled.fp16VectorWidth == width;
+            _baseline = _vk.enabled.shaderFloat16 ? "VectorProduct_HALF_MATH.comp" : "VectorProduct.comp";
             std::printf("Vector product | %ux%u | batch %u | baseline %s | NV %s\n", width, width, batch,
-                        _config.vulkan.shaderFloat16 ? "FP16" : "FP32", _cooperative ? "on" : "off");
+                        _vk.enabled.shaderFloat16 ? "FP16" : "FP32", _cooperative ? "on" : "off");
 
             std::array<uint32_t, width * pairs> weights;
             std::vector<uint32_t> inputs;
@@ -299,7 +295,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 ImGui::TextColored({.35f, .87f, .9f, 1}, "82    /    MATRIX  x  VECTOR");
                 ImGui::SameLine(420);
-                ImGui::TextDisabled("%s", _deviceProperties.deviceName);
+                ImGui::TextDisabled("%s", _vk.properties.deviceName);
                 ImGui::Spacing();
                 ImGui::Text("16 x 16 weights     /     65,536 vectors     /     packed FP16     /     64 threads per group");
                 ImGui::Separator();
@@ -333,7 +329,7 @@ namespace Eugenix::Vulkan::Tutorial
                         ImGui::Text("Compute / NV     %.2fx", _plain.median / _nv.median);
                     }
                     ImGui::Spacing();
-                    timingBar(_config.vulkan.shaderFloat16 ? "Compute FP16" : "Compute FP32",
+                    timingBar(_vk.enabled.shaderFloat16 ? "Compute FP16" : "Compute FP32",
                               _plain.median, {.48f, .59f, .79f, 1});
                     if (_nv.median > 0)
                         timingBar("NV cooperative FP16", _nv.median, {.23f, .78f, .73f, 1});

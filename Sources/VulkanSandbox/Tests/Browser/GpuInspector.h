@@ -282,10 +282,9 @@ namespace Eugenix::Vulkan::Browser
       public:
         bool open{};
 
-        Result<> initialize(VkInstance instance, VkPhysicalDevice gpu, VkSurfaceKHR surface, uint32_t graphics,
-                            uint32_t present, bool khr, const Catalog& catalog)
+        Result<> initialize(const VulkanDeviceInfo& vk, const Catalog& catalog)
         {
-            EX_TRY(_gpu.query(instance, gpu, surface, graphics, present, khr));
+            EX_TRY(_gpu.query(vk));
             _reports.reserve(catalog.tests.size());
             for (const auto& test : catalog.tests)
             {

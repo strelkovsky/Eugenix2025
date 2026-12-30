@@ -105,7 +105,7 @@ namespace Eugenix::Vulkan
 
         void markPass(VkCommandBuffer cmd, const char* label)
         {
-            _fault.mark(cmd, label);
+            deviceFault().mark(cmd, label);
             _debug.pass(cmd, label);
         }
 

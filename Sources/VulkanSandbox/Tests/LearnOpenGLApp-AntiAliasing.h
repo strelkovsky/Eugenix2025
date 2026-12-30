@@ -53,8 +53,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             encodedOutput = true;
 
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            const auto& props = _vk.properties;
             auto supported = props.limits.framebufferColorSampleCounts &
                              props.limits.framebufferDepthSampleCounts &
                              props.limits.framebufferStencilSampleCounts;

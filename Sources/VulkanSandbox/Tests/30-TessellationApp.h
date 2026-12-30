@@ -40,8 +40,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             int patchVertices = 0, maxLevel = 0;
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            const auto& props = _vk.properties;
             patchVertices = int(props.limits.maxTessellationPatchSize);
             maxLevel = int(props.limits.maxTessellationGenerationLevel);
             if (patchVertices < 3 || maxLevel < 1)

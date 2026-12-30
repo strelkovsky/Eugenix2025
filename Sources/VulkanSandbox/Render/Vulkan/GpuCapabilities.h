@@ -4,6 +4,7 @@
 #include <string_view>
 #include <vector>
 #include "CooperativeVector.h"
+#include "DeviceInfo.h"
 #include "Result.h"
 
 namespace Eugenix::Vulkan
@@ -43,38 +44,33 @@ namespace Eugenix::Vulkan
                    vectors.supports(width, stage);
         }
 
-        Result<> query(VkInstance instance, VkPhysicalDevice gpu, VkSurfaceKHR window, uint32_t graphicsFamily,
-                       uint32_t presentFamily, bool properties2KHR)
+        Result<> query(const VulkanDeviceInfo& vk)
         {
             *this = {};
-            graphics = graphicsFamily;
-            present = presentFamily;
+            const auto instance = vk.instance;
+            const auto gpu = vk.physicalDevice;
+            const auto window = vk.surface;
+            graphics = vk.graphicsFamily;
+            present = vk.presentFamily;
+            properties = vk.properties;
+            memory = vk.memory;
+            queues = vk.queues;
+            extensions = vk.extensions;
             if (const auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
                     vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion")))
                 EX_TRY(checkResult(version(&loader), "Inspector loader version"));
 
-            vkGetPhysicalDeviceProperties(gpu, &properties);
-            vkGetPhysicalDeviceMemoryProperties(gpu, &memory);
             vkGetPhysicalDeviceFeatures(gpu, &core);
             uint32_t count{};
-            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, nullptr);
-            queues.resize(count);
-            vkGetPhysicalDeviceQueueFamilyProperties(gpu, &count, queues.data());
-            queues.resize(count);
-
             EX_TRY(checkResult(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(gpu, window, &surface), "Inspector surface"));
             EX_TRY(checkResult(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu, window, &count, nullptr), "Present modes"));
             modes.resize(count);
             EX_TRY(checkResult(vkGetPhysicalDeviceSurfacePresentModesKHR(gpu, window, &count, modes.data()), "Present modes"));
             modes.resize(count);
-            EX_TRY(checkResult(vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, nullptr), "GPU extensions"));
-            extensions.resize(count);
-            EX_TRY(checkResult(vkEnumerateDeviceExtensionProperties(gpu, nullptr, &count, extensions.data()), "GPU extensions"));
-            extensions.resize(count);
             std::ranges::sort(extensions, {}, [](const auto& ext) { return std::string_view(ext.extensionName); });
 
             // The browser keeps a Vulkan 1.0 instance even on devices running newer sample paths.
-            if (!properties2KHR)
+            if (!vk.properties2KHR)
                 return {};
             const auto getFeatures = reinterpret_cast<PFN_vkGetPhysicalDeviceFeatures2KHR>(
                 vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceFeatures2KHR"));

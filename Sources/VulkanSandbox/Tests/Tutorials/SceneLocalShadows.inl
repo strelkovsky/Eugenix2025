@@ -60,8 +60,7 @@ Result<> prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Capt
         const auto bytes = transforms.size() * sizeof(InstancedScene::Transform);
         if (!stream || stream->size() < bytes)
         {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            const auto& props = app._vk.properties;
             // Reserve the entire window once so camera movement cannot trigger
             // repeated allocations when another batch becomes visible.
             const auto capacity = reflected ? scene.instanceCount() * sizeof(InstancedScene::Transform) : bytes;

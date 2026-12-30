@@ -1,7 +1,5 @@
 #include "SandboxApp.h"
 
-#include "Render/Vulkan/Debug.h"
-#include "Render/Vulkan/Environment.h"
 #include "Engine/Core/Log.h"
 #include <utility>
 
@@ -40,34 +38,14 @@ namespace Eugenix::Vulkan
 
 	Result<> SandboxApp::initRuntime()
 	{
-		const auto mode = environmentVariable(L"EUGENIX_VK_DEVICE_FAULT");
-		if (!mode.empty() && mode != L"off" && mode != L"on" && mode != L"checkpoints")
-			return fail(ErrorKind::Initialization, "EUGENIX_VK_DEVICE_FAULT must be off, on or checkpoints");
-		_diagnostics = mode != L"off";
-		_checkpoints = mode == L"checkpoints";
-		if (_diagnostics)
-		{
-			_faultDirectory = environmentVariable(L"EUGENIX_VK_DEVICE_FAULT_DIR");
-			if (_faultDirectory.empty())
-			{
-				_faultDirectory = environmentVariable(L"LOCALAPPDATA");
-				if (!_faultDirectory.empty())
-					_faultDirectory /= L"Eugenix/VulkanSandbox/DeviceFaults";
-			}
-		}
-
+		DeviceDiagnostics diagnostics{};
+		EX_ASSIGN(diagnostics, VulkanDeviceContext::diagnosticsFromEnvironment());
 		if (!_window.Init(_config.window))
 			return fail(ErrorKind::Initialization, "Window initialization failed");
-		if (!createInstance(_config.vulkan))
-			return fail(ErrorKind::Initialization, "Vulkan instance creation failed");
-		if (!createSurface())
-			return fail(ErrorKind::Initialization, "Window surface creation failed");
-		if (!selectGpuDevice())
-			return fail(ErrorKind::Unsupported, "No suitable Vulkan device");
 
-		EX_TRY(_pipelineCache.init(_device, _deviceProperties, _config.vulkan.pipelineFeedback, _allocator));
-		return _swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
-			_allocator, _config.vulkan.forcedImageUsage, _config.vulkan.forcedPresentMode);
+		EX_TRY(_context.initialize(_window, _config.vulkan, diagnostics));
+		EX_TRY(_pipelineCache.init(_vk.device, _vk.properties, _vk.enabled.pipelineFeedback, _vk.allocator));
+		return _swapchain.Create(_vk, _window);
 	}
 
 	Result<> SandboxApp::runLoop()
@@ -85,40 +63,27 @@ namespace Eugenix::Vulkan
 			EX_TRY(onRender());
 
 			if (_config.vulkan.waitIdlePerFrame)
-				EX_TRY(checkResult(vkDeviceWaitIdle(_device), "vkDeviceWaitIdle"));
+				EX_TRY(checkResult(vkDeviceWaitIdle(_vk.device), "vkDeviceWaitIdle"));
 		}
 		return {};
 	}
 
 	void SandboxApp::shutdown(bool clientStarted, Result<>& status, std::string_view sample)
 	{
-		if (_device)
+		if (_vk.device)
 		{
-			// Capture the original operation before a second failure during shutdown can mask it.
-			if (!status)
-				_fault.capture(status.error().result, status.error().message, sample, _deviceProperties, _faultDirectory);
-
-			const auto idle = vkDeviceWaitIdle(_device);
-			if (idle != VK_SUCCESS && !_fault.lost())
-			{
-				_fault.capture(idle, "vkDeviceWaitIdle (shutdown)", sample, _deviceProperties, _faultDirectory);
-				if (status || idle == VK_ERROR_DEVICE_LOST)
-					status = checkResult(idle, "vkDeviceWaitIdle (shutdown)");
-			}
-
+			const bool idle = _context.waitForShutdown(status, sample);
 			if (clientStarted)
 			{
-				auto cleanup = onCleanup(idle == VK_SUCCESS && !_fault.lost());
+				auto cleanup = onCleanup(idle);
 				if (status && !cleanup)
 					status = std::move(cleanup);
 			}
-			_pipelineCache.destroy(idle == VK_SUCCESS && !_fault.lost() && clientStarted);
-			_swapchain.Destroy(_device, _allocator);
-			vkDestroyDevice(_device, _allocator);
+			_pipelineCache.destroy(idle && clientStarted);
+			_swapchain.Destroy(_vk.device, _vk.allocator);
 		}
-		if (_surface) vkDestroySurfaceKHR(_instance, _surface, _allocator);
-		if (_debugMessenger) DestroyDebugMessenger(_instance, _debugMessenger, _allocator);
-		if (_instance) vkDestroyInstance(_instance, _allocator);
-		if (_window.GetGLFWWindow()) _window.Shutdown();
+		_context.destroy();
+		if (_window.GetGLFWWindow())
+			_window.Shutdown();
 	}
 } // namespace Eugenix::Vulkan

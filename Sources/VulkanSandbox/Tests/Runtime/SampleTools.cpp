@@ -104,9 +104,9 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::attachUi(VkRenderPass pass)
     {
-        return _ui.attach(_instance, _physicalDevice, _device, *_queueFamilyIndices.graphics,
-                          _graphicsQueue, _swapchain.ImageFormat(), _swapchain.ImageCount(),
-                          _config.vulkan.apiVersion, pass, _pipelineCache.handle());
+        return _ui.attach(_vk.instance, _vk.physicalDevice, _vk.device, _vk.graphicsFamily,
+                          _vk.graphicsQueue, _swapchain.ImageFormat(), _swapchain.ImageCount(),
+                          _vk.enabled.apiVersion, pass, _pipelineCache.handle());
     }
 
     bool VulkanSampleApp::reloadEnabled() const
@@ -186,15 +186,15 @@ namespace Eugenix::Vulkan
                 _passes.finish(cmd, list);
             if (tools.buffers.requested())
             {
-                tools.buffers.record(list, _passes.calls.frame(), _pipelineCache.catalog, _device,
-                                     _deviceMemoryProperties, cmd, _frameIndex, tools.capture.frame());
+                tools.buffers.record(list, _passes.calls.frame(), _pipelineCache.catalog, _vk.device,
+                                     _vk.memory, cmd, _frameIndex, tools.capture.frame());
                 if (!tools.draws.open && !tools.history.recording())
                     _passes.calls = {};
             }
             if (tools.history.recording())
-                tools.history.finish(_device, list, _passes.calls, tools.draws.open);
+                tools.history.finish(_vk.device, list, _passes.calls, tools.draws.open);
             if (tools.inspector.requested())
-                tools.inspector.record(list, _device, _physicalDevice, _deviceMemoryProperties, cmd, _frameIndex);
+                tools.inspector.record(list, _vk.device, _vk.physicalDevice, _vk.memory, cmd, _frameIndex);
         }
     }
 
@@ -255,10 +255,10 @@ namespace Eugenix::Vulkan
                         ResourceCatalog list;
                         resources(list);
                         if (tools.memory.open)
-                            tools.memory.draw(_device, _physicalDevice, _deviceMemoryProperties,
-                                              _config.vulkan.memoryBudget, list, tools.inspector);
+                            tools.memory.draw(_vk.device, _vk.physicalDevice, _vk.memory,
+                                              _vk.enabled.memoryBudget, list, tools.inspector);
                         if (tools.inspector.open)
-                            tools.inspector.draw(list, _device, _deviceMemoryProperties,
+                            tools.inspector.draw(list, _vk.device, _vk.memory,
                                                  _frames[_frameIndex].commands, _frameIndex);
                         if (!tools.inspector.viewBuffer.empty())
                             tools.buffers.select(nullptr, std::exchange(tools.inspector.viewBuffer, {}));
@@ -299,8 +299,7 @@ namespace Eugenix::Vulkan
                     tools.history.draw(tools.inspector, tools.draws);
                     if (tools.history.recording() && !_passes.calls.recording())
                         _passes.calls.start(tools.capture.frame());
-                    EX_TRY(_passes.start(_physicalDevice, _device, *_queueFamilyIndices.graphics,
-                                         frameCount(), _frames[_frameIndex].commands, _frameIndex,
+                    EX_TRY(_passes.start(_vk, frameCount(), _frames[_frameIndex].commands, _frameIndex,
                                          tools.capture.frame()));
                 }
                 return {};

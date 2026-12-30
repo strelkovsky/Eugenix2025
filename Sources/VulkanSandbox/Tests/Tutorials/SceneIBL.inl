@@ -112,17 +112,13 @@ struct Environment
 
 static bool graphicsCompute(const RasterLesson& app)
 {
-    uint32_t count{};
-    vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, nullptr);
-    std::vector<VkQueueFamilyProperties> families(count);
-    vkGetPhysicalDeviceQueueFamilyProperties(app._physicalDevice, &count, families.data());
-    return (families[*app._queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+    return app._vk.graphicsSupportsCompute();
 }
 
 static bool supportsIBL(const RasterLesson& app)
 {
     VkFormatProperties format{};
-    vkGetPhysicalDeviceFormatProperties(app._physicalDevice, hdr, &format);
+    vkGetPhysicalDeviceFormatProperties(app._vk.physicalDevice, hdr, &format);
     constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                               VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_BLIT_SRC_BIT |
                               VK_FORMAT_FEATURE_BLIT_DST_BIT;

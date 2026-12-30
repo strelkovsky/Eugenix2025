@@ -58,7 +58,7 @@ static Result<> meterExposure(RasterLesson& app, Exposure& meter, Inputs& displa
         const auto allocate = [&](VkDeviceSize bytes) -> Result<Buffer*>
         {
             auto& buffer = app.buffers.emplace_back();
-            EX_TRY(buffer.init(app._device, app._deviceMemoryProperties, bytes,
+            EX_TRY(buffer.init(app._vk.device, app._vk.memory, bytes,
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | app.addressUsage(),
                                nullptr, BufferMemory::DeviceLocal));
             return &buffer;

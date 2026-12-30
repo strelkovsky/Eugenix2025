@@ -181,11 +181,11 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> geometryBuffer(const std::vector<T>& data, VkBufferUsageFlags usage)
         {
             auto& target = buffers.emplace_back();
-            EX_TRY(target.init(_device, _deviceMemoryProperties, sizeof(T) * data.size(),
+            EX_TRY(target.init(_vk.device, _vk.memory, sizeof(T) * data.size(),
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage | addressUsage(), nullptr,
                                BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(_device, target.handle(), &requirements);
+            vkGetBufferMemoryRequirements(_vk.device, target.handle(), &requirements);
             _profiler.memory.geometry += requirements.size;
             EX_TRY(queueGeometry(target, data.data()));
             return &target;
@@ -196,13 +196,13 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> commandBuffer(size_t slots, bool readback = false)
         {
             auto& target = buffers.emplace_back();
-            EX_TRY(target.init(_device, _deviceMemoryProperties, slots * sizeof(VkDrawIndexedIndirectCommand),
+            EX_TRY(target.init(_vk.device, _vk.memory, slots * sizeof(VkDrawIndexedIndirectCommand),
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    addressUsage() |
                                    (readback ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                                nullptr, BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(_device, target.handle(), &requirements);
+            vkGetBufferMemoryRequirements(_vk.device, target.handle(), &requirements);
             _profiler.memory.geometry += requirements.size;
             return &target;
         }
@@ -210,7 +210,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<> prepareTextureTable()
         {
             constexpr uint32_t capacity = 512; // Bistro.frag
-            if (!heaps && !TextureTable::supported(_physicalDevice, capacity))
+            if (!heaps && !TextureTable::supported(_vk.physicalDevice, capacity))
                 return {};
 
             std::vector<Texture*> textures;
@@ -241,7 +241,7 @@ namespace Eugenix::Vulkan::Tutorial
                 textureTable.size = uint32_t(textures.size());
             }
             else
-                EX_TRY(textureTable.init(_device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
+                EX_TRY(textureTable.init(_vk.device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
                                          materialSampler(), textures, capacity));
             _bindless.program.usesTextureTable = true;
             _depthOnly.program.usesTextureTable = true;
@@ -284,7 +284,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         bool canFetchNative() const
         {
-            return _packMeshlets && _config.vulkan.meshShaderNarrowStorage;
+            return _packMeshlets && _vk.enabled.meshShaderNarrowStorage;
         }
 
         void selectTriangleShaders()
@@ -302,7 +302,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareMeshShader(const Bistro::MeshletData& data, const VkPhysicalDeviceLimits& limits)
         {
-            if (!_config.vulkan.meshShader ||
+            if (!_vk.enabled.meshShader ||
                 data.words.size() > limits.maxStorageBufferRange / sizeof(uint32_t) ||
                 _city.streams[0]->size() > limits.maxStorageBufferRange)
                 return {};
@@ -311,7 +311,7 @@ namespace Eugenix::Vulkan::Tutorial
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT};
             VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             props.pNext = &mesh;
-            vkGetPhysicalDeviceProperties2(_physicalDevice, &props);
+            vkGetPhysicalDeviceProperties2(_vk.physicalDevice, &props);
 
             const auto meshLimit = std::min(mesh.maxMeshWorkGroupInvocations, mesh.maxMeshWorkGroupSize[0]);
             if (_meshGroupSize == 64 && meshLimit < 64)
@@ -335,15 +335,15 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
 
             _drawMesh = reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(
-                vkGetDeviceProcAddr(_device, "vkCmdDrawMeshTasksIndirectEXT"));
+                vkGetDeviceProcAddr(_vk.device, "vkCmdDrawMeshTasksIndirectEXT"));
             if (!_drawMesh)
                 return {};
 
-            if (_config.vulkan.meshShaderQueries)
-                _meshQueries.init(_device, frameCount());
+            if (_vk.enabled.meshShaderQueries)
+                _meshQueries.init(_vk.device, frameCount());
             EX_ASSIGN(_meshData, geometryBuffer(data.words, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
             _coneCount = data.coneCount;
-            if (_config.vulkan.taskShader)
+            if (_vk.enabled.taskShader)
                 std::printf("Bistro cone format %s | %u bytes/cone | %llu bytes saved | bounds %s\n",
                             coneFormatName(), coneBytes(), coneSavings(), coneBoundsName());
             _meshletSavings = (data.unpackedWords - data.words.size()) * sizeof(uint32_t);
@@ -352,7 +352,7 @@ namespace Eugenix::Vulkan::Tutorial
                         Bistro::VideoMemory::mib(data.unpackedWords * sizeof(uint32_t)),
                         Bistro::VideoMemory::mib(_meshData->size()));
             // The diagnostic shader writes SSBO counters. The task path enables vertexPipelineStoresAndAtomics.
-            _canCountTriangles = _config.vulkan.taskShader;
+            _canCountTriangles = _vk.enabled.taskShader;
             if (_triangleMode == 2 && !_canCountTriangles)
             {
                 std::puts("Bistro triangle counters unavailable, using on");
@@ -384,12 +384,12 @@ namespace Eugenix::Vulkan::Tutorial
                        mesh.maxTaskWorkGroupTotalCount >= tasks + taskRows - 1 &&
                        mesh.maxMeshWorkGroupCount[0] >= lanes && mesh.maxMeshWorkGroupTotalCount >= lanes;
             };
-            if (_config.vulkan.taskShader && _taskGroupSize == 64 && !supportsTask(64, _packedPayload))
+            if (_vk.enabled.taskShader && _taskGroupSize == 64 && !supportsTask(64, _packedPayload))
             {
                 std::puts("Bistro task group size 64 unavailable, trying 32");
                 _taskGroupSize = 32;
             }
-            _canTask = _config.vulkan.taskShader && supportsTask(_taskGroupSize, _packedPayload);
+            _canTask = _vk.enabled.taskShader && supportsTask(_taskGroupSize, _packedPayload);
             _canSwitchPayload = _canTask && fits && supportsTask(_taskGroupSize, false);
             if (_nativeFetch && !canFetchNative())
             {
@@ -453,7 +453,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (!queries.empty() && queries != "off" && queries != "on")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESH_QUERIES must be off or on");
             _meshQueries.enabled = queries == "on";
-            if (_meshQueries.enabled && !_config.vulkan.meshShaderQueries)
+            if (_meshQueries.enabled && !_vk.enabled.meshShaderQueries)
                 std::puts("Bistro mesh queries unavailable, using visibility counters");
 
             const auto triangles = Bistro::environment("EUGENIX_BISTRO_TRIANGLES");
@@ -501,20 +501,15 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_SUBMISSION must be direct, mdi, compact, bindless, hiz, "
                             "temporal, meshlets, meshshader or taskshader");
 
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            const auto& props = _vk.properties;
             _maxIndirectCount = props.limits.maxDrawIndirectCount;
             if (props.limits.maxImageDimension2D < shadowSize + Bistro::CascadedShadows::tileSize)
             {
                 _csm.enabled = false;
                 std::puts("Bistro CSM atlas unavailable, using single shadow map");
             }
-            uint32_t count{};
-            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, nullptr);
-            std::vector<VkQueueFamilyProperties> families(count);
-            vkGetPhysicalDeviceQueueFamilyProperties(_physicalDevice, &count, families.data());
             // Direct draws can still use compute lighting without multiDrawIndirect or bindless textures.
-            const bool compute = (families[*_queueFamilyIndices.graphics].queueFlags & VK_QUEUE_COMPUTE_BIT) != 0;
+            const bool compute = _vk.graphicsSupportsCompute();
             if (compute)
             {
                 const auto& limits = props.limits;
@@ -522,15 +517,15 @@ namespace Eugenix::Vulkan::Tutorial
                                  limits.maxComputeWorkGroupSize[0] >= 16 &&
                                  limits.maxComputeWorkGroupSize[1] >= 16 ? 16u : 8u;
             }
-            _canTrace = compute && _config.vulkan.rayQuery && _config.vulkan.descriptorIndexing &&
-                        Bistro::RayScene::supported(_physicalDevice, _groups, _rayLod, *_city.streams[0],
+            _canTrace = compute && _vk.enabled.rayQuery && _vk.enabled.descriptorIndexing &&
+                        Bistro::RayScene::supported(_vk.physicalDevice, _groups, _rayLod, *_city.streams[0],
                                                     *_city.indices, _city.layout.strides[0], props.limits,
                                                     heaps != nullptr);
-            _canClas = _canTrace && _config.vulkan.clusterAcceleration;
+            _canClas = _canTrace && _vk.enabled.clusterAcceleration;
             // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
             const size_t materialPasses = 2 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
             const auto bakeDraws = _groups.size() + _rayLod.ranges.size() + _heightCount;
-            _canOmm = _canTrace && _config.vulkan.opacityMicromap &&
+            _canOmm = _canTrace && _vk.enabled.opacityMicromap &&
                       materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
             if (_omm && !_canOmm)
             {
@@ -553,13 +548,13 @@ namespace Eugenix::Vulkan::Tutorial
             }
             // SSR can use the depth hierarchy even with direct draw submission.
             VkFormatProperties format{};
-            vkGetPhysicalDeviceFormatProperties(_physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            vkGetPhysicalDeviceFormatProperties(_vk.physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
             constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT;
             _canDepthPyramid = compute && (format.optimalTilingFeatures & required) == required;
             if (_ssr && !_canDepthPyramid)
                 std::puts("Bistro SSR unavailable, using environment lighting");
 
-            if (!_config.vulkan.features.multiDrawIndirect || !compute ||
+            if (!_vk.enabled.features.multiDrawIndirect || !compute ||
                 _groups.size() > props.limits.maxComputeWorkGroupCount[0] ||
                 _primitives.size() > props.limits.maxStorageBufferRange / sizeof(Bistro::CullPrimitive))
             {
@@ -568,11 +563,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
 
             // Each compact material uses one count. Larger ranges still work via split fixed MDI.
-            _canCompact = _config.vulkan.drawIndirectCount &&
+            _canCompact = _vk.enabled.drawIndirectCount &&
                           std::ranges::all_of(_groups, [this](const auto& group)
                                               { return group.primitiveCount <= _maxIndirectCount; });
-            if (_canCompact && _config.vulkan.descriptorIndexing &&
-                _config.vulkan.features.drawIndirectFirstInstance && _primitives.size() <= _maxIndirectCount)
+            if (_canCompact && _vk.enabled.descriptorIndexing &&
+                _vk.enabled.features.drawIndirectFirstInstance && _primitives.size() <= _maxIndirectCount)
                 EX_TRY(prepareTextureTable());
 
             _canHiZ = textureTable.size && _canDepthPyramid;
@@ -664,7 +659,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (readback)
                 {
                     auto& counters = buffers.emplace_back();
-                    EX_TRY(counters.init(_device, _deviceMemoryProperties, sizeof(Bistro::MeshCounters),
+                    EX_TRY(counters.init(_vk.device, _vk.memory, sizeof(Bistro::MeshCounters),
                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT));
                     slot.meshCounters = &counters;
                     EX_ASSIGN(slot.meshResults, counters.mapped<Bistro::MeshCounters>());
@@ -693,11 +688,11 @@ namespace Eugenix::Vulkan::Tutorial
             static_assert(sizeof(V) == 32 && offsetof(V, position) == 0 && offsetof(V, normal) == 12 &&
                           offsetof(V, uv) == 24);
             VkBufferUsageFlags usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
-            if (_config.vulkan.meshShader)
+            if (_vk.enabled.meshShader)
                 usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 
             VkBufferUsageFlags indexUsage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT;
-            if (_config.vulkan.rayQuery)
+            if (_vk.enabled.rayQuery)
             {
                 usage |= VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
                 if (!compress)
@@ -747,7 +742,7 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_TEXTURES must be rgba, bc5, bc7 or full");
             if (cache.bc5 || cache.bc7)
             {
-                cache.setup(_physicalDevice, _config.vulkan.features.textureCompressionBC);
+                cache.setup(_vk);
                 if (cache.supported.size() < 3)
                     std::printf("Bistro BC support incomplete | %zu/3 formats\n", cache.supported.size());
             }
@@ -787,7 +782,7 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr auto required = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                       VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             VkFormatProperties props{};
-            vkGetPhysicalDeviceFormatProperties(_physicalDevice, format, &props);
+            vkGetPhysicalDeviceFormatProperties(_vk.physicalDevice, format, &props);
             if ((props.optimalTilingFeatures & required) != required)
             {
                 std::puts("Bistro R8 height targets unavailable, disabling parallax");
@@ -801,7 +796,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!m.reliefMetres || !m.opaqueAlbedo || m.emission || m.foliage || m.glass || m.window)
                     continue;
                 m.depthMap = &images.emplace_back();
-                EX_TRY(m.depthMap->init(_device, _deviceMemoryProperties, {512, 512}, format, 1,
+                EX_TRY(m.depthMap->init(_vk.device, _vk.memory, {512, 512}, format, 1,
                                         VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers,
                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
                 m.depthMap->repeat = true;
@@ -1253,7 +1248,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const std::vector<uint32_t> packed(weights.begin(), weights.end());
                     EX_ASSIGN(_ssrWeights[i], geometryBuffer(packed, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT));
                 }
-                if (_ssrMode == "neural" && !_config.vulkan.fp16VectorWidth)
+                if (_ssrMode == "neural" && !_vk.enabled.fp16VectorWidth)
                     std::puts("Bistro cooperative vectors unavailable, using scalar SSR");
             }
             if (_ssrCapture.enabled())
@@ -1338,8 +1333,8 @@ namespace Eugenix::Vulkan::Tutorial
             const auto coneBounds = Bistro::environment("EUGENIX_BISTRO_CONE_BOUNDS");
             if (!coneBounds.empty() && coneBounds != "apex" && coneBounds != "sphere")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_CONE_BOUNDS must be apex or sphere");
-            _cones = {.snorm = _config.vulkan.taskShader && coneFormat == "snorm8",
-                      .sphere = _config.vulkan.taskShader && coneBounds == "sphere"};
+            _cones = {.snorm = _vk.enabled.taskShader && coneFormat == "snorm8",
+                      .sphere = _vk.enabled.taskShader && coneBounds == "sphere"};
 
             const auto remap = Bistro::environment("EUGENIX_BISTRO_VERTEX_REMAP");
             if (remap == "exact")
@@ -1381,14 +1376,14 @@ namespace Eugenix::Vulkan::Tutorial
                             "EUGENIX_BISTRO_MESHLET_BUILD must be scan, spatial, raster or hybrid");
 
             // Hybrid keeps the same partition when switching between CLAS and BLAS in ImGui.
-            if (_config.vulkan.rayQuery || _meshletBuild == Bistro::MeshletBuild::Hybrid)
+            if (_vk.enabled.rayQuery || _meshletBuild == Bistro::MeshletBuild::Hybrid)
                 EX_TRY(_rayLod.policy.configure());
 
             const auto order = Bistro::environment("EUGENIX_BISTRO_MESHLET_ORDER");
             if (!order.empty() && order != "scan" && order != "level1")
                 return fail(ErrorKind::Initialization, "EUGENIX_BISTRO_MESHLET_ORDER must be scan or level1");
             // An indexed-only device has no mesh shader payload. Reuse its original cache key.
-            _meshletOrder = order == "level1" && _config.vulkan.meshShader
+            _meshletOrder = order == "level1" && _vk.enabled.meshShader
                                 ? Bistro::MeshletOrder::Level1
                                 : Bistro::MeshletOrder::Scan;
             const Bistro::CookOptions options{.optimization = model.optimization,
@@ -1404,11 +1399,11 @@ namespace Eugenix::Vulkan::Tutorial
                                               .cones = _cones,
                                               .packVertices = compress,
                                               .packMeshlets = _packMeshlets,
-                                              .meshShader = _config.vulkan.meshShader,
-                                              .taskShader = _config.vulkan.taskShader,
-                                              .clusters = _config.vulkan.clusterAcceleration};
+                                              .meshShader = _vk.enabled.meshShader,
+                                              .taskShader = _vk.enabled.taskShader,
+                                              .clusters = _vk.enabled.clusterAcceleration};
             EX_TRY(_geometryCache.prepare(directory, options, cooked));
-            if (_config.vulkan.rayQuery)
+            if (_vk.enabled.rayQuery)
                 EX_TRY(_rayLod.prepare(cooked));
             auto maps = Bistro::bindMaps(directory, model);
             _totalTriangles = cooked.triangles;
@@ -1511,7 +1506,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_packMeshlets && !_meshData)
                 std::puts("Bistro meshlet packing unavailable, using indexed geometry");
             VkFormatProperties probeFormat{};
-            vkGetPhysicalDeviceFormatProperties(_physicalDevice, hdr, &probeFormat);
+            vkGetPhysicalDeviceFormatProperties(_vk.physicalDevice, hdr, &probeFormat);
             constexpr auto blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
                                   VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
             const uint32_t levels = (probeFormat.optimalTilingFeatures & blit) == blit ? 10u : 1u;
@@ -1808,7 +1803,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (_aliasing && temporalGTAO() && !inspectingImage("GTAO raw"))
             {
                 EX_ASSIGN(_targets->atmosphereSlot,
-                          _transients.createPair(_physicalDevice, _device, _deviceMemoryProperties, half, imageBarriers));
+                          _transients.createPair(_vk.physicalDevice, _vk.device, _vk.memory, half, imageBarriers));
             }
             if (auto* slot = _targets->atmosphereSlot)
             {
@@ -2205,8 +2200,8 @@ namespace Eugenix::Vulkan::Tutorial
 
         void refreshMemory()
         {
-            _profiler.memory.local = DeviceLocalMemory::query(_physicalDevice, _deviceMemoryProperties,
-                                                              _config.vulkan.memoryBudget);
+            _profiler.memory.local = DeviceLocalMemory::query(_vk.physicalDevice, _vk.memory,
+                                                              _vk.enabled.memoryBudget);
             const auto& local = _profiler.memory.local;
             const auto stats = graphMemoryStats();
             _memoryManager.sample(local.budget, local.usage, stats.resident);
@@ -2374,7 +2369,7 @@ namespace Eugenix::Vulkan::Tutorial
             _graphTimeline.complete(_frameIndex);
             const bool monitor = _memoryManager.graph.automatic ||
                                  (_memoryManager.graph.bytes == UINT64_MAX && (_memoryManager.images.automatic || _memoryManager.buffers.automatic));
-            if (monitor && _config.vulkan.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
+            if (monitor && _vk.enabled.memoryBudget && glfwGetTime() >= _nextMemoryUpdate)
                 refreshMemory();
             auto& meter = _exposureSlots[_frameIndex];
             if (meter.pending)
@@ -2421,7 +2416,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (auto& pending = _pending[_frameIndex])
                     {
                         if (slot.meshQueryCount)
-                            _meshQueries.read(_device, _frameIndex, slot.meshQueryCount, camera);
+                            _meshQueries.read(_vk.device, _frameIndex, slot.meshQueryCount, camera);
                         camera.draws = pending->draws;
                         *pending = camera;
                     }
@@ -4456,7 +4451,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto levels = std::bit_width(std::max(half.width, half.height));
             const VkExtent2D atlas{half.width + (half.width + 1) / 2, half.height + levels};
             target = &images.emplace_back();
-            EX_TRY(target->init(_device, _deviceMemoryProperties, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
+            EX_TRY(target->init(_vk.device, _vk.memory, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
                                 1, VK_SAMPLE_COUNT_1_BIT, spd ? 1u : levels,
                                 imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
@@ -4748,7 +4743,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto before = stats.resident;
             const auto evictions = stats.evictions;
             Change change{};
-            EX_ASSIGN(change, _commandPools.bind(_frameIndex, _device, _deviceMemoryProperties,
+            EX_ASSIGN(change, _commandPools.bind(_frameIndex, _vk.device, _vk.memory,
                                                   requests, reuse, _graphTimeline.issued,
                                                   [this](VkDeviceSize bytes) { balanceGraphMemory(bytes); }));
             // Pass names can change even when the allocator reuses identical byte ranges.
@@ -5155,7 +5150,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             constexpr auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             auto& target = images.emplace_back();
-            EX_TRY(target.init(_device, _deviceMemoryProperties, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
+            EX_TRY(target.init(_vk.device, _vk.memory, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
                                1, VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers, transfer));
             return &target;
         }
@@ -5454,14 +5449,14 @@ namespace Eugenix::Vulkan::Tutorial
             _transients.clear();
             _scratchPool.clear();
             _commandPools.clear();
-            _meshQueries.destroy(_device);
+            _meshQueries.destroy(_vk.device);
             _rays.reset();
         }
 
         Result<Texture*> shadowTarget(VkFormat format)
         {
             auto* target = &images.emplace_back();
-            EX_TRY(target->init(_device, _deviceMemoryProperties, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
+            EX_TRY(target->init(_vk.device, _vk.memory, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
                                 imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
@@ -5558,7 +5553,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                           .compactBlas = _compactBlas,
                                                           .clusters = _clas ? &_clusterGeometry : nullptr,
                                                           .packClusters = _packClas};
-                    return _rays->init(_device, _physicalDevice, _deviceMemoryProperties, Renderer::bindings,
+                    return _rays->init(_vk.device, _vk.physicalDevice, _vk.memory, Renderer::bindings,
                                        repeatSampler, _groups, _materials, _rayLod.ranges,
                                        *vertices, *_city.indices, stride, _frameIndex, options, heaps.get());
                 };
@@ -5609,7 +5604,7 @@ namespace Eugenix::Vulkan::Tutorial
             else if (_clas ? _packClas : _compactBlas)
             {
                 bool copied{};
-                EX_ASSIGN(copied, _rays->compact(cmd, _physicalDevice, _deviceMemoryProperties, _frameIndex,
+                EX_ASSIGN(copied, _rays->compact(cmd, _vk.physicalDevice, _vk.memory, _frameIndex,
                                                 [this](auto... args) { barrier(args...); }));
                 if (copied)
                     EX_TRY(gpuCheckpoint(cmd));
@@ -5882,7 +5877,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (!_neuralSSR)
                 return "CLASSIC";
-            return _config.vulkan.fp16VectorWidth ? "NV" : "SCALAR";
+            return _vk.enabled.fp16VectorWidth ? "NV" : "SCALAR";
         }
 
         bool captureSSR() const
@@ -6213,10 +6208,10 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> meterBuffer(VkDeviceSize bytes)
         {
             auto& buffer = buffers.emplace_back();
-            EX_TRY(buffer.init(_device, _deviceMemoryProperties, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+            EX_TRY(buffer.init(_vk.device, _vk.memory, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | addressUsage(), nullptr, BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(_device, buffer.handle(), &requirements);
+            vkGetBufferMemoryRequirements(_vk.device, buffer.handle(), &requirements);
             _profiler.memory.lighting += requirements.size;
             return &buffer;
         }
@@ -6226,7 +6221,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto account = [&](Buffer& buffer)
             {
                 VkMemoryRequirements requirements{};
-                vkGetBufferMemoryRequirements(_device, buffer.handle(), &requirements);
+                vkGetBufferMemoryRequirements(_vk.device, buffer.handle(), &requirements);
                 _profiler.memory.lighting += requirements.size;
             };
             // Both display shaders declare binding 2, including manual and diagnostic modes.
@@ -6397,7 +6392,7 @@ namespace Eugenix::Vulkan::Tutorial
             bindings[G::Filtered] = _targets->filteredMask;
             auto& usage = _targets->lightingUsage;
             const size_t previous = usage.images;
-            EX_ASSIGN(usage, _transients.realize(_physicalDevice, _device, _deviceMemoryProperties, imageBarriers,
+            EX_ASSIGN(usage, _transients.realize(_vk.physicalDevice, _vk.device, _vk.memory, imageBarriers,
                                                  _unified ? _framePlan.transients : _lightingPlan.transients,
                                                  bindings, _graphAliasing && !preserve));
             _targets->sunMask = bindings[G::Raw];
@@ -7116,11 +7111,11 @@ namespace Eugenix::Vulkan::Tutorial
                 request(F::Scratch, 1, useTSR());
             EX_ASSIGN(_scratchBlocks, GraphImageLayouts::allocate(_layoutPlan, requests, _multiScratch));
             if (_optimizeScratch)
-                EX_ASSIGN(_scratchStats, _scratchPool.optimizeScratch(_physicalDevice, _device, _deviceMemoryProperties,
+                EX_ASSIGN(_scratchStats, _scratchPool.optimizeScratch(_vk.physicalDevice, _vk.device, _vk.memory,
                                                                      imageBarriers, _layoutPlan, _scratchBlocks, !_drs.enabled));
 
             std::array<Texture*, F::ImageCount> slots{};
-            EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_physicalDevice, _device, _deviceMemoryProperties,
+            EX_ASSIGN(_scratchUsage, _scratchPool.bindScratch(_vk.physicalDevice, _vk.device, _vk.memory,
                                                                imageBarriers, _scratchBlocks, slots, _packScratch, _reuseScratch,
                                                                _scratchResident > _scratchLimit ? _scratchLimit : UINT64_MAX));
             if (_optimizeScratch)

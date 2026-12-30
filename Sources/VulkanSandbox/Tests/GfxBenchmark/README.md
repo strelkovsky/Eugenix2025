@@ -2637,7 +2637,7 @@ Release, 1920 × 1080, два кадра в работе, `meshshader`, авто
 
 ## Этап 24 · Niagara — Cluster Acceleration Structures (CLAS)
 
-В [Niagara](https://github.com/zeux/niagara/blob/master/src/scenert.cpp#L226) есть путь построения структур ускорения из meshlets. Для Bistro он реализован через [VK_NV_cluster_acceleration_structure](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_cluster_acceleration_structure.html). На проверенной RTX 3060 драйвер Vulkan 1.4.341 предоставляет ревизию 4. Для сборки нужны заголовки Vulkan и компилятор GLSL с поддержкой расширения, проверено с Vulkan SDK 1.4.357.0. При выборе устройства [SandboxApp.h](../../App/SandboxApp.h) проверяет расширение и флаг `clusterAccelerationStructure`. Остальные примеры не запрашивают эту возможность.
+В [Niagara](https://github.com/zeux/niagara/blob/master/src/scenert.cpp#L226) есть путь построения структур ускорения из meshlets. Для Bistro он реализован через [VK_NV_cluster_acceleration_structure](https://docs.vulkan.org/refpages/latest/refpages/source/VK_NV_cluster_acceleration_structure.html). На проверенной RTX 3060 драйвер Vulkan 1.4.341 предоставляет ревизию 4. Для сборки нужны заголовки Vulkan и компилятор GLSL с поддержкой расширения, проверено с Vulkan SDK 1.4.357.0. При выборе устройства [Context.cpp](../../Render/Vulkan/Context.cpp) проверяет расширение и флаг `clusterAccelerationStructure`. Остальные примеры не запрашивают эту возможность.
 
 ### Геометрия и попадания лучей
 
@@ -2738,7 +2738,7 @@ Release, 1920 × 1080, два кадра в работе. Режимы из пр
 
 ### Организация памяти и команд
 
-- [SandboxApp.h](../../App/SandboxApp.h) включает расширение по запросу Bistro. Для используемого в примерах Vulkan 1.3 проверяются `VK_KHR_maintenance5`, `descriptorHeap` и `bufferDeviceAddress`. Адреса буферов доступны и при выключенных Ray Queries. Для сборки нужны заголовки с `VK_EXT_descriptor_heap`, проверено с Vulkan SDK 1.4.357.0.
+- [Context.cpp](../../Render/Vulkan/Context.cpp) включает расширение по запросу Bistro. Для используемого в примерах Vulkan 1.3 проверяются `VK_KHR_maintenance5`, `descriptorHeap` и `bufferDeviceAddress`. Адреса буферов доступны и при выключенных Ray Queries. Для сборки нужны заголовки с `VK_EXT_descriptor_heap`, проверено с Vulkan SDK 1.4.357.0.
 - [DescriptorHeaps.h](../Tutorials/DescriptorHeaps.h) создаёт два буфера с когерентной памятью, доступной CPU. Размеры, выравнивание, резерв драйвера и лимит push data берутся из свойств устройства. При нехватке места или невозможности создать кучи остаются обычные sets.
 - В начале resource heap расположены 512 мест для карт материалов, 256 для альбедо лучевых теней и одно для TLAS. В sampler heap находятся семь слотов. Начиная с этапа 32 качества изображения, растеризация использует отдельный сэмплер материалов, лучевые запросы сохраняют обычный repeat-сэмплер. При пересоздании лучевой сцены после ожидания кадров обновляется и дескриптор TLAS.
 - Дальше у каждого кадра в полёте своя область. Один вызов привязки занимает строку из 18 мест под ресурсы `set = 0`. Заполняются только нужные позиции. Динамический сдвиг UBO входит в адрес буфера. При работе с Hi-Z учитывается выбранный mip. Область переиспользуется после ожидания fence кадра.
@@ -5573,7 +5573,7 @@ foreach ($occlusion in "on", "off") {
 ### Реализация и совместимость
 
 - Заголовок, ссылки и треугольники используют один дескриптор в binding 3. Для адресации смещение в словах умножается на два для `uint16_t` и на четыре для `uint8_t`. Арифметика выполняется в 32 битах. Кэш сцены, порядок треугольников и размер GPU-буфера сохраняются.
-- [SandboxApp.h](../../App/SandboxApp.h) по запросу Bistro проверяет [storageBuffer8BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice8BitStorageFeatures.html) и [storageBuffer16BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice16BitStorageFeatures.html). Если в цепочке уже есть `VkPhysicalDeviceVulkan12Features`, 8-битный доступ включается в ней. Другие примеры эти возможности по умолчанию не запрашивают.
+- [Context.cpp](../../Render/Vulkan/Context.cpp) по запросу Bistro проверяет [storageBuffer8BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice8BitStorageFeatures.html) и [storageBuffer16BitAccess](https://docs.vulkan.org/refpages/latest/refpages/source/VkPhysicalDevice16BitStorageFeatures.html). Если в цепочке уже есть `VkPhysicalDeviceVulkan12Features`, 8-битный доступ включается в ней. Другие примеры эти возможности по умолчанию не запрашивают.
 - Новый режим доступен при `SUBMISSION=meshshader|taskshader` и `PACKING=meshlets|full`. Если данных или возможностей устройства недостаточно, [GfxBenchmark.h](GfxBenchmark.h) выбирает `words` и пишет причину в журнал. Итоговый режим показывает строка `Bistro meshlet fetch`. Для проверки перехода на любом устройстве с mesh shader задай `EUGENIX_BISTRO_NARROW_STORAGE=off`.
 - [CompileShaders.cmake](../Original/CompileShaders.cmake) собирает 24 дополнительных варианта для разных режимов упаковки, отсечения треугольников и лимитов 96/124 с task shader и без него. Выбор отдельного модуля позволяет использовать прежний путь на устройствах без поддержки узких типов.
 

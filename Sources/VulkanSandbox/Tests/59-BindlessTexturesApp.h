@@ -36,7 +36,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
 
             EX_TRY(createTextures());
-            _available = _settings.useBindless = _config.vulkan.descriptorIndexing;
+            _available = _settings.useBindless = _vk.enabled.descriptorIndexing;
             return {};
         }
 

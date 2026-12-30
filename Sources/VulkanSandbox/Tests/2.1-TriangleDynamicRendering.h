@@ -107,15 +107,15 @@ namespace Eugenix::Vulkan
 
 		Result<> createPipelineLayout()
 		{
-			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_device, _allocator));
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator));
 			return {};
 		}
 
 		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
-			EX_TRY(vertShaderModule.load(_device, _allocator, _reload.shaderPath("TriangleApp/main.vert", directory)));
-			EX_TRY(fragShaderModule.load(_device, _allocator, _reload.shaderPath("TriangleApp/main.frag", directory)));
+			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.vert", directory)));
+			EX_TRY(fragShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("TriangleApp/main.frag", directory)));
 
 			auto imgFormat = _swapchain.ImageFormat();
 

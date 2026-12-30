@@ -51,11 +51,11 @@ source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
 file(GLOB runnerSources CONFIGURE_DEPENDS Tests/Runner/*.cpp Tests/Runner/Groups/*.cpp)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${runnerSources})
 set(runtimeSources
-    App/SandboxApp.cpp App/VulkanDevice.cpp
+    App/SandboxApp.cpp
     Tests/Runtime/VulkanSampleApp.cpp Tests/Runtime/SampleTools.cpp Tests/Runtime/LegacySampleApp.cpp)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${runtimeSources})
 add_executable(VulkanSandbox Tests/main.cpp ${runnerSources} ${runtimeSources}
-    Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
+    Render/Capture/Writer.cpp ${headers}
     ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
@@ -64,7 +64,9 @@ add_library(SandboxBuildConfig INTERFACE)
 target_compile_features(SandboxBuildConfig INTERFACE cxx_std_23)
 target_link_libraries(SandboxBuildConfig INTERFACE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
 target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
-target_link_libraries(VulkanSandbox PRIVATE SandboxBuildConfig)
+add_library(SandboxDevice OBJECT Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp)
+target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
+target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
 set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
 if(NOT DEFINED assetRoot AND NOT IS_DIRECTORY "${defaultAssets}")
     # Basic samples also run in a fresh checkout without a local asset pack.
@@ -140,7 +142,8 @@ if(BUILD_TESTING)
     # Compile each boundary as the first include, without relying on Tests/main.cpp.
     add_library(SandboxHeaderChecks OBJECT EXCLUDE_FROM_ALL)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
-    foreach(header IN ITEMS App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
+    foreach(header IN ITEMS Render/Vulkan/DeviceInfo.h Render/Vulkan/Context.h
+                            App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
@@ -165,6 +168,12 @@ if(BUILD_TESTING)
         SKIP_REGULAR_EXPRESSION "Vector product .*NV off")
     set_tests_properties(VectorProduct_portable PROPERTIES
         PASS_REGULAR_EXPRESSION "baseline FP32 .*NV off.*Vector verified compute .*1048576 values")
+
+    add_executable(DeviceContextChecks Tests/DeviceContextChecks.cpp)
+    target_link_libraries(DeviceContextChecks PRIVATE SandboxDevice)
+    add_test(NAME DeviceContext COMMAND DeviceContextChecks)
+    set_tests_properties(DeviceContext PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(DeviceFaultChecks Tests/DeviceFaultChecks.cpp)
     target_compile_features(DeviceFaultChecks PRIVATE cxx_std_23)

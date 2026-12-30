@@ -197,7 +197,7 @@ namespace Eugenix::Vulkan::Tutorial
         static bool supportsDepthPyramid(const RasterLesson& app)
         {
             VkFormatProperties format{};
-            vkGetPhysicalDeviceFormatProperties(app._physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
+            vkGetPhysicalDeviceFormatProperties(app._vk.physicalDevice, VK_FORMAT_R32_SFLOAT, &format);
             constexpr auto required = VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                       VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
             return (format.optimalTilingFeatures & required) == required;
@@ -205,8 +205,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         static unsigned attachmentLimit(const RasterLesson& app)
         {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            const auto& props = app._vk.properties;
             return std::min(props.limits.maxColorAttachments, props.limits.maxFragmentOutputAttachments);
         }
 
@@ -479,12 +478,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> configureIndirect(RasterLesson& app, InstancedScene& scene)
         {
-            const auto& features = app._config.vulkan.features;
+            const auto& features = app._vk.enabled.features;
             if (!features.drawIndirectFirstInstance || !graphicsCompute(app))
                 return {};
 
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+            const auto& props = app._vk.properties;
             scene.gpu.maxStorageRange = props.limits.maxStorageBufferRange;
             scene.gpu.maxGroups = props.limits.maxComputeWorkGroupCount[0];
             scene.gpu.maxDraws = features.multiDrawIndirect ? props.limits.maxDrawIndirectCount : 1;
@@ -608,8 +606,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return fail(ErrorKind::InvalidState, "No scene instances");
             if (!scene.stream || scene.stream->size() < bytes)
             {
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+                const auto& props = app._vk.properties;
                 if (bytes > props.limits.maxStorageBufferRange)
                     return fail(ErrorKind::Unsupported, "Instance stream exceeds maxStorageBufferRange");
                 EX_ASSIGN(scene.stream, app.frameStorage(bytes));
@@ -845,7 +842,7 @@ namespace Eugenix::Vulkan::Tutorial
                     combined->extent.height != map->extent.height)
                 {
                     combined = &app.images.emplace_back();
-                    EX_TRY(combined->init(app._device, app._deviceMemoryProperties, map->extent, map->format, 1,
+                    EX_TRY(combined->init(app._vk.device, app._vk.memory, map->extent, map->format, 1,
                                           VK_SAMPLE_COUNT_1_BIT, 1, app.imageBarriers, VK_IMAGE_USAGE_TRANSFER_DST_BIT));
                 }
             }

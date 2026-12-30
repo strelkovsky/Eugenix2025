@@ -187,7 +187,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> targetBuffer(size_t bytes, std::source_location origin = std::source_location::current())
         {
             auto& item = targetBuffers.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes,
+            EX_TRY(item.init(_vk.device, _vk.memory, bytes,
                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage(), nullptr,
                              BufferMemory::HostCoherent, origin));
             return &item;
@@ -233,13 +233,12 @@ namespace Eugenix::Vulkan::Tutorial
             auto& buffer = drawUniforms[_frameIndex];
             if (!buffer.initialized())
             {
-                VkPhysicalDeviceProperties props{};
-                vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+                const auto& props = _vk.properties;
                 // Keep the existing lesson budget, including the direct instancing stress tests.
                 const auto alignment = props.limits.minUniformBufferOffsetAlignment;
                 const auto stride = (uniformBytesPerDraw + alignment - 1) / alignment * alignment;
                 const auto capacity = std::max<VkDeviceSize>(1024 * 1024, stride * maxDraws);
-                EX_TRY(buffer.init(_device, _deviceMemoryProperties, props.limits, capacity, heaps != nullptr));
+                EX_TRY(buffer.init(_vk.device, _vk.memory, props.limits, capacity, heaps != nullptr));
             }
             return buffer.write(data, bytes);
         }
@@ -252,7 +251,7 @@ namespace Eugenix::Vulkan::Tutorial
                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
             auto& item = buffers.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, bytes, usage | addressUsage(), initial,
+            EX_TRY(item.init(_vk.device, _vk.memory, bytes, usage | addressUsage(), initial,
                              BufferMemory::HostCoherent, origin));
             return &item;
         }
@@ -278,7 +277,7 @@ namespace Eugenix::Vulkan::Tutorial
                                  std::source_location origin = std::source_location::current())
         {
             auto& item = images.emplace_back();
-            EX_TRY(item.init(_device, _deviceMemoryProperties, size, format, layers, samples, levels,
+            EX_TRY(item.init(_vk.device, _vk.memory, size, format, layers, samples, levels,
                              imageBarriers, 0, origin));
             return &item;
         }
@@ -572,7 +571,7 @@ namespace Eugenix::Vulkan::Tutorial
                 stage.stage = type;
                 stage.pName = "main";
                 auto& module = modules.emplace_back();
-                EX_TRY(module.load(_device, nullptr, _reload.shaderPath(name, directory)));
+                EX_TRY(module.load(_vk.device, nullptr, _reload.shaderPath(name, directory)));
                 stage.module = module.Get();
                 stages.push_back(stage);
                 if (_pipelineCache.catalog.enabled)

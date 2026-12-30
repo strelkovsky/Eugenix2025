@@ -39,8 +39,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             EX_TRY(createCube());
 
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+            const auto& props = _vk.properties;
             _lineWidth = std::clamp(3.f, props.limits.lineWidthRange[0], props.limits.lineWidthRange[1]);
             _silhouetteProgram.program.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST_WITH_ADJACENCY;
             _silhouetteProgram.program.lineWidth = _lineWidth;

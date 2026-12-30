@@ -64,8 +64,7 @@ static Result<> prepareMotion(RasterLesson& app, const InstancedScene& scene, Mo
     const size_t count = scene.graph.size();
     if (stream.previousWorld.size() != count)
     {
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(app._physicalDevice, &props);
+        const auto& props = app._vk.properties;
         // Float IDs are exact up to 2^24, independent of the transform's mirror sign.
         if (count > (1u << 24) || count > props.limits.maxStorageBufferRange / sizeof(mat4))
             return fail(ErrorKind::Unsupported, "Motion transform stream exceeds node or SSBO limits");

@@ -52,12 +52,12 @@ namespace Eugenix::Vulkan
 
 		void destroySample() override
 		{
-			vkDestroyDescriptorPool(_device, _descriptorPool, _allocator);
+			vkDestroyDescriptorPool(_vk.device, _descriptorPool, _vk.allocator);
 
 			_uniformBuffers.clear();
-			vkDestroyDescriptorSetLayout(_device, _descriptorSetLayout, _allocator);
+			vkDestroyDescriptorSetLayout(_vk.device, _descriptorSetLayout, _vk.allocator);
 			_texture.reset();
-			vkDestroySampler(_device, _textureSampler, _allocator);
+			vkDestroySampler(_vk.device, _textureSampler, _vk.allocator);
 		}
 
 	private:
@@ -122,15 +122,15 @@ namespace Eugenix::Vulkan
 
 		Result<> createPipelineLayout()
 		{
-			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_device, _allocator, { _descriptorSetLayout }));
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _descriptorSetLayout }));
 			return {};
 		}
 
 		Result<> createPipeline(VkPipeline& pipeline, const fs::path& directory) override
 		{
 			ShaderModule vertShaderModule, fragShaderModule;
-			EX_TRY(vertShaderModule.load(_device, _allocator, _reload.shaderPath("UBO/main_ubo_textured.vert", directory)));
-			EX_TRY(fragShaderModule.load(_device, _allocator, _reload.shaderPath("UBO/main_ubo_textured.frag", directory)));
+			EX_TRY(vertShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("UBO/main_ubo_textured.vert", directory)));
+			EX_TRY(fragShaderModule.load(_vk.device, _vk.allocator, _reload.shaderPath("UBO/main_ubo_textured.frag", directory)));
 
 			std::vector bindings = { Render::VertexUV::getBindingDescription() };
 			std::vector attributes = { Render::VertexUV::getAttributeDescriptions() };
@@ -163,7 +163,7 @@ namespace Eugenix::Vulkan
 			layoutInfo.pBindings = vkBindings.data();
 
 			VkDescriptorSetLayout layout{};
-			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &layoutInfo, _allocator, &layout), "vkCreateDescriptorSetLayout"));
+			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_vk.device, &layoutInfo, _vk.allocator, &layout), "vkCreateDescriptorSetLayout"));
 			_pipelineCache.catalog.base.addSet(0, layoutInfo);
 			_descriptorSetLayout = layout;
 			return {};
@@ -173,7 +173,7 @@ namespace Eugenix::Vulkan
 		{
 			for (size_t i = 0; i < frameCount(); ++i)
 			{
-				EX_TRY(_uniformBuffers.emplace_back().init(_device, _deviceMemoryProperties,
+				EX_TRY(_uniformBuffers.emplace_back().init(_vk.device, _vk.memory,
 					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
 			}
 			return {};
@@ -183,7 +183,7 @@ namespace Eugenix::Vulkan
 		{
 			ImageData image;
 			EX_ASSIGN(image, loadRgba("Textures/wood.jpg"));
-			EX_TRY(_texture.emplace().init(_device, _deviceMemoryProperties,
+			EX_TRY(_texture.emplace().init(_vk.device, _vk.memory,
 				VkExtent2D{uint32_t(image.width), uint32_t(image.height)},
 				VK_FORMAT_R8G8B8A8_SRGB, 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
 			return queueUpload(&*_texture, image.pixels.get(), image.size());
@@ -192,12 +192,12 @@ namespace Eugenix::Vulkan
 		Result<> createTextureSampler()
 		{
 			EX_ASSIGN(_textureSampler, CreateSampler(
-				_device,
-				_allocator,
+				_vk.device,
+				_vk.allocator,
 				Render::Filter::Linear,
 				Render::Filter::Linear,
 				Render::AddressMode::Repeat,
-				_deviceProperties.limits.maxSamplerAnisotropy,
+				_vk.properties.limits.maxSamplerAnisotropy,
 				0.0f,
 				0.0f));
 			return {};
@@ -218,7 +218,7 @@ namespace Eugenix::Vulkan
 			poolInfo.flags = 0;
 
 			VkDescriptorPool pool{};
-			EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, _allocator, &pool), "vkCreateDescriptorPool"));
+			EX_TRY(checkResult(vkCreateDescriptorPool(_vk.device, &poolInfo, _vk.allocator, &pool), "vkCreateDescriptorPool"));
 			_descriptorPool = pool;
 			return {};
 		}
@@ -233,7 +233,7 @@ namespace Eugenix::Vulkan
 			allocInfo.pSetLayouts = layouts.data();
 
 			m_descriptorSets.resize(frameCount());
-			EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
+			EX_TRY(checkResult(vkAllocateDescriptorSets(_vk.device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
 
 			for (size_t i = 0; i < frameCount(); i++)
 			{
@@ -265,7 +265,7 @@ namespace Eugenix::Vulkan
 				descriptorWrites[1].pImageInfo = &imageInfo; 
 				descriptorWrites[1].pTexelBufferView = nullptr;
 
-				vkUpdateDescriptorSets(_device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
+				vkUpdateDescriptorSets(_vk.device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
 			}
 			return {};
 		}

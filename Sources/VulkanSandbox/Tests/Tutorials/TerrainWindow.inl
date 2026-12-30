@@ -361,7 +361,7 @@ Result<> prepareWindow(const Assets::Gltf::Scene& source)
         VkQueryPoolCreateInfo info{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         info.queryType = VK_QUERY_TYPE_OCCLUSION;
         info.queryCount = frameCount();
-        EX_TRY(checkResult(vkCreateQueryPool(_device, &info, nullptr, &_scene.waterQueries),
+        EX_TRY(checkResult(vkCreateQueryPool(_vk.device, &info, nullptr, &_scene.waterQueries),
                            "vkCreateQueryPool (water visibility)"));
     }
     w.generator = terrain;

@@ -202,10 +202,9 @@ namespace Eugenix::Vulkan::Tutorial
 
         Result<> prepareSample() override
         {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(_physicalDevice, &props);
-            const float limit = _config.vulkan.enableSamplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.f;
-            EX_TRY(textureTable.prepareFilters(_device, repeatSampler, sampler, limit));
+            const auto& props = _vk.properties;
+            const float limit = _vk.enabled.enableSamplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.f;
+            EX_TRY(textureTable.prepareFilters(_vk.device, repeatSampler, sampler, limit));
             textureTable.level = std::min(uint32_t(std::bit_width(_requestedAF) - 1), uint32_t(textureTable.filters.size() - 1));
             materialAnisotropy = float(1u << textureTable.level);
 
@@ -564,7 +563,7 @@ namespace Eugenix::Vulkan::Tutorial
                             t.bottomCaptures - t.reducedCaptures, t.reducedCaptures,
                             t.shore.captures - t.shore.reducedCaptures, t.shore.reducedCaptures,
                             static_cast<unsigned long long>(t.capturedPixels + t.shore.capturedPixels));
-                vkDestroyQueryPool(_device, _scene.waterQueries, nullptr);
+                vkDestroyQueryPool(_vk.device, _scene.waterQueries, nullptr);
                 _scene.waterQueries = VK_NULL_HANDLE;
             }
         }
@@ -1320,8 +1319,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 if (!_atlas)
                 {
-                    VkPhysicalDeviceProperties props{};
-                    vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+                    const auto& props = _vk.properties;
                     const auto& limits = props.limits;
                     const auto tile = std::min({6144u, limits.maxImageDimension2D, limits.maxFramebufferWidth,
                                                 limits.maxViewportDimensions[0]}) / 3;
@@ -1540,7 +1538,7 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 std::printf("glTF culling | %s | commands per view %u | GPU supported %d | multi-draw %d\n",
                             stats.indirect ? "GPU indirect" : "CPU direct", stats.commands,
-                            int(_scene.supportsGpuCulling()), int(_config.vulkan.features.multiDrawIndirect));
+                            int(_scene.supportsGpuCulling()), int(_vk.enabled.features.multiDrawIndirect));
                 std::printf("glTF bindless | supported %d | enabled %d | maps %u | camera %u/%u | shadow %u/%u\n",
                             int(_scene.supportsBindless()), int(stats.bindless), textureTable.size,
                             stats.cameraCommands, stats.commands, stats.shadowCommands, stats.shadowCapacity());

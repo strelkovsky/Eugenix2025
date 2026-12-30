@@ -4,9 +4,9 @@ static bool supportsGrading(const RasterLesson& app)
     constexpr auto size = Bistro::ColorGrading::size;
     VkImageFormatProperties image{};
     VkFormatProperties format{};
-    vkGetPhysicalDeviceFormatProperties(app._physicalDevice, hdr, &format);
+    vkGetPhysicalDeviceFormatProperties(app._vk.physicalDevice, hdr, &format);
     return (format.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) &&
-           vkGetPhysicalDeviceImageFormatProperties(app._physicalDevice, hdr, VK_IMAGE_TYPE_3D,
+           vkGetPhysicalDeviceImageFormatProperties(app._vk.physicalDevice, hdr, VK_IMAGE_TYPE_3D,
                                                     VK_IMAGE_TILING_OPTIMAL, Texture::volumeUsage, 0,
                                                     &image) == VK_SUCCESS &&
            image.maxExtent.width >= size && image.maxExtent.height >= size && image.maxExtent.depth >= size &&

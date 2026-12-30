@@ -53,8 +53,8 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 
 | Где менять код | Ответственность |
 | --- | --- |
-| [SandboxApp.cpp](App/SandboxApp.cpp) | Запуск, обработка событий, основной цикл, завершение и диагностика потери устройства |
-| [VulkanDevice.cpp](App/VulkanDevice.cpp) | Выбор GPU и очередей, расширения, создание экземпляра, поверхности и логического устройства |
+| [SandboxApp.cpp](App/SandboxApp.cpp) | Запуск, обработка событий, основной цикл, завершение приложения |
+| [Context.cpp](Render/Vulkan/Context.cpp) | Выбор GPU и очередей, расширения, создание экземпляра, поверхности и логического устройства, диагностика потери устройства |
 | [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Ресурсы кадров, swapchain, синхронизация, отправка команд, показ кадра и сбор результатов |
 | [SampleTools.cpp](Tests/Runtime/SampleTools.cpp) | Настройка инструментов, ImGui, инспекторы, перезагрузка шейдеров, запись и воспроизведение камеры |
 | [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, render pass, framebuffer и замена графического пайплайна |
@@ -65,11 +65,32 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 
 При сбое после начала `onInit()` очистка должна корректно работать и с частично созданными ресурсами. [RuntimeInitFailure](Tests/Runtime/InitFailure.cmake) проверяет возврат в консоль и повторный запуск после двух видов отказа. Обычное переключение сэмплов проверяет `TestRunnerMenu`.
 
+## Контекст устройства Vulkan
+
+[SandboxApp](App/SandboxApp.h) создаёт один [VulkanDeviceContext](Render/Vulkan/Context.h) на запуск сэмпла. Контекст владеет экземпляром Vulkan, отладочным обработчиком, поверхностью и логическим устройством. Он выбирает адаптер и очереди, согласует возможности и подключает диагностику. Окно, swapchain и кеш пайплайнов остаются у приложения.
+
+В конструкторе сэмпла задай требования через `_config.vulkan`. В `onInit()`, при отрисовке и в `onCleanup()` используй доступное только для чтения представление [VulkanDeviceInfo](Render/Vulkan/DeviceInfo.h) через `_vk`. Например, при запросе опциональной анизотропии проверь её после выбора устройства.
+
+```cpp
+// Sample constructor
+_config.vulkan.optionalSamplerAnisotropy = true;
+
+// Resource preparation
+const float limit = _vk.enabled.enableSamplerAnisotropy
+    ? _vk.properties.limits.maxSamplerAnisotropy : 1.f;
+```
+
+- `_vk.device`, `_vk.physicalDevice`, `_vk.graphicsQueue` и `_vk.presentQueue` действуют до завершения очистки сэмпла.
+- `_vk.properties`, `_vk.memory` и `_vk.queues` содержат сохранённые свойства адаптера. Для проверки поддержки compute на графической очереди вызывай `_vk.graphicsSupportsCompute()`. Параметры поверхности при изменении окна и текущий бюджет памяти запрашиваются отдельно.
+- `_vk.extensions` содержит список расширений адаптера. `_vk.extensionEnabled(name)` проверяет имя расширения в успешном вызове `vkCreateDevice`. Для возможности, которая могла войти в ядро Vulkan, проверяй соответствующий флаг в `_vk.enabled`.
+
+Если создание устройства завершилось ошибкой, контекст освобождает частично созданные объекты. При штатном завершении приложение вызывает `waitForShutdown`, освобождает ресурсы сэмпла, кеш и swapchain, затем уничтожает контекст и закрывает окно. Тест [DeviceContext](Tests/DeviceContextChecks.cpp) проверяет отказ при выборе GPU, опциональные возможности и повторное использование контекста.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

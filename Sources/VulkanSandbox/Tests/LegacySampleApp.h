@@ -34,7 +34,7 @@ namespace Eugenix::Vulkan
 		{
 			const auto size = sizeof(T) * data.size();
 			auto& geometry = _geometry.emplace_back();
-			EX_TRY(geometry.init(_device, _deviceMemoryProperties, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+			EX_TRY(geometry.init(_vk.device, _vk.memory, size, usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
 				nullptr, BufferMemory::DeviceLocal));
 			EX_TRY(queueGeometry(geometry, data.data()));
 			_debug.name(VK_OBJECT_TYPE_BUFFER, geometry.handle(),

@@ -32,36 +32,36 @@ namespace Eugenix::Vulkan
     Result<> VulkanSampleApp::waitForFrames() const
     {
         for (const auto& frame : _frames)
-            EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
+            EX_TRY(checkResult(vkWaitForFences(_vk.device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                                "vkWaitForFences"));
         return {};
     }
 
     Result<> VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
     {
-        return _uploads.add(_device, _deviceMemoryProperties, *target, data, bytes);
+        return _uploads.add(_vk.device, _vk.memory, *target, data, bytes);
     }
 
     Result<> VulkanSampleApp::queueGeometry(Buffer& target, const void* data)
     {
-        return _uploads.add(_device, _deviceMemoryProperties, target, data);
+        return _uploads.add(_vk.device, _vk.memory, target, data);
     }
 
     Result<> VulkanSampleApp::onInit()
     {
         if (inspectorsEnabled())
-            Memory::Tracker::attach(_device);
+            Memory::Tracker::attach(_vk.device);
         _pipelineCache.catalog.enabled = inspectorsEnabled();
         EX_TRY(_reload.init());
-        EX_TRY(_runtime->renderDoc.initialize(_instance));
-        if (_debugUtilsEnabled && GetModuleHandleW(L"renderdoc.dll"))
-            _debug.initialize(_instance, _device);
+        EX_TRY(_runtime->renderDoc.initialize(_vk.instance));
+        if (_vk.debugUtils && GetModuleHandleW(L"renderdoc.dll"))
+            _debug.initialize(_vk.instance, _vk.device);
 
         VkCommandPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        poolInfo.queueFamilyIndex = *_queueFamilyIndices.graphics;
+        poolInfo.queueFamilyIndex = _vk.graphicsFamily;
         VkCommandPool pool{};
-        EX_TRY(checkResult(vkCreateCommandPool(_device, &poolInfo, _allocator, &pool),
+        EX_TRY(checkResult(vkCreateCommandPool(_vk.device, &poolInfo, _vk.allocator, &pool),
                            "vkCreateCommandPool"));
         _commandPool = pool;
         _debug.name(VK_OBJECT_TYPE_COMMAND_POOL, pool, "Frame command pool");
@@ -74,10 +74,10 @@ namespace Eugenix::Vulkan
         for (uint32_t slot = 0; slot < frameCount(); ++slot)
         {
             auto& frame = _frames[slot];
-            EX_TRY(checkResult(vkAllocateCommandBuffers(_device, &allocInfo, &frame.commands),
+            EX_TRY(checkResult(vkAllocateCommandBuffers(_vk.device, &allocInfo, &frame.commands),
                                "vkAllocateCommandBuffers"));
-            EX_ASSIGN(frame.imageAvailable, CreateSemaphore(_device, _allocator));
-            EX_ASSIGN(frame.completed, CreateFence(_device, _allocator, VK_FENCE_CREATE_SIGNALED_BIT));
+            EX_ASSIGN(frame.imageAvailable, CreateSemaphore(_vk.device, _vk.allocator));
+            EX_ASSIGN(frame.completed, CreateFence(_vk.device, _vk.allocator, VK_FENCE_CREATE_SIGNALED_BIT));
             if (_debug.namesEnabled())
             {
                 _debug.name(VK_OBJECT_TYPE_COMMAND_BUFFER, frame.commands, std::format("Frame commands [{}]", slot).c_str());
@@ -86,8 +86,7 @@ namespace Eugenix::Vulkan
             }
         }
 
-        EX_TRY(_timestamps.initialize(_physicalDevice, _device, *_queueFamilyIndices.graphics,
-                                      frameCount(), _maxGpuCheckpoints));
+        EX_TRY(_timestamps.initialize(_vk, frameCount(), _maxGpuCheckpoints));
         _runtime->panel.visible = !_visualTest && _config.debug.showRenderStats;
         EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
         if (_visualTest)
@@ -100,7 +99,7 @@ namespace Eugenix::Vulkan
     {
         _renderFinished.resize(_swapchain.ImageCount());
         for (auto& semaphore : _renderFinished)
-            EX_ASSIGN(semaphore, CreateSemaphore(_device, _allocator));
+            EX_ASSIGN(semaphore, CreateSemaphore(_vk.device, _vk.allocator));
 
         if (_debug.namesEnabled())
         {
@@ -122,12 +121,12 @@ namespace Eugenix::Vulkan
         tools.history.reset();
         tools.buffers.detach();
         tools.draws.reset(_passes.calls);
-        _passes.detach(_device);
-        tools.inspector.detach(_device);
+        _passes.detach(_vk.device);
+        tools.inspector.detach(_vk.device);
         _ui.detach();
         releasePresentation();
         for (auto semaphore : _renderFinished)
-            vkDestroySemaphore(_device, semaphore, _allocator);
+            vkDestroySemaphore(_vk.device, semaphore, _vk.allocator);
         _renderFinished.clear();
     }
 
@@ -147,14 +146,12 @@ namespace Eugenix::Vulkan
         if (_window.ShouldClose())
             return {};
 
-        EX_TRY(checkResult(vkDeviceWaitIdle(_device), "vkDeviceWaitIdle"));
+        EX_TRY(checkResult(vkDeviceWaitIdle(_vk.device), "vkDeviceWaitIdle"));
         const auto oldFormat = _swapchain.ImageFormat();
         destroyPresentation();
-        _swapchain.Destroy(_device, _allocator);
+        _swapchain.Destroy(_vk.device, _vk.allocator);
 
-        EX_TRY(_swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
-                                 _allocator, _config.vulkan.forcedImageUsage,
-                                 _config.vulkan.forcedPresentMode));
+        EX_TRY(_swapchain.Create(_vk, _window));
 
         EX_TRY(initPresentation(_swapchain.ImageFormat() != oldFormat));
         _window.ResetResizeFlag();
@@ -168,9 +165,9 @@ namespace Eugenix::Vulkan
             return {};
 
         GpuTiming timing;
-        EX_ASSIGN(timing, _timestamps.read(_device, _frameIndex));
+        EX_ASSIGN(timing, _timestamps.read(_vk.device, _frameIndex));
         submitted->gpuMs = timing.frameMs;
-        EX_TRY(_passes.complete(_device, _frameIndex, timing.frameMs, submitted->cpuMs));
+        EX_TRY(_passes.complete(_vk.device, _frameIndex, timing.frameMs, submitted->cpuMs));
         // Resolve GPU-written counters for this slot before publishing the completed frame.
         onFrameComplete(*submitted, timing.intervals);
         if (_runtime->benchmark)
@@ -191,8 +188,8 @@ namespace Eugenix::Vulkan
             EX_TRY(resolveFrame());
             _frameIndex = (_frameIndex + 1) % frameCount();
         }
-        return _runtime->benchmark->save(_deviceProperties, _swapchain.Extent(), _swapchain.PresentMode(),
-                                frameCount(), enableValidationLayers);
+        return _runtime->benchmark->save(_vk.properties, _swapchain.Extent(), _swapchain.PresentMode(),
+                                frameCount(), _vk.validation);
     }
 
     Result<> VulkanSampleApp::onRender()
@@ -207,20 +204,20 @@ namespace Eugenix::Vulkan
             return {};
         }
 
-        _fault.beginFrame(_frameIndex);
+        deviceFault().beginFrame(_frameIndex);
         auto& frame = _frames[_frameIndex];
-        EX_TRY(checkResult(vkWaitForFences(_device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
+        EX_TRY(checkResult(vkWaitForFences(_vk.device, 1, &frame.completed, VK_TRUE, UINT64_MAX),
                            "vkWaitForFences"));
 
         tools.buffers.complete(_frameIndex);
-        tools.inspector.complete(_device, _frameIndex);
+        tools.inspector.complete(_vk.device, _frameIndex);
         EX_TRY(checkCapture(tools.capture.complete(_frameIndex)));
         EX_TRY(resolveFrame());
         frame.uploads.clear();
 
         EX_TRY(checkRenderDoc(tools.renderDoc.begin(tools.capture.frame())));
         uint32_t imageIndex{};
-        const auto acquired = vkAcquireNextImageKHR(_device, _swapchain.NativeHandle(), UINT64_MAX,
+        const auto acquired = vkAcquireNextImageKHR(_vk.device, _swapchain.NativeHandle(), UINT64_MAX,
                                                     frame.imageAvailable, VK_NULL_HANDLE, &imageIndex);
         if (acquired == VK_ERROR_OUT_OF_DATE_KHR)
         {
@@ -254,21 +251,21 @@ namespace Eugenix::Vulkan
         _stats.bindings = _commandState.stats;
         _timestamps.end(frame.commands, _frameIndex);
         EX_TRY(checkCapture(tools.capture.record(frame.commands, _frameIndex, _swapchain, imageIndex,
-                                            _device, _deviceMemoryProperties)));
+                                            _vk.device, _vk.memory)));
         _debug.endPass(frame.commands);
         EX_TRY(checkResult(vkEndCommandBuffer(frame.commands), "vkEndCommandBuffer"));
         _stats.cpuMs =
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 
         // A skipped acquire must leave the fence signaled.
-        EX_TRY(checkResult(vkResetFences(_device, 1, &frame.completed), "vkResetFences"));
+        EX_TRY(checkResult(vkResetFences(_vk.device, 1, &frame.completed), "vkResetFences"));
         EX_TRY(submitFrame(frame, _renderFinished[imageIndex]));
         _pipelineCache.catalog.submitted();
-        _fault.submitted();
+        deviceFault().submitted();
         tools.capture.submitted(_frameIndex);
         frame.submitted = _stats;
         const auto presented =
-            _swapchain.Present(_device, _presentQueue, {_renderFinished[imageIndex]}, imageIndex);
+            _swapchain.Present(_vk.presentQueue, {_renderFinished[imageIndex]}, imageIndex);
         if (presented != VK_ERROR_OUT_OF_DATE_KHR && presented != VK_SUBOPTIMAL_KHR)
             EX_TRY(checkResult(presented, "vkQueuePresentKHR"));
 
@@ -282,7 +279,7 @@ namespace Eugenix::Vulkan
         if (tools.benchmark && presented == VK_SUCCESS)
             tools.benchmark->presented();
         if (presented != VK_ERROR_OUT_OF_DATE_KHR)
-            _fault.presented();
+            deviceFault().presented();
         if (_firstPresent && presented != VK_ERROR_OUT_OF_DATE_KHR)
         {
             _firstPresent = false;
@@ -301,7 +298,7 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::submitFrame(const FrameContext& frame, VkSemaphore finished)
     {
-        if (_config.vulkan.synchronization2)
+        if (_vk.enabled.synchronization2)
         {
             VkCommandBufferSubmitInfo command{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
             command.commandBuffer = frame.commands;
@@ -317,7 +314,7 @@ namespace Eugenix::Vulkan
             submit.pWaitSemaphoreInfos = &wait;
             submit.pCommandBufferInfos = &command;
             submit.pSignalSemaphoreInfos = &signal;
-            return checkResult(vkQueueSubmit2(_graphicsQueue, 1, &submit, frame.completed),
+            return checkResult(vkQueueSubmit2(_vk.graphicsQueue, 1, &submit, frame.completed),
                                "vkQueueSubmit2");
         }
 
@@ -331,7 +328,7 @@ namespace Eugenix::Vulkan
         submit.signalSemaphoreCount = 1;
         submit.pSignalSemaphores = &finished;
 
-        return checkResult(vkQueueSubmit(_graphicsQueue, 1, &submit, frame.completed), "vkQueueSubmit");
+        return checkResult(vkQueueSubmit(_vk.graphicsQueue, 1, &submit, frame.completed), "vkQueueSubmit");
     }
 
     Result<> VulkanSampleApp::onCleanup(bool idle)
@@ -346,20 +343,20 @@ namespace Eugenix::Vulkan
         auto camera = _cameraRecorder.stop();
         if (result && !camera)
             result = std::move(camera);
-        vkDestroyCommandPool(_device, _commandPool, _allocator);
+        vkDestroyCommandPool(_vk.device, _commandPool, _vk.allocator);
         for (auto& frame : _frames)
         {
             frame.uploads.clear();
-            vkDestroySemaphore(_device, frame.imageAvailable, _allocator);
-            vkDestroyFence(_device, frame.completed, _allocator);
+            vkDestroySemaphore(_vk.device, frame.imageAvailable, _vk.allocator);
+            vkDestroyFence(_vk.device, frame.completed, _vk.allocator);
         }
 
         _uploads.clear();
         destroyPresentation();
         _ui.shutdown();
-        _timestamps.shutdown(_device);
+        _timestamps.shutdown(_vk.device);
         releaseResources();
-        tools.memory.shutdown(_device);
+        tools.memory.shutdown(_vk.device);
         if (tools.pipelines.open)
             std::printf("GPU pipelines shutdown: live=%zu\n", _pipelineCache.catalog.live().size());
         return result;

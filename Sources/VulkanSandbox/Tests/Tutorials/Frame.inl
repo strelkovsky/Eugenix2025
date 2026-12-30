@@ -33,7 +33,7 @@ Result<> recordFrame(const FrameContext& frame, uint32_t index) final
     else
     {
         descriptorCache.reset();
-        EX_TRY(checkResult(vkResetDescriptorPool(_device, descriptorPools[_frameIndex], 0),
+        EX_TRY(checkResult(vkResetDescriptorPool(_vk.device, descriptorPools[_frameIndex], 0),
                            "vkResetDescriptorPool"));
     }
     EX_TRY(updateUi());
@@ -58,23 +58,23 @@ virtual void releaseSample() {}
 void releaseResources() final
 {
     for (auto pool : descriptorPools)
-        vkDestroyDescriptorPool(_device, pool, nullptr);
+        vkDestroyDescriptorPool(_vk.device, pool, nullptr);
     for (auto& [key, p] : pipelines)
         _pipelineCache.release(p);
     for (auto& [key, p] : kernels)
         _pipelineCache.release(p);
     releaseSample();
-    textureTable.destroy(_device);
+    textureTable.destroy(_vk.device);
     heaps.reset();
-    vkDestroyPipelineLayout(_device, layout, nullptr);
-    vkDestroyDescriptorSetLayout(_device, bindings, nullptr);
-    vkDestroySampler(_device, anisotropicSampler, nullptr);
-    vkDestroySampler(_device, repeatSampler, nullptr);
-    vkDestroySampler(_device, panoramaSampler, nullptr);
-    vkDestroySampler(_device, sampler, nullptr);
-    vkDestroySampler(_device, nearestSampler, nullptr);
-    vkDestroySampler(_device, nearestRepeatSampler, nullptr);
-    vkDestroySampler(_device, compareSampler, nullptr);
+    vkDestroyPipelineLayout(_vk.device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(_vk.device, bindings, nullptr);
+    vkDestroySampler(_vk.device, anisotropicSampler, nullptr);
+    vkDestroySampler(_vk.device, repeatSampler, nullptr);
+    vkDestroySampler(_vk.device, panoramaSampler, nullptr);
+    vkDestroySampler(_vk.device, sampler, nullptr);
+    vkDestroySampler(_vk.device, nearestSampler, nullptr);
+    vkDestroySampler(_vk.device, nearestRepeatSampler, nullptr);
+    vkDestroySampler(_vk.device, compareSampler, nullptr);
     images.clear();
     targetBuffers.clear();
     drawUniforms.clear();

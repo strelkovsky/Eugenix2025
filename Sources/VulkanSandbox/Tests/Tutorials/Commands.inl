@@ -25,7 +25,7 @@ Result<> createSetBindings()
     VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     ci.bindingCount = localShadowBinding ? 18u : 15u;
     ci.pBindings = entries;
-    EX_TRY(checkResult(vkCreateDescriptorSetLayout(_device, &ci, nullptr, &bindings),
+    EX_TRY(checkResult(vkCreateDescriptorSetLayout(_vk.device, &ci, nullptr, &bindings),
                        "vkCreateDescriptorSetLayout"));
     VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, sizeof(Push)};
     VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -35,7 +35,7 @@ Result<> createSetBindings()
     pi.pPushConstantRanges = &range;
     _pipelineCache.catalog.base.addSet(0, ci);
     _pipelineCache.catalog.base.push = range;
-    EX_TRY(checkResult(vkCreatePipelineLayout(_device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
+    EX_TRY(checkResult(vkCreatePipelineLayout(_vk.device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
     const uint32_t sets = maxDraws;
     VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets},
                                     {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets},
@@ -48,7 +48,7 @@ Result<> createSetBindings()
     poolInfo.pPoolSizes = sizes;
     descriptorPools.resize(frameCount());
     for (auto& pool : descriptorPools)
-        EX_TRY(checkResult(vkCreateDescriptorPool(_device, &poolInfo, nullptr, &pool),
+        EX_TRY(checkResult(vkCreateDescriptorPool(_vk.device, &poolInfo, nullptr, &pool),
                            "vkCreateDescriptorPool"));
     return {};
 }
@@ -62,45 +62,44 @@ Result<> createBindings()
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     filters[0] = si;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &sampler), "vkCreateSampler"));
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &sampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     filters[1] = si;
     auto& material = filters[DescriptorHeaps::materialSlot];
     material = si;
-    if (_config.vulkan.enableSamplerAnisotropy && materialAnisotropy > 1.f)
+    if (_vk.enabled.enableSamplerAnisotropy && materialAnisotropy > 1.f)
     {
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(_physicalDevice, &props);
+        const auto& props = _vk.properties;
         materialAnisotropy = std::min(materialAnisotropy, props.limits.maxSamplerAnisotropy);
         material.anisotropyEnable = VK_TRUE;
         material.maxAnisotropy = materialAnisotropy;
-        EX_TRY(checkResult(vkCreateSampler(_device, &material, nullptr, &anisotropicSampler),
+        EX_TRY(checkResult(vkCreateSampler(_vk.device, &material, nullptr, &anisotropicSampler),
                            "vkCreateSampler (material)"));
     }
     else
         materialAnisotropy = 1.f;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
     si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     filters[2] = si;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &panoramaSampler), "vkCreateSampler"));
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &panoramaSampler), "vkCreateSampler"));
     si.magFilter = si.minFilter = VK_FILTER_NEAREST;
     si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     filters[3] = si;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestSampler), "vkCreateSampler"));
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &nearestSampler), "vkCreateSampler"));
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     filters[4] = si;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &nearestRepeatSampler), "vkCreateSampler"));
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &nearestRepeatSampler), "vkCreateSampler"));
     si.compareEnable = true;
     si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
     si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
     si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
     filters[5] = si;
-    EX_TRY(checkResult(vkCreateSampler(_device, &si, nullptr, &compareSampler), "vkCreateSampler"));
-    if (_config.vulkan.descriptorHeap)
+    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &compareSampler), "vkCreateSampler"));
+    if (_vk.enabled.descriptorHeap)
     {
         heaps = std::make_unique<DescriptorHeaps>();
-        auto status = heaps->init(_device, _physicalDevice, _deviceMemoryProperties, frameCount(), maxDraws,
+        auto status = heaps->init(_vk.device, _vk.physicalDevice, _vk.memory, frameCount(), maxDraws,
                                   sizeof(Push), cacheHeapDescriptors, preferLocalHeaps,
                                   {sampler, repeatSampler, panoramaSampler, nearestSampler,
                                    nearestRepeatSampler, compareSampler, materialSampler()}, filters);
@@ -125,7 +124,7 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
     alloc.descriptorSetCount = 1;
     alloc.pSetLayouts = &bindings;
     VkDescriptorSet set{};
-    EX_TRY(checkResult(vkAllocateDescriptorSets(_device, &alloc, &set), "vkAllocateDescriptorSets"));
+    EX_TRY(checkResult(vkAllocateDescriptorSets(_vk.device, &alloc, &set), "vkAllocateDescriptorSets"));
     ++_stats.setAllocations;
 
     VkWriteDescriptorSet writes[18]{};
@@ -154,7 +153,7 @@ Result<VkDescriptorSet> createSet(const DescriptorKey& key)
         if (key.images[i].imageView)
             write(i + 3).pImageInfo = &key.images[i];
 
-    vkUpdateDescriptorSets(_device, count, writes, 0, nullptr);
+    vkUpdateDescriptorSets(_vk.device, count, writes, 0, nullptr);
     ++_stats.setUpdates;
     return set;
 }
@@ -327,7 +326,7 @@ Result<VkPipeline> createCompute(const std::string& name, const TextureTable* ta
     ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
     ci.stage.pName = "main";
     ShaderModule module;
-    EX_TRY(module.load(_device, nullptr, _reload.shaderPath(name, directory)));
+    EX_TRY(module.load(_vk.device, nullptr, _reload.shaderPath(name, directory)));
     ci.stage.module = module.Get();
     VkPipelineCreateFlags2CreateInfoKHR flags{VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR};
     if (heaps)

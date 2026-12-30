@@ -382,17 +382,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         std::vector<VkFormat> supported;
         uint32_t limit{};
 
-        void setup(VkPhysicalDevice device, bool enabled)
+        void setup(const VulkanDeviceInfo& vk)
         {
             const auto overridePath = environment("EUGENIX_BISTRO_DDS");
             root = overridePath.empty()
                        ? (fs::path(SANDBOX_ASSETS) / "../../Build/BistroTextures").lexically_normal()
                        : fs::path(overridePath);
-            if (!enabled)
+            if (!vk.enabled.features.textureCompressionBC)
                 return;
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(device, &props);
-            limit = props.limits.maxImageDimension2D;
+            limit = vk.properties.limits.maxImageDimension2D;
             constexpr auto required = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
                                       VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
                                       VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
@@ -400,7 +398,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                  {VK_FORMAT_BC5_UNORM_BLOCK, VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK})
             {
                 VkFormatProperties features{};
-                vkGetPhysicalDeviceFormatProperties(device, format, &features);
+                vkGetPhysicalDeviceFormatProperties(vk.physicalDevice, format, &features);
                 if ((features.optimalTilingFeatures & required) == required)
                     supported.push_back(format);
             }
