@@ -3,6 +3,7 @@
 #include "DeviceInfo.h"
 #include "Pipeline.h"
 #include "PipelineCatalog.h"
+#include <array>
 
 namespace Eugenix::Vulkan
 {
@@ -175,21 +176,38 @@ namespace Eugenix::Vulkan
         return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
     }
 
-    Status DrawBindings::init(const VulkanDeviceInfo& vk, uint32_t frames, uint32_t capacity, uint32_t pushBytes,
-                              bool extended, Pipelines::Layout& description)
+    static std::array<VkDescriptorSetLayoutBinding, 18> drawEntries()
     {
-        if (!pushBytes || pushBytes % 4 || pushBytes > vk.properties.limits.maxPushConstantsSize)
-            return fail(ErrorKind::InvalidState, "Invalid draw push constant size");
-        VkDescriptorSetLayoutBinding entries[18]{};
-        const uint32_t count = extended ? 18 : 15;
-        for (uint32_t i = 0; i < count; ++i)
+        std::array<VkDescriptorSetLayoutBinding, 18> entries{};
+        for (uint32_t i = 0; i < entries.size(); ++i)
         {
             entries[i].binding = i;
             entries[i].descriptorCount = i == 13 ? 4 : 1;
             entries[i].stageFlags = i >= 15 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_ALL;
             entries[i].descriptorType = descriptorType(i);
         }
-        EX_TRY(_sets.init(vk.device, vk.allocator, {entries, count}, capacity, frames, &description));
+        return entries;
+    }
+
+    void DrawBindings::describeHeap(Pipelines::Layout& description, uint32_t pushBytes)
+    {
+        const auto entries = drawEntries();
+        VkDescriptorSetLayoutCreateInfo info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        info.bindingCount = 15;
+        info.pBindings = entries.data();
+        description = {};
+        description.push = {VK_SHADER_STAGE_ALL, 0, pushBytes};
+        description.addSet(0, info);
+    }
+
+    Status DrawBindings::init(const VulkanDeviceInfo& vk, uint32_t frames, uint32_t capacity, uint32_t pushBytes,
+                              bool extended, Pipelines::Layout& description)
+    {
+        if (!pushBytes || pushBytes % 4 || pushBytes > vk.properties.limits.maxPushConstantsSize)
+            return fail(ErrorKind::InvalidState, "Invalid draw push constant size");
+        const auto entries = drawEntries();
+        const uint32_t count = extended ? 18 : 15;
+        EX_TRY(_sets.init(vk.device, vk.allocator, {entries.data(), count}, capacity, frames, &description));
         const VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, pushBytes};
         auto layout = CreatePipelineLayout(vk.device, vk.allocator, {_sets.layout()}, {range});
         if (!layout)

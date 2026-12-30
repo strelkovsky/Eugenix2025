@@ -1,6 +1,6 @@
 # Сборка VulkanSandbox
 
-Команды выполняются из корня репозитория в PowerShell. Нужны Visual Studio 2022 с C++23, Windows SDK, CMake 3.24+ и Vulkan SDK с `glslc`. Для тестов горячей перезагрузки нужны Python 3.9+, `spirv-val` и `spirv-cross`. Для диагностики в Debug установи слои валидации Vulkan.
+Команды выполняются из корня репозитория в PowerShell. Нужны Visual Studio 2022 с C++23, Windows SDK, CMake 3.24+ и Vulkan SDK с `glslc` и каталогом `Source/SPIRV-Reflect` (исходники `spirv_reflect.c`, `spirv_reflect.h` и вложенные заголовки). Если они лежат отдельно, при конфигурации CMake передай `-DSPIRV_REFLECT_DIR=<путь к SPIRV-Reflect>`. Для локального проекта VS2022 путь берётся из `VULKAN_SDK`. Для тестов горячей перезагрузки нужны Python 3.9+, `spirv-val` и `spirv-cross`. Для диагностики в Debug установи слои валидации Vulkan.
 
 ## Первая сборка и запуск
 
@@ -247,15 +247,19 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 
 ## Пайплайны и перезагрузка шейдеров
 
-[PipelineLibrary](Render/Vulkan/Pipeline.h) хранит графические и вычислительные пайплайны одного сэмпла. [PipelineCache](Render/Vulkan/PipelineCache.h) обслуживает кеш драйвера, статистику создания и каталог инспектора. Оба семейства сэмплов используют [общую сборку](Render/Vulkan/Pipeline.cpp). [ShaderModule](Render/Vulkan/ShaderModule.h) освобождает временный модуль после создания пайплайна или при выходе по ошибке.
+[PipelineLibrary](Render/Vulkan/Pipeline.h) хранит графические и вычислительные пайплайны одного сэмпла. [PipelineCache](Render/Vulkan/PipelineCache.h) обслуживает кеш драйвера, статистику создания и каталог инспектора. Оба семейства сэмплов используют [общую сборку](Render/Vulkan/Pipeline.cpp). [ShaderLibrary](Render/Vulkan/ShaderModule.h) хранит модули одного сэмпла. Варианты пайплайна с одинаковым именем и путём стадии используют один `VkShaderModule` и одну копию результатов рефлексии. Вызов `PipelineLibrary::clear()` освобождает и пайплайны, и модули.
+
+[ShaderReflection](Render/Vulkan/ShaderReflection.cpp) получает из SPIR-V интерфейс точки входа `main`. Перед созданием графического или вычислительного пайплайна библиотека проверяет стадию, наличие привязок, типы и длины массивов дескрипторов, видимость по стадиям, диапазон push constants и наличие входных locations вершинного шейдера. Для простых 32-битных скаляров и векторов в пайплайн попадают только нужные шейдеру атрибуты. При наличии матриц, массивов, блоков или неоднозначных locations библиотека сохраняет всю раскладку. Динамические буферы сопоставляются с обычными объявлениями UBO и SSBO. Для descriptor heaps дополнительно проверяется наличие отображения set и binding. Явно заданные layout и их время жизни остаются под управлением сэмпла.
+
+В Pipeline Inspector раскрой **SPIR-V** у нужной стадии, чтобы увидеть размер модуля, дескрипторы, push constants и форматы входов и выходов. Проверка при загрузке не охватывает все правила Vulkan, включая совместимость интерфейсов соседних стадий. При горячей перезагрузке также выполняются `spirv-val` и сравнение интерфейсов через `spirv-cross`.
 
 - Для графики ключ включает `Pipelines::Program` с именами стадий, состояниями, форматами, раскладкой вершин и параметрами специализации. Для compute укажи имя стадии.
 - В обоих случаях `Pipelines::Target` учитывает layout, render pass, дополнительную раскладку текстур и отображение descriptor heap. Эти данные должны жить до освобождения пайплайна. Перед удалением таблицы лучевых запросов Bistro вызывает `discardCompute()`.
 - Старые примеры описывают входные данные через `createVertexPipeline<Vertex>()`. Метод `bindSamplePipeline()` читает актуальный дескриптор из стабильного слота библиотеки. После `clear()` ссылки на слоты недействительны.
 
-[ShaderReload](Tests/ShaderReload.h) отслеживает исходники и запускает компилятор. Библиотека получает пути к SPIR-V через `ShaderSource`. Она собирает все затронутые пайплайны отдельно и ждёт завершения отправленных кадров перед заменой. При ошибке удаляются только кандидаты. После успешной замены сэмпл получает `shadersReloaded()` и может сбросить зависимые данные сцены.
+[ShaderReload](Tests/ShaderReload.h) отслеживает исходники и запускает компилятор. Библиотека получает пути к SPIR-V через `ShaderSource`. Она создаёт копию кеша со ссылками на неизменённые модули, исключает из неё изменённые стадии, собирает все затронутые пайплайны отдельно и ждёт завершения отправленных кадров перед заменой. При ошибке удаляются только кандидаты. После успешной замены сэмпл получает `shadersReloaded()` и может сбросить зависимые данные сцены.
 
-[PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) создаёт два пайплайна с одинаковыми шейдерами и разными layout, имитирует ошибку загрузки второй замены и проверяет восстановление, повторную загрузку и очистку каталога.
+[ShaderReflectionChecks](Tests/ShaderReflectionChecks.cpp) без создания устройства проверяет все `.spv` в каталоге сборки, ошибочные заголовки и несовместимые привязки. [PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) проверяет совместное использование модулей двумя пайплайнами, откат при ошибках чтения, стадии и layout, успешную перезагрузку и очистку кеша.
 
 ## Дескрипторы и привязка ресурсов
 
@@ -275,8 +279,8 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderReflection|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

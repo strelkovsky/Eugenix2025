@@ -29,10 +29,13 @@ namespace
         {
             if (stage.ends_with(".frag") && ++fragments == reject)
                 return path / "intentionally-missing.frag.spv";
+            if (stage.ends_with(".frag") && !replacement.empty())
+                return path / replacement;
             return path / (stage + ".spv");
         }
 
         fs::path binaries{TUTORIAL_SPV};
+        fs::path replacement;
         unsigned fragments{}, reject{};
     };
 
@@ -53,10 +56,34 @@ namespace
         for (auto a : Eugenix::Render::Vertex::getAttributeDescriptions())
             program.vertexLayout.attributes.push_back({a.location, 0, a.offset, a.binding, a.format});
 
+        // A snapshot shares live modules until a changed stage is explicitly invalidated.
+        {
+            ShaderLibrary live(vk);
+            const auto path = source.directory() / (program.vertex + ".spv");
+            auto original = live.get(program.vertex, path, VK_SHADER_STAGE_VERTEX_BIT);
+            CHECK(original);
+            auto candidate = live;
+            CHECK(candidate.get(program.vertex, path, VK_SHADER_STAGE_VERTEX_BIT).value_or(nullptr) == *original);
+            CHECK(!candidate.get(program.vertex, path, VK_SHADER_STAGE_FRAGMENT_BIT));
+            candidate.invalidate({program.vertex});
+            auto replacement = candidate.get(program.vertex, path, VK_SHADER_STAGE_VERTEX_BIT);
+            CHECK(replacement && *replacement != *original);
+            CHECK(live.get(program.vertex, path, VK_SHADER_STAGE_VERTEX_BIT).value_or(nullptr) == *original);
+        }
+
+        // The extra attribute is present in the mesh but unused by this vertex shader.
+        program.vertexLayout.attributes.push_back({7, 2, 0, 0});
         auto a = library.graphics(program, {first, pass});
         auto b = library.graphics(program, {second, pass});
         CHECK(a && b && **a != **b && cache.catalog.live().size() == 2);
         CHECK(library.graphics(program, {first, pass}).value_or(nullptr) == *a);
+        CHECK(library.shaderCount() == 2);
+        const auto record = cache.catalog.live().find(**a);
+        CHECK(record != cache.catalog.live().end());
+        CHECK(record->second.state.attributes.size() == 2);
+        const auto& stages = record->second.stages;
+        CHECK(stages.size() == 2 && stages.front().reflection.stage == VK_SHADER_STAGE_VERTEX_BIT);
+        CHECK(stages.front().reflection.inputs.size() == 2);
         const auto oldA = **a, oldB = **b;
         CHECK(cache.stats().graphics.count == 2);
 
@@ -74,8 +101,19 @@ namespace
         CHECK(applied && *applied == 2 && **a != oldA && **b != oldB);
         CHECK(cache.catalog.live().size() == 2 && !cache.catalog.live().contains(oldA));
         CHECK(!cache.catalog.live().contains(oldB) && cache.stats().graphics.count == 5);
+        const auto liveA = **a, liveB = **b;
+        source.replacement = "UBO/main_ubo_textured.frag.spv";
+        auto mismatch = library.reload(source.directory(), {program.fragment}, submission);
+        CHECK(!mismatch && mismatch.error().kind == ErrorKind::InvalidState);
+        CHECK(mismatch.error().message.contains("set 0 binding 1"));
+        source.replacement = "TriangleApp/main.vert.spv";
+        auto wrongStage = library.reload(source.directory(), {program.fragment}, submission);
+        CHECK(!wrongStage && wrongStage.error().kind == ErrorKind::Asset);
+        CHECK(**a == liveA && **b == liveB && library.shaderCount() == 2);
+        CHECK(cache.stats().graphics.count == 5 && cache.catalog.live().size() == 2);
         library.clear();
         library.clear();
+        CHECK(library.shaderCount() == 0);
         CHECK(cache.catalog.live().empty());
 
         program.patch = "shape";

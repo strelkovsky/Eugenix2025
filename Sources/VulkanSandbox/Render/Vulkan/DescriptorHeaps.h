@@ -1,6 +1,8 @@
 #pragma once
 
 #include "DescriptorCache.h"
+#include "DescriptorSets.h"
+#include "PipelineCatalog.h"
 #include "Sampler.h"
 #include "Render/Vulkan/Texture.h"
 #include <algorithm>
@@ -136,6 +138,18 @@ namespace Eugenix::Vulkan
         }
 
       public:
+        // Preserve the logical SPIR-V interface even when no VkPipelineLayout is created.
+        static void describe(Pipelines::Layout& description, uint32_t pushBytes)
+        {
+            DrawBindings::describeHeap(description, pushBytes);
+            description.bindings.push_back({1, 0, rayBase, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                            VK_SHADER_STAGE_FRAGMENT_BIT});
+            description.bindings.push_back({1, 0, tlasSlot - rayBase, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+                                            VK_SHADER_STAGE_COMPUTE_BIT});
+            description.bindings.push_back({1, 1, 1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR,
+                                            VK_SHADER_STAGE_COMPUTE_BIT});
+        }
+
         struct Stats
         {
             uint32_t binds{}, resourceHits{}, uniformHits{}, calls{}, writes{};

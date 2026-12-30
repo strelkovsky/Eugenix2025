@@ -5,31 +5,53 @@
 #include "PipelineCache.h"
 #include "ShaderModule.h"
 #include "Texture.h"
-#include <deque>
+#include <algorithm>
 
 namespace Eugenix::Vulkan
 {
     namespace
     {
-        // Keep all modules alive until the synchronous pipeline creation call returns.
         struct Stages
         {
-            std::deque<ShaderModule> modules;
+            std::vector<const ShaderModule*> shadersByStage;
             std::vector<VkPipelineShaderStageCreateInfo> stages;
             std::vector<std::string> names;
 
-            Status add(const VulkanDeviceInfo& vk, ShaderSource& source, const std::filesystem::path& directory,
+            Status add(ShaderLibrary& shaders, ShaderSource& source, const std::filesystem::path& directory,
                        VkShaderStageFlagBits type, const std::string& name)
             {
-                auto& module = modules.emplace_back();
-                EX_TRY(module.load(vk.device, vk.allocator, source.shaderPath(name, directory)));
+                const ShaderModule* module{};
+                EX_ASSIGN(module, shaders.get(name, source.shaderPath(name, directory), type));
                 VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
                 stage.stage = type;
                 stage.pName = "main";
-                stage.module = module.Get();
+                stage.module = module->handle();
                 stages.push_back(stage);
-                names.push_back(module.name());
+                shadersByStage.push_back(module);
+                names.push_back(module->path().stem().string());
                 return {};
+            }
+
+            Status validate(const Pipelines::Layout& base, const Pipelines::Target& target,
+                            std::span<const VkVertexInputAttributeDescription> attributes = {}) const
+            {
+                for (const auto* module : shadersByStage)
+                {
+                    auto status = module->reflection().validate(base, target.extra, target.mapping, attributes);
+                    if (!status)
+                    {
+                        status.error().message = module->path().string() + ": " + status.error().message;
+                        return status;
+                    }
+                }
+                return {};
+            }
+
+            void capture(Pipelines::Catalog& catalog, VkPipeline pipeline) const
+            {
+                if (catalog.enabled)
+                    for (size_t i = 0; i < shadersByStage.size(); ++i)
+                        catalog.reflected(pipeline, i, shadersByStage[i]->reflection());
             }
         };
 
@@ -71,7 +93,7 @@ namespace Eugenix::Vulkan
 
     PipelineLibrary::PipelineLibrary(const VulkanDeviceInfo& vk, PipelineCache& cache, const DebugUtils& debug,
                                      ShaderSource& source)
-        : _vk(vk), _cache(cache), _debug(debug), _source(source)
+        : _vk(vk), _cache(cache), _debug(debug), _source(source), _shaders(vk)
     {
     }
 
@@ -88,6 +110,7 @@ namespace Eugenix::Vulkan
             _cache.release(pipeline);
         _graphics.clear();
         _compute.clear();
+        _shaders.clear();
     }
 
     void PipelineLibrary::discardCompute(const std::string& name)
@@ -107,7 +130,7 @@ namespace Eugenix::Vulkan
             return &it->second;
 
         VkPipeline pipeline{};
-        EX_ASSIGN(pipeline, createGraphics(key, _source.directory()));
+        EX_ASSIGN(pipeline, createGraphics(key, _source.directory(), _shaders));
         return &_graphics.emplace(std::move(key), pipeline).first->second;
     }
 
@@ -118,7 +141,7 @@ namespace Eugenix::Vulkan
             return it->second;
 
         VkPipeline pipeline{};
-        EX_ASSIGN(pipeline, createCompute(key, _source.directory()));
+        EX_ASSIGN(pipeline, createCompute(key, _source.directory(), _shaders));
         _compute.emplace(std::move(key), pipeline);
         return pipeline;
     }
@@ -142,33 +165,39 @@ namespace Eugenix::Vulkan
             }
         } pending{_cache, {}};
 
+        auto candidates = _shaders;
+        candidates.invalidate(changed);
+
         for (auto& [key, pipeline] : _graphics)
         {
             if (!affected(key.first, changed))
                 continue;
             auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
-            EX_ASSIGN(item.second, createGraphics(key, directory));
+            EX_ASSIGN(item.second, createGraphics(key, directory, candidates));
         }
         for (auto& [key, pipeline] : _compute)
         {
             if (!changed.contains(key.first))
                 continue;
             auto& item = pending.items.emplace_back(&pipeline, VK_NULL_HANDLE);
-            EX_ASSIGN(item.second, createCompute(key, directory));
+            EX_ASSIGN(item.second, createCompute(key, directory, candidates));
         }
 
         // Reload callbacks may also invalidate resources for stages that have no live pipeline.
         EX_TRY(submission.waitForFrames());
         for (auto& [live, replacement] : pending.items)
             std::swap(*live, replacement);
+        _shaders = std::move(candidates);
         return pending.items.size();
     }
 
-    Result<VkPipeline> PipelineLibrary::createCompute(const ComputeKey& key, const std::filesystem::path& directory)
+    Result<VkPipeline> PipelineLibrary::createCompute(const ComputeKey& key, const std::filesystem::path& directory,
+                                           ShaderLibrary& shaders)
     {
         const auto& [name, target] = key;
         Stages modules;
-        EX_TRY(modules.add(_vk, _source, directory, VK_SHADER_STAGE_COMPUTE_BIT, name));
+        EX_TRY(modules.add(shaders, _source, directory, VK_SHADER_STAGE_COMPUTE_BIT, name));
+        EX_TRY(modules.validate(_cache.catalog.base, target));
         VkComputePipelineCreateInfo ci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.layout = target.layout;
         ci.stage = modules.stages.front();
@@ -176,11 +205,13 @@ namespace Eugenix::Vulkan
         configureHeap(flags, ci, {&ci.stage, 1}, target);
         VkPipeline pipeline{};
         EX_ASSIGN(pipeline, _cache.create(ci, modules.names, target.extra));
+        modules.capture(_cache.catalog, pipeline);
         _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, name.c_str());
         return pipeline;
     }
 
-    Result<VkPipeline> PipelineLibrary::createGraphics(const GraphicsKey& key, const std::filesystem::path& directory)
+    Result<VkPipeline> PipelineLibrary::createGraphics(const GraphicsKey& key, const std::filesystem::path& directory,
+                                           ShaderLibrary& shaders)
     {
         using Pipelines::Blend;
         using Pipelines::Stencil;
@@ -190,7 +221,7 @@ namespace Eugenix::Vulkan
         stages.reserve(5);
         auto add = [&](VkShaderStageFlagBits type, const std::string& name)
         {
-            return modules.add(_vk, _source, directory, type, name);
+            return modules.add(shaders, _source, directory, type, name);
         };
 
         // ID 0 is the local width. Mesh consumes the task width via ID 1.
@@ -234,8 +265,12 @@ namespace Eugenix::Vulkan
         {
             constexpr VkFormat formats[] = {VK_FORMAT_R32_SFLOAT, VK_FORMAT_R32G32_SFLOAT,
                                             VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT};
+            const auto& vertex = modules.shadersByStage.front()->reflection();
             for (auto a : p.vertexLayout.attributes)
             {
+                if (vertex.simpleVertexInputs &&
+                    !std::ranges::contains(vertex.inputs, a.location, &ShaderReflection::Location::location))
+                    continue;
                 if (a.format == VK_FORMAT_UNDEFINED && (a.components == 0 || a.components > 4))
                     return fail(ErrorKind::InvalidState, "Invalid vertex attribute format");
                 const auto format = a.format != VK_FORMAT_UNDEFINED ? a.format : formats[a.components - 1];
@@ -251,6 +286,7 @@ namespace Eugenix::Vulkan
             vi.vertexAttributeDescriptionCount = uint32_t(layoutAttributes.size());
             vi.pVertexAttributeDescriptions = layoutAttributes.data();
         }
+        EX_TRY(modules.validate(_cache.catalog.base, target, layoutAttributes));
         VkPipelineInputAssemblyStateCreateInfo ia{
             VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
         ia.topology = p.inputTopology();
@@ -346,6 +382,7 @@ namespace Eugenix::Vulkan
         configureHeap(flags, ci, stages, target);
         VkPipeline pipeline{};
         EX_ASSIGN(pipeline, _cache.create(ci, modules.names, target.extra));
+        modules.capture(_cache.catalog, pipeline);
         if (_debug.namesEnabled())
             _debug.name(VK_OBJECT_TYPE_PIPELINE, pipeline, (p.vertex + " + " + p.fragment).c_str());
         return pipeline;

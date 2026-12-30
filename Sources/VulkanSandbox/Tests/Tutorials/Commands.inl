@@ -15,7 +15,9 @@ Status createBindings()
             heaps.reset();
         }
     }
-    if (!heaps)
+    if (heaps)
+        heaps->describe(_pipelineCache.catalog.base, sizeof(Push));
+    else
         EX_TRY(drawBindings.init(_vk, frameCount(), maxDraws, sizeof(Push), localShadowBinding,
                                  _pipelineCache.catalog.base));
     EX_ASSIGN(uniforms, frameStorage(sizeof(Scene)));

@@ -7,7 +7,7 @@
   <ItemDefinitionGroup>
     <ClCompile>
       <PreprocessorDefinitions>GLM_FORCE_DEPTH_ZERO_TO_ONE;SANDBOX_SHADER_SOURCE="$(AssetPath)/Sources/VulkanSandbox/Shaders";%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(SandboxShaders)\Tutorials;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(SandboxShaders)\Tutorials;$(VULKAN_SDK)\Source\SPIRV-Reflect;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <CustomBuild>
       <Command>"$(VULKAN_SDK)\Bin\glslc.exe" --target-env=vulkan1.3 "%(FullPath)" -o "$(ShaderDir)\%(Filename)%(Extension).spv"</Command>
@@ -27,6 +27,11 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\ShaderModule.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\ShaderReflection.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\ShaderReflection.h" />
+    <ClCompile Include="$(VULKAN_SDK)\Source\SPIRV-Reflect\spirv_reflect.c">
+      <CompileAs>CompileAsC</CompileAs>
+    </ClCompile>
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.h" />
     <ClInclude Remove="..\..\Sources\VulkanSandbox\Tests\Tutorials\DescriptorCache.h;..\..\Sources\VulkanSandbox\Tests\Tutorials\DescriptorHeaps.h;..\..\Sources\VulkanSandbox\Tests\Tutorials\TextureTable.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.h;$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorCache.h" />

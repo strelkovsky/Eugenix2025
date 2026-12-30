@@ -1,6 +1,6 @@
 #pragma once
 
-#include <vulkan/vulkan.h>
+#include "ShaderReflection.h"
 #include <cstdint>
 #include <cstring>
 #include <map>
@@ -39,6 +39,7 @@ namespace Eugenix::Vulkan::Pipelines
     {
         VkShaderStageFlagBits type{};
         std::string name, entry;
+        ShaderReflection reflection;
         std::vector<std::pair<uint32_t, uint32_t>> constants;
     };
 
@@ -104,6 +105,12 @@ namespace Eugenix::Vulkan::Pipelines
                                                   extra->bindings.end());
             }
             capture(record, info, names);
+        }
+
+        void reflected(VkPipeline pipeline, size_t index, const ShaderReflection& reflection)
+        {
+            if (auto it = _live.find(pipeline); it != _live.end() && index < it->second.stages.size())
+                it->second.stages[index].reflection = reflection;
         }
 
         void retired(VkPipeline pipeline)

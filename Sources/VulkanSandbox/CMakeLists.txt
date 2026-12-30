@@ -64,11 +64,17 @@ add_library(SandboxBuildConfig INTERFACE)
 target_compile_features(SandboxBuildConfig INTERFACE cxx_std_23)
 target_link_libraries(SandboxBuildConfig INTERFACE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
 target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
+# Compile the SDK C source with the same runtime as the application in both configurations.
+get_filename_component(vulkanBin "${Vulkan_GLSLC_EXECUTABLE}" DIRECTORY)
+find_path(SPIRV_REFLECT_DIR spirv_reflect.c HINTS "$ENV{VULKAN_SDK}/Source/SPIRV-Reflect"
+          "${vulkanBin}/../Source/SPIRV-Reflect" REQUIRED)
 add_library(SandboxDevice OBJECT
+    "${SPIRV_REFLECT_DIR}/spirv_reflect.c" Render/Vulkan/ShaderReflection.cpp Render/Vulkan/ShaderModule.cpp
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
     Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp Render/Vulkan/RenderPass.cpp)
+target_include_directories(SandboxDevice PRIVATE "${SPIRV_REFLECT_DIR}")
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
 target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
 set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
@@ -150,7 +156,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
                             Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h Render/Vulkan/UploadBatch.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
-                            Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Tests/ShaderReload.h
+                            Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
                             Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
                             Render/Vulkan/Texture.h Render/Vulkan/Sampler.h Render/Vulkan/Resources.h
@@ -364,6 +370,11 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(ShaderReflectionChecks Tests/ShaderReflectionChecks.cpp)
+    target_link_libraries(ShaderReflectionChecks PRIVATE SandboxDevice)
+    add_dependencies(ShaderReflectionChecks LegacyShaders TutorialShaders DebugDrawShaders OriginalShaders)
+    add_test(NAME ShaderReflection COMMAND ShaderReflectionChecks)
 
     add_executable(PipelineLibraryChecks Tests/PipelineLibraryChecks.cpp)
     target_link_libraries(PipelineLibraryChecks PRIVATE SandboxDevice)

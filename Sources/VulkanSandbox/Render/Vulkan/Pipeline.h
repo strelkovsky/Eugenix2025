@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ResourceEvents.h"
+#include "ShaderModule.h"
 #include "Result.h"
 #include <array>
 #include <compare>
@@ -121,6 +122,7 @@ namespace Eugenix::Vulkan
         Result<VkPipeline> compute(const std::string& name, Pipelines::Target target);
         Result<size_t> reload(const std::filesystem::path& directory, const std::set<std::string>& changed,
                               const FrameSubmission& submission);
+        size_t shaderCount() const { return _shaders.size(); }
         void discardCompute(const std::string& name);
         void clear();
 
@@ -128,13 +130,16 @@ namespace Eugenix::Vulkan
         using GraphicsKey = std::pair<Pipelines::Program, Pipelines::Target>;
         using ComputeKey = std::pair<std::string, Pipelines::Target>;
 
-        Result<VkPipeline> createGraphics(const GraphicsKey& key, const std::filesystem::path& directory);
-        Result<VkPipeline> createCompute(const ComputeKey& key, const std::filesystem::path& directory);
+        Result<VkPipeline> createGraphics(const GraphicsKey& key, const std::filesystem::path& directory,
+                                           ShaderLibrary& shaders);
+        Result<VkPipeline> createCompute(const ComputeKey& key, const std::filesystem::path& directory,
+                                           ShaderLibrary& shaders);
 
         const VulkanDeviceInfo& _vk;
         PipelineCache& _cache;
         const DebugUtils& _debug;
         ShaderSource& _source;
+        ShaderLibrary _shaders;
         std::map<GraphicsKey, VkPipeline> _graphics;
         std::map<ComputeKey, VkPipeline> _compute;
     };

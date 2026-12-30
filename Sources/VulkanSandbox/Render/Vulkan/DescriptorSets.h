@@ -71,6 +71,7 @@ namespace Eugenix::Vulkan
         };
 
         ~DrawBindings() { reset(); }
+        static void describeHeap(Pipelines::Layout& description, uint32_t pushBytes);
         Status init(const VulkanDeviceInfo& vk, uint32_t frames, uint32_t capacity, uint32_t pushBytes,
                     bool extended, Pipelines::Layout& description);
         VkDescriptorSetLayout setLayout() const { return _sets.layout(); }

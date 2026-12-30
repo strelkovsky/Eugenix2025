@@ -193,6 +193,22 @@ namespace Eugenix::Vulkan
                 ImGui::TextColored(p.compute ? compute : graphics, "%.*s", int(stage.size()), stage.data());
                 ImGui::SameLine(180);
                 ImGui::TextWrapped("%s   /   %s", s.name.c_str(), s.entry.c_str());
+                const auto& shader = s.reflection;
+                if (shader.codeBytes && ImGui::TreeNode(&s, "SPIR-V   %zu bytes   %zu bindings",
+                                                        shader.codeBytes, shader.resources.size()))
+                {
+                    for (const auto& b : shader.resources)
+                        ImGui::Text("Set %u binding %u   %s [%s]   %s", b.set, b.binding,
+                                    shortName(string_VkDescriptorType(b.type), "VK_DESCRIPTOR_TYPE_"),
+                                    b.count ? std::to_string(b.count).c_str() : "runtime", b.name.c_str());
+                    if (shader.pushBytes)
+                        ImGui::Text("Push constants   offset %u   %u bytes", shader.pushOffset, shader.pushBytes);
+                    for (const auto& input : shader.inputs)
+                        ImGui::Text("Input  %u   %s", input.location, format(input.format));
+                    for (const auto& output : shader.outputs)
+                        ImGui::Text("Output %u   %s", output.location, format(output.format));
+                    ImGui::TreePop();
+                }
                 for (const auto& [id, value] : s.constants)
                     ImGui::TextDisabled("    Specialization ID %u = %u", id, value);
             }
