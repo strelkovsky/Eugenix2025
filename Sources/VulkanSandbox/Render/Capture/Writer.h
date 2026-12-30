@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Options.h"
+
 #include <condition_variable>
 #include <deque>
 #include <filesystem>
@@ -9,12 +11,6 @@
 
 namespace Eugenix::Vulkan::Capture
 {
-    struct Options
-    {
-        std::filesystem::path screenshot, video, directory;
-        int shotFrame{}, startFrame{}, fps = 60;
-    };
-
     struct Job
     {
         std::filesystem::path screenshot, video;

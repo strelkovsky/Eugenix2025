@@ -50,7 +50,12 @@ file(GLOB_RECURSE headers CONFIGURE_DEPENDS App/*.h Render/*.h Tests/*.h Tests/*
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
 file(GLOB runnerSources CONFIGURE_DEPENDS Tests/Runner/*.cpp Tests/Runner/Groups/*.cpp)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${runnerSources})
-add_executable(VulkanSandbox Tests/main.cpp ${runnerSources} Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
+set(runtimeSources
+    App/SandboxApp.cpp App/VulkanDevice.cpp
+    Tests/Runtime/VulkanSampleApp.cpp Tests/Runtime/SampleTools.cpp Tests/Runtime/LegacySampleApp.cpp)
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${runtimeSources})
+add_executable(VulkanSandbox Tests/main.cpp ${runnerSources} ${runtimeSources}
+    Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
     ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
@@ -136,6 +141,7 @@ if(BUILD_TESTING)
     add_library(SandboxHeaderChecks OBJECT EXCLUDE_FROM_ALL)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
     foreach(header IN ITEMS App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
+                            Tests/Runner/TestRunner.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
         set(probe "${CMAKE_CURRENT_BINARY_DIR}/HeaderChecks/${stem}.cpp")
@@ -1825,6 +1831,11 @@ if(BUILD_TESTING)
     add_test(NAME SampleBrowser COMMAND VulkanSandbox --browser --frames 8)
     set_tests_properties(SampleBrowser PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
         FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
+
+    add_test(NAME RuntimeInitFailure COMMAND "${CMAKE_COMMAND}"
+        "-DAPP=$<TARGET_FILE:VulkanSandbox>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Runtime/InitFailure.cmake")
+    set_tests_properties(RuntimeInitFailure PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        TIMEOUT 75 RUN_SERIAL TRUE)
 
     add_test(NAME TestRunnerMenu COMMAND "${CMAKE_COMMAND}"
         "-DAPP=$<TARGET_FILE:VulkanSandbox>" -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/TestRunnerMenu.cmake")

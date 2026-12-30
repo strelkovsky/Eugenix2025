@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Options.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -11,12 +13,6 @@
 
 namespace Eugenix::Vulkan::Capture
 {
-    struct RenderDocOptions
-    {
-        bool enabled{}, open{};
-        int frame = -1;
-    };
-
     class RenderDoc
     {
       public:

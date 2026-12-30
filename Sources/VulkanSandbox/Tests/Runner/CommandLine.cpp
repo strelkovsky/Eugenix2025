@@ -159,7 +159,7 @@ namespace Eugenix::Vulkan::Runner
                 resource.layer = count;
             else if (key == "--frames" && count > 0)
                 frames = count;
-            else if (key == "--frames-in-flight" && count > 0 && count <= Swapchain::MAX_FRAMES_IN_FLIGHT)
+            else if (key == "--frames-in-flight" && count > 0 && count <= maxFramesInFlight())
                 inFlight = count;
             else if (key == "--fps" && count > 0 && count <= 120)
                 capture.fps = count;

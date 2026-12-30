@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Options.h"
+
 #include <chrono>
 #include <cstdio>
 #include <format>
@@ -8,13 +10,6 @@
 
 namespace Eugenix::Vulkan::Capture
 {
-    struct CameraOptions
-    {
-        std::filesystem::path record, play;
-        bool loop{};
-        unsigned warmup{};
-    };
-
     class CameraRecorder
     {
         using Clock = std::chrono::steady_clock;

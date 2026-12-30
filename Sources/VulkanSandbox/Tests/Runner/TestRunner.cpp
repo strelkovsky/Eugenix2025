@@ -1,5 +1,6 @@
 #include "TestRunner.h"
 #include "../Browser/SampleBrowser.h"
+#include "../VulkanSampleApp.h"
 #include "Render/Vulkan/Environment.h"
 
 #include <filesystem>
@@ -8,6 +9,11 @@
 
 namespace Eugenix::Vulkan::Runner
 {
+    int TestRunner::maxFramesInFlight()
+    {
+        return Swapchain::MAX_FRAMES_IN_FLIGHT;
+    }
+
     void TestRunner::list(bool tutorialsOnly)
     {
         for (const auto& test : samples())

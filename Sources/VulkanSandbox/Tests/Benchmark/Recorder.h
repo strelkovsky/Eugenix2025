@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Options.h"
+
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -7,16 +9,10 @@
 #include <locale>
 #include <vector>
 #include "Render/Vulkan/Result.h"
-#include "RenderStats.h"
+#include "../RenderStats.h"
 
 namespace Eugenix::Vulkan::Benchmark
 {
-    struct Options
-    {
-        std::filesystem::path csv;
-        unsigned warmup = 60;
-    };
-
     // Present intervals and GPU results arrive at different times, both in submission order.
     class Recorder
     {

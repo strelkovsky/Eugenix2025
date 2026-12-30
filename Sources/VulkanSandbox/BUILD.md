@@ -47,11 +47,29 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 
 Для новой группы добавь файл в `Tests/Runner/Groups`, объяви функцию в [Registry.h](Tests/Runner/Registry.h) и укажи её место в `samples()`. CMake и локальный проект VS2022 включают исходники по маске. После добавления файла в открытый проект Visual Studio может потребоваться перезагрузка проекта. При переносе урока из OpenGL сохрани номер и порядок в меню.
 
+## Жизненный цикл приложения
+
+[SandboxApp](App/SandboxApp.h) задаёт порядок инициализации и завершения приложения. [VulkanSampleApp](Tests/VulkanSampleApp.h) управляет кадрами в работе. Для нового урока используй существующие виртуальные методы подготовки ресурсов, записи кадра и освобождения ресурсов.
+
+| Где менять код | Ответственность |
+| --- | --- |
+| [SandboxApp.cpp](App/SandboxApp.cpp) | Запуск, обработка событий, основной цикл, завершение и диагностика потери устройства |
+| [VulkanDevice.cpp](App/VulkanDevice.cpp) | Выбор GPU и очередей, расширения, создание экземпляра, поверхности и логического устройства |
+| [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Ресурсы кадров, swapchain, синхронизация, отправка команд, показ кадра и сбор результатов |
+| [SampleTools.cpp](Tests/Runtime/SampleTools.cpp) | Настройка инструментов, ImGui, инспекторы, перезагрузка шейдеров, запись и воспроизведение камеры |
+| [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, render pass, framebuffer и замена графического пайплайна |
+
+Каждый экземпляр приложения владеет своим [Runtime](Tests/Runtime/SampleRuntime.h). Заголовок с реализациями инспекторов, захвата и записи замеров нужен только двум файлам в `Tests/Runtime`. Сэмплам доступны защищённые методы и данные базового класса. Шаблон загрузки геометрии и часто вызываемые обёртки команд остались в заголовках.
+
+Чтобы добавить параметр командной строки, используй структуры [захвата](Render/Capture/Options.h), [бенчмарка](Tests/Benchmark/Options.h) или [выбора ресурса](Tests/ResourceSelection.h). Реализации инструментов подключай в коде, который применяет параметры.
+
+При сбое после начала `onInit()` очистка должна корректно работать и с частично созданными ресурсами. [RuntimeInitFailure](Tests/Runtime/InitFailure.cmake) проверяет возврат в консоль и повторный запуск после двух видов отказа. Обычное переключение сэмплов проверяет `TestRunnerMenu`.
+
 ## Проверки сборки и реестра
 
 ```powershell
 cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(TestRunnerMenu|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

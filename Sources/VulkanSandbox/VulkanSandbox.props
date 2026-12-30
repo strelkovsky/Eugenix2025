@@ -16,6 +16,10 @@
     </CustomBuild>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)App\SandboxApp.cpp;$(MSBuildThisFileDirectory)App\VulkanDevice.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Tests\Runtime\*.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Runtime\*.h;$(MSBuildThisFileDirectory)Tests\ResourceSelection.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Capture\Options.h;$(MSBuildThisFileDirectory)Tests\Benchmark\Options.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Tests\Runner\**\*.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Runner\**\*.h;$(MSBuildThisFileDirectory)Tests\GltfViewerOptions.h" />
     <!-- Remove old project items only. Bin stays untouched when changing branches. -->

@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include "ImGuiLayer.h"
 #include "ResourceSnapshot.h"
+#include "ResourceSelection.h"
 #include "BufferDecode.h"
 
 namespace Eugenix::Vulkan
@@ -72,12 +73,7 @@ namespace Eugenix::Vulkan
     class ResourceInspector
     {
       public:
-        struct Selection
-        {
-            std::string name;
-            int mip{}, layer{};
-            size_t offset{};
-        };
+        using Selection = ResourceSelection;
         Selection selected;
         std::string viewBuffer, viewHistory;
         bool open{};

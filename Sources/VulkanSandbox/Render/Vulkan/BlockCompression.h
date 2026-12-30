@@ -23,7 +23,7 @@ namespace Eugenix::Vulkan
         constexpr BlockMipChain(VkExtent2D extent, uint32_t levels, uint32_t layers = 1)
         {
             if (!extent.width || !extent.height || !layers || !levels ||
-                levels > std::bit_width(std::max(extent.width, extent.height)))
+                levels > static_cast<uint32_t>(std::bit_width(std::max(extent.width, extent.height))))
                 return;
 
             for (uint32_t mip = 0; mip < levels; ++mip)

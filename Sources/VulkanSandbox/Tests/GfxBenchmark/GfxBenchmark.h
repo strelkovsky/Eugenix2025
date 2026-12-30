@@ -22,6 +22,7 @@
 #include "LocalShadows.h"
 #include "Weather.h"
 #include "Engine/Math/Cubemap.h"
+#include <vulkan/vk_enum_string_helper.h>
 #include <bit>
 #include <charconv>
 #include <deque>
