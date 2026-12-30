@@ -250,9 +250,9 @@ def render(exe, path, error=None, meshes=1, *, variant="", options=(), expected=
                 expected += (f"glTF probes | {mode} | refreshed 3 | captures 1/1",)
         if "--csm" in options and "--shadow-cache" in options:
             expected += ("| rebuild mask 7 | updates near/mid/far 1/1/1", "| rebuild mask 0 |")
-            updates = [line for line in log.splitlines() if "glTF CSM |" in line]
-            if not updates or any(not line.endswith("/1") for line in updates):
-                raise RuntimeError(f"Camera invalidated the far tile: {updates}")
+            cascade_updates = [line for line in log.splitlines() if "glTF CSM |" in line]
+            if not cascade_updates or any(not line.endswith("/1") for line in cascade_updates):
+                raise RuntimeError(f"Camera invalidated the far tile: {cascade_updates}")
         elif "--shadow-cache" in options:
             expected += ("glTF shadow cache | render | hits 0 | builds 1 |",)
             if "--spin" in options:

@@ -3744,9 +3744,9 @@ EX_TRY(drawDebug(debugDraw, viewProjection));
 
 ## Исходники шейдеров
 
-Для исходных тестов Vulkan, LearnOpenGL и OGLDev Visual Studio и CMake берут исходники из `Bin/x64/Shaders/Vulkan` в корне репозитория. При сборке `VulkanSandbox` обе системы автоматически запускают `glslc` из Vulkan SDK. Запускать `compiler.bat` вручную не требуется.
+Visual Studio и CMake берут исходники из [Sources/VulkanSandbox/Shaders](../../Shaders). При сборке `VulkanSandbox` обе системы автоматически запускают `glslc` из Vulkan SDK. Подробности и проверка заголовков описаны в [инструкции по сборке](../../BUILD.md).
 
-| Тесты | Исходники относительно `Shaders/Vulkan` | Целевая версия |
+| Тесты | Исходники относительно `Sources/VulkanSandbox/Shaders` | Целевая версия |
 | --- | --- | --- |
 | 2 и 3 — Triangle и Dynamic rendering | `TriangleApp/main.vert`, `TriangleApp/main.frag` | Vulkan 1.0 |
 | 4 — UBO | `UBO/main_ubo.vert`, `UBO/main_ubo.frag` | Vulkan 1.0 |
@@ -3759,7 +3759,7 @@ EX_TRY(drawDebug(debugDraw, viewProjection));
 
 В обычном кадре `vkDeviceWaitIdle` отключён. Полное ожидание устройства осталось при пересоздании swapchain и завершении работы. По умолчанию в работе два кадра. Каждый получает собственный пул дескрипторов для временных привязок урока. Для сравнения можно запустить один кадр в работе через `--frames-in-flight 1`.
 
-Git игнорирует весь каталог `Bin/x64`. Перед первой сборкой на другой машине скопируй каталоги `TriangleApp`, `UBO` и `Tutorials` вместе с исходниками и общими файлами `.glsl`. Сохрани их перед ручной очисткой `Bin`. Готовые `.spv` можно сгенерировать заново.
+Git игнорирует `Bin` и `Build`. При очистке `Bin` сохрани внешние ресурсы сцен, включая модели и текстуры. Все шейдеры можно заново собрать из исходников в Git.
 
 ## GPU Resource Lifetime Analysis
 
@@ -4086,7 +4086,7 @@ $env:EUGENIX_BISTRO_SHADING = "deferred"
 
 ## Горячая перезагрузка шейдеров
 
-Открой семпл, отредактируй его GLSL и нажми **Ctrl+F5**. Например, в тесте `3` замени `vec4(fragColor, 1.0)` на `vec4(fragColor.bgr, 1.0)` в `Bin/x64/Shaders/Vulkan/TriangleApp/main.frag`. У треугольника поменяются местами красный и синий каналы. Верни исходное выражение и снова нажми **Ctrl+F5**.
+Открой семпл, отредактируй его GLSL и нажми **Ctrl+F5**. Например, в тесте `3` замени `vec4(fragColor, 1.0)` на `vec4(fragColor.bgr, 1.0)` в `Sources/VulkanSandbox/Shaders/TriangleApp/main.frag`. У треугольника поменяются местами красный и синий каналы. Верни исходное выражение и снова нажми **Ctrl+F5**.
 
 | Клавиши | Действие |
 | --- | --- |
@@ -4102,9 +4102,9 @@ $env:EUGENIX_BISTRO_SHADING = "deferred"
 
 | Семпл | Исходники относительно корня проекта |
 | --- | --- |
-| 2–5 | `Bin/x64/Shaders/Vulkan/TriangleApp` и `Bin/x64/Shaders/Vulkan/UBO`. Сохраняется целевая версия Vulkan 1.0. |
-| LearnOpenGL, OGLDev и общие проходы | `Bin/x64/Shaders/Vulkan/Tutorials`. Для инстансинга также используются `Sources/VulkanSandbox/Shaders/SceneInstances.vert` и исходные фрагментные шейдеры PBR или Deferred Shading. |
-| Original и ShaderEnv | `Bin/x64/Shaders` и `Bin/x64/ShaderEnv`, включая существующие варианты из `shaders.json`. Изменение состава программ требует перезапуска после сборки. |
+| 2–5 | `Sources/VulkanSandbox/Shaders/TriangleApp` и `Sources/VulkanSandbox/Shaders/UBO`. Сохраняется целевая версия Vulkan 1.0. |
+| LearnOpenGL, OGLDev и общие проходы | `Sources/VulkanSandbox/Shaders/Tutorials`. Для инстансинга также используются `Sources/VulkanSandbox/Shaders/SceneInstances.vert` и исходные фрагментные шейдеры PBR или Deferred Shading. |
+| Original и ShaderEnv | `Sources/VulkanSandbox/Shaders/Original`, включая варианты из `ShaderEnv/shaders.json`. Изменение состава программ требует перезапуска после сборки. |
 | DebugDraw и Cooperative Vector | `Sources/VulkanSandbox/Shaders/DebugDraw.vert`, `DebugDraw.frag` и `VectorProduct.comp`. |
 | Bistro | `Sources/VulkanSandbox/Shaders/GfxBenchmark`. Подробнее в [описании Bistro](../GfxBenchmark/README.md). |
 
@@ -4116,7 +4116,7 @@ $env:EUGENIX_VK_HOT_RELOAD = "on"
 Remove-Item Env:EUGENIX_VK_HOT_RELOAD
 ```
 
-Переменная `EUGENIX_VK_SHADER_DIR` позволяет указать абсолютный путь к рабочей копии каталога `Shaders/Vulkan` с подкаталогами `TriangleApp`, `UBO` и `Tutorials`. Для Bistro по-прежнему действуют `EUGENIX_BISTRO_SHADER_DIR` и `EUGENIX_BISTRO_HOT_RELOAD`. Общие стадии Bistro, например `Tutorials/screen.vert`, берутся из каталога Vulkan наравне с другими семплами. Настройка наблюдения Bistro имеет приоритет над общей.
+Переменная `EUGENIX_VK_SHADER_DIR` позволяет указать абсолютный путь к рабочей копии каталога `Sources/VulkanSandbox/Shaders` с подкаталогами `TriangleApp`, `UBO` и `Tutorials`. Для Bistro по-прежнему действуют `EUGENIX_BISTRO_SHADER_DIR` и `EUGENIX_BISTRO_HOT_RELOAD`. Общие стадии Bistro, например `Tutorials/screen.vert`, берутся из каталога Vulkan наравне с другими семплами. Настройка наблюдения Bistro имеет приоритет над общей.
 
 ### Как применяется изменение
 
@@ -4135,7 +4135,7 @@ ctest --test-dir Build/Vulkan -C Release --output-on-failure -R "^(SampleShaderR
 
 ## Запуск из Visual Studio
 
-Открой `Build/VS2022/Eugenix.sln`, выбери **VulkanSandbox** в качестве запускаемого проекта и конфигурацию **Debug x64**. В Solution Explorer уроки LearnOpenGL и OGLDev находятся в отдельных заголовках в `Tests`. Несколько простых примеров используют общие реализации из `Tests/Original`. Вспомогательные классы лежат в `Tests → Tutorials`, шейдеры в `Assets → Shaders → Tutorials`. F5 открывает меню. Для прямого запуска можно задать аргументы отладчика, например `--sample 31`.
+Открой `Build/VS2022/Eugenix.sln`, выбери **VulkanSandbox** в качестве запускаемого проекта и конфигурацию **Debug x64**. В Solution Explorer уроки LearnOpenGL и OGLDev находятся в отдельных заголовках в `Tests`. Несколько простых примеров используют общие реализации из `Tests/Original`. Вспомогательные классы лежат в `Tests → Tutorials`, исходники шейдеров в `Sources/VulkanSandbox/Shaders`. F5 открывает меню. Для прямого запуска можно задать аргументы отладчика, например `--sample 31`.
 
 Из Developer PowerShell for VS 2022 в корне репозитория можно собрать тот же проект и запустить симуляцию ткани.
 
@@ -4147,22 +4147,22 @@ msbuild Build/VS2022/Eugenix.sln /t:VulkanSandbox /p:Configuration=Debug /p:Plat
 
 Проект использует общие зависимости из `Deps/native`. Если локального решения нет, можно открыть `Build/VS2022/VulkanSandbox.vcxproj` напрямую или использовать отдельную сборку CMake.
 
-В проекте Visual Studio каждый шейдер из таблицы имеет тип `CustomBuild`. MSBuild передаёт `glslc` параметр `--target-env=vulkan1.0` или `--target-env=vulkan1.3` согласно таблице. В `Outputs` указан путь `%(FullPath).spv`, поэтому результат компиляции находится рядом с исходником, например `main_ubo.vert.spv`. В `AdditionalInputs` только для уроков перечислены `common.glsl`, `surface.glsl` и `lessons.glsl`. Их изменение пересобирает уроки, тесты 2–5 от них не зависят. При добавлении нового шейдера урока включи его в проект как `CustomBuild` и помести в фильтр `Assets → Shaders → Tutorials`.
+В локальном проекте Visual Studio [VulkanSandbox.props](../../VulkanSandbox.props) подключает стадии уроков как `CustomBuild` по маске. Результаты попадают в `Bin/x64/Shaders/Vulkan/Tutorials`, включая подкаталоги `TriangleApp` и `UBO`. При изменении `common.glsl`, `surface.glsl` или `lessons.glsl` MSBuild пересобирает уроки. Тесты 2–5 от этих заголовков не зависят.
 
 ## Отдельная сборка CMake
 
 Команды выполняются из корня репозитория в PowerShell. Нужны Visual Studio 2022 с поддержкой C++23, CMake 3.24 или новее и Vulkan SDK с `glslc` и слоями валидации. При первой настройке CMake скачает GLFW 3.4 и, если Assimp не найден, Assimp 5.4.3.
 
-Цель `LegacyShaders` записывает шесть модулей тестов 2–5 в `<assetRoot>/Shaders/Vulkan/TriangleApp` и `<assetRoot>/Shaders/Vulkan/UBO`. При стандартном значении `assetRoot` пути совпадают с путями Visual Studio. Для сборки только этих шейдеров после настройки CMake выполни `cmake --build Build/Vulkan --config Debug --target LegacyShaders`.
+Цель `LegacyShaders` записывает шесть модулей тестов 2–5 в `Build/Vulkan/spv/TriangleApp` и `Build/Vulkan/spv/UBO`. Для сборки только этих шейдеров после настройки CMake выполни `cmake --build Build/Vulkan --config Debug --target LegacyShaders`.
 
-Цель `TutorialShaders` автоматически подбирает файлы `.vert`, `.frag`, `.geom`, `.tesc`, `.tese` и `.comp`. Для каждого файла задана команда `glslc` с зависимостями от общих `.glsl`. При сборке командами ниже результат попадает в `Build/Vulkan/spv`.
+Цель `TutorialShaders` автоматически подбирает файлы `.vert`, `.frag`, `.geom`, `.tesc`, `.tese` и `.comp`. Для каждой стадии `glslc` записывает зависимости от включённых файлов в `.d`. При сборке командами ниже результат попадает в `Build/Vulkan/spv`.
 
 ```powershell
 cmake -S Sources/VulkanSandbox -B Build/Vulkan -G "Visual Studio 17 2022" -A x64
 cmake --build Build/Vulkan --config Debug --target VulkanSandbox DebugDrawChecks GeometryChecks --parallel 5
 ```
 
-По умолчанию каталог ресурсов — `Bin/x64`. Если ресурсы хранятся в другом месте, добавь к первой команде аргумент вида `-DassetRoot="D:/Path/To/Eugenix2025/Bin/x64"` и укажи каталог с уже имеющимися ресурсами. После изменения пути пересобери проект.
+При первой настройке CMake выбирает `Bin/x64`, если он существует. При отсутствии этого каталога создаётся пустой `Build/Vulkan/assets`. Если ресурсы хранятся в другом месте, добавь к первой команде аргумент вида `-DassetRoot="D:/Path/To/Eugenix2025/Bin/x64"` и укажи каталог с уже имеющимися ресурсами. После изменения пути пересобери проект.
 
 - Тесты 13–19 используют исходные `Models/nanosuit` и `Textures/container2.png`, `container2_specular.png`, `metal.png`. Для прозрачных окон в тесте 14 также нужна `Textures/blending_transparent_window.png`.
 - Для неба в тестах 13 и 18 нужны шесть квадратных JPG одного размера из `Textures/Skybox` с именами `right`, `left`, `top`, `bottom`, `front`, `back`. Если загрузка не удалась, сообщение об ошибке укажет на конкретную грань.

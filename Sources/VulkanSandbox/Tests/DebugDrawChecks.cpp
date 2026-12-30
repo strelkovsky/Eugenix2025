@@ -1,4 +1,3 @@
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "Render/Debug/DebugDraw.h"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>

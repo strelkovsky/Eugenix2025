@@ -85,10 +85,10 @@ def exercise(exe, folder, source, sample, action, *, ui=False):
           ("[Error]", "VUID-", "SYNC-HAZARD", "ERROR VALIDATION")), text[-3500:])
 
 
-def run(exe, assets, root):
+def run(exe, shaders, root):
     source = root / "Vulkan shaders"
     for name in ("TriangleApp", "UBO", "Tutorials"):
-        shutil.copytree(assets / "Shaders/Vulkan" / name, source / name, ignore=shutil.ignore_patterns("*.spv"))
+        shutil.copytree(shaders / name, source / name, ignore=shutil.ignore_patterns("*.spv"))
     tutorials = source / "Tutorials"
 
     def triangle(wait, press, screenshot):

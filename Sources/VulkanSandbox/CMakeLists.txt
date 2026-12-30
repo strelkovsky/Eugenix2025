@@ -52,21 +52,36 @@ add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp Render/Captu
     ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)
-target_compile_features(VulkanSandbox PRIVATE cxx_std_23)
-target_link_libraries(VulkanSandbox PRIVATE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
-target_include_directories(VulkanSandbox PRIVATE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
-set(assetRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64" CACHE PATH "Existing sandbox runtime assets")
-target_compile_definitions(VulkanSandbox PRIVATE
+# The runner and standalone header checks must see the same math and asset configuration.
+add_library(SandboxBuildConfig INTERFACE)
+target_compile_features(SandboxBuildConfig INTERFACE cxx_std_23)
+target_link_libraries(SandboxBuildConfig INTERFACE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
+target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
+target_link_libraries(VulkanSandbox PRIVATE SandboxBuildConfig)
+set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
+if(NOT DEFINED assetRoot AND NOT IS_DIRECTORY "${defaultAssets}")
+    # Basic samples also run in a fresh checkout without a local asset pack.
+    set(defaultAssets "${CMAKE_CURRENT_BINARY_DIR}/assets")
+    file(MAKE_DIRECTORY "${defaultAssets}")
+endif()
+set(assetRoot "${defaultAssets}" CACHE PATH "Runtime assets (models, textures and scenes)")
+set(shaderRoot "${CMAKE_CURRENT_SOURCE_DIR}/Shaders")
+set(shaderDir "${shaderRoot}/Tutorials")
+set(shaderOutput "${CMAKE_CURRENT_BINARY_DIR}/spv")
+target_include_directories(SandboxBuildConfig INTERFACE "${shaderDir}")
+target_compile_definitions(SandboxBuildConfig INTERFACE
     TUTORIAL_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/../OpenGLSandbox/Assets"
     SANDBOX_ASSETS="${assetRoot}" TUTORIAL_FONT="${imgui}/misc/fonts/Roboto-Medium.ttf"
-    TUTORIAL_SPV="${CMAKE_CURRENT_BINARY_DIR}/spv")
+    SANDBOX_SHADER_SOURCE="${shaderRoot}" TUTORIAL_SPV="${shaderOutput}"
+    GLM_FORCE_DEPTH_ZERO_TO_ONE)
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT VulkanSandbox)
 if(IS_DIRECTORY "${assetRoot}")
     set_property(TARGET VulkanSandbox PROPERTY VS_DEBUGGER_WORKING_DIRECTORY "${assetRoot}")
 endif()
 if(MSVC)
     target_link_options(VulkanSandbox PRIVATE /DELAYLOAD:mfplat.dll /DELAYLOAD:mfreadwrite.dll)
-    target_compile_options(VulkanSandbox PRIVATE /bigobj /MP /wd4819)
+    target_compile_options(SandboxBuildConfig INTERFACE /bigobj /wd4819)
+    target_compile_options(VulkanSandbox PRIVATE /MP)
 endif()
 # Each source has its own output so editing one shader only rebuilds that stage.
 function(add_shader_target target sourceDir outputDir api sources)
@@ -78,8 +93,9 @@ function(add_shader_target target sourceDir outputDir api sources)
         get_filename_component(directory "${output}" DIRECTORY)
         add_custom_command(OUTPUT "${output}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${directory}"
-            COMMAND Vulkan::glslc --target-env=${api} "${source}" -o "${output}"
-            DEPENDS "${source}" ${ARGN} VERBATIM)
+            COMMAND Vulkan::glslc --target-env=${api} -MD -MF "${output}.d" "${source}" -o "${output}"
+            DEPENDS "${source}" Vulkan::glslc
+            DEPFILE "${output}.d" VERBATIM)
         list(APPEND outputs "${output}")
         list(APPEND inputs "${source}")
     endforeach()
@@ -87,34 +103,26 @@ function(add_shader_target target sourceDir outputDir api sources)
     add_dependencies(VulkanSandbox ${target})
 endfunction()
 
-set(shaderRoot "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64/Shaders/Vulkan")
-
-# The original samples open SPIR-V relative to the runtime asset directory.
 # TriangleApp is shared by the Vulkan 1.0 and dynamic rendering samples.
 set(legacyShaders
     TriangleApp/main.vert TriangleApp/main.frag
     UBO/main_ubo.vert UBO/main_ubo.frag
     UBO/main_ubo_textured.vert UBO/main_ubo_textured.frag)
-add_shader_target(LegacyShaders "${shaderRoot}" "${assetRoot}/Shaders/Vulkan" vulkan1.0 "${legacyShaders}")
+add_shader_target(LegacyShaders "${shaderRoot}" "${shaderOutput}" vulkan1.0 "${legacyShaders}")
 
-set(shaderDir "${shaderRoot}/Tutorials")
-if(NOT EXISTS "${shaderDir}/lessons.glsl")
-    message(FATAL_ERROR "Copy the local Vulkan tutorial shader sources to ${shaderDir} before configuring.")
-endif()
-target_include_directories(VulkanSandbox PRIVATE "${shaderDir}")
 file(GLOB shaders RELATIVE "${shaderDir}" CONFIGURE_DEPENDS
     "${shaderDir}/*.vert" "${shaderDir}/*.frag" "${shaderDir}/*.geom"
     "${shaderDir}/*.tesc" "${shaderDir}/*.tese" "${shaderDir}/*.comp")
 file(GLOB includes CONFIGURE_DEPENDS "${shaderDir}/*.glsl")
-add_shader_target(TutorialShaders "${shaderDir}" "${CMAKE_CURRENT_BINARY_DIR}/spv" vulkan1.3 "${shaders}" ${includes})
+add_shader_target(TutorialShaders "${shaderDir}" "${shaderOutput}" vulkan1.3 "${shaders}" ${includes})
 
-add_shader_target(DebugDrawShaders "${CMAKE_CURRENT_SOURCE_DIR}/Shaders" "${CMAKE_CURRENT_BINARY_DIR}/spv"
+add_shader_target(DebugDrawShaders "${shaderRoot}" "${shaderOutput}"
     vulkan1.3 "DebugDraw.vert;DebugDraw.frag")
 
 # ShaderEnv reads its JSON manifest at build time. The script skips unchanged stages.
 add_custom_target(OriginalShaders
-    COMMAND "${CMAKE_COMMAND}" "-DASSETS=${assetRoot}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}"
-        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/OriginalShaders" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/spv"
+    COMMAND "${CMAKE_COMMAND}" "-DGLSLC=${Vulkan_GLSLC_EXECUTABLE}"
+        "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/OriginalShaders" "-DOUTPUT=${shaderOutput}"
         -P "${CMAKE_CURRENT_SOURCE_DIR}/Tests/Original/CompileShaders.cmake"
     SOURCES Tests/Original/CompileShaders.cmake VERBATIM)
 add_dependencies(VulkanSandbox OriginalShaders)
@@ -122,6 +130,17 @@ add_dependencies(VulkanSandbox OriginalShaders)
 # Use the same numerical IDs for the CLI, shaders and GPU smoke tests.
 include(CTest)
 if(BUILD_TESTING)
+    # Compile each boundary as the first include, without relying on Tests/main.cpp.
+    add_library(SandboxHeaderChecks OBJECT EXCLUDE_FROM_ALL)
+    target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
+    foreach(header IN ITEMS App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
+                            Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
+        get_filename_component(stem "${header}" NAME_WE)
+        set(probe "${CMAKE_CURRENT_BINARY_DIR}/HeaderChecks/${stem}.cpp")
+        file(GENERATE OUTPUT "${probe}" CONTENT "#include \"${header}\"\n")
+        target_sources(SandboxHeaderChecks PRIVATE "${probe}")
+    endforeach()
+
     target_sources(VulkanSandbox PRIVATE Tests/RenderStatsChecks.cpp)
     foreach(mode IN ITEMS auto compute portable)
         add_test(NAME VectorProduct_${mode} COMMAND VulkanSandbox 82 --frames 146)
@@ -349,6 +368,7 @@ if(BUILD_TESTING)
 
     add_executable(DebugDrawChecks Tests/DebugDrawChecks.cpp)
     target_compile_features(DebugDrawChecks PRIVATE cxx_std_23)
+    target_compile_definitions(DebugDrawChecks PRIVATE GLM_FORCE_DEPTH_ZERO_TO_ONE)
     target_include_directories(DebugDrawChecks PRIVATE . .. ${deps}/glm)
     add_test(NAME DebugDrawGeometry COMMAND DebugDrawChecks)
 
@@ -1271,7 +1291,7 @@ if(BUILD_TESTING)
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
             add_test(NAME PipelineInspector COMMAND Python3::Interpreter
-                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PipelineInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${assetRoot}")
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/PipelineInspectorChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${shaderRoot}")
             set_tests_properties(PipelineInspector PROPERTIES TIMEOUT 150 RUN_SERIAL TRUE
                 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
@@ -1727,7 +1747,7 @@ if(BUILD_TESTING)
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")
 
             add_test(NAME SampleShaderReload COMMAND Python3::Interpreter
-                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${assetRoot}")
+                "${CMAKE_CURRENT_SOURCE_DIR}/Tests/ShaderReloadChecks.py" "$<TARGET_FILE:VulkanSandbox>" "${shaderRoot}")
             set_tests_properties(SampleShaderReload PROPERTIES TIMEOUT 180 RUN_SERIAL TRUE
                 SKIP_RETURN_CODE 77 ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
                 FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-")

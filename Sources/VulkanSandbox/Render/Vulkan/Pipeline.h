@@ -9,7 +9,7 @@
 
 #include "Vulkan.h"
 
-namespace
+namespace Eugenix::Vulkan
 {
 	inline VkPipelineShaderStageCreateInfo ShaderStageInfo(VkShaderModule module, VkShaderStageFlagBits stage, const char* entryPoint = "main")
 	{
@@ -21,10 +21,7 @@ namespace
 
 		return shaderStageInfo;
 	}
-}
 
-namespace Eugenix::Vulkan
-{
 	struct ShaderStageDesc
 	{
 		const ShaderModule& module;

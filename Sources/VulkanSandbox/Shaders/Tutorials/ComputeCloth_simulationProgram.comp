@@ -1,0 +1,71 @@
+#version 460
+layout(std140,binding=0) uniform Parameters
+{
+    layout(offset=0) int gridSize;
+    layout(offset=16) float restLength;
+    layout(offset=32) float deltaTime;
+    layout(offset=48) float stiffness;
+    layout(offset=64) float damping;
+    layout(offset=80) float wind;
+};
+
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(std430, binding = 1) readonly buffer PositionInput { vec4 positionsIn[]; };
+layout(std430, binding = 2) writeonly buffer PositionOutput { vec4 positionsOut[]; };
+layout(std430, binding = 3) readonly buffer VelocityInput { vec4 velocitiesIn[]; };
+layout(std430, binding = 4) writeonly buffer VelocityOutput { vec4 velocitiesOut[]; };
+
+void addSpring(inout vec3 force, ivec2 neighbor, vec3 position, float rest)
+{
+    if (neighbor.x < 0 || neighbor.y < 0 || neighbor.x >= gridSize || neighbor.y >= gridSize)
+    {
+        return;
+    }
+    vec3 delta = positionsIn[neighbor.y * gridSize + neighbor.x].xyz - position;
+    float lengthDelta = length(delta);
+    if (lengthDelta > 0.00001)
+    {
+        force += stiffness * (lengthDelta - rest) * delta / lengthDelta;
+    }
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    if (cell.x >= gridSize || cell.y >= gridSize)
+    {
+        return;
+    }
+    int index = cell.y * gridSize + cell.x;
+    vec3 position = positionsIn[index].xyz;
+    vec3 velocity = velocitiesIn[index].xyz;
+
+    // Five fixed points along the top edge, including both corners.
+    if (cell.y == 0 && (cell.x == 0 || cell.x == gridSize / 4 ||
+                        cell.x == gridSize / 2 || cell.x == 3 * gridSize / 4 ||
+                        cell.x == gridSize - 1))
+    {
+        positionsOut[index] = vec4(position, 1.0);
+        velocitiesOut[index] = vec4(0.0);
+        return;
+    }
+
+    const float mass = 0.1;
+    vec3 force = vec3(0.0, -9.81 * mass, wind) - damping * velocity;
+    addSpring(force, cell + ivec2(-1, 0), position, restLength);
+    addSpring(force, cell + ivec2( 1, 0), position, restLength);
+    addSpring(force, cell + ivec2(0, -1), position, restLength);
+    addSpring(force, cell + ivec2(0,  1), position, restLength);
+    float diagonal = restLength * 1.41421356237;
+    addSpring(force, cell + ivec2(-1, -1), position, diagonal);
+    addSpring(force, cell + ivec2( 1, -1), position, diagonal);
+    addSpring(force, cell + ivec2(-1,  1), position, diagonal);
+    addSpring(force, cell + ivec2( 1,  1), position, diagonal);
+
+    velocity += force / mass * deltaTime;
+    position += velocity * deltaTime;
+    positionsOut[index] = vec4(position, 1.0);
+    velocitiesOut[index] = vec4(velocity, 0.0);
+}

@@ -681,7 +681,7 @@ namespace Eugenix::Vulkan
                 EX_TRY(resolveFrame());
                 _frameIndex = (_frameIndex + 1) % frameCount();
             }
-            return _benchmark->save(properties, _swapchain.Extent(), _swapchain.PresentMode(),
+            return _benchmark->save(_deviceProperties, _swapchain.Extent(), _swapchain.PresentMode(),
                                     frameCount(), enableValidationLayers);
         }
 

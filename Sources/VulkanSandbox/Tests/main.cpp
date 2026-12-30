@@ -1,4 +1,3 @@
-#define GLM_FORCE_DEPTH_ZERO_TO_ONE
 #include "Original/Isometric.h"
 #include "Original/Loaders.h"
 #include "Original/Match2.h"

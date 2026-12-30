@@ -69,7 +69,7 @@ SCRIPT = Path(__file__).resolve().parent / "Original" / "CompileShaders.cmake"
 LOCAL = SCRIPT.parents[2] / "Shaders"
 
 
-def build_samples(source, assets, target):
+def build_samples(source, target):
     stages = (target / "stages.txt").read_text(encoding="utf-8").splitlines()
     generated = []
     for name in stages:
@@ -94,14 +94,14 @@ def build_samples(source, assets, target):
 
     if generated:
         # Keep ShaderEnv, instancing and compute variants identical to the regular build.
-        invoke(tool("cmake"), f"-DSAMPLE_RELOAD={';'.join(generated)}", f"-DASSETS={assets.as_posix()}",
+        invoke(tool("cmake"), f"-DSAMPLE_RELOAD={';'.join(generated)}",
                f"-Dtutorials={source.as_posix()}/Tutorials", f"-DGLSLC={Path(tool('glslc')).as_posix()}",
                f"-DWORK={target.as_posix()}/expanded", f"-DOUTPUT={target.as_posix()}", "-P", SCRIPT)
     return stages
 
 
-def build(source, previous, target, assets, binaries, bistro):
-    stages = build_samples(source, assets, target)
+def build(source, previous, target, binaries, bistro):
+    stages = build_samples(source, target)
     if bistro:
         stages.extend(build_bistro(bistro, previous, target))
     # Keep the original contract across generations. Optimization can remove a
@@ -114,7 +114,7 @@ def build(source, previous, target, assets, binaries, bistro):
         old = previous / file
         if not old.is_file():
             # A pipeline may first appear after the previous snapshot was published.
-            old = (assets / "Shaders/Vulkan" if "/" in name else binaries) / file
+            old = binaries / file
         new = target / file
         if new.read_bytes() == old.read_bytes():
             continue
@@ -138,9 +138,9 @@ def build(source, previous, target, assets, binaries, bistro):
 
 
 if __name__ == "__main__":
-    source, previous, target, assets, binaries = map(Path, sys.argv[1:6])
+    source, previous, target, binaries = map(Path, sys.argv[1:5])
     try:
-        build(source, previous, target, assets, binaries, Path(sys.argv[6]) if len(sys.argv) > 6 else None)
+        build(source, previous, target, binaries, Path(sys.argv[5]) if len(sys.argv) > 5 else None)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
         (target / "error.txt").write_text(str(error), encoding="utf-8")
         sys.exit(1)

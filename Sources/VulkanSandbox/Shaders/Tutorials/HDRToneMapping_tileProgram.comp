@@ -1,0 +1,35 @@
+#version 460
+
+
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(binding=5) uniform sampler2D hdrImage;
+layout(std430, binding = 1) writeonly buffer TileSums { float sums[]; };
+shared float values[256];
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 size = textureSize(hdrImage, 0);
+    uint localIndex = gl_LocalInvocationIndex;
+    float value = 0.0;
+    if (all(lessThan(pixel, size)))
+    {
+        vec3 hdr = max(texelFetch(hdrImage, pixel, 0).rgb, vec3(0.0));
+        float luminance = dot(hdr, vec3(0.2126, 0.7152, 0.0722));
+        value = log(max(luminance, 0.0001));
+    }
+    values[localIndex] = value;
+    barrier();
+    for (uint stride = 128u; stride > 0u; stride >>= 1u)
+    {
+        if (localIndex < stride)
+        {
+            values[localIndex] += values[localIndex + stride];
+        }
+        barrier();
+    }
+    if (localIndex == 0u)
+    {
+        sums[gl_WorkGroupID.y * gl_NumWorkGroups.x + gl_WorkGroupID.x] = values[0];
+    }
+}

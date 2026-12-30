@@ -1,0 +1,93 @@
+#version 460
+layout(std140,binding=0) uniform Parameters
+{
+    layout(offset=0) mat4 model;
+    layout(offset=64) mat4 viewProjection;
+    layout(offset=128) vec3 cameraPosition;
+    layout(offset=144) vec3 lightPosition;
+    layout(offset=160) float normalStrength;
+    layout(offset=176) float heightScale;
+    layout(offset=192) int parallaxMode;
+    layout(offset=208) int layerCount;
+    layout(offset=224) float screenWidth;
+    layout(offset=240) int viewMode;
+    layout(offset=256) int showPattern;
+};
+
+
+layout(location=0) in vec3 worldPosition;
+
+layout(location=1) in vec2 uv;
+
+layout(location=2) in vec3 worldNormal;
+
+layout(location=3) in vec3 worldTangent;
+
+layout(location=4) in float tangentSign;
+layout(binding=5) uniform sampler2D normalMap;
+
+layout(location=0) out vec4 color;
+
+vec2 parallaxUV(vec2 coord, vec3 viewDirection, vec2 dx, vec2 dy)
+{
+    if (parallaxMode == 0 || viewDirection.z <= 0.001 ||
+        (viewMode == 0 && gl_FragCoord.x < screenWidth * 0.5)) return coord;
+    float z = max(viewDirection.z, 0.08);
+    vec2 offset = viewDirection.xy / z * heightScale;
+    if (parallaxMode == 1)
+    {
+        return coord - offset * textureGrad(normalMap, coord, dx, dy).a;
+    }
+    float layerDepth = 1.0 / float(layerCount);
+    vec2 delta = offset * layerDepth;
+    float depth = 0.0;
+    vec2 current = coord;
+    float mapDepth = textureGrad(normalMap, current, dx, dy).a;
+    for (int i = 0; i < 64 && i < layerCount && depth < mapDepth; ++i)
+    {
+        current -= delta;
+        depth += layerDepth;
+        mapDepth = textureGrad(normalMap, current, dx, dy).a;
+    }
+    if (parallaxMode == 2) return current;
+    vec2 previous = current + delta;
+    float after = mapDepth - depth;
+    float before = textureGrad(normalMap, previous, dx, dy).a - depth + layerDepth;
+    float weight = clamp(after / min(after - before, -0.00001), 0.0, 1.0);
+    return mix(current, previous, weight);
+}
+
+void main()
+{
+    vec3 n = normalize(worldNormal);
+    vec3 t = normalize(worldTangent - n * dot(worldTangent, n));
+    vec3 b = tangentSign * normalize(cross(n, t));
+    vec3 viewWorld = normalize(cameraPosition - worldPosition);
+    vec3 viewTangent = transpose(mat3(t, b, n)) * viewWorld;
+    vec2 uvDx = dFdx(uv);
+    vec2 uvDy = dFdy(uv);
+    vec2 mappedUV = parallaxUV(uv, viewTangent, uvDx, uvDy);
+    if (any(lessThan(mappedUV, vec2(0.0))) || any(greaterThan(mappedUV, vec2(1.0)))) discard;
+    vec3 sampledNormal = textureGrad(normalMap, mappedUV, uvDx, uvDy).rgb * 2.0 - 1.0;
+    sampledNormal.xy *= normalStrength;
+    vec3 mappedNormal = normalize(mat3(t, b, n) * normalize(sampledNormal));
+    bool useMap = viewMode != 1;
+    vec3 shadingNormal = useMap ? mappedNormal : n;
+    vec3 l = normalize(lightPosition - worldPosition);
+    vec3 v = normalize(cameraPosition - worldPosition);
+    vec3 h = normalize(l + v);
+    float diffuse = max(dot(shadingNormal, l), 0.0);
+    float specular = diffuse > 0.0 ? pow(max(dot(shadingNormal, h), 0.0), 32.0) * 0.45 : 0.0;
+    vec3 albedo = vec3(0.52, 0.19, 0.075);
+    if (showPattern != 0)
+    {
+        vec2 cell = fract(mappedUV * vec2(4.0, 4.0));
+        float mortar = step(min(min(cell.x, 1.0-cell.x), min(cell.y, 1.0-cell.y)), 0.055);
+        albedo = mix(albedo, vec3(0.20, 0.18, 0.15), mortar);
+    }
+    vec3 result = albedo * (0.12 + 0.85 * diffuse) + vec3(specular);
+    if (viewMode == 3) result = sampledNormal * 0.5 + 0.5;
+    if (viewMode == 4) result = mappedNormal * 0.5 + 0.5;
+    if (viewMode == 0 && abs(gl_FragCoord.x - screenWidth * 0.5) < 1.0) result = vec3(1.0);
+    color = vec4(result, 1.0);
+}

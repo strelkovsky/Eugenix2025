@@ -1,0 +1,48 @@
+{
+	"missing": {
+		"shaders": {
+			"vert": "missing.vert",
+			"frag": "missing.frag"
+		}
+	},
+	"postfx": {
+		"defines": [
+		],
+		"shaders": {
+			"vert": "postfx.vert",
+			"frag": "postfx.frag"
+		}
+	},
+	"skybox": {
+		"defines": [
+			"USE_ENV_MAP"
+		],
+		"shaders": {
+			"vert": "skybox.vert",
+			"frag": "skybox.frag"
+		}
+	},
+	"normal": {
+		"shaders": {
+			"vert": "normal.vert",
+			"frag": "normal.frag"
+		}
+	},
+	"color": {
+		"defines": [
+		],
+		"shaders": {
+			"vert": "core.vert",
+			"frag": "core.frag"
+		}
+	},
+	"basic": {
+		"defines": [
+			"USE_DIFFUSE_MAP"
+		],
+		"shaders": {
+			"vert": "core.vert",
+			"frag": "core.frag"
+		}
+	}
+}

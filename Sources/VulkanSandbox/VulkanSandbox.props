@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Compatibility with the existing VS2022 project. CMake-generated projects do not import this file. -->
+  <PropertyGroup>
+    <SandboxShaders>$(MSBuildThisFileDirectory)Shaders</SandboxShaders>
+  </PropertyGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>GLM_FORCE_DEPTH_ZERO_TO_ONE;SANDBOX_SHADER_SOURCE="$(AssetPath)/Sources/VulkanSandbox/Shaders";%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(SandboxShaders)\Tutorials;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <CustomBuild>
+      <Command>"$(VULKAN_SDK)\Bin\glslc.exe" --target-env=vulkan1.3 "%(FullPath)" -o "$(ShaderDir)\%(Filename)%(Extension).spv"</Command>
+      <Outputs>$(ShaderDir)\%(Filename)%(Extension).spv</Outputs>
+      <AdditionalInputs>$(SandboxShaders)\Tutorials\common.glsl;$(SandboxShaders)\Tutorials\lessons.glsl;$(SandboxShaders)\Tutorials\surface.glsl;$(MSBuildThisFileFullPath)</AdditionalInputs>
+    </CustomBuild>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <!-- Remove old project items only. Bin stays untouched when changing branches. -->
+    <CustomBuild Remove="..\..\Bin\x64\Shaders\Vulkan\**\*" />
+    <None Remove="..\..\Bin\x64\Shaders\Vulkan\**\*" />
+    <None Include="$(SandboxShaders)\Tutorials\*.glsl;$(SandboxShaders)\Original\**\*" />
+    <CustomBuild Include="$(SandboxShaders)\Tutorials\*.vert;$(SandboxShaders)\Tutorials\*.frag;$(SandboxShaders)\Tutorials\*.geom;$(SandboxShaders)\Tutorials\*.tesc;$(SandboxShaders)\Tutorials\*.tese;$(SandboxShaders)\Tutorials\*.comp" />
+    <CustomBuild Include="$(SandboxShaders)\TriangleApp\*.vert;$(SandboxShaders)\TriangleApp\*.frag">
+      <Command>$(LegacyShaderCompiler) "%(FullPath)" -o "$(ShaderDir)\TriangleApp\%(Filename)%(Extension).spv"</Command>
+      <Outputs>$(ShaderDir)\TriangleApp\%(Filename)%(Extension).spv</Outputs>
+      <AdditionalInputs>$(MSBuildThisFileFullPath)</AdditionalInputs>
+    </CustomBuild>
+    <CustomBuild Include="$(SandboxShaders)\UBO\*.vert;$(SandboxShaders)\UBO\*.frag">
+      <Command>$(LegacyShaderCompiler) "%(FullPath)" -o "$(ShaderDir)\UBO\%(Filename)%(Extension).spv"</Command>
+      <Outputs>$(ShaderDir)\UBO\%(Filename)%(Extension).spv</Outputs>
+      <AdditionalInputs>$(MSBuildThisFileFullPath)</AdditionalInputs>
+    </CustomBuild>
+  </ItemGroup>
+  <Target Name="PrepareSandboxShaderOutputs" BeforeTargets="CustomBuild;ClCompile">
+    <MakeDir Directories="$(ShaderDir);$(ShaderDir)\UBO;$(ShaderDir)\TriangleApp" />
+  </Target>
+</Project>

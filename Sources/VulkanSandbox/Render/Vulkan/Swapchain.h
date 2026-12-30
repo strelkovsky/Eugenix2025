@@ -1,15 +1,16 @@
 #pragma once
 
 #include <algorithm>
+#include <vector>
 
 #include "App/Window.h"
 
 #include "Vulkan.h"
 #include "Resources.h"
 
-namespace
+namespace Eugenix::Vulkan
 {
-	Eugenix::Vulkan::Result<VkSurfaceFormatKHR> chooseFormat(VkPhysicalDevice device, VkSurfaceKHR surface)
+	inline Result<VkSurfaceFormatKHR> chooseFormat(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
 		uint32_t formatCount{};
 		if (vkGetPhysicalDeviceSurfaceFormatsKHR(device, surface, &formatCount, nullptr) != VK_SUCCESS || !formatCount)
@@ -28,7 +29,7 @@ namespace
 		return availableFormats[0];
 	}
 
-	Eugenix::Vulkan::Result<VkPresentModeKHR> choosePresentMode(VkPhysicalDevice device, VkSurfaceKHR surface)
+	inline Result<VkPresentModeKHR> choosePresentMode(VkPhysicalDevice device, VkSurfaceKHR surface)
 	{
 		uint32_t presentModeCount{};
 		if (vkGetPhysicalDeviceSurfacePresentModesKHR(device, surface, &presentModeCount, nullptr) != VK_SUCCESS || !presentModeCount)
@@ -46,10 +47,7 @@ namespace
 
 		return VK_PRESENT_MODE_FIFO_KHR;
 	}
-}
 
-namespace Eugenix::Vulkan
-{
 	// Swapchain: presents rendered images to the screen.
 	struct Swapchain
 	{

@@ -24,7 +24,7 @@ def sample(exe, number, expected, *args):
     print(number, rows, flush=True)
 
 
-def replacement(exe, assets, root):
+def replacement(exe, shaders, root):
     try:
         for name in ("python", "cmake", "glslc", "spirv-cross", "spirv-val"):
             tool(name)
@@ -33,7 +33,7 @@ def replacement(exe, assets, root):
         return
     source = root / "Vulkan shaders"
     folder = source / "TriangleApp"
-    shutil.copytree(assets / "Shaders/Vulkan/TriangleApp", folder, ignore=shutil.ignore_patterns("*.spv"))
+    shutil.copytree(shaders / "TriangleApp", folder, ignore=shutil.ignore_patterns("*.spv"))
 
     def change(wait, press, screenshot):
         press(ord("P"))  # Ctrl+P

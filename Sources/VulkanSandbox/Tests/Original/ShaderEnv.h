@@ -22,7 +22,7 @@ namespace Eugenix::Vulkan::Tutorial::Original
         {
             encodedOutput = true;
             clearColor(.2f, .3f, .3f, 1);
-            EX_ASSIGN(config, readConfig("ShaderEnv/shaders.json"));
+            EX_ASSIGN(config, readConfig(fs::path(TUTORIAL_SPV) / "ShaderEnv.json"));
             const auto data = rectangle(.5f, .5f);
             EX_TRY(square.init(upload(data.vertices), upload(data.indices)));
             for (const auto& [name, desc] : config.object_items())

@@ -1,9 +1,15 @@
 #pragma once
 
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <set>
+#include <string>
+#include <system_error>
+#include <utility>
+
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -122,7 +128,7 @@ namespace Eugenix::Vulkan
             const auto previous = active.empty() ? binaries : active;
             std::wstring command = L"python.exe -I -B";
             for (const auto& path : {scripts / "ReloadShaders.py", source / ".", previous, candidate,
-                                     fs::path(SANDBOX_ASSETS), binaries})
+                                     binaries})
                 command += L" \"" + path.wstring() + L"\"";
             if (bistro)
                 command += L" \"" + (bistroSource / ".").wstring() + L"\"";
@@ -165,11 +171,11 @@ namespace Eugenix::Vulkan
             if (!mode.empty() && mode != L"on" && mode != L"off")
                 return fail(ErrorKind::Initialization, "Shader hot reload must be on or off");
             watch = mode == L"on";
-            const auto root = fs::path(TUTORIAL_ASSETS).parent_path().parent_path() / "VulkanSandbox";
+            const auto root = fs::path(SANDBOX_SHADER_SOURCE).parent_path();
             scripts = root / "Tests";
             source = environmentVariable(L"EUGENIX_VK_SHADER_DIR");
             if (source.empty())
-                source = fs::path(SANDBOX_ASSETS) / "Shaders/Vulkan";
+                source = SANDBOX_SHADER_SOURCE;
             if (bistro)
             {
                 bistroSource = environmentVariable(L"EUGENIX_BISTRO_SHADER_DIR");
@@ -191,10 +197,10 @@ namespace Eugenix::Vulkan
             if (!(bistro && stage.starts_with("Bistro")) && stages.insert(stage).second)
             {
                 const auto local = scripts.parent_path() / "Shaders";
-                const auto assets = fs::path(SANDBOX_ASSETS);
+                const auto original = local / "Original";
                 const auto tutorials = source / "Tutorials";
                 if (stage.starts_with("env_"))
-                    folders.insert(assets / "ShaderEnv");
+                    folders.insert(original / "ShaderEnv");
                 else if (stage.starts_with("VectorProduct"))
                     inputs.insert(local / "VectorProduct.comp");
                 else if (stage.starts_with("ScenePBR") || stage.starts_with("SceneDeferred"))
@@ -211,7 +217,7 @@ namespace Eugenix::Vulkan
                     if (stage.starts_with("DebugDraw."))
                         folder = local;
                     if (stage.starts_with("simple_pos") || stage.starts_with("texture_shader_ubo"))
-                        folder = assets / "Shaders";
+                        folder = original;
                     const auto file = folder / stage;
                     inputs.insert(file);
                     folders.insert(file.parent_path());
@@ -221,8 +227,7 @@ namespace Eugenix::Vulkan
             std::error_code ec;
             if (!directory.empty() && fs::is_regular_file(directory / file, ec))
                 return directory / file;
-            const auto base = legacy ? fs::path(SANDBOX_ASSETS) / "Shaders/Vulkan" : fs::path(TUTORIAL_SPV);
-            return base / file;
+            return fs::path(TUTORIAL_SPV) / file;
         }
 
         void request()

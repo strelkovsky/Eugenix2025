@@ -1,10 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <filesystem>
 #include <optional>
 #include <set>
+#include <string_view>
+#include <utility>
 #include <vector>
-#include <chrono>
 
 #include "Render/Vulkan/Debug.h"
 #include "Render/Vulkan/PipelineCache.h"
@@ -22,32 +26,11 @@
 #include "SandboxCompileConfig.h"
 #include "Window.h"
 
-namespace
+namespace Eugenix::Vulkan
 {
-#if EUGENIX_DEBUG
-	const bool enableValidationLayers = true;
-#else
-	const bool enableValidationLayers = false;
-#endif // EUGENIX_DEBUG
-
-	// нужно ли это хранить?
-	std::vector<VkExtensionProperties> extensionProperties;
-
-	VkPhysicalDeviceProperties properties{};
-
-	bool extensionSupported( std::string_view name)
+	inline QueueFamilyIndices findQueueFamilies(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
 	{
-		for (const auto& ext : extensionProperties)
-		{
-			if (name == ext.extensionName)
-				return true;
-		}
-		return false;
-	}
-
-	Eugenix::Vulkan::QueueFamilyIndices findQueueFamilies(VkPhysicalDevice physicalDevice, VkSurfaceKHR surface)
-	{
-		Eugenix::Vulkan::QueueFamilyIndices indices;
+		QueueFamilyIndices indices;
 
 		uint32_t queueFamilyCount{ 0 };
 		vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, nullptr);
@@ -79,10 +62,6 @@ namespace
 		return indices;
 	}
 
-}
-
-namespace Eugenix::Vulkan
-{
 	struct VulkanVersion
 	{
 
@@ -161,12 +140,12 @@ namespace Eugenix::Vulkan
 			{
 				// Capture the original operation before a second failure during shutdown can mask it.
 				if (!status)
-					_fault.capture(status.error().result, status.error().message, sample, properties, _faultDirectory);
+					_fault.capture(status.error().result, status.error().message, sample, _deviceProperties, _faultDirectory);
 
 				const auto idle = vkDeviceWaitIdle(_device);
 				if (idle != VK_SUCCESS && !_fault.lost())
 				{
-					_fault.capture(idle, "vkDeviceWaitIdle (shutdown)", sample, properties, _faultDirectory);
+					_fault.capture(idle, "vkDeviceWaitIdle (shutdown)", sample, _deviceProperties, _faultDirectory);
 					if (status || idle == VK_ERROR_DEVICE_LOST)
 						status = checkResult(idle, "vkDeviceWaitIdle (shutdown)");
 				}
@@ -196,6 +175,11 @@ namespace Eugenix::Vulkan
 
 	//private:
 	protected:
+#if EUGENIX_DEBUG
+		static constexpr bool enableValidationLayers = true;
+#else
+		static constexpr bool enableValidationLayers = false;
+#endif
 		AppConfig _config{};
 		std::chrono::steady_clock::time_point _runStart{};
 
@@ -208,7 +192,7 @@ namespace Eugenix::Vulkan
 		VkSurfaceKHR _surface{ VK_NULL_HANDLE };
 
 		VkPhysicalDevice _physicalDevice{ VK_NULL_HANDLE };
-		//VkPhysicalDeviceProperties _properties{};
+		VkPhysicalDeviceProperties _deviceProperties{};
 		VkPhysicalDeviceMemoryProperties _deviceMemoryProperties;
 
 		QueueFamilyIndices _queueFamilyIndices{};
@@ -252,7 +236,7 @@ namespace Eugenix::Vulkan
 			if (!selectGpuDevice())
 				return fail(ErrorKind::Unsupported, "No suitable Vulkan device");
 
-			EX_TRY(_pipelineCache.init(_device, properties, _config.vulkan.pipelineFeedback, _allocator));
+			EX_TRY(_pipelineCache.init(_device, _deviceProperties, _config.vulkan.pipelineFeedback, _allocator));
 			return _swapchain.Create(_physicalDevice, _device, _surface, _window, _queueFamilyIndices,
 				_allocator, _config.vulkan.forcedImageUsage, _config.vulkan.forcedPresentMode);
 		}
@@ -350,8 +334,15 @@ namespace Eugenix::Vulkan
 
 			uint32_t extensionPropertyCount = 0;
 			vkEnumerateInstanceExtensionProperties(0, &extensionPropertyCount, 0);
-			extensionProperties.resize(extensionPropertyCount);
+			std::vector<VkExtensionProperties> extensionProperties(extensionPropertyCount);
 			vkEnumerateInstanceExtensionProperties(0, &extensionPropertyCount, extensionProperties.data());
+			const auto extensionSupported = [&](std::string_view name)
+			{
+				for (const auto& extension : extensionProperties)
+					if (name == extension.extensionName)
+						return true;
+				return false;
+			};
 
 #ifdef EUGENIX_VULKAN_INFO_OUTPUT
 			LogInfo("Instance layers:");
@@ -491,8 +482,8 @@ namespace Eugenix::Vulkan
 
 			for (auto device : devices)
 			{
-				vkGetPhysicalDeviceProperties(device, &properties);
-				if (properties.apiVersion < _config.vulkan.apiVersion)
+				vkGetPhysicalDeviceProperties(device, &_deviceProperties);
+				if (_deviceProperties.apiVersion < _config.vulkan.apiVersion)
 					continue;
 
 				auto families = findQueueFamilies(device, _surface);
@@ -572,8 +563,8 @@ namespace Eugenix::Vulkan
 
 				_config.vulkan = config;
 				vkGetPhysicalDeviceMemoryProperties(device, &_deviceMemoryProperties);
-				LogInfo("GPU: {} (Vulkan {}.{}.{})", properties.deviceName, VK_API_VERSION_MAJOR(properties.apiVersion),
-					VK_API_VERSION_MINOR(properties.apiVersion), VK_API_VERSION_PATCH(properties.apiVersion));
+				LogInfo("GPU: {} (Vulkan {}.{}.{})", _deviceProperties.deviceName, VK_API_VERSION_MAJOR(_deviceProperties.apiVersion),
+					VK_API_VERSION_MINOR(_deviceProperties.apiVersion), VK_API_VERSION_PATCH(_deviceProperties.apiVersion));
 				return true;
 			}
 
@@ -914,7 +905,7 @@ namespace Eugenix::Vulkan
 			}
 			if (result != VK_SUCCESS)
 			{
-				LogWarn("vkCreateDevice failed on {} with VkResult {}", properties.deviceName, int(result));
+				LogWarn("vkCreateDevice failed on {} with VkResult {}", _deviceProperties.deviceName, int(result));
 				return false;
 			}
 			_device = device;

@@ -197,7 +197,7 @@ namespace Eugenix::Vulkan
 				Render::Filter::Linear,
 				Render::Filter::Linear,
 				Render::AddressMode::Repeat,
-				properties.limits.maxSamplerAnisotropy,
+				_deviceProperties.limits.maxSamplerAnisotropy,
 				0.0f,
 				0.0f));
 			return {};

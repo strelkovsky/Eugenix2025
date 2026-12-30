@@ -1,6 +1,8 @@
-# Generate Vulkan variants from the original sandbox assets without changing the OpenGL files.
+# Generate Vulkan variants from the versioned shader sources.
 cmake_minimum_required(VERSION 3.24)
 file(MAKE_DIRECTORY "${WORK}" "${OUTPUT}")
+set(shaderRoot "${CMAKE_CURRENT_LIST_DIR}/../../Shaders")
+set(original "${shaderRoot}/Original")
 
 function(compile_stage name source)
     if(SAMPLE_RELOAD AND NOT name IN_LIST SAMPLE_RELOAD)
@@ -44,7 +46,7 @@ else()
                 if(SAMPLE_RELOAD AND NOT name IN_LIST SAMPLE_RELOAD)
                     continue()
                 endif()
-                file(READ "${ASSETS}/Shaders/${name}" source)
+                file(READ "${original}/${name}" source)
                 # RasterLesson reserves 14 for the camera, 5 for a diffuse map and 0 for per-draw parameters.
                 string(REPLACE "binding = 1," "binding = 14," source "${source}")
                 string(REPLACE "uniform sampler2D u_Texture" "layout(binding = 5) uniform sampler2D u_Texture" source "${source}")
@@ -64,8 +66,11 @@ else()
 
     if(NOT SAMPLE_RELOAD OR SAMPLE_RELOAD MATCHES "env_")
         # ShaderEnv combines a shared header, per-program definitions and the stage selected by shaders.json.
-        set(env "${ASSETS}/ShaderEnv")
+        set(env "${original}/ShaderEnv")
         file(READ "${env}/shaders.json" config)
+        if(NOT SAMPLE_RELOAD)
+            file(COPY_FILE "${env}/shaders.json" "${OUTPUT}/ShaderEnv.json" ONLY_IF_DIFFERENT)
+        endif()
         file(READ "${env}/extensions.glsl" extensions)
         file(READ "${env}/uniforms.glsl" uniforms)
         string(JSON count LENGTH "${config}")
@@ -94,13 +99,13 @@ else()
 
     if(NOT SAMPLE_RELOAD OR SAMPLE_RELOAD MATCHES "ScenePBR|SceneDeferred")
         # Instance variants share the original lighting code and the explicit offsets of the other uniforms.
-        file(READ "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/SceneInstances.vert" vertex)
+        file(READ "${shaderRoot}/SceneInstances.vert" vertex)
         compile_stage("ScenePBR.vert" "${vertex}")
         string(REPLACE "#version 460" "#version 460\n#define DEFERRED" vertex "${vertex}")
         compile_stage("SceneDeferred.vert" "${vertex}")
 
         if(NOT tutorials)
-            set(tutorials "${CMAKE_CURRENT_LIST_DIR}/../../../../Bin/x64/Shaders/Vulkan/Tutorials")
+            set(tutorials "${shaderRoot}/Tutorials")
         endif()
         foreach(name IN ITEMS DeferredShading_geometryProgram PBRLighting PBRIBL)
             if(name STREQUAL "DeferredShading_geometryProgram")
@@ -130,7 +135,7 @@ else()
 
     if(NOT SAMPLE_RELOAD OR SAMPLE_RELOAD MATCHES "VectorProduct")
         # Shared packed FP16 data, with portable FP32, ordinary FP16 and NV cooperative arithmetic.
-        file(READ "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/VectorProduct.comp" product)
+        file(READ "${shaderRoot}/VectorProduct.comp" product)
         compile_stage("VectorProduct.comp" "${product}")
         foreach(mode IN ITEMS HALF_MATH COOPERATIVE)
             string(REPLACE "#version 460" "#version 460\n#define ${mode}" variant "${product}")
@@ -141,7 +146,7 @@ else()
     if(SAMPLE_RELOAD)
         return()
     endif()
-    set(bistro "${CMAKE_CURRENT_LIST_DIR}/../../Shaders/GfxBenchmark")
+    set(bistro "${shaderRoot}/GfxBenchmark")
 endif()
 
 # Shared by the Visual Studio and CMake builds and the optional reload worker.

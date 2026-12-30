@@ -299,7 +299,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 ImGui::TextColored({.35f, .87f, .9f, 1}, "82    /    MATRIX  x  VECTOR");
                 ImGui::SameLine(420);
-                ImGui::TextDisabled("%s", properties.deviceName);
+                ImGui::TextDisabled("%s", _deviceProperties.deviceName);
                 ImGui::Spacing();
                 ImGui::Text("16 x 16 weights     /     65,536 vectors     /     packed FP16     /     64 threads per group");
                 ImGui::Separator();
