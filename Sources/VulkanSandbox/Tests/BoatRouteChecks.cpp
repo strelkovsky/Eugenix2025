@@ -651,7 +651,7 @@ int main()
     CHECK(voyage({.31f, 1.f}, {.31f, -1.f}, .013f) && sailing.junctions.size() == 1);
     const auto crossingGate = sailing.junctions.front();
     CHECK(!eastGate.compatible(crossingGate, .03f, .03f));
-    const auto coordinate = [&](float dt = .01f) { tickets.resolve(dt, true, true, true, {}, true); };
+    const auto coordinate = [&](float dt = .01f) { tickets.resolve(dt, true, true, true, {}, BoatReservations::Horizon::Fixed); };
     const BoatReservations::Contact through{true, {-.58f, .07f}, .03f, westGate, .3f, .2f, .1f, false, eastGate};
     const BoatReservations::Contact local{true, {.31f, .38f}, .03f, crossingGate, .3f, .2f, .1f};
     tickets.contacts = {through, local};
@@ -710,6 +710,75 @@ int main()
     tickets.resolve(.01f, true, true, true);
     CHECK(tickets.cancelled == 1 && tickets.slots.empty() && tickets.status(1).rank == 0);
     tickets.reset();
+    // Adaptive scheduling may leave the destination to a local crossing,
+    // but that decision never grants remote entry or displaces a live slot.
+    const auto adapt = [&](float dt = .01f)
+    {
+        tickets.resolve(dt, true, true, true, {}, BoatReservations::Horizon::Adaptive);
+    };
+    tickets.contacts = {through, local};
+    adapt();
+    CHECK(tickets.booked == 1 && tickets.status(1).holding() && tickets.localPasses == 0);
+    tickets.contacts[1].speed = .5f;
+    adapt();
+    CHECK(tickets.status(1).holding() && tickets.slots.size() == 1);
+    tickets.reset();
+
+    auto fast = local;
+    fast.position.y = .22f;
+    fast.speed = fast.cruise;
+    tickets.contacts = {through, fast};
+    adapt();
+    CHECK(tickets.localPasses == 1 && tickets.booked == 0);
+    CHECK(tickets.status(0).rank == 0 && tickets.status(1).rank == 0);
+    tickets.contacts[0].position.x = 0.f;
+    tickets.contacts[0].request = eastGate;
+    tickets.contacts[0].upcoming.reset();
+    adapt();
+    CHECK(tickets.status(0).waiting() && tickets.status(1).rank == 0);
+    tickets.reset();
+    tickets.contacts = {fast, through};
+    adapt();
+    CHECK(tickets.localPasses == 1 && tickets.status(1).rank == 0);
+    tickets.reset();
+
+    tickets.contacts = {through, {true, eastGate.center, .03f, {}}};
+    tickets.contacts[0].shortExit = true;
+    adapt();
+    CHECK(tickets.status(0).holding() && !tickets.localPasses);
+    tickets.contacts[1].visible = false;
+    adapt();
+    CHECK(tickets.localPasses == 1 && !tickets.booked && tickets.status(0).rank == 0);
+    tickets.reset();
+
+    // A long wait overrides a fresh reservation even at low speed.
+    tickets.contacts = {through, local, {true, eastGate.center, .03f, {}}};
+    tickets.contacts[0].visible = false;
+    adapt(2.f);
+    CHECK(tickets.longestWait == 2.f);
+    tickets.contacts[0].visible = true;
+    tickets.contacts[2].visible = false;
+    adapt();
+    CHECK(tickets.localPasses == 1 && !tickets.booked && tickets.status(1).rank == 0);
+    tickets.reset();
+    CHECK(!tickets.adaptive && !tickets.localPasses);
+
+    // A return waypoint near the crossing gets local service. Count a
+    // confirmed departure once, not when a ticket is merely cancelled.
+    tickets.contacts = {through, local};
+    tickets.contacts[1].nearTurn = true;
+    adapt(.25f);
+    CHECK(tickets.localPasses == 1 && tickets.status(0).localOnly && !tickets.booked);
+    tickets.contacts[1].visible = false;
+    adapt(.25f);
+    CHECK(tickets.status(0).localOnly && !tickets.passages);
+    tickets.contacts[0].position.x = 0.f;
+    tickets.contacts[0].request.reset();
+    adapt(.5f);
+    CHECK(!tickets.status(0).localOnly && tickets.passages == 1 && tickets.passagesPerMinute() == 60.);
+    tickets.reset();
+    CHECK(!tickets.passages && !tickets.longestWait && tickets.passagesPerMinute() == 0.);
+
     // Roll the single slot forward as a three-junction route advances.
     graph.links.push_back({{true, {1.35f, 0}, {1.85f, 0}, .26f, .02f}, {1.6f, 0}});
     graph.links.push_back({{true, {1.35f, 0}, {1.35f, 1.f}, .26f, .02f}, {1.35f, .5f}});

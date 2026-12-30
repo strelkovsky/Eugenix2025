@@ -2182,7 +2182,11 @@ namespace Eugenix::Vulkan::Tutorial
                                         {
                                             chartChanged |= ImGui::Checkbox("Green wave speed control", &_traffic.settings.greenWave);
                                             if (_traffic.settings.greenWave)
+                                            {
                                                 chartChanged |= ImGui::Checkbox("Lookahead reservations", &_traffic.settings.lookahead);
+                                                if (_traffic.settings.lookahead)
+                                                    chartChanged |= ImGui::Checkbox("Adaptive lookahead", &_traffic.settings.adaptive);
+                                            }
                                         }
                                         const auto& traffic = _traffic.junctions;
                                         if (traffic.predictive)
@@ -2200,6 +2204,8 @@ namespace Eugenix::Vulkan::Tutorial
                                                                     traffic.booked, traffic.promoted, traffic.deferrals);
                                                 ImGui::TextDisabled("Active %zu   Cancelled %u   Expired %u",
                                                                     traffic.slots.size(), traffic.cancelled, traffic.timedOut);
+                                                if (traffic.adaptive)
+                                                    ImGui::TextDisabled("Adaptive   Local passes %u", traffic.localPasses);
                                                 for (const auto& slot : traffic.slots)
                                                     ImGui::TextDisabled("Boat %02zu   Next (%.2f, %.2f)   %.1f s left",
                                                                         slot.id + 1, slot.target.center.x, slot.target.center.y, slot.remaining);
@@ -2209,6 +2215,8 @@ namespace Eugenix::Vulkan::Tutorial
                                                     ImGui::TextDisabled("Boat %02zu   Approach replans %u",
                                                                         agent.index + 1, agent.recoveries);
                                             const auto totals = traffic.totals();
+                                            ImGui::TextDisabled("Passages %u   %.1f/min   Longest wait %.2f s",
+                                                                traffic.passages, traffic.passagesPerMinute(), traffic.longestWait);
                                             ImGui::TextDisabled("Late grants %u   Rolling approaches %u", traffic.joined, traffic.approaches);
                                             ImGui::TextDisabled("Speed limited %.2f s   Stops %u   Slow %.2f s",
                                                                 totals.paced, totals.stops, totals.stopped);

@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{}, colregs{}, reservations{}, sharedPassage{}, predictive{}, greenWave{}, lookahead{};
+            bool enabled{}, colregs{}, reservations{}, sharedPassage{}, predictive{}, greenWave{}, lookahead{}, adaptive{};
             BoatChannel channel;
             BoatNetwork network;
             float speed = .28f;
@@ -87,7 +87,8 @@ namespace Eugenix::Vulkan::Tutorial
                 contact.visible = true;
                 contact.position = box.center;
                 contact.radius = length(box.half);
-                const auto apply = [&](BoatNavigation& nav, float cruise, const BoatAvoidance& steering)
+                const auto apply = [&](BoatNavigation& nav, float cruise, const BoatAvoidance& steering,
+                                       const BoatRoute* patrol = nullptr)
                 {
                     const auto& route = nav.sailing;
                     const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise);
@@ -96,6 +97,24 @@ namespace Eugenix::Vulkan::Tutorial
                         const size_t node = route.cleared + (gate ? 1 : 0);
                         if (node < route.junctions.size())
                             contact.upcoming = route.junctions[node];
+                        if (settings.adaptive && gate)
+                        {
+                            // Include the return waypoint of a patrol. A short turnaround
+                            // can bring the same hull back into the queue almost at once.
+                            const auto& last = route.junctions.back();
+                            const float clearance = last.radius + contact.radius + .5f * cruise;
+                            if (route.cleared + 2 == route.junctions.size())
+                                contact.shortExit = distance(nav.destination(), last.center) <= clearance;
+                            if (route.cleared + 1 == route.junctions.size())
+                            {
+                                contact.nearTurn = distance(nav.destination(), last.center) <= clearance;
+                                if (patrol && patrol->count > 1 && patrol->pending())
+                                {
+                                    const auto& back = patrol->points[(patrol->next + 1) % patrol->count];
+                                    contact.nearTurn |= distance(back, last.center) <= clearance;
+                                }
+                            }
+                        }
                     }
                     if (gate)
                     {
@@ -123,14 +142,16 @@ namespace Eugenix::Vulkan::Tutorial
                 else
                     for (auto& agent : agents)
                         if (agent.index == i && agent.command)
-                            apply(agent.navigation, settings.speed, agent.avoid);
+                            apply(agent.navigation, settings.speed, agent.avoid, &agent.route);
             }
             const auto prior = junctions.status(motion.settings.boat).rank;
             // Reserve enough through-water speed to steer even into the current.
             const float reserve = std::max({settings.speed, playerCruise, BoatReservations::minimumApproach});
             const bool pace = settings.greenWave && (flow == vec2(0.f) || length(flow) + reserve <= motion.fullSpeed());
-            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, flow,
-                              settings.lookahead && settings.greenWave);
+            using Horizon = BoatReservations::Horizon;
+            const auto horizon = !settings.lookahead || !settings.greenWave ? Horizon::Local :
+                                 settings.adaptive ? Horizon::Adaptive : Horizon::Fixed;
+            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, flow, horizon);
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)

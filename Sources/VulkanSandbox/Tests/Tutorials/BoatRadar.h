@@ -210,6 +210,8 @@ namespace Eugenix::Vulkan::Tutorial
                         std::snprintf(caption, sizeof(caption), "WAIT   ROUTE CONFLICT");
                     else if (ticket.reserved && !ticket.waiting())
                         std::snprintf(caption, sizeof(caption), "NEXT JUNCTION RESERVED");
+                    else if (ticket.localOnly && ticket.rank == 0)
+                        std::snprintf(caption, sizeof(caption), "LOCAL   CHECK NEXT ON ARRIVAL");
                     else if (ticket.speedLimit > 0.f)
                         std::snprintf(caption, sizeof(caption), "WAVE   %.2f U/S", ticket.speedLimit);
                     else if (ticket.approaching)

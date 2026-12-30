@@ -12,6 +12,8 @@ namespace Eugenix::Vulkan::Tutorial
     {
         using Point = glm::vec2;
         static constexpr float minimumApproach = .05f;
+        enum class Horizon { Local, Fixed, Adaptive };
+
         struct Contact
         {
             bool visible{};
@@ -22,6 +24,7 @@ namespace Eugenix::Vulkan::Tutorial
             bool maneuvering{};
             // While between nodes this is the first remaining junction.
             std::optional<BoatNetwork::Junction> upcoming;
+            bool shortExit{}, nearTurn{};
         };
         struct Slot
         {
@@ -97,7 +100,8 @@ namespace Eugenix::Vulkan::Tutorial
             float entry = -1.f, clear = -1.f;
             bool onTrack{};
             bool approaching{}, staged{}, recovering{};
-            bool reserved{}, deferred{};
+            bool reserved{}, deferred{}, localOnly{};
+            float queueAge{};
             bool holding() const { return waiting() && !approaching; }
             bool waiting() const { return rank > 0; }
         };
@@ -107,7 +111,12 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<State> states;
         std::vector<Slot> slots;
         unsigned booked{}, promoted{}, cancelled{}, timedOut{}, deferrals{};
-        bool lookahead{};
+        bool lookahead{}, adaptive{};
+        unsigned localPasses{}, passages{};
+        double elapsed{};
+        float longestWait{};
+
+        double passagesPerMinute() const { return elapsed > 0. ? 60. * passages / elapsed : 0.; }
         unsigned releases{}, expired{}, peak{}, simultaneous{};
         unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
         unsigned joined{}, approaches{}, guards{}, reentries{};
@@ -127,7 +136,10 @@ namespace Eugenix::Vulkan::Tutorial
             states.clear();
             slots.clear();
             booked = promoted = cancelled = timedOut = deferrals = 0;
-            lookahead = false;
+            lookahead = adaptive = false;
+            localPasses = passages = 0;
+            elapsed = 0.;
+            longestWait = 0.f;
             releases = expired = peak = simultaneous = 0;
             batches = parallel = maxBatch = uncoordinated = 0;
             joined = approaches = guards = reentries = 0;
@@ -190,6 +202,36 @@ namespace Eugenix::Vulkan::Tutorial
             return eta <= 8.f ? std::min(12.f, 3.f + 1.5f * eta) : 0.f;
         }
 
+        // Estimate the earliest arrival at the downstream boundary. A
+        // competing boat can use the gap if it can clear with a margin.
+        bool preferLocal(size_t id) const
+        {
+            const auto& boat = contacts[id];
+            if (bookingWindow(boat) == 0.f)
+                return false;
+            const auto& next = *boat.upcoming;
+            if (boat.shortExit || boat.maneuvering)
+                return true;
+
+            const float edge = next.radius + boat.radius;
+            const float speed = std::max({minimumApproach, boat.speed, boat.cruise + length(current)});
+            const float arrival = (distance(boat.position, next.center) - edge) / speed;
+            for (size_t i = 0; i < contacts.size(); ++i)
+            {
+                const auto& other = contacts[i];
+                if (i == id || !other.visible || !other.request || other.request->center != next.center ||
+                    next.compatible(*other.request, boat.radius, other.radius))
+                    continue;
+
+                const auto& rival = states[i];
+                const float crossing = 2.f * (next.radius + other.radius) / std::max(minimumApproach, other.cruise);
+                if (other.nearTurn || rival.queueAge >= crossing ||
+                    (rival.onTrack && rival.clear >= 0.f && rival.clear + .25f < arrival))
+                    return true;
+            }
+            return false;
+        }
+
         bool canReserve(size_t id) const
         {
             const auto& boat = contacts[id];
@@ -206,7 +248,7 @@ namespace Eugenix::Vulkan::Tutorial
                     if (zone.recovering)
                         return false;
                     for (const auto& grant : zone.grants)
-                        if (!next.compatible(grant.movement, boat.radius, grant.radius))
+                        if (!states[id].localOnly && !next.compatible(grant.movement, boat.radius, grant.radius))
                             return false;
                 }
             // Even a hull without a route can obstruct the exit.
@@ -225,6 +267,11 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 return slot.id == id && slot.target.sameMovement(*boat.request);
             }));
+            if (states[id].localOnly)
+            {
+                ++localPasses;
+                return;
+            }
             const float window = available ? bookingWindow(boat) : 0.f;
             if (window == 0.f)
                 return;
@@ -233,13 +280,15 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false,
-                     Point flow = {}, bool ahead = false)
+                     Point flow = {}, Horizon horizon = Horizon::Local)
         {
             predictive = forecast && shared;
             greenWave = predictive && pace;
             current = flow;
+            elapsed += dt;
             states.resize(contacts.size());
-            lookahead = predictive && ahead;
+            lookahead = predictive && horizon != Horizon::Local;
+            adaptive = lookahead && horizon == Horizon::Adaptive;
             // Keep a single local queue per hull. Remove cancelled
             // movements before validating downstream reservations.
             for (auto& zone : zones)
@@ -264,11 +313,15 @@ namespace Eugenix::Vulkan::Tutorial
                         // A wide right turn can skirt the occupancy circle.
                         // Confirm passage across the outbound clearance plane
                         // within the exit corridor, not just ticket cancellation.
-                        if (zone.recovering && grant.beforeExit && boat.visible && along > edge + .025f &&
+                        if (grant.beforeExit && boat.visible && along > edge + .025f &&
                             length(offset - along * grant.movement.outgoing) <= edge)
                         {
-                            zone.recovering = false;
-                            ++cleared;
+                            ++passages;
+                            if (zone.recovering)
+                            {
+                                zone.recovering = false;
+                                ++cleared;
+                            }
                         }
                         if (greenWave && departed)
                         {
@@ -293,9 +346,12 @@ namespace Eugenix::Vulkan::Tutorial
                 states[i].recovering = false;
                 states[i].reserved = false;
                 const auto& gate = contacts[i].request;
+                if (!adaptive || !contacts[i].visible || !gate)
+                    states[i].localOnly = false;
                 if (!contacts[i].visible || !gate)
                 {
                     states[i].rank = -1;
+                    states[i].queueAge = 0.f;
                     states[i].deferred = false;
                     states[i].slow = 0.f;
                     states[i].approaching = states[i].staged = false;
@@ -310,10 +366,22 @@ namespace Eugenix::Vulkan::Tutorial
                 if (std::find(zone.line.begin(), zone.line.end(), i) == zone.line.end())
                 {
                     zone.line.push_back(i);
+                    states[i].queueAge = 0.f;
                     states[i].slow = 0.f;
                     states[i].approaching = states[i].staged = false;
                 }
             }
+
+            // Read a common snapshot before any zone changes grants or ranks.
+            if (predictive)
+                for (const auto& zone : zones)
+                    for (size_t id : zone.line)
+                        predict(id, zone);
+            if (adaptive)
+                for (const auto& zone : zones)
+                    for (size_t id : zone.line)
+                        if (!zone.granted(id))
+                            states[id].localOnly = preferLocal(id);
 
             for (auto& zone : zones)
                 schedule(zone, dt, shared);
@@ -505,10 +573,6 @@ namespace Eugenix::Vulkan::Tutorial
                 return true;
             });
 
-            if (predictive)
-                for (size_t id : zone.line)
-                    predict(id, zone);
-
             const auto compatible = [&](const Contact& boat)
             {
                 return std::all_of(zone.grants.begin(), zone.grants.end(), [&](const Grant& other)
@@ -587,6 +651,8 @@ namespace Eugenix::Vulkan::Tutorial
                 state.rank = zone.granted(id) ? 0 : inside(id) ? -1 : ++waiting;
                 if (predictive)
                     state.measureStop(contacts[id].speed, dt);
+                state.queueAge = state.waiting() ? state.queueAge + dt : 0.f;
+                longestWait = std::max(longestWait, state.queueAge);
                 const bool deferred = lookahead && state.waiting() && !canReserve(id);
                 deferrals += deferred && !state.deferred;
                 state.deferred = deferred;
@@ -663,6 +729,8 @@ namespace Eugenix::Vulkan::Tutorial
             if (predictive)
             {
                 const auto [queue, rolling, paced, stopped, stops] = totals();
+                std::printf("glTF throughput | passages %u | perMinute %.3f | longestWait %.3f\n",
+                            passages, passagesPerMinute(), longestWait);
                 std::printf("glTF predictive | joined %u | approaches %u | queued %.3f | rolling %.3f | held %.3f\n",
                             joined, approaches, queue, rolling, queue - rolling);
                 std::printf("glTF wave | enabled %d | paced %.3f | stops %u | stopped %.3f\n",
@@ -670,6 +738,8 @@ namespace Eugenix::Vulkan::Tutorial
                 if (lookahead)
                     std::printf("glTF lookahead | booked %u | promoted %u | cancelled %u | expired %u | active %zu | deferred %u\n",
                                 booked, promoted, cancelled, timedOut, slots.size(), deferrals);
+                if (adaptive)
+                    std::printf("glTF adaptive | local %u | reserved %u\n", localPasses, booked);
                 std::printf("glTF recovery | extended %u | handoffs %u | cleared %u\n", extensions, handoffs, cleared);
                 if (greenWave)
                     std::printf("glTF currentGuard | guards %u | reentries %u | flow %.4f %.4f\n",

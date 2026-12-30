@@ -1604,7 +1604,7 @@ def boat_position(log, kind):
     return tuple(map(float, match.groups()))
 
 
-def check_boat_lookahead(exe, folder):
+def check_boat_lookahead(exe, folder, adaptive=False):
     from GltfBoats import fleet
 
     boats = folder / "corridor.glb"
@@ -1615,7 +1615,7 @@ def check_boat_lookahead(exe, folder):
               "--boat-ai-waypoint", "4,-.17,-1.27")
 
     def run(mode, seconds, extra):
-        name = f"corridor-{mode}-{seconds}"
+        name = f"corridor-{mode}-{seconds}" + ("-patrol" if extra else "")
         _, log = instrument_shot(exe, boats, name, "--boat-network", "corridor",
                                  "--boat-reservations", mode, "--boat-turn-control", "on", "--boat-turn-radius", ".30",
                                  "--boat-pursuit", "on", "--boat-debug", "on", "--no-ui", "--boat-colregs", "on",
@@ -1624,7 +1624,7 @@ def check_boat_lookahead(exe, folder):
                                  "--boat-cruise", ".3", "--boat-ai-speed", ".3", "--boat-draft", ".28",
                                  "--water-current", "0,0", "--water-drag", "1.65", "--boat-side-drag", "8",
                                  *extra, rate=20, seconds=seconds, height="0")
-        print(name, *re.findall(r"glTF (?:junctions|lookahead|wave|reservation) (.*)", log), flush=True)
+        print(name, *re.findall(r"glTF (?:junctions|lookahead|wave|reservation|adaptive|throughput) (.*)", log), flush=True)
         if not all(token in log for token in ("| overlaps 0", "glTF collisions | impacts 0 ", "| uncoordinated 0",
                                                "| reentries 0", "| expired 0 | simultaneous", "glTF autopilot | ARRIVED",
                                                "glTF reservation | hull 1 | grants 2 ", "| links 1 2 3")):
@@ -1634,6 +1634,33 @@ def check_boat_lookahead(exe, folder):
         if extra and len(re.findall(r"glTF AI .*?\| laps [1-9]\d* ", log)) != 3:
             raise RuntimeError(f"An AI patrol stalled in {name}")
         return log
+
+    if adaptive:
+        def measure(mode, extra):
+            log = run(mode, 60, extra)
+            laps = [int(x) for x in re.findall(r"glTF AI .*?\| laps (\d+)", log)]
+            if len(laps) != 3 or not min(laps):
+                raise RuntimeError(f"Stalled patrol in {mode}: {laps}")
+            queued = float(re.search(r"glTF predictive .*?\| queued ([\d.]+)", log)[1])
+            count = int(re.search(r"glTF throughput \| passages (\d+)", log)[1])
+            stops = int(re.search(r"glTF wave .*?\| stops (\d+)", log)[1])
+            if mode == "adaptive":
+                policy = re.search(r"glTF adaptive \| local (\d+) \| reserved (\d+)", log)
+                ledger = re.search(r"glTF lookahead (.*)", log)
+                stats = {k: int(v) for k, v in re.findall(r"\| (\w+) (\d+)", ledger[1])} if ledger else {}
+                if (not policy or not stats or int(policy[2]) != stats["booked"] or
+                        stats["promoted"] != stats["booked"] or not stats["promoted"] or
+                        stats["expired"] + stats["cancelled"] + stats["active"] or (not extra and not int(policy[1]))):
+                    raise RuntimeError(f"Invalid adaptive decisions: {stats}")
+            return sum(laps), count, queued, stops
+
+        for extra in ((), patrol):
+            wave, fixed, auto = (measure(mode, extra) for mode in ("wave", "lookahead", "adaptive"))
+            print("laps, passages, queued, stops:", wave, fixed, auto, flush=True)
+            if (auto[0] < max(wave[0], fixed[0]) or auto[1] < max(wave[1], fixed[1]) or
+                    auto[2] > min(wave[2], fixed[2]) + .05 or auto[3] > min(wave[3], fixed[3])):
+                raise RuntimeError("Adaptive scheduling lost throughput or increased delays")
+        return
 
     for seconds, extra in ((12, ()), (60, patrol)):
         baseline = run("wave", seconds, extra)
@@ -1672,9 +1699,11 @@ def check_boat_reservations(exe, folder, scenario):
                                  "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
                                  rate=rate, seconds=seconds, height="0")
         print(name, *re.findall(r"glTF (?:junctions|reservation|scheduling) (.*)", log), flush=True)
-        if ("| overlaps 0" not in log or "glTF collisions | impacts 0 " not in log or
-                f"| expired {expired} " not in log or "| uncoordinated 0" not in log):
-            raise RuntimeError(f"Uncoordinated passage in {name}")
+        required = ("| overlaps 0", "glTF collisions | impacts 0 ", f"| expired {expired} ", "| uncoordinated 0")
+        missing = [key for key in required if key not in log]
+        if missing:
+            print(log, flush=True)
+            raise RuntimeError(f"Uncoordinated passage in {name}, missing {missing}")
         if mode == "on":
             if "glTF junctions | peak 3 " not in log or "| simultaneous 0" not in log:
                 raise RuntimeError(f"Exclusive grant violated in {name}")
@@ -5098,8 +5127,8 @@ if __name__ == "__main__":
                            ["--boat-collisions"], ["--engine-effects"]):
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
-        if sys.argv[2:] == ["--boat-lookahead"]:
-            check_boat_lookahead(exe, folder)
+        if sys.argv[2:] in (["--boat-lookahead"], ["--boat-adaptive"]):
+            check_boat_lookahead(exe, folder, adaptive=sys.argv[2] == "--boat-adaptive")
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
                            ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"],

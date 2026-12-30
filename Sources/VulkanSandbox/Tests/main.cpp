@@ -743,14 +743,16 @@ int main(int argc, char** argv)
         if (key == "--boat-reservations")
         {
             if (!test || test->key != "84" || (value != "on" && value != "off" && value != "shared" &&
-                                                value != "predictive" && value != "wave" && value != "lookahead"))
+                                                value != "predictive" && value != "wave" && value != "lookahead" &&
+                                                value != "adaptive"))
             {
-                std::cerr << "Use 84 --boat-reservations on|off|shared|predictive|wave|lookahead.\n";
+                std::cerr << "Use 84 --boat-reservations on|off|shared|predictive|wave|lookahead|adaptive.\n";
                 return 2;
             }
             auto& traffic = TestRunner::viewer.traffic;
             traffic.reservations = value != "off";
-            traffic.lookahead = value == "lookahead";
+            traffic.adaptive = value == "adaptive";
+            traffic.lookahead = value == "lookahead" || traffic.adaptive;
             traffic.greenWave = value == "wave" || traffic.lookahead;
             traffic.predictive = value == "predictive" || traffic.greenWave;
             traffic.sharedPassage = value == "shared" || traffic.predictive;
