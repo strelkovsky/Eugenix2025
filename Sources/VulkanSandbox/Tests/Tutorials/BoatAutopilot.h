@@ -15,6 +15,7 @@ namespace Eugenix::Vulkan::Tutorial
         int boat = -1;
         static constexpr float defaultSpeed = .36f;
         float cruise = defaultSpeed;
+        float approachLimit{}; // Temporary ground-speed cap, also copied into avoidance forecasts.
 
         size_t cursor{};
         bool aligning{};
@@ -55,6 +56,7 @@ namespace Eugenix::Vulkan::Tutorial
         void engage(int selected)
         {
             mode = Following;
+            approachLimit = 0.f;
             turn = {};
             boat = selected;
             waypoint = BoatRoute::capacity;
@@ -135,7 +137,7 @@ namespace Eugenix::Vulkan::Tutorial
                 return {};
             }
 
-            float speed = turn.speed;
+            float speed = approachLimit > 0.f ? std::min(turn.speed, approachLimit) : turn.speed;
             if (turn.speed < cruise)
             {
                 ++limited;

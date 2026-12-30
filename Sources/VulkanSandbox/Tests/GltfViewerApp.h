@@ -988,7 +988,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         const char* pilotStatus() const
         {
-            if (_pilot.active() && _traffic.junctions.status(_buoyancy.settings.boat).waiting())
+            if (_pilot.active() && _traffic.junctions.status(_buoyancy.settings.boat).holding())
                 return "AP WAIT";
             if (_avoid.avoiding)
                 return _avoid.stopping ? "AP STOP" : "AP AVOID";
@@ -1046,7 +1046,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             else if (!_avoid.enabled && !_radar.clearLeg())
                 return releasePilot(BoatAutopilot::Unsafe);
-            if (_traffic.waitAtJunction(helm.boat, _radar.navigation, box, _pilot.cruise))
+            if (_traffic.waitAtJunction(helm.boat, _radar.navigation, box, _pilot))
             {
                 const auto command = BoatTraffic::brake(box, hull.speed, _scene.interaction.current, _buoyancy.drive());
                 helm.throttle = command.x;
@@ -1338,7 +1338,7 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 _avoid.rules.enabled = _traffic.settings.colregs;
                 _traffic.playerCruise = _pilot.active() ? _pilot.cruise : 0.f;
-                _traffic.coordinate(_buoyancy, _radar.navigation, _avoid, step);
+                _traffic.coordinate(_buoyancy, _radar.navigation, _avoid, _scene.interaction.current, step);
                 steerPilot(step);
                 _buoyancy.moored = _pilot.mode == BoatAutopilot::Docked;
                 _traffic.update(_scene, _buoyancy, step);
@@ -2169,7 +2169,20 @@ namespace Eugenix::Vulkan::Tutorial
                                         if (!_traffic.settings.enabled)
                                             ImGui::TextDisabled("Enable AI boat traffic for coordination");
                                         chartChanged |= ImGui::Checkbox("Share compatible crossings", &_traffic.settings.sharedPassage);
+                                        if (_traffic.settings.sharedPassage)
+                                            chartChanged |= ImGui::Checkbox("Predictive junction scheduling", &_traffic.settings.predictive);
+                                        if (_traffic.settings.sharedPassage && _traffic.settings.predictive)
+                                            chartChanged |= ImGui::Checkbox("Green wave speed control", &_traffic.settings.greenWave);
                                         const auto& traffic = _traffic.junctions;
+                                        if (traffic.predictive)
+                                        {
+                                            if (_traffic.settings.greenWave && !traffic.greenWave)
+                                                ImGui::TextDisabled("Green wave requires still water. Using predictive scheduling.");
+                                            const auto totals = traffic.totals();
+                                            ImGui::TextDisabled("Late grants %u   Rolling approaches %u", traffic.joined, traffic.approaches);
+                                            ImGui::TextDisabled("Speed limited %.2f s   Stops %u   Slow %.2f s",
+                                                                totals.paced, totals.stops, totals.stopped);
+                                        }
                                         ImGui::TextDisabled("Shared batches %u / %u   Largest %u   Uncoordinated steps %u",
                                                             traffic.parallel, traffic.batches, traffic.maxBatch, traffic.uncoordinated);
                                         ImGui::TextDisabled("Queue peak %u   Releases %u   Timeouts %u",
@@ -2181,8 +2194,13 @@ namespace Eugenix::Vulkan::Tutorial
                                             {
                                                 const auto state = traffic.status(id);
                                                 ImGui::TextDisabled("Boat %02zu   %s   Total wait %.2f s", id + 1,
-                                                                    state.waiting() ? "Queued" : state.rank == 0 ? "Passing" : "Clearing",
-                                                                    state.seconds);
+                                                                    state.approaching ? "Approach" : state.waiting() ? "Queued" :
+                                                                    state.rank == 0 ? "Passing" : "Clearing", state.seconds);
+                                                if (traffic.predictive && state.clear >= 0.f)
+                                                    ImGui::TextDisabled("ETA %.2f s   Clear %.2f s   Rolling %.2f s",
+                                                                        state.entry, state.clear, state.approachSeconds);
+                                                if (state.speedLimit > 0.f)
+                                                    ImGui::TextDisabled("Wave limit %.3f U/s", state.speedLimit);
                                             }
                                         }
                                     }

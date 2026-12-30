@@ -742,13 +742,17 @@ int main(int argc, char** argv)
         }
         if (key == "--boat-reservations")
         {
-            if (!test || test->key != "84" || (value != "on" && value != "off" && value != "shared"))
+            if (!test || test->key != "84" || (value != "on" && value != "off" && value != "shared" &&
+                                                value != "predictive" && value != "wave"))
             {
-                std::cerr << "Use 84 --boat-reservations on|off|shared.\n";
+                std::cerr << "Use 84 --boat-reservations on|off|shared|predictive|wave.\n";
                 return 2;
             }
-            TestRunner::viewer.traffic.reservations = value != "off";
-            TestRunner::viewer.traffic.sharedPassage = value == "shared";
+            auto& traffic = TestRunner::viewer.traffic;
+            traffic.reservations = value != "off";
+            traffic.greenWave = value == "wave";
+            traffic.predictive = value == "predictive" || traffic.greenWave;
+            traffic.sharedPassage = value == "shared" || traffic.predictive;
             continue;
         }
         if (key == "--boat-avoidance" || key == "--boat-colregs" || key == "--boat-turn-control" ||

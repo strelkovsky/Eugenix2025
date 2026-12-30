@@ -82,6 +82,12 @@ int main()
         return pilot.step(route, {1, 0}, velocity, {0, 0}, 0.f, 1.8f, .5f, .08f, dt);
     };
     pilot.engage(0);
+    CHECK(route.add({0, -1}, true));
+    const auto normal = command({0.f, -.2f});
+    pilot.approachLimit = .06f;
+    CHECK(command({0.f, -.2f}).x < 0.f && pilot.cruise == BoatAutopilot::defaultSpeed);
+    pilot.engage(0);
+    CHECK(pilot.approachLimit == 0.f && command({0.f, -.2f}) == normal);
     CHECK(route.add({1, -1}, true));
     const auto right = command({});
     CHECK(right.x > 0.f && right.x <= 1.f && right.y > 0.f && right.y <= 1.f);
@@ -460,6 +466,93 @@ int main()
     tickets.contacts[2] = {true, {0, 0}, .05f, {}};
     tickets.resolve(.01f, true);
     CHECK(tickets.zones.front().grants.empty() && tickets.status(1).waiting());
+    tickets.reset();
+
+    // An open batch accepts compatible late arrivals but never lets
+    // them slip past a conflicting request at the head of the queue.
+    auto approachNorth = northbound, opposite = southbound, acrossNode = westbound;
+    approachNorth.track[0] = {.11f, .6f};
+    approachNorth.track[1] = {.11f, -.6f};
+    opposite.track[0] = {-.11f, -.6f};
+    opposite.track[1] = {-.11f, .6f};
+    acrossNode.track[0] = {.6f, -.11f};
+    acrossNode.track[1] = {-.6f, -.11f};
+    approachNorth.count = opposite.count = acrossNode.count = 2;
+    tickets.contacts = {{true, {.11f, .45f}, .05f, approachNorth, .3f, .3f, .13f}};
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(0).entry > .6f && tickets.status(0).clear > 2.f);
+    tickets.contacts.push_back({true, {-.11f, -.45f}, .05f, opposite, .3f, .3f, .13f});
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.joined == 1 && tickets.status(1).rank == 0 && tickets.parallel == 1);
+    tickets.contacts[1].visible = false;
+    tickets.resolve(.01f, true, true);
+    tickets.contacts.push_back({true, {.7f, -.11f}, .05f, acrossNode, .3f, .3f, .13f});
+    tickets.resolve(.01f, true, true);
+    tickets.contacts[1].visible = true;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(2).holding() && tickets.status(1).rank == 2 && tickets.joined == 1);
+
+    // Permission to approach is not permission to enter. A delayed
+    // departure must leave the next hull stopped outside the zone.
+    tickets.contacts[0].position.y = -.2f;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(2).approaching && tickets.status(2).rank == 1 && !tickets.status(2).holding());
+    CHECK(tickets.approaches == 1 && !tickets.zones.front().granted(2));
+    tickets.contacts[2].position.x = .33f;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(2).holding() && tickets.status(2).approachSeconds > 0.f);
+    tickets.contacts[2].speed = 0.f;
+    tickets.contacts[2].braking = .04f;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(2).holding() && tickets.approaches == 1);
+    tickets.contacts[0].visible = false;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(2).rank == 0 && tickets.status(1).holding());
+    tickets.reset();
+    CHECK(!tickets.predictive && !tickets.approaches && !tickets.joined);
+
+    // Short approaches, an unknown exit and an unexpected occupant
+    // must all fall back to holding outside the intersection.
+    tickets.contacts = {{true, {.11f, .4f}, .05f, approachNorth, .3f, .3f, .13f},
+                        {true, {.45f, -.11f}, .05f, acrossNode, .3f, .3f, .13f}};
+    tickets.resolve(.01f, true, true);
+    tickets.contacts[0].position.y = -.2f;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(1).holding() && tickets.approaches == 0);
+    tickets.contacts[1].position.x = .7f;
+    tickets.contacts[1].request->count = 1;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(1).holding() && tickets.status(1).clear < 0.f);
+    tickets.contacts[1].request = acrossNode;
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(1).approaching);
+    tickets.contacts.push_back({true, {0, 0}, .05f, {}});
+    tickets.resolve(.01f, true, true);
+    CHECK(tickets.status(1).holding() && tickets.status(0).rank == 0);
+    tickets.reset();
+
+    // The lead ticket adjusts its speed to the junction's release.
+    // The next ticket cannot move, and a forecast is never a grant.
+    tickets.contacts = {{true, {.11f, .45f}, .05f, approachNorth, .3f, .3f, .13f},
+                        {true, {.8f, -.11f}, .05f, acrossNode, .3f, .3f, .13f},
+                        {true, {.9f, -.11f}, .05f, acrossNode, .3f, .3f, .13f}};
+    tickets.resolve(.01f, true, true, true);
+    const auto paced = tickets.status(1);
+    CHECK(paced.waiting() && !paced.holding() && paced.speedLimit > 0.f && paced.speedLimit < .3f);
+    CHECK(!tickets.zones.front().granted(1) && tickets.status(2).holding() && tickets.status(2).speedLimit == 0.f);
+    tickets.contacts[0].position.y = -.2f;
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.status(1).speedLimit > paced.speedLimit && tickets.status(1).speedLimit <= .3f);
+    tickets.contacts[1].position.x = .33f;
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.status(1).holding() && tickets.status(1).speedLimit == 0.f);
+    tickets.contacts[1].speed = 0.f;
+    for (int i = 0; i < 40; ++i)
+        tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.status(1).stops == 1 && tickets.status(1).stoppedSeconds > .39f);
+    tickets.contacts[0].visible = false;
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.status(1).rank == 0 && tickets.status(1).speedLimit == 0.f);
     tickets.reset();
 
     // The full Bezier must fit, including a tight bend between samples.

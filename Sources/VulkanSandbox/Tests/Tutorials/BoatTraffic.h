@@ -14,7 +14,7 @@ namespace Eugenix::Vulkan::Tutorial
         static constexpr size_t capacity = 12;
         struct Settings
         {
-            bool enabled{}, colregs{}, reservations{}, sharedPassage{};
+            bool enabled{}, colregs{}, reservations{}, sharedPassage{}, predictive{}, greenWave{};
             BoatChannel channel;
             BoatNetwork network;
             float speed = .28f;
@@ -65,7 +65,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Sample all hulls before either the player or an AI changes its
         // controls. New routes enter arbitration on the next physics step.
-        void coordinate(const Buoyancy& motion, BoatNavigation& player, BoatAvoidance& avoid, float dt)
+        void coordinate(const Buoyancy& motion, BoatNavigation& player, BoatAvoidance& avoid, vec2 flow, float dt)
         {
             intents.clear();
             if (!settings.reservations || !settings.enabled || !settings.network.enabled)
@@ -90,6 +90,16 @@ namespace Eugenix::Vulkan::Tutorial
                     if (const auto* gate = nav.sailing.approach(nav.next, box.center, contact.radius, cruise))
                     {
                         contact.request = *gate;
+                        if (settings.predictive)
+                        {
+                            contact.cruise = cruise;
+                            contact.speed = length(hull.speed);
+                            const auto drive = motion.drive();
+                            const float deceleration = drive.drag * drive.fullSpeed();
+                            // Re-evaluate the stop line every physics step,
+                            // including the reaction interval and hull drift.
+                            contact.braking = .045f + contact.speed * (.25f + contact.speed / (2.f * deceleration));
+                        }
                         if (settings.network.steers() && settings.sharedPassage && nav.guidance().preview)
                             intents.push_back({i, nav.guidance(), cruise});
                     }
@@ -105,7 +115,10 @@ namespace Eugenix::Vulkan::Tutorial
                             apply(agent.navigation, settings.speed);
             }
             const auto prior = junctions.status(motion.settings.boat).rank;
-            junctions.resolve(dt, settings.sharedPassage);
+            // The release forecast assumes a stationary approach corridor.
+            // Drift can carry a turning boat back across a cleared gate.
+            const bool pace = settings.greenWave && flow == vec2(0.f);
+            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace);
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)
@@ -117,11 +130,12 @@ namespace Eugenix::Vulkan::Tutorial
             }
         }
 
-        bool waitAtJunction(size_t id, BoatNavigation& nav, const Hulls::Box& hull, float cruise) const
+        bool waitAtJunction(size_t id, BoatNavigation& nav, const Hulls::Box& hull, BoatAutopilot& pilot) const
         {
+            pilot.approachLimit = 0.f;
             if (!settings.reservations || !settings.enabled || !settings.network.enabled)
                 return false;
-            const auto* gate = nav.sailing.approach(nav.next, hull.center, length(hull.half), cruise);
+            const auto* gate = nav.sailing.approach(nav.next, hull.center, length(hull.half), pilot.cruise);
             if (!gate)
                 return false;
             // A new plan can appear between arbitration and steering.
@@ -129,7 +143,9 @@ namespace Eugenix::Vulkan::Tutorial
             if (id >= junctions.contacts.size() || !junctions.contacts[id].request ||
                 !junctions.contacts[id].request->sameMovement(*gate))
                 return true;
-            return junctions.status(id).waiting();
+            const auto state = junctions.status(id);
+            pilot.approachLimit = state.speedLimit;
+            return state.holding();
         }
 
         // Hold ground speed along the keel without teleporting the hull.
@@ -163,7 +179,7 @@ namespace Eugenix::Vulkan::Tutorial
                                       (settings.routes.empty() || settings.routes.contains(i)) &&
                                       (agents.empty() || (agent && !agent->command && agent->cooldown <= 0.f));
                 const bool powered = player ? motion.settings.steering : other.aiHelm.has_value() || starting;
-                const bool held = junctions.status(i).waiting() && length(other.speed) < .02f;
+                const bool held = junctions.status(i).holding() && length(other.speed) < .02f;
                 const auto kind = (player && motion.moored) || held ? Vessel::Moored :
                                   powered ? Vessel::Powered : Vessel::Drifting;
                 const float launch = player ? playerCruise : starting ? settings.speed : 0.f;
@@ -312,7 +328,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& avoid = agent.avoid;
             const auto flow = scene.interaction.current;
             const auto drive = motion.drive();
-            if (waitAtJunction(agent.index, agent.navigation, box, pilot.cruise))
+            if (waitAtJunction(agent.index, agent.navigation, box, pilot))
             {
                 agent.command = brake(box, hull.speed, flow, drive);
                 return;

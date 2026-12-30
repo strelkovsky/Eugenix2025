@@ -11,12 +11,14 @@ namespace Eugenix::Vulkan::Tutorial
     struct BoatReservations
     {
         using Point = glm::vec2;
+        static constexpr float minimumApproach = .05f;
         struct Contact
         {
             bool visible{};
             Point position{};
             float radius{};
             std::optional<BoatNetwork::Junction> request;
+            float cruise{}, speed{}, braking{};
         };
         struct Grant
         {
@@ -30,6 +32,7 @@ namespace Eugenix::Vulkan::Tutorial
             float radius{};
             std::vector<size_t> line;
             std::vector<Grant> grants;
+            bool parallel{};
 
             bool granted(size_t id) const
             {
@@ -40,7 +43,29 @@ namespace Eugenix::Vulkan::Tutorial
         {
             int rank = -1; // 0 is the owner, positive numbers are queue positions.
             unsigned grants{}, waits{};
-            float seconds{};
+            float seconds{}, approachSeconds{};
+            float speedLimit{}, pacedSeconds{}, stoppedSeconds{}, slow{};
+            unsigned stops{};
+
+            // Count sustained stops in the actual ground track. A single
+            // low-speed sample during a gear change is not a stop.
+            void measureStop(float speed, float dt)
+            {
+                if (!waiting() || speed >= .02f)
+                {
+                    slow = 0.f;
+                    return;
+                }
+                stoppedSeconds += dt;
+                if (slow < .25f && slow + dt >= .25f)
+                    ++stops;
+                slow += dt;
+            }
+
+            float entry = -1.f, clear = -1.f;
+            bool onTrack{};
+            bool approaching{}, staged{};
+            bool holding() const { return waiting() && !approaching; }
             bool waiting() const { return rank > 0; }
         };
 
@@ -49,6 +74,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<State> states;
         unsigned releases{}, expired{}, peak{}, simultaneous{};
         unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
+        unsigned joined{}, approaches{};
+        bool predictive{}, greenWave{};
 
         State status(size_t hull) const
         {
@@ -62,10 +89,14 @@ namespace Eugenix::Vulkan::Tutorial
             states.clear();
             releases = expired = peak = simultaneous = 0;
             batches = parallel = maxBatch = uncoordinated = 0;
+            joined = approaches = 0;
+            predictive = greenWave = false;
         }
 
-        void resolve(float dt, bool shared = false)
+        void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false)
         {
+            predictive = forecast && shared;
+            greenWave = predictive && pace;
             states.resize(contacts.size());
             // Only the next junction can be requested. Remove cancelled
             // routes and disappearing hulls before assigning any new grants.
@@ -95,10 +126,14 @@ namespace Eugenix::Vulkan::Tutorial
             // are appended in hull order, independent of controller order.
             for (size_t i = 0; i < contacts.size(); ++i)
             {
+                states[i].speedLimit = 0.f;
                 const auto& gate = contacts[i].request;
                 if (!contacts[i].visible || !gate)
                 {
                     states[i].rank = -1;
+                    states[i].slow = 0.f;
+                    states[i].approaching = states[i].staged = false;
+                    states[i].entry = states[i].clear = -1.f;
                     continue;
                 }
                 auto it = std::find_if(zones.begin(), zones.end(),
@@ -107,11 +142,65 @@ namespace Eugenix::Vulkan::Tutorial
                 zone.center = gate->center;
                 zone.radius = gate->radius;
                 if (std::find(zone.line.begin(), zone.line.end(), i) == zone.line.end())
+                {
                     zone.line.push_back(i);
+                    states[i].slow = 0.f;
+                    states[i].approaching = states[i].staged = false;
+                }
             }
 
             for (auto& zone : zones)
                 schedule(zone, dt, shared);
+        }
+
+        // ETA is advisory. Only the real footprint and the reservation
+        // protocol can release the junction. Project onto the connector
+        // and measure the remaining arc to the outbound clearance plane.
+        void predict(size_t id, const Zone& zone)
+        {
+            const auto& boat = contacts[id];
+            const auto& path = *boat.request;
+            auto& state = states[id];
+            state.entry = state.clear = -1.f;
+            state.onTrack = false;
+            if (boat.cruise <= 0.f || !path.covers(boat.radius))
+                return;
+
+            const float edge = zone.radius + boat.radius;
+            const float gap = std::max(0.f, distance(boat.position, zone.center) - edge);
+            const float speed = std::max(boat.speed, .65f * boat.cruise);
+            state.entry = gap / speed;
+
+            const float plane = edge + .025f;
+            float best = std::numeric_limits<float>::max(), station = 0.f, exit = 0.f;
+            float length = 0.f;
+            for (size_t i = 1; i < path.count; ++i)
+            {
+                const Point a = path.track[i - 1], b = path.track[i];
+                const float step = distance(a, b);
+                if (step < 1e-6f)
+                    continue;
+                const Point along = (b - a) / step;
+                const float s = std::clamp(dot(boat.position - a, along), 0.f, step);
+                const float error = distance(boat.position, a + s * along);
+                if (error < best)
+                {
+                    best = error;
+                    station = length + s;
+                }
+                const float from = dot(a - zone.center, path.outgoing);
+                const float to = dot(b - zone.center, path.outgoing);
+                if (from < plane && to >= plane)
+                    exit = length + step * (plane - from) / (to - from);
+                length += step;
+            }
+            if (exit > 0.f)
+            {
+                state.clear = (std::max(0.f, exit - station) + best) / speed;
+                // Do not extend a batch when the actual hull has strayed
+                // outside the corridor represented by the sampled turn.
+                state.onTrack = best <= edge;
+            }
         }
 
         void schedule(Zone& zone, float dt, bool shared)
@@ -162,8 +251,17 @@ namespace Eugenix::Vulkan::Tutorial
                 return true;
             });
 
-            // A closed batch prevents an endless stream of compatible
-            // newcomers from starving the oldest conflicting approach.
+            if (predictive)
+                for (size_t id : zone.line)
+                    predict(id, zone);
+
+            const auto compatible = [&](const Contact& boat)
+            {
+                return std::all_of(zone.grants.begin(), zone.grants.end(), [&](const Grant& other)
+                {
+                    return boat.request->compatible(other.movement, boat.radius, other.radius);
+                });
+            };
             if (zone.grants.empty())
             {
                 for (size_t id : zone.line)
@@ -172,10 +270,7 @@ namespace Eugenix::Vulkan::Tutorial
                         continue;
                     const auto& boat = contacts[id];
                     const auto& movement = *boat.request;
-                    if (std::any_of(zone.grants.begin(), zone.grants.end(), [&](const Grant& other)
-                        {
-                            return !movement.compatible(other.movement, boat.radius, other.radius);
-                        }))
+                    if (!compatible(boat))
                         continue;
                     zone.grants.push_back({id, movement, boat.radius, range(id)});
                     ++states[id].grants;
@@ -185,8 +280,47 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!zone.grants.empty())
                 {
                     ++batches;
-                    parallel += zone.grants.size() > 1;
+                    zone.parallel = zone.grants.size() > 1;
+                    parallel += zone.parallel;
                     maxBatch = std::max(maxBatch, unsigned(zone.grants.size()));
+                }
+            }
+
+            // A late arrival may join a compatible batch only at the
+            // head of the queue. Never let a newcomer bypass an older
+            // conflicting movement or extend a stalled grant.
+            float freeIn = 0.f;
+            if (predictive && !blocked && !zone.grants.empty())
+            {
+                for (const auto& grant : zone.grants)
+                {
+                    if (states[grant.id].clear < 0.f || grant.idle > .5f)
+                    {
+                        freeIn = -1.f;
+                        break;
+                    }
+                    freeIn = std::max(freeIn, states[grant.id].clear);
+                }
+                for (size_t id : zone.line)
+                {
+                    if (zone.granted(id))
+                        continue;
+                    const auto& boat = contacts[id];
+                    const auto& state = states[id];
+                    if (freeIn < 0.f || !state.onTrack || state.entry > freeIn || !compatible(boat) ||
+                        std::any_of(zone.grants.begin(), zone.grants.end(),
+                                    [&](const Grant& grant) { return !states[grant.id].onTrack; }))
+                        break;
+                    if (zone.grants.size() == 1 && !zone.parallel)
+                    {
+                        ++parallel;
+                        zone.parallel = true;
+                    }
+                    zone.grants.push_back({id, *boat.request, boat.radius, range(id)});
+                    ++states[id].grants;
+                    ++joined;
+                    maxBatch = std::max(maxBatch, unsigned(zone.grants.size()));
+                    freeIn = std::max(freeIn, state.clear);
                 }
             }
 
@@ -197,13 +331,65 @@ namespace Eugenix::Vulkan::Tutorial
                 const bool queued = state.waiting();
                 // Do not brake an intruder in the conflict area.
                 state.rank = zone.granted(id) ? 0 : inside(id) ? -1 : ++waiting;
+                if (predictive)
+                    state.measureStop(contacts[id].speed, dt);
+                const bool moving = state.approaching;
+                state.approaching = false;
+                if (!queued || !state.waiting())
+                    state.staged = false;
                 if (state.waiting())
                 {
+                    // Start the next approach while the last holder exits.
+                    // Keep the ticket queued until an actual grant. Brake
+                    // once at the hold line, even if the ETA was optimistic.
+                    // On short approaches (less than a junction diameter
+                    // left before the boundary), keep the normal stop.
+                    const auto& boat = contacts[id];
+                    const float gap = range(id) - zone.radius - boat.radius;
+                    // Aim just short of the boundary, with the same clearance
+                    // as the exit plane and a quarter second for the throttle.
+                    // Avoid starting a long crawl on a distant forecast.
+                    const float target = greenWave && freeIn > 0.f ? (gap - .025f) / (freeIn + .25f) : 0.f;
+                    const bool canStart = !state.staged && gap >= 2.f * zone.radius &&
+                                          (freeIn + .1f < state.entry || (greenWave && target >= .6f * boat.cruise));
+                    if (predictive && state.rank == 1 && !blocked && freeIn > 0.f && state.clear >= 0.f &&
+                        gap > boat.braking && (moving || canStart))
+                    {
+                        state.approaching = state.staged = true;
+                        approaches += !moving;
+                        state.approachSeconds += dt;
+                        if (greenWave)
+                        {
+                            state.speedLimit = std::min(boat.cruise, std::max(minimumApproach, target));
+                            if (state.speedLimit < boat.cruise)
+                                state.pacedSeconds += dt;
+                        }
+                    }
                     state.waits += !queued;
                     state.seconds += dt;
                     peak = std::max(peak, unsigned(state.rank));
                 }
             }
+        }
+
+        struct Totals
+        {
+            float queue{}, rolling{}, paced{}, stopped{};
+            unsigned stops{};
+        };
+
+        Totals totals() const
+        {
+            Totals result;
+            for (const auto& state : states)
+            {
+                result.queue += state.seconds;
+                result.rolling += state.approachSeconds;
+                result.paced += state.pacedSeconds;
+                result.stopped += state.stoppedSeconds;
+                result.stops += state.stops;
+            }
+            return result;
         }
 
         void report() const
@@ -212,6 +398,14 @@ namespace Eugenix::Vulkan::Tutorial
                         peak, releases, expired, simultaneous);
             std::printf("glTF scheduling | batches %u | parallel %u | largest %u | uncoordinated %u\n",
                         batches, parallel, maxBatch, uncoordinated);
+            if (predictive)
+            {
+                const auto [queue, rolling, paced, stopped, stops] = totals();
+                std::printf("glTF predictive | joined %u | approaches %u | queued %.3f | rolling %.3f | held %.3f\n",
+                            joined, approaches, queue, rolling, queue - rolling);
+                std::printf("glTF wave | enabled %d | paced %.3f | stops %u | stopped %.3f\n",
+                            int(greenWave), paced, stops, stopped);
+            }
             for (size_t i = 0; i < states.size(); ++i)
             {
                 const auto& state = states[i];

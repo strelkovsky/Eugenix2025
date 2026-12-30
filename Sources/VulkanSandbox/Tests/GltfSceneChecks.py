@@ -1589,7 +1589,8 @@ def instrument_shot(exe, boats, name, *args, rate=60, level=".15", height="0", h
                "--water-waves", "0", "--tree-count", "0", "--bush-count", "0",
                "--boat-camera", "chase", "--boat-hud", hud, "--fps", str(rate), "--visual-test",
                "--frames", str(rate * seconds), "--shot-frame", str(rate * seconds - 2), "--screenshot", image, *args]
-    result = subprocess.run(command, cwd=boats.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=40)
+    result = subprocess.run(command, cwd=boats.parent, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=max(40, rate * seconds // 12))
     log = result.stdout.decode(errors="replace")
     if result.returncode or not image.exists() or any(k in log for k in ("VUID-", "SYNC-HAZARD", "ERROR VALIDATION")):
         raise RuntimeError(f"{name}: {log[-1500:]}")
@@ -1612,6 +1613,7 @@ def check_boat_reservations(exe, folder, scenario):
               "--boat-ai-waypoint", "4,1.27,.07")
 
     turn_control = scenario == "--boat-turns"
+    forecasting = scenario in ("--boat-predictive", "--boat-wave")
 
     def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False, control=()):
         goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
@@ -1619,7 +1621,8 @@ def check_boat_reservations(exe, folder, scenario):
         controls = ("--boat-turn-control", "on") if turn_control else control
         _, log = instrument_shot(exe, boats, name, "--boat-network", "intersection", "--boat-reservations", mode,
                                  *controls, "--boat-waypoint", *goals, "--boat-autopilot", "--boat-colregs", "on",
-                                 "--boat-cruise", pilot, "--boat-ai-speed", pilot if turn_control else ".3", "--boat-draft", ".28",
+                                 "--boat-cruise", pilot, "--boat-ai-speed", pilot if turn_control or forecasting else ".3",
+                                 "--boat-draft", ".28",
                                  "--water-current", flow, "--boat-side-drag", "8", "--water-drag", "1.65",
                                  rate=rate, seconds=seconds, height="0")
         print(name, *re.findall(r"glTF (?:junctions|reservation|scheduling) (.*)", log), flush=True)
@@ -1647,6 +1650,72 @@ def check_boat_reservations(exe, folder, scenario):
         if ("glTF autopilot | ARRIVED" not in log or not released or int(released[1]) < 7 or len(laps) != 3 or
                 any(int(count) < 1 or int(retries) for count, retries in laps)):
             raise RuntimeError("AI traffic did not complete its first round trip")
+
+    if forecasting:
+        # Identical fleet, steering, route, water and timestep. Queue time
+        # includes rolling approaches, so changing the label cannot win.
+        controls = ("--boat-turn-radius", ".30", "--boat-pursuit", "on", "--boat-debug", "on", "--no-ui")
+
+        def measure(mode):
+            log, _ = run("traffic-" + mode, 60, mode=mode, turns=True, control=controls)
+            check_round_trip(log)
+            laps = sum(map(int, re.findall(r"glTF AI .*?\| laps (\d+)", log)))
+            queued = sum(map(float, re.findall(r"glTF reservation .*?\| seconds ([.\d]+)", log)))
+            first = re.search(r"glTF trajectory \| hull 1 .*?\| rms ([.\d]+) \| max ([.\d]+)", log)
+            if not first or float(first[1]) > .08 or float(first[2]) > .14:
+                raise RuntimeError(f"Lost adaptive steering on the first turn: {mode}")
+            stats = re.search(r"glTF predictive \| joined (\d+) \| approaches (\d+) \| queued ([.\d]+) "
+                              r"\| rolling ([.\d]+) \| held ([.\d]+)", log)
+            stops = stopped = None
+            if mode != "shared":
+                if not stats or int(stats[1]) + int(stats[2]) == 0:
+                    raise RuntimeError("Predictive scheduler never intervened")
+                total, rolling, held = map(float, stats.groups()[2:])
+                if (min(rolling, held) < 0 or abs(total - rolling - held) > .005 or
+                        abs(total - queued) > .005):
+                    raise RuntimeError("Invalid predictive wait accounting")
+                wave = re.search(r"glTF wave \| enabled (\d+) \| paced ([.\d]+) \| stops (\d+) \| stopped ([.\d]+)", log)
+                if not wave or int(wave[1]) != int(mode == "wave"):
+                    raise RuntimeError(f"Incorrect speed control mode: {mode}")
+                paced, stops, stopped = float(wave[2]), int(wave[3]), float(wave[4])
+                if ((paced > 0) != (mode == "wave") or paced > rolling + .005 or
+                        not .25 * stops - .005 <= stopped <= total + .005):
+                    raise RuntimeError(f"Invalid approach statistics: {wave[0]}")
+            elif stats:
+                raise RuntimeError("Unexpected forecast in shared mode")
+            detail = "" if stops is None else f", {stops} stops, {stopped:.3f} s stopped"
+            print(f"{mode}: {laps} laps, {queued:.3f} boat-seconds queued{detail}", flush=True)
+            return laps, queued, stops, stopped
+
+        if scenario == "--boat-wave":
+            mode = "wave"
+            base, waited, count, duration = measure("predictive")
+            laps, queued, stops, stopped = measure(mode)
+            if laps < base or queued >= waited or stops >= count or stopped >= duration:
+                raise RuntimeError("Green wave failed to reduce queue time and stops while maintaining throughput")
+        else:
+            mode = "predictive"
+            base, waited, _, _ = measure("shared")
+            laps, queued, _, _ = measure(mode)
+            if laps <= base or queued >= waited:
+                raise RuntimeError("No throughput or queue improvement on the reference run")
+        if mode == "wave":
+            # A boat can turn back after clearing the gate on its return leg.
+            # Compare the entire fleet with the predictive fallback in current.
+            def traffic_summary(log):
+                return re.findall(r"glTF (?:AI|junctions|predictive|reservation|wave) (.*)", log)
+
+            for tag, flow in (("mild", ".005,0"), ("cross", ".015,0")):
+                current, _ = run("wave-" + tag, 25, mode=mode, flow=flow, turns=True, control=controls)
+                reference, _ = run("predictive-" + tag, 25, mode="predictive", flow=flow, turns=True, control=controls)
+                if (traffic_summary(current) != traffic_summary(reference) or
+                        "glTF wave | enabled 0 | paced 0.000 " not in current):
+                    raise RuntimeError(f"Expected predictive fallback in current {flow}")
+        else:
+            run("predictive-flow", 12, mode=mode, flow=".015,0", turns=True, control=controls)
+        slow, _ = run(mode + "-slow", 38, mode=mode, pilot=".2", turns=True, control=controls)
+        check_round_trip(slow)
+        return
 
     if scenario in ("--boat-debug", "--boat-pursuit"):
         def capture(name, seconds, *options, flow="0,0"):
@@ -4964,7 +5033,7 @@ if __name__ == "__main__":
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
-                           ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"]):
+                           ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"]):
             check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:

@@ -204,7 +204,11 @@ namespace Eugenix::Vulkan::Tutorial
                     label(0, -184, pink, caption);
                     const int turn = int(std::round(std::remainder(bearing - hud.heading, 360.f)));
                     const auto ticket = traffic.junctions.status(hud.boat);
-                    if (ticket.waiting())
+                    if (ticket.speedLimit > 0.f)
+                        std::snprintf(caption, sizeof(caption), "WAVE   %.2f U/S", ticket.speedLimit);
+                    else if (ticket.approaching)
+                        std::snprintf(caption, sizeof(caption), "APPROACH    ETA %.1f S", ticket.entry);
+                    else if (ticket.waiting())
                         std::snprintf(caption, sizeof(caption), "WAIT %02d    %.1f S", ticket.rank, ticket.seconds);
                     else if (ticket.rank == 0)
                         std::snprintf(caption, sizeof(caption), "JUNCTION CLEAR");

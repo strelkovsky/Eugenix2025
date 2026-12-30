@@ -186,12 +186,16 @@ namespace Eugenix::Vulkan::Tutorial
                 if (p.w <= 0.f || any(greaterThan(abs(vec3(p)), vec3(p.w))))
                     continue;
                 const auto status = junctions.status(id);
-                const auto tint = status.waiting() ? red : status.rank == 0 ? green : white;
+                const auto tint = status.approaching ? amber : status.waiting() ? red : status.rank == 0 ? green : white;
                 const auto pos = pixel(p);
                 canvas.AddCircleFilled(pos, 5.f, ink);
                 canvas.AddCircleFilled(pos, 3.f, tint);
                 if (track.finished)
                     std::snprintf(text, sizeof(text), "%02zu  END", id + 1);
+                else if (status.speedLimit > 0.f)
+                    std::snprintf(text, sizeof(text), "%02zu  CAP %.2f", id + 1, status.speedLimit);
+                else if (status.approaching)
+                    std::snprintf(text, sizeof(text), "%02zu  ETA %.1f", id + 1, status.entry);
                 else if (status.waiting())
                     std::snprintf(text, sizeof(text), "%02zu  WAIT %d", id + 1, status.rank);
                 else
