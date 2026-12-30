@@ -36,7 +36,7 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
     {
         app.sampleTogether({depth, lighting});
         grains.textures = {depth, depth, lighting};
-        EX_ASSIGN(grains.constants, app.writeUniforms(&p, sizeof(p)));
+        EX_ASSIGN(grains.constants, app.writeParameters(p));
     }
 
     Inputs spray{};
@@ -44,7 +44,7 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
     {
         Params frame = p;
         frame.settings.w = float(taa != nullptr);
-        EX_ASSIGN(spray.constants, app.writeUniforms(&frame, sizeof(frame)));
+        EX_ASSIGN(spray.constants, app.writeParameters(frame));
         spray.textures[1] = taa ? motion : lighting;
     }
 
@@ -104,11 +104,8 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
             p.material = vec4(taa->targets.jitter, 0, 0);
         streaks.program.blend = Blend::Add;
         streaks.program.depthWrite = false;
-        streaks.params = p;
-        app.bindings = {.textures = {atlas, taa ? motion : atlas}};
-        app.boundMesh = nullptr;
-        app.use(streaks);
-        drawn = app.vertices(6, Weather::drops);
+        const Inputs inputs{.textures = {atlas, taa ? motion : atlas}};
+        drawn = app.vertices(streaks.program, p, inputs, 6, Weather::drops);
     }
     app.end();
     return drawn;

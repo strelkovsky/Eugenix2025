@@ -63,7 +63,7 @@ bool dropletsActive(const RainDroplets& drops) const
     return drops.clearance > 0.f && (rain || drops.drain.age < 1.f);
 }
 
-Status resolveDroplets(RasterLesson& app, RainDroplets& drops, Inputs& display, const Push& sky) const
+Status resolveDroplets(RasterLesson& app, RainDroplets& drops, DisplayInputs& display, const Push& sky) const
 {
     const auto& s = drops.settings;
     if (!(s.density >= 0.f && s.density <= 1.f && s.refraction >= 0.f && s.refraction <= 2.f))
@@ -84,22 +84,22 @@ Status resolveDroplets(RasterLesson& app, RainDroplets& drops, Inputs& display, 
 
     // Focus and shutter passes can already have composited the sky. Otherwise
     // use the same sky, clouds and camera transform as the presentation pass.
-    app.sample(display.textures[0]);
-    Inputs inputs{.textures = {display.textures[0], nullptr, display.textures[2]}, .cube = display.cube};
+    app.sample(display.color);
+    Inputs inputs{.textures = {display.color, nullptr, display.clouds}, .cube = display.sky};
     struct DropletFrame
     {
         vec4 lens, drainage, port;
     } frame{{weather.seconds, rainCoverage, s.refraction, 1.f},
             {drops.drain.age, s.exitDrops, float(drops.drain.exits % 1024), drops.clearance},
             drops.port};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&frame, sizeof(frame)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(frame));
     EX_TRY(app.begin({drops.resolved}));
-    auto drawn = app.fullscreen(display.cube ? "BistroSceneIBLDroplets.frag" : "BistroSceneDroplets.frag",
+    auto drawn = app.fullscreen(display.sky ? "BistroSceneIBLDroplets.frag" : "BistroSceneDroplets.frag",
                                 inputs, sky);
     app.end();
     if (!drawn)
         return drawn;
     app.sample(drops.resolved);
-    display.textures[0] = drops.resolved;
+    display.color = drops.resolved;
     return {};
 }

@@ -419,7 +419,7 @@ Status cullWater(RasterLesson& app, InstancedScene& scene, const Params& p,
     params.jobs[0] = {0, 1, 0, 0}; // Camera frustum, first and only output list.
     params.impostorRatio = pixels > 0.f ? scene.impostorPixels / focal : 0.f;
     params.forestTree = scene.forestTree;
-    EX_ASSIGN(mirror.constants, app.writeUniforms(&params, sizeof(params)));
+    EX_ASSIGN(mirror.constants, app.writeParameters(params));
 
     auto* source = scene.stats.temporal ? scene.stream : gpu.input;
     if (plant)
@@ -593,7 +593,7 @@ Status reprojectMirror(RasterLesson& app, InstancedScene& scene, const mat4& sta
     const History history{mat4(previous * fromCurrent), mat4(current * inverse(previous)),
                           vec4(transpose(fromCurrent) * glm::dvec4(0, 1, 0, -capture.water.x))};
     Inputs inputs{.textures = {t.planar, t.planarDepth}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&history, sizeof(history)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(history));
     app.sampleTogether({t.planar, t.planarDepth});
     EX_TRY(app.begin({t.reprojected}));
     auto warped = app.fullscreen("BistroWaterReproject.frag", inputs);
@@ -819,7 +819,7 @@ Status scheduleShore(RasterLesson& app, InstancedScene& scene, const Params& p, 
 
 // Two separate output streams allow both culling jobs to run before rasterization.
 Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
-                      const Environment* env, const Params& p, const mat4& cameraVP, bool air = false)
+                      const Environment* env, Inputs inputs, const Params& p, const mat4& cameraVP, bool air = false)
 {
     auto& targets = scene.waterTargets;
     auto& color = air ? targets.air : targets.planar;
@@ -857,9 +857,7 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
     const auto variant = Materials::GltfVariant::planar(bool(env));
     EX_TRY(variant.apply(surface.program, Materials::Binding::Direct));
     surface.params = reflected;
-    app.select(scene.mesh);
-    app.use(surface);
-    app.bindings.instances = gpu ? (air ? scene.shore : scene.mirror).visible : list.stream;
+    inputs.instances = gpu ? (air ? scene.shore : scene.mirror).visible : list.stream;
 
     const auto background = app.background;
     app.clearColor(0, 0, 0, 0);
@@ -867,8 +865,8 @@ Status captureWater(RasterLesson& app, InstancedScene& scene, Texture* lighting,
     app.background = background;
     SceneDrawStats draws{};
     const auto pass = air ? ScenePass::Shore : ScenePass::Reflection;
-    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, pass, 0, variant)
-                        : drawCaptureList(app, scene, list, reflected, false, lighting, &draws.draws);
+    auto captured = gpu ? drawIndirect(app, scene, lighting, draws, pass, 0, variant, inputs)
+                        : drawCaptureList(app, scene, list, reflected, false, lighting, inputs, &draws.draws);
     app.end();
     if (!captured)
         return captured;
@@ -962,7 +960,7 @@ static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* de
             Params frame;
             mat4 bottomVP;
         } data{p, t.bottomVP};
-        EX_ASSIGN(inputs.constants, app.writeUniforms(&data, sizeof(data)));
+        EX_ASSIGN(inputs.constants, app.writeParameters(data));
 
         // Binding 15 is a nearest-sampled image. Keep a valid descriptor
         // even when the underwater resolve skips its bilateral lookup.
@@ -982,7 +980,7 @@ static Status scatterWater(RasterLesson& app, InstancedScene& scene, Texture* de
         }
     }
     else
-        EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+        EX_ASSIGN(inputs.constants, app.writeParameters(p));
     EX_TRY(app.begin({target}));
     auto drawn = app.fullscreen(shader, inputs, air);
     if (drawn && !temporal && matter.x > 0.f)
@@ -1004,7 +1002,7 @@ static Status resolveWaterline(RasterLesson& app, InstancedScene& scene, Texture
         EX_ASSIGN(target, app.texture(app.color->extent, hdr));
     app.sampleTogether({app.result, depth});
     Inputs inputs{.textures = {opaque, depth, app.result}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     Push lens{};
     lens.color = vec4(radius, scene.groundShading.underwaterIOR, p.waterOptics.y, 0.f);
     EX_TRY(app.begin({target}));
@@ -1032,7 +1030,7 @@ static Status prepareWaterOptics(RasterLesson& app, InstancedScene& scene, Textu
         }
         app.sampleTogether({app.result, depth});
         Inputs inputs{.textures = {app.result, depth}};
-        EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+        EX_ASSIGN(inputs.constants, app.writeParameters(p));
         EX_TRY(app.begin({targets.snapshot}));
         auto copied = app.fullscreen("BistroWaterSnapshot.frag", inputs);
         app.end();

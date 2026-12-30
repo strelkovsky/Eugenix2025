@@ -31,7 +31,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     app.sampleTogether({depth, normals, t.receiver, app.color});
     p.settings = {gi.radius, focalPixels, float(t.frames % 64), 8.f};
     Inputs trace{.textures = {nullptr, normals, nullptr, depth, app.color}};
-    EX_ASSIGN(trace.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(trace.constants, app.writeParameters(p));
     EX_TRY(app.begin({t.raw}));
     auto traced = app.fullscreen("BistroGltfSSGITrace.frag", trace);
     app.end();
@@ -48,7 +48,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     const float weight = std::min(gi.historyWeight, float(t.frames) / (float(t.frames) + 1.f));
     const vec4 temporal(weight, 0, 0, 0);
     Inputs filter{.textures = {gi.temporal ? motion : t.raw, normals, nullptr, depth, t.raw, previous}};
-    EX_ASSIGN(filter.constants, app.writeUniforms(&temporal, sizeof(temporal)));
+    EX_ASSIGN(filter.constants, app.writeParameters(temporal));
     EX_TRY(app.begin({filtered}));
     auto denoised = app.fullscreen("BistroGltfSSGIFilter.frag", filter);
     app.end();
@@ -61,7 +61,7 @@ static Status resolveSSGI(RasterLesson& app, GlobalIllumination& gi, Texture* de
     const float farW = nearW + p.inverseVP[2].w;
     p.settings = {nearW, farW, gi.strength, float(gi.show)};
     Inputs resolve{.textures = {t.receiver, normals, nullptr, depth, filtered}};
-    EX_ASSIGN(resolve.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(resolve.constants, app.writeParameters(p));
     EX_TRY(blendLighting(app, "BistroGltfSSGIResolve.frag", resolve, gi.show));
     if (gi.temporal)
     {

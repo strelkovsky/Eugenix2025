@@ -117,7 +117,7 @@ static Status resolveTAA(RasterLesson& app, TemporalAA& taa, Texture* motion, co
                                     vec4(float(t.frames), taa.historyWeight, t.previousJitter),
                                     vec4(taa.antiGhosting, float(taa.stability), transition, 0)};
     Inputs inputs{.textures = {app.result, motion, previous, previousDepth}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(frame.data(), sizeof(frame)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(frame));
     if (exportMotion)
         EX_TRY(app.begin({t.color[write], t.depth[write], t.displayMotion}));
     else

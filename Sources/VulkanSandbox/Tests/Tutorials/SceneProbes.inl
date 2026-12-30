@@ -1,9 +1,9 @@
 // Included by SceneRenderer. Probe captures use the global environment only, so the
 // input descriptors never alias the local maps currently being rendered or filtered.
-static void bindEnvironment(RasterLesson& app, const Environment& env, bool local)
+static void bindEnvironment(Inputs& inputs, const Environment& env, bool local)
 {
-    app.bindings.cube = env.brdf;
-    app.bindings.table = {env.diffuse, env.specular, local ? env.probes[0].filtered : env.source,
+    inputs.cube = env.brdf;
+    inputs.table = {env.diffuse, env.specular, local ? env.probes[0].filtered : env.source,
                           local ? env.probes[1].filtered : env.source};
 }
 
@@ -43,7 +43,6 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
     EX_TRY(prepareCaptureList(app, scene, list, env.stream, true));
     EX_TRY(updateLocalShadows(app, scene, &list));
 
-    app.select(scene.mesh);
     surface.program.blend = Blend::Opaque;
     surface.program.depthWrite = true;
     Params p{};
@@ -69,15 +68,14 @@ Status updateProbes(RasterLesson& app, InstancedScene& scene, const Sun& sun, En
     {
         auto& pass = depthOnly ? shadow : surface;
         pass.params = p;
-        app.use(pass);
-        app.bindings = {.instances = env.stream};
+        Inputs inputs{.instances = env.stream, .mesh = &scene.mesh};
         if (!depthOnly)
         {
-            bindEnvironment(app, env, false);
-            app.bindings.groundMaps = scene.groundMaps;
-            app.bindings.localDepth = (weather.active() || p.localShadow.x > 0.f) ? scene.localShadowAtlas() : env.shadow;
+            bindEnvironment(inputs, env, false);
+            inputs.groundMaps = scene.groundMaps;
+            inputs.localDepth = (weather.active() || p.localShadow.x > 0.f) ? scene.localShadowAtlas() : env.shadow;
         }
-        return drawCaptureList(app, scene, list, p, depthOnly, env.shadow);
+        return drawCaptureList(app, scene, list, p, depthOnly, env.shadow, inputs);
     };
 
     // Do not bake moving shadows or camera-dependent CSM into the static radiance.

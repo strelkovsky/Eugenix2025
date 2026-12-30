@@ -49,7 +49,7 @@ static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* dept
     app.sampleTogether({depth, normals, t.indirect});
     p.settings = {ao.radius, focalPixels, float(t.frames % 8), 0.f};
     Inputs trace{.textures = {nullptr, normals, nullptr, depth}};
-    EX_ASSIGN(trace.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(trace.constants, app.writeParameters(p));
     EX_TRY(app.begin({t.raw}));
     auto traced = app.fullscreen("BistroGTAO.frag", trace);
     app.end();
@@ -66,7 +66,7 @@ static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* dept
         const float weight = std::min(ao.historyWeight, float(t.frames) / (float(t.frames) + 1.f));
         const vec4 temporal(weight, 0, 0, 0);
         Inputs history{.textures = {motion, nullptr, nullptr, depth, t.raw, previous}};
-        EX_ASSIGN(history.constants, app.writeUniforms(&temporal, sizeof(temporal)));
+        EX_ASSIGN(history.constants, app.writeParameters(temporal));
         filtered = t.history[write];
         EX_TRY(app.begin({filtered}));
         auto accumulated = app.fullscreen("BistroGltfGTAOTemporal.frag", history);
@@ -82,6 +82,6 @@ static Status resolveGTAO(RasterLesson& app, AmbientOcclusion& ao, Texture* dept
     // the scene. The signed floating-point blend leaves HDR coverage intact.
     p.settings = {ao.strength, float(ao.show), 0.f, 0.f};
     Inputs resolve{.textures = {t.indirect, normals, nullptr, depth, filtered}};
-    EX_ASSIGN(resolve.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(resolve.constants, app.writeParameters(p));
     return blendLighting(app, "BistroGltfGTAOResolve.frag", resolve, ao.show);
 }

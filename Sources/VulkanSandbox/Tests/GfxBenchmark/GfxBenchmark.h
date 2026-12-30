@@ -4179,15 +4179,15 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        void bindEnvironment()
+        void bindEnvironment(Inputs& resources)
         {
             // Inactive branches still need valid cube views before the first local bake.
             // Slot 11 holds a 2D depth view here. Without IBL the street cube
             // already occupies table[0], in place of diffuse irradiance.
-            bindings.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow;
-            bindings.textures[5] = useIBL() ? _brdfLut : _shadow;
-            bindings.table = {useIBL() ? _irradiance : _probe, useIBL() ? _prefilter : _probe,
-                              _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe};
+            resources.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow;
+            resources.bindEnvironment(useIBL() ? _brdfLut : _shadow, useIBL() ? _irradiance : _probe,
+                                      useIBL() ? _prefilter : _probe,
+                                      _localReady ? _localMaps[0] : _probe, _localReady ? _localMaps[1] : _probe);
         }
 
         Status bakeSky(Params p)
@@ -4221,17 +4221,13 @@ namespace Eugenix::Vulkan::Tutorial
             if (probe)
                 p.inverseVP = inverse(p.vp);
             p.settings.w = float(probe);
-            bindings = {.textures = {_skyView, useClouds() ? _cloudNoise : _skyView}};
-            select(_quad);
-            use(_sky);
-            _sky.params = p;
-            return vertices(3);
+            Inputs resources{.textures = {_skyView, useClouds() ? _cloudNoise : _skyView}};
+            resources.mesh = &_quad;
+            return vertices(_sky.program, p, resources, 3);
         }
 
         Status captureProbe(Params p, vec3 origin)
         {
-            // The capture shader never samples a probe. Drop the previous dispatch's bindings too.
-            bindings = {};
             p.eye = origin;
             p.shafts.w = 0.f; // Probe captures retain native, view-independent materials.
             p.shafts.y = 0.f;
@@ -4246,20 +4242,18 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto face = _subresources ? _probePlan.steps[i].pass.output.range.layer : uint32_t(i);
                 EX_TRY(begin({_probe}, _probeDepth, false, nullptr, int(face), false, {}, _subresources));
                 p.vp = faces[face];
-                select(_city);
-                bindings = {.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow};
-                use(_capture);
+                const Inputs resources{.cube = (useLocalShadows() || useWeather()) ? _lampAtlas : _shadow,
+                                       .mesh = &_city};
                 _capture.params = p;
                 for (const auto& part : _groups)
                 {
-                    EX_TRY(SceneRenderer::bindMaterial(*this, _capture, _materials[part.material], _shadow));
+                    EX_TRY(SceneRenderer::bindMaterial(*this, _capture, _materials[part.material], _shadow, resources));
                     drawIndexedBound(part.count, 1, part.first, 0);
                 }
                 if (usePhysicalSky())
                     EX_TRY(drawSky(p, true));
                 end();
             }
-            select(_city);
             _probe->finishColorImage(cmd, _subresources, batchBarriers);
             return {};
         }
@@ -4339,7 +4333,17 @@ namespace Eugenix::Vulkan::Tutorial
             return begin(colors, depth, load);
         }
 
-        Status beginCity(const Params& p, bool load = false)
+        Inputs cityInputs()
+        {
+            Inputs resources{.mesh = &_city};
+            if (usesGBuffer())
+                resources.cube = useWeather() ? _lampAtlas : _shadow;
+            else
+                bindEnvironment(resources);
+            return resources;
+        }
+
+        Status beginCity(const Params& p, Pass<Params>& surface, bool load = false)
         {
             clearColor(0, 0, 0, 0);
             const auto& g = _targets->gbuffer;
@@ -4349,15 +4353,6 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(beginFramePass({g[0], g[1], g[2], lightingTarget()}, _targets->depth, load));
             else
                 EX_TRY(beginFramePass({_targets->hdr}, _targets->depth, load));
-            if (!usesGBuffer())
-                bindEnvironment();
-            else
-                bindings.cube = useWeather() ? _lampAtlas : _shadow;
-            auto& surface = _submission == Submission::TaskShader   ? _taskSurface
-                            : _submission == Submission::MeshShader ? _meshSurface
-                            : usesBindless()                      ? _bindless
-                                                                  : _renderer.surface;
-            use(surface);
             surface.params = p;
             cameraFiltering(surface.params);
             if (useContacts() && !usesGBuffer())
@@ -4377,11 +4372,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status drawDirect(const Params& p, float focalPixels, Bistro::Visibility& visibility)
         {
-            EX_TRY(beginCity(p));
+            EX_TRY(beginCity(p, _renderer.surface));
             const SceneView view{_stableVP, p.eye, focalPixels, cameraPixelBudget(),
                                  _sphereLod, _frustumBounds != 0, _byMaterial};
             SceneDrawStats stats;
-            EX_TRY(_renderer.draw(*this, sceneData(), view, _shadow, stats));
+            EX_TRY(_renderer.draw(*this, sceneData(), view, _shadow, stats, cityInputs()));
             visibility.visibleTriangles = stats.visibleTriangles;
             visibility.triangles = stats.triangles;
             visibility.draws = stats.draws;
@@ -4392,12 +4387,12 @@ namespace Eugenix::Vulkan::Tutorial
         Status cullOccluders(Bistro::IndirectFrame& slot)
         {
             _occluders.params = _cull.params;
-            bindings = {.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
+            Inputs resources{.vertices = _gpuGroups, .instances = _gpuPrimitives, .extra = slot.occluders,
                         .auxiliary = slot.earlyCounters};
             using Access = PassInspector::Access;
-            bindings.storageAccess = {Access::Input, Access::Input, Access::Target, Access::Target};
-            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
-            EX_TRY(run(_occluders, uint32_t(_groups.size())));
+            resources.storageAccess = {Access::Input, Access::Input, Access::Target, Access::Target};
+            resources.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            EX_TRY(run(_occluders, resources, uint32_t(_groups.size())));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Depth commands, before the occluder draw.
             return {};
@@ -4406,11 +4401,9 @@ namespace Eugenix::Vulkan::Tutorial
         Status drawOccluders(const Params& p, Bistro::IndirectFrame& slot)
         {
             EX_TRY(beginFramePass({}, _targets->depth));
-            bindings = {.vertices = _gpuMaterials};
-            use(_depthOnly);
             _depthOnly.params = p;
             cameraFiltering(_depthOnly.params);
-            EX_TRY(bindDraw());
+            EX_TRY(bindDraw(_depthOnly.program, _depthOnly.params, {.vertices = _gpuMaterials, .mesh = &_city}));
             issueIndirect(cmd, slot.occluders->handle(), 0, uint32_t(_primitives.size()),
                           sizeof(VkDrawIndexedIndirectCommand));
             ++_stats.drawCalls;
@@ -4475,13 +4468,11 @@ namespace Eugenix::Vulkan::Tutorial
                 if (step)
                     for (auto slice : step->sampleBefore)
                         pyramid->publishMip(cmd, slice.mip);
-                Inputs inputs{};
-                inputs.textures[0] = level ? _targets->pyramid : _targets->depth;
+                Inputs inputs{.textures = {level ? pyramid : _targets->depth},
+                              .output = pyramid, .outputLevel = level,
+                              .sync = _autoLayouts || step ? ComputeSync::ImageTransition : ComputeSync::SampleNextMip};
                 if (level)
                     inputs.inputMip = step ? step->pass.inputs[0].range.mip : level - 1;
-                inputs.output = _targets->pyramid;
-                inputs.outputLevel = level;
-                inputs.sync = _autoLayouts || step ? ComputeSync::ImageTransition : ComputeSync::SampleNextMip;
                 const VkExtent2D size{std::max(1u, pyramid->extent.width >> level),
                                       std::max(1u, pyramid->extent.height >> level)};
                 EX_TRY(dispatch(reflections ? "BistroSSRDepth.comp" : "BistroReduce.comp",
@@ -4947,11 +4938,11 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status cullParents()
         {
-            bindings = {.vertices = _meshletGroups, .textures = {useSpd() ? _targets->atlas : _targets->pyramid}};
-            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
-            bindings.storageAccess[0] = PassInspector::Access::ReadWrite;
+            Inputs resources{.vertices = _meshletGroups, .textures = {useSpd() ? _targets->atlas : _targets->pyramid}};
+            resources.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            resources.storageAccess[0] = PassInspector::Access::ReadWrite;
             _cull.shader = useSpd() ? "BistroParentsSpd.comp" : "BistroParents.comp";
-            return run(_cull, std::min(65535u, (_cull.params.parentCount + 63) / 64));
+            return run(_cull, resources, std::min(65535u, (_cull.params.parentCount + 63) / 64));
         }
 
         const char* cullShader(const Bistro::IndirectFrame& slot, Stream stream) const
@@ -4974,18 +4965,18 @@ namespace Eugenix::Vulkan::Tutorial
             _cull.shader = cullShader(slot, stream);
             auto* groups = slot.meshlets ? _meshletGroups : _gpuGroups;
             const auto batches = uint32_t(slot.meshlets ? _batchMaterials.size() : _groups.size());
-            bindings = {.vertices = groups, .instances = slot.meshlets ? _meshlets : _gpuPrimitives,
+            Inputs resources{.vertices = groups, .instances = slot.meshlets ? _meshlets : _gpuPrimitives,
                         .extra = slot.commands,
                         .auxiliary = stream == Stream::Early ? slot.earlyCounters : slot.counters};
             if (slot.hiz || stream == Stream::Late)
-                bindings.textures[0] = useSpd() ? _targets->atlas : _targets->pyramid;
+                resources.textures = {useSpd() ? _targets->atlas : _targets->pyramid};
             using Access = PassInspector::Access;
             const bool packed = slot.meshlets && _packedHistory;
-            bindings.storageAccess = {stream == Stream::Late && packed ? Access::ReadWrite : Access::Input,
+            resources.storageAccess = {stream == Stream::Late && packed ? Access::ReadWrite : Access::Input,
                                       stream == Stream::Late && !packed ? Access::ReadWrite : Access::Input,
                                       Access::Target, Access::Target};
-            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
-            EX_TRY(run(_cull, batches));
+            resources.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            EX_TRY(run(_cull, resources, batches));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Visibility, LOD and local command generation.
             return {};
@@ -4993,7 +4984,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         // Both graph modes report the same shader footprints. Gather only clears
         // counters on the first stream. Draw reads header/list and may update counters.
-        void describeMeshStream(bool gather, bool late, bool stats)
+        static void describeMeshStream(Inputs& resources, bool gather, bool late, bool stats)
         {
             using Access = PassInspector::Access;
             using G = CullingGraph;
@@ -5005,8 +4996,8 @@ namespace Eugenix::Vulkan::Tutorial
                 {G::header.offset, G::header.bytes, Access::Input},
                 {G::visible.offset, G::visible.bytes, Access::Input},
                 {G::counters.offset, G::counters.bytes, Access::ReadWrite}};
-            bindings.rangeBinding = gather ? 3 : 4;
-            bindings.storageRanges = {gather ? writes : reads, (gather ? !late : stats) ? 3u : 2u};
+            resources.rangeBinding = gather ? 3 : 4;
+            resources.storageRanges = {gather ? writes : reads, (gather ? !late : stats) ? 3u : 2u};
         }
 
         Status gatherStream(Bistro::IndirectFrame& slot, Stream stream)
@@ -5019,12 +5010,12 @@ namespace Eugenix::Vulkan::Tutorial
                              : slot.meshShader ? "BistroMeshGather.comp"
                                                : "BistroGather.comp";
             _gather.params = uvec4(capacity, stream == Stream::Late, _taskGroupSize, 0);
-            bindings = {.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
-            bindings.storageAccess = {Access::Input, Access::Input, Access::Target};
-            bindings.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
+            Inputs resources{.vertices = groups, .instances = slot.commands, .extra = slot.gathered};
+            resources.storageAccess = {Access::Input, Access::Input, Access::Target};
+            resources.sync = _compiledBuffers ? ComputeSync::BufferGraph : ComputeSync::Global;
             if (slot.meshShader)
-                describeMeshStream(true, stream == Stream::Late, false);
-            EX_TRY(run(_gather, batches));
+                describeMeshStream(resources, true, stream == Stream::Late, false);
+            EX_TRY(run(_gather, resources, batches));
             if (slot.profile.enabled)
                 EX_TRY(gpuCheckpoint(cmd)); // Global indirect stream, before rasterization.
             return {};
@@ -5046,25 +5037,28 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const bool bindless = usesBindless();
             const auto capacity = slot.meshlets ? _meshletCount : uint32_t(_primitives.size());
-            bindings = {};
 
-            EX_TRY(beginCity(p, stream == Stream::Late));
+            auto& surface = _submission == Submission::TaskShader   ? _taskSurface
+                            : _submission == Submission::MeshShader ? _meshSurface
+                            : bindless                              ? _bindless
+                                                                    : _renderer.surface;
+            EX_TRY(beginCity(p, surface, stream == Stream::Late));
+            auto resources = cityInputs();
             constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
             if (bindless)
             {
-                bindings.vertices = _gpuMaterials;
-                bindings.textures[4] = _shadow;
+                resources.bindSurfaceTable(_gpuMaterials, _shadow);
                 if (slot.meshShader)
                 {
-                    bindings.instances = _city.streams[0];
-                    bindings.extra = _meshData;
-                    bindings.auxiliary = slot.gathered;
-                    describeMeshStream(false, stream == Stream::Late, slot.taskShader || slot.triangleStats);
+                    resources.instances = _city.streams[0];
+                    resources.extra = _meshData;
+                    resources.auxiliary = slot.gathered;
+                    describeMeshStream(resources, false, stream == Stream::Late, slot.taskShader || slot.triangleStats);
                     using Access = PassInspector::Access;
-                    bindings.storageAccess = {Access::Input, Access::Input, Access::Input,
+                    resources.storageAccess = {Access::Input, Access::Input, Access::Input,
                                               slot.taskShader || slot.triangleStats ? Access::ReadWrite : Access::Input};
                 }
-                EX_TRY(bindDraw());
+                EX_TRY(bindDraw(surface.program, surface.params, resources));
                 const auto commands = slot.gathered->handle();
                 if (slot.meshShader)
                 {
@@ -5086,7 +5080,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (size_t i = 0; i < _groups.size(); ++i)
             {
                 const auto& group = _groups[i];
-                EX_TRY(SceneRenderer::bindMaterial(*this, _renderer.surface, _materials[group.material], _shadow));
+                EX_TRY(SceneRenderer::bindMaterial(*this, surface, _materials[group.material], _shadow, resources));
                 if (slot.compact)
                 {
                     const VkDeviceSize countOffset = (_primitives.size() + i) * stride;
@@ -5150,12 +5144,11 @@ namespace Eugenix::Vulkan::Tutorial
             }
             shadowViewport(rect);
             const auto projection = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
-            return _renderer.drawShadows(*this, sceneData(), p, projection, casters);
+            return _renderer.drawShadows(*this, sceneData(), _city, p, projection, casters);
         }
 
         Status bakeLocalShadows(const Params& p)
         {
-            bindings = {};
             EX_TRY(begin({}, _lampAtlas));
 
             constexpr auto size = LocalShadows::tileSize;
@@ -5167,18 +5160,17 @@ namespace Eugenix::Vulkan::Tutorial
                 for (size_t face = 0; face < faces.size(); ++face)
                 {
                     shadowViewport({{int(face * size), int(i * size)}, {size, size}});
-                    EX_TRY(_renderer.drawShadows(*this, sceneData(), p, faces[face]));
+                    EX_TRY(_renderer.drawShadows(*this, sceneData(), _city, p, faces[face]));
                 }
             }
             if (_hasShelter)
             {
                 constexpr auto side = Bistro::Weather::tile;
                 shadowViewport({{0, int(lampHeight)}, {side, side}});
-                EX_TRY(_renderer.drawShadows(*this, sceneData(), p, p.rainVP));
+                EX_TRY(_renderer.drawShadows(*this, sceneData(), _city, p, p.rainVP));
             }
             end();
             sample(_lampAtlas);
-            bindings = {};
             _local.ready = true;
             ++_local.builds;
             return {};
@@ -5241,8 +5233,6 @@ namespace Eugenix::Vulkan::Tutorial
         {
             if (useWind() || _csm.cached != p.cascades)
             {
-                bindings = {};
-                select(_city);
                 const bool measuring = !_run.finished && _run.submitted >= _run.warmup &&
                                        _run.submitted < _run.warmup + _run.samples;
                 const bool split = useShadowCache();
@@ -5263,14 +5253,12 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 end();
                 sample(_shadow);
-                bindings = {};
             }
             return gpuCheckpoint(cmd);
         }
 
         Status prepareCity(const Params& p)
         {
-            select(_city);
             if (!_lightingReady)
             {
                 // Bake the far shadow, lamp atlas, rain shelter and probes in the rest pose.
@@ -5280,12 +5268,12 @@ namespace Eugenix::Vulkan::Tutorial
                 _csm.invalidate();
                 EX_TRY(begin({}, _shadow));
                 shadowViewport({{0, 0}, {shadowSize, shadowSize}});
-                use(_renderer.shadow);
-                _renderer.shadow.params = rest;
                 for (const auto& part : _groups)
                 {
-                    bindings.textures[0] = _materials[part.material].albedo;
-                    EX_TRY(indexed(part.count, 1, part.first));
+                    Inputs resources{.mesh = &_city};
+                    resources.bindCaster(_materials[part.material].albedo);
+                    EX_TRY(bindDraw(_renderer.shadow.program, rest, resources));
+                    drawIndexedBound(part.count, 1, part.first, 0);
                 }
                 end();
                 sample(_shadow);
@@ -5405,20 +5393,17 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(beginPrepared({target}, nullptr, load));
             else
                 EX_TRY(begin({target}, nullptr, load, nullptr, 0, false, before));
-            bindings = {.instances = exposure};
-            bindings.textures = inputs;
+            Inputs resources{.instances = exposure, .textures = inputs};
             if (maps == ScreenMaps::Environment)
-                bindEnvironment();
+                bindEnvironment(resources);
             else if (maps == ScreenMaps::Ambient)
             {
-                bindings.cube = useIBL() ? _irradiance : _probe;
+                resources.cube = useIBL() ? _irradiance : _probe;
                 const auto& g = _targets->gbuffer;
-                bindings.table = {g[0], g[1], g[2], useIBL() ? _brdfLut : g[0]};
+                resources.table = {g[0], g[1], g[2], useIBL() ? _brdfLut : g[0]};
             }
-            select(_quad);
-            use(pass);
-            pass.params = p;
-            EX_TRY(vertices(3));
+            resources.mesh = &_quad;
+            EX_TRY(vertices(pass.program, p, resources, 3));
             end();
             return {};
         }
@@ -5470,9 +5455,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             const Reprojection frame{p.inverseVP, _shadowFrame ? _previousVP : mat4(0.f)};
-            bindings = {.textures = {nullptr, normal, nullptr, depth, raw, previous},
+            Inputs resources{.textures = {nullptr, normal, nullptr, depth, raw, previous},
                         .output = current, .sync = ComputeSync::ImageTransition};
-            return run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, grid.width, grid.height);
+            return run(Kernel<Reprojection>{"BistroShadowTemporal.comp", frame}, resources, grid.width, grid.height);
         }
 
         Status recordSpatial(Texture* current, Texture* filtered)
@@ -5566,16 +5551,16 @@ namespace Eugenix::Vulkan::Tutorial
                 }
                 if (auto* clusters = _rays->clusterBuild())
                 {
-                    bindings = {.vertices = vertices, .instances = &_rays->positions(),
+                    Inputs resources{.vertices = vertices, .instances = &_rays->positions(),
                                 .extra = &clusters->remap};
                     const auto* gather = packed ? "BistroRayPositions_clas_vertices.comp" :
                                                   "BistroRayPositions_clas.comp";
-                    EX_TRY(run(Kernel<Params>{gather, p}, (clusters->vertexCount + 127) / 128));
+                    EX_TRY(run(Kernel<Params>{gather, p}, resources, (clusters->vertexCount + 127) / 128));
                 }
                 else if (packed)
                 {
-                    bindings = {.vertices = vertices, .instances = &_rays->positions()};
-                    EX_TRY(run(Kernel<Params>{"BistroRayPositions.comp", p},
+                    Inputs resources{.vertices = vertices, .instances = &_rays->positions()};
+                    EX_TRY(run(Kernel<Params>{"BistroRayPositions.comp", p}, resources,
                                uint32_t((vertices->size() / stride + 127) / 128)));
                 }
                 _rays->record(cmd, [this](auto... args) { barrier(args...); });
@@ -5609,7 +5594,7 @@ namespace Eugenix::Vulkan::Tutorial
         Status recordTrace(const Params& p, const Push& sampling, Texture* normal, Texture* depth, Texture* target,
                              DynamicUniformSlice& constants, ComputeSync sync)
         {
-            EX_ASSIGN(constants, writeUniforms(&p, sizeof(p)));
+            EX_ASSIGN(constants, writeParameters(p));
             Inputs inputs{.vertices = _clas ? nullptr : &_rays->offsets,
                           .instances = _city.streams[0], .extra = _city.indices,
                           .textures = {nullptr, normal, nullptr, depth}, .output = target, .constants = constants,
@@ -5671,9 +5656,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             const auto grid = Bistro::lightingGrid(_renderExtent, _shading);
             const auto* shader = _shading == Shading::Compute16 ? "BistroLighting16.comp" : "BistroLighting.comp";
-            bindings = {.textures = inputs, .output = target, .sync = ComputeSync::ImageTransition};
-            bindEnvironment();
-            return run(Kernel<Params>{shader, p}, grid.width, grid.height);
+            Inputs resources{.textures = inputs, .output = target, .sync = ComputeSync::ImageTransition};
+            bindEnvironment(resources);
+            return run(Kernel<Params>{shader, p}, resources, grid.width, grid.height);
         }
 
         Params contactParams(Params p) const
@@ -5881,14 +5866,14 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(_ssrCapture.begin(_frameIndex, _run.submitted, unsigned(_lastShot), _stochasticSSR));
             if (!managed)
                 output->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = _targets->surfaceInputs(_targets->hdr), .output = output,
+            Inputs resources{.textures = _targets->surfaceInputs(_targets->hdr), .output = output,
                         .sync = ComputeSync::ImageTransition};
-            bindEnvironment();
-            bindings.cube = _targets->pyramid;
+            bindEnvironment(resources);
+            resources.cube = _targets->pyramid;
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             const char* trace = _stochasticSSR ? "BistroSSRStochastic.comp" : "BistroSSR.comp";
             const char* golden = _stochasticSSR ? "BistroSSRStochasticReference.comp" : "BistroSSRReference.comp";
-            EX_TRY(run(Kernel<Params>{reference ? golden : trace, p}, grid.width, grid.height));
+            EX_TRY(run(Kernel<Params>{reference ? golden : trace, p}, resources, grid.width, grid.height));
             if (!managed)
                 sample(output);
             return {};
@@ -5912,11 +5897,11 @@ namespace Eugenix::Vulkan::Tutorial
             const auto grid = Bistro::lightingGrid(_renderExtent, Shading::Compute);
             if (!_expanded || !_autoLayouts)
                 current->transition(cmd, VK_IMAGE_LAYOUT_GENERAL);
-            bindings = {.textures = {_targets->gbuffer[0], _targets->gbuffer[1], previousReceiver(),
-                                     _targets->depth, _targets->ssrColor, previousSSR()},
-                        .output = current, .sync = ComputeSync::ImageTransition};
+            const ReflectionHistory history{.response = _targets->gbuffer[0], .normals = _targets->gbuffer[1],
+                                            .receiver = previousReceiver(), .depth = _targets->depth,
+                                            .trace = _targets->ssrColor, .previous = previousSSR(), .output = current};
             const char* temporal = _stochasticSSR ? "BistroSSRStochasticTemporal.comp" : "BistroSSRTemporal.comp";
-            EX_TRY(run(Kernel<Reprojection>{temporal, frame}, grid.width, grid.height));
+            EX_TRY(run(Kernel<Reprojection>{temporal, frame}, history.inputs(), grid.width, grid.height));
             if (!_expanded || !_autoLayouts)
                 sample(current);
             return {};
@@ -5938,7 +5923,7 @@ namespace Eugenix::Vulkan::Tutorial
                 EX_TRY(beginPrepared({_targets->ssrColor, _targets->ssrReceiver}, nullptr, false));
             else
                 EX_TRY(begin({_targets->ssrColor, _targets->ssrReceiver}));
-            bindings = {.vertices = _neuralSSR ? _ssrWeights[_stochasticSSR ? 1 : 0] : nullptr,
+            Inputs spatial{.vertices = _neuralSSR ? _ssrWeights[_stochasticSSR ? 1 : 0] : nullptr,
                         .instances = capture ? _ssrCapture.records : nullptr,
                         .textures = {_targets->gbuffer[0], _targets->gbuffer[1], _targets->hdr,
                                      _targets->depth, current, capture ? _targets->ssrReference : nullptr},
@@ -5946,10 +5931,8 @@ namespace Eugenix::Vulkan::Tutorial
             _ssrSpatial.program.fragment = capture ? std::format("BistroSSR_{}_capture.frag", ssrFilterName()) :
                 _neuralSSR ? std::format("BistroSSR_{}.frag", ssrFilterName()) : "BistroSSRSpatial.frag";
             markPass(cmd, _neuralSSR ? "Neural spatial SSR" : "SSR spatial");
-            select(_quad);
-            use(_ssrSpatial);
-            _ssrSpatial.params = p;
-            EX_TRY(vertices(3));
+            spatial.mesh = &_quad;
+            EX_TRY(vertices(_ssrSpatial.program, p, spatial, 3));
             end();
             if (capture)
                 barrier(VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
@@ -6036,13 +6019,12 @@ namespace Eugenix::Vulkan::Tutorial
             const float focal = .5f * _renderExtent.height / std::tan(.5f * radians(verticalFov));
             markPass(cmd, "Motion test");
             EX_TRY(beginCameraPair(_targets->sceneColor, velocity, true));
-            bindings = {.textures = {_targets->depth}};
-            select(_quad);
-            use(_motionTestPass);
+            Inputs resources{.textures = {_targets->depth}};
             _motionTestPass.params = {sphere(_motionFrame), sphere(_motionFrame ? _motionFrame - 1 : 0),
                                       vec4(focal, cameraNear, cameraFar, float(_motionFrame != 0)),
                                       vec4(_jitterUV, 0, 0)};
-            EX_TRY(vertices(3));
+            resources.mesh = &_quad;
+            EX_TRY(vertices(_motionTestPass.program, _motionTestPass.params, resources, 3));
             endCameraPair(_targets->sceneColor, velocity);
             ++_motionFrame;
             return {};
@@ -6156,11 +6138,9 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 // Export the same unjittered surface sample for full-resolution lens effects.
                 EX_TRY(beginCameraPair(result, _displayMotion));
-                bindings = {.textures = {_targets->sceneColor, _targets->hdr, previous}};
-                select(_quad);
-                use(_tsrMotion);
-                _tsrMotion.params = frame;
-                EX_TRY(vertices(3));
+                Inputs resources{.textures = {_targets->sceneColor, _targets->hdr, previous}};
+                resources.mesh = &_quad;
+                EX_TRY(vertices(_tsrMotion.program, frame, resources, 3));
                 endCameraPair(result, _displayMotion);
             }
             else
@@ -6723,11 +6703,9 @@ namespace Eugenix::Vulkan::Tutorial
         {
             markPass(cmd, "Bokeh");
             EX_TRY(beginCameraPair(farField(), _nearField));
-            bindings = {.textures = {packedFocus()}};
-            select(_quad);
-            use(_bokeh);
-            _bokeh.params = focusFrame();
-            EX_TRY(vertices(3));
+            Inputs resources{.textures = {packedFocus()}};
+            resources.mesh = &_quad;
+            EX_TRY(vertices(_bokeh.program, focusFrame(), resources, 3));
             endCameraPair(farField(), _nearField);
             return {};
         }
@@ -6766,12 +6744,10 @@ namespace Eugenix::Vulkan::Tutorial
             // Hardware depth testing hides drops behind geometry. Meter the scene
             // before the streaks, but let bright drops participate in bloom and TAA.
             EX_TRY(beginFramePass({sceneColor}, _targets->depth, true));
-            bindings = {.textures = {_lampAtlas}};
-            select(_quad);
-            use(_rain);
+            Inputs resources{.textures = {_lampAtlas}};
             p.settings = vec4(float(_renderExtent.width), float(_renderExtent.height), 0, 0);
-            _rain.params = p;
-            EX_TRY(vertices(6, Bistro::Weather::drops));
+            resources.mesh = &_quad;
+            EX_TRY(vertices(_rain.program, p, resources, 6, Bistro::Weather::drops));
             end();
             if (!_autoLayouts)
                 sampleTogether({sceneColor, _targets->depth});

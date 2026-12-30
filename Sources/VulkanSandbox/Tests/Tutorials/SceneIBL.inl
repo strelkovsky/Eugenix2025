@@ -146,25 +146,24 @@ static Status filterEnvironment(RasterLesson& app, Texture* source, Texture* tar
 
     const auto* kernel = keepCoverage ? "BistroLocalIBL.comp" : "BistroIBL.comp";
     target->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
-    app.bindings = {.cube = source, .output = target, .sync = ComputeSync::ImageTransition};
+    Inputs inputs{.cube = source, .output = target, .sync = ComputeSync::ImageTransition};
     for (uint32_t mip = 0; mip < target->levels; ++mip)
     {
-        app.bindings.outputLevel = mip;
+        inputs.outputLevel = mip;
         const auto count = ((target->extent.width >> mip) + 7) / 8;
         const bool diffuse = target->levels == 1;
         const float roughness = diffuse ? -1.f : float(mip) / float(target->levels - 1);
         const uint32_t samples = diffuse ? 1024u : mip <= 2 ? 128u : 512u;
-        EX_TRY(app.run(RasterLesson::Kernel<Bake>{kernel, {roughness, samples}}, count, count, 6));
+        EX_TRY(app.run(RasterLesson::Kernel<Bake>{kernel, {roughness, samples}}, inputs, count, count, 6));
     }
     app.sample(target);
-    app.bindings = {};
     return {};
 }
 
 static Status drawCloudLayer(RasterLesson& app, const Params& p, Texture* noise, Texture* target)
 {
     Inputs inputs{.textures = {nullptr, noise}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     EX_TRY(app.begin({target}));
     auto traced = app.fullscreen("BistroGltfClouds.frag", inputs);
     app.end();
@@ -233,7 +232,7 @@ static Status bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     p.probeFrame = env.frame(ProbeMode::Global);
     p.settings = {float(env.skyView->extent.width), float(env.skyView->extent.height), 0.f, 0.f};
     Inputs inputs{};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     EX_TRY(app.begin({env.skyView}));
     auto traced = app.fullscreen("BistroSkyView.frag", inputs);
     app.end();
@@ -242,9 +241,8 @@ static Status bakeSky(RasterLesson& app, Environment& env, float elevationSin)
     app.sample(env.skyView);
 
     const auto groups = env.source->extent.width / 8;
-    app.bindings = {.textures = {env.skyView}, .output = env.source, .sync = ComputeSync::ImageTransition};
-    EX_TRY(app.run(RasterLesson::Kernel<vec4>{"BistroGltfSky.comp", p.sun}, groups, groups, 6));
-    app.bindings = {};
+    const Inputs sky{.textures = {env.skyView}, .output = env.source, .sync = ComputeSync::ImageTransition};
+    EX_TRY(app.run(RasterLesson::Kernel<vec4>{"BistroGltfSky.comp", p.sun}, sky, groups, groups, 6));
     return {};
 }
 

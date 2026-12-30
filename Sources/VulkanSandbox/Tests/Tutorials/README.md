@@ -4616,11 +4616,13 @@ ctest --test-dir Build/Vulkan -C Debug -R '^DescriptorCache$' --output-on-failur
 отображённой на протяжении жизни буфера. В начале [записи кадра](Frame.inl) после ожидания
 fence сбрасываются счётчики и позиция записи только для текущего слота.
 
-Для записи параметров в новом проходе используй `writeUniforms` из `Renderer`.
-[RasterLesson](RasterLesson.h) уже вызывает этот метод для `bindDraw` и `run`.
+Для отдельного блока параметров используй `writeParameters` из `Renderer`.
+[RasterLesson](RasterLesson.h) вызывает этот метод при явной передаче ресурсов в `bindDraw`, `vertices` и `run`.
+Если нескольким командам нужен один срез, создай локальный [Inputs](PassBindings.h) и передай его в `fullscreen` или `dispatch`.
 
 ```cpp
-EX_ASSIGN(bindings.constants, writeUniforms(&pass.params, sizeof(pass.params)));
+Inputs inputs{};
+EX_ASSIGN(inputs.constants, writeParameters(pass.params));
 ```
 
 Метод возвращает `DynamicUniformSlice`. В нём дескриптор содержит исходный буфер,

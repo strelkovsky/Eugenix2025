@@ -211,36 +211,56 @@ namespace Eugenix::Vulkan::Tutorial
             const char* shader;
             T params{};
         };
+        // Legacy lessons may still select a pass and a mesh incrementally.
         template <class T> Status run(const Kernel<T>& kernel, uint32_t x, uint32_t y = 1, uint32_t z = 1)
         {
-            EX_ASSIGN(bindings.constants, writeUniforms(&kernel.params, sizeof(T)));
-            EX_TRY(dispatch(kernel.shader, bindings, {}, x, y, z));
-            return {};
+            return run(kernel, bindings, x, y, z);
         }
-        Status bindDraw()
+        template <class T> Status run(const Kernel<T>& kernel, Inputs inputs, uint32_t x,
+                                      uint32_t y = 1, uint32_t z = 1)
         {
-            return bindDraw(*active, bindings);
+            EX_ASSIGN(inputs.constants, writeParameters(kernel.params));
+            return dispatch(kernel.shader, inputs, {}, x, y, z);
         }
 
-        Status bindDraw(Program pipeline, Inputs& inputs)
+        Status bindDraw()
         {
+            return bindSelected(*active, bindings);
+        }
+
+        Status bindSelected(Program pipeline, Inputs inputs)
+        {
+            inputs.mesh = boundMesh;
             EX_ASSIGN(inputs.constants, writeUniforms(parameters, parameterSize));
+            return bindGraphics(std::move(pipeline), inputs);
+        }
+
+        template <class T> Status bindDraw(Program pipeline, const T& params, Inputs inputs)
+        {
+            EX_ASSIGN(inputs.constants, writeParameters(params));
+            return bindGraphics(std::move(pipeline), inputs);
+        }
+
+        Status bindGraphics(Program pipeline, const Inputs& inputs)
+        {
+            const auto* mesh = inputs.mesh;
             pipeline.clockwise = true;
-            if (boundMesh && !pipeline.meshShader)
+            if (mesh && !pipeline.meshShader)
             {
-                pipeline.vertexLayout = boundMesh->layout;
-                for (uint32_t i = 0; i < boundMesh->streams.size(); ++i)
+                pipeline.vertexLayout = mesh->layout;
+                for (uint32_t i = 0; i < mesh->streams.size(); ++i)
                 {
-                    if (auto stream = boundMesh->streams[i])
-                        bindVertexBuffer(cmd, i, stream->handle(), boundMesh->offsets[i]);
+                    if (auto stream = mesh->streams[i])
+                        bindVertexBuffer(cmd, i, stream->handle(), mesh->offsets[i]);
                 }
-                if (boundMesh->indices)
-                    bindIndexBuffer(cmd, boundMesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
+                if (mesh->indices)
+                    bindIndexBuffer(cmd, mesh->indices->handle(), 0, VK_INDEX_TYPE_UINT32);
             }
             VkPipeline active{};
             EX_ASSIGN(active, graphics(pipeline));
             bindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, active);
             EX_TRY(bind(inputs));
+            boundTopology = pipeline.inputTopology();
             if (pipeline.usesTextureTable && !heaps)
             {
                 textureTable.bind(cmd);
@@ -248,11 +268,20 @@ namespace Eugenix::Vulkan::Tutorial
             }
             return {};
         }
+        template <class T> Status vertices(const Program& program, const T& params, const Inputs& inputs,
+                                           uint32_t count, uint32_t instances = 1)
+        {
+            EX_TRY(bindDraw(program, params, inputs));
+            issueDraw(cmd, count, instances, 0, 0);
+            _stats.draw(count, instances, boundTopology);
+            return {};
+        }
+
         Status vertices(uint32_t n, uint32_t instances = 1, uint32_t first = 0)
         {
             EX_TRY(bindDraw());
             issueDraw(cmd, n, instances, first, 0);
-            _stats.draw(n, instances, active->inputTopology());
+            _stats.draw(n, instances, boundTopology);
             return {};
         }
         Status drawTintedScene(auto& pass, std::span<const Sandbox::Scenes::Object> objects, uint32_t indexCount)
@@ -297,7 +326,7 @@ namespace Eugenix::Vulkan::Tutorial
                     variant.fragment = deferred ? "SceneDeferred.frag" : "Scene" + pass.program.fragment;
                     auto inputs = bindings;
                     inputs.instances = sceneInstances;
-                    EX_TRY(bindDraw(std::move(variant), inputs));
+                    EX_TRY(bindSelected(std::move(variant), inputs));
                     issueIndexed(cmd, indexCount, count, 0, 0, instanceCursor);
                     _stats.draw(indexCount, count, pass.program.inputTopology());
                     instanceCursor += count;
@@ -350,7 +379,7 @@ namespace Eugenix::Vulkan::Tutorial
                               uint32_t firstInstance = 0)
         {
             issueIndexed(cmd, n, instances, first, base, firstInstance);
-            _stats.draw(n, instances, active->inputTopology());
+            _stats.draw(n, instances, boundTopology);
         }
         Status present() override
         {
@@ -367,6 +396,7 @@ namespace Eugenix::Vulkan::Tutorial
         Buffer* sceneInstances{};
         uint32_t instanceCursor{};
         const Mesh* boundMesh{};
+        VkPrimitiveTopology boundTopology{};
         const Program* active{};
         const void* parameters{};
         size_t parameterSize{};

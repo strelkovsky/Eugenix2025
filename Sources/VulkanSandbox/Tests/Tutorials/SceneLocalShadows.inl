@@ -76,7 +76,8 @@ Status prepareCaptureList(RasterLesson& app, const InstancedScene& scene, Captur
 }
 
 Status drawCaptureList(RasterLesson& app, const InstancedScene& scene, const CaptureList& list,
-                         const Params& p, bool depthOnly, Texture* sunDepth, uint32_t* drawCount = nullptr)
+                         const Params& p, bool depthOnly, Texture* sunDepth, const Inputs& inputs,
+                       uint32_t* drawCount = nullptr)
 {
     const auto& batches = list.batches;
     const auto& transforms = list.transforms;
@@ -89,7 +90,7 @@ Status drawCaptureList(RasterLesson& app, const InstancedScene& scene, const Cap
         if (std::ranges::none_of(group, [&](const auto& t)
             { return Math::Frustum::Visible(planes, t.world, scene.padded(range.bounds, t)); }))
             continue;
-        EX_TRY(bindInstanceMaterial(app, scene.materials[batch.material], sunDepth, depthOnly));
+        EX_TRY(bindInstanceMaterial(app, scene.materials[batch.material], sunDepth, depthOnly, inputs));
         if (drawCount)
             ++*drawCount;
         app.drawIndexedBound(range.count, batch.count, range.first, 0, batch.start);
@@ -158,8 +159,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
     if (!probe)
         EX_TRY(prepareCaptureList(app, scene, camera, cache.stream, false));
     const auto& list = probe ? *probe : camera;
-    app.select(scene.mesh);
-    app.bindings = {.instances = list.stream};
+    const Inputs inputs{.instances = list.stream, .mesh = &scene.mesh};
     EX_TRY(app.begin({}, cache.atlas));
     Status result{};
     if (shelter)
@@ -172,8 +172,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
         p.positionStep = scene.windTimes();
         p.lightVP = rainProjection();
         shadow.params = p;
-        app.use(shadow);
-        result = drawCaptureList(app, scene, list, p, true, nullptr);
+        result = drawCaptureList(app, scene, list, p, true, nullptr, inputs);
     }
     for (uint32_t i = 0; lamps && result && i < scene.maxLights; ++i)
     {
@@ -201,8 +200,8 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
             vkCmdSetViewport(app.cmd, 0, 1, &viewport);
             vkCmdSetScissor(app.cmd, 0, 1, &rect);
             shadow.params = p;
-            app.use(shadow);
-            result = drawCaptureList(app, scene, list, p, true, nullptr, probe ? nullptr : &scene.stats.localDraws);
+            result = drawCaptureList(app, scene, list, p, true, nullptr, inputs,
+                                     probe ? nullptr : &scene.stats.localDraws);
         }
     }
     app.end();

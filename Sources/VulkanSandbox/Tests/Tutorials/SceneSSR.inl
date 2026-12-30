@@ -81,9 +81,10 @@ static Status denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* dep
         const Reprojection frame{p.inverseVP, t.frames ? t.previousVP : mat4(0.f),
                                  {ssr.historyWeight, float(t.frames && ssr.usesMotion()), 0.f, 0.f}};
         filtered->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
-        app.bindings = {.textures = {t.response, t.normals, receiver, depth, trace, previous},
-                        .cube = motion, .output = filtered, .sync = ComputeSync::ImageTransition};
-        EX_TRY(app.run(RasterLesson::Kernel<Reprojection>{"BistroGltfSSRTemporal.comp", frame},
+        const ReflectionHistory history{.response = t.response, .normals = t.normals, .receiver = receiver,
+                                        .depth = depth, .trace = trace, .previous = previous,
+                                        .motion = motion, .output = filtered};
+        EX_TRY(app.run(RasterLesson::Kernel<Reprojection>{"BistroGltfSSRTemporal.comp", frame}, history.inputs(),
                        (app.color->extent.width + 7) / 8, (app.color->extent.height + 7) / 8));
         app.sample(filtered);
     }
@@ -93,7 +94,7 @@ static Status denoiseSSR(RasterLesson& app, ScreenReflections& ssr, Texture* dep
     p.settings = {ssr.spatialStrength, float(ssr.showConfidence),
                   float(ssr.usesMotion() && ssr.showMotion), ssr.motionScale};
     Inputs inputs{.textures = {t.response, t.normals, app.color, depth, filtered}, .cube = motion};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     EX_TRY(app.begin({t.resolved, t.receiver}));
     auto result = app.fullscreen("BistroGltfSSRSpatial.frag", inputs);
     app.end();
@@ -120,9 +121,9 @@ static Status resolveSSR(RasterLesson& app, ScreenReflections& ssr, Texture* dep
     trace->transition(app.cmd, VK_IMAGE_LAYOUT_GENERAL);
 
     p.settings = {ssr.maxDistance, ssr.nearPlane, filtered ? 1.f : ssr.showConfidence ? -1.f : 0.f, ssr.thickness};
-    app.bindings = {.textures = {t.response, t.normals, t.specular, depth, app.color},
-                    .cube = t.pyramid, .output = trace, .sync = ComputeSync::ImageTransition};
-    EX_TRY(app.run(RasterLesson::Kernel<Params>{"BistroGltfSSR.comp", p},
+    const Inputs inputs{.textures = {t.response, t.normals, t.specular, depth, app.color},
+                        .cube = t.pyramid, .output = trace, .sync = ComputeSync::ImageTransition};
+    EX_TRY(app.run(RasterLesson::Kernel<Params>{"BistroGltfSSR.comp", p}, inputs,
                    (app.color->extent.width + 7) / 8, (app.color->extent.height + 7) / 8));
     if (filtered)
         EX_TRY(denoiseSSR(app, ssr, depth, trace, p));

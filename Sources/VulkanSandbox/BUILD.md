@@ -252,6 +252,24 @@ EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
 
 [RenderPassChecks](Tests/RenderPassChecks.cpp) записывает и отправляет команды на GPU для Vulkan 1.0 и 1.3. Проверяются повторное подключение swapchain, ошибочные вызовы, несколько цветовых вложений, глубина и трафарет, отдельная грань кубической карты, загрузка после подготовки графом и resolve при поддержке MSAA 4×. Тест сверяет количество барьеров и читает пиксель с GPU после повторной загрузки цвета.
 
+## Параметры и ресурсы прохода
+
+[PassBindings.h](Tests/Tutorials/PassBindings.h) описывает входы для одной команды. В `SceneRenderer` и `GfxBenchmark` программа, блок параметров и ресурсы передаются в месте записи команды. У каждого прохода свой `Inputs`. Указатели на геометрию, изображения и буферы не передают владение. Описание диапазонов `storageRanges` должно жить до конца вызова, а сами ресурсы GPU — до завершения работы с ними.
+
+```cpp
+Inputs inputs{.instances = scene.stream, .mesh = &scene.mesh};
+inputs.bindCaster(material.albedo, true);
+EX_TRY(app.bindDraw(shadow.program, shadow.params, inputs));
+app.drawIndexedBound(range.count, batch.count, range.first, 0, batch.start);
+```
+
+- `bindDraw` и `vertices` записывают типизированный блок параметров в динамический UBO. Для рисования без вершинных буферов оставь `mesh` пустым. Статистика использует топологию последнего успешно привязанного графического пайплайна.
+- `run(kernel, inputs, x, y, z)` получает параметры из `kernel.params`. Уровни mip, режим синхронизации, типы доступа и диапазоны буферов задаются в том же наборе входов. Для повторного использования готового среза UBO есть `fullscreen` и `dispatch` с полем `Inputs::constants`.
+- `ReflectionHistory` задаёт раскладку temporal SSR для Bistro и glTF. Вектор движения в glTF занимает дополнительный слот. `DisplayInputs` связывает результаты эффектов glTF с вариантом финального шейдера. После композиции неба в DOF или motion blur вызов `resolveSky` убирает фон из следующих проходов, сохраняя глубину TAA и экспозицию.
+- Для старых уроков остаются `select`, `use` и `bindings`. Вызовы с явными входами не читают выбранный таким способом меш и не записывают срез UBO обратно в общие привязки.
+
+Тест [PassBindings](Tests/PassBindingsChecks.cpp) проверяет раскладку ресурсов, независимость копий, выбор mip и варианты финального шейдера без создания устройства Vulkan.
+
 ## Материалы и варианты шейдеров
 
 [Material.h](Render/Vulkan/Material.h) описывает материал сцены и формат данных GPU. Текстуры принадлежат сцене. `Materials::Surface` выбирает четыре карты и кодирует параметры поверхности одинаково для обычной отрисовки и таблицы текстур. При отсутствии карты свойств используется слот нормали, при отсутствии рельефа и свечения используется альбедо. Планарное отражение занимает слот окклюзии без смещения mip LOD.
@@ -313,8 +331,8 @@ ctest --test-dir Build/Vulkan -C Debug --output-on-failure -R '^Materials$'
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|Materials|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PassBindingsChecks MaterialChecks ShaderReflectionChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|ShaderBuild|ShaderReflection|Materials|PassBindings|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

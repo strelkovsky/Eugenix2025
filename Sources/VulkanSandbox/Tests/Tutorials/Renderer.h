@@ -18,7 +18,8 @@
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/RenderPass.h"
 #include "Render/Vulkan/GraphImageLayouts.h"
-#include "Render/Vulkan/DynamicUniformBuffer.h"
+#include "PassBindings.h"
+#include <type_traits>
 #include "Render/Vulkan/Pipeline.h"
 
 namespace Eugenix::Vulkan::Tutorial
@@ -53,68 +54,6 @@ namespace Eugenix::Vulkan::Tutorial
     using Pipelines::Program;
     using Pipelines::Stencil;
     using Pipelines::VertexLayout;
-
-    // The caller publishes all writes via image transitions or the compiled buffer plan.
-    enum class ComputeSync { Global, ImageTransition, SampleNextMip, BufferGraph, IndirectInstances };
-
-    struct StorageRange
-    {
-        VkDeviceSize offset, bytes;
-        PassInspector::Access access;
-    };
-
-    struct Inputs
-    {
-        Buffer* vertices{};
-        Buffer* instances{};
-        Buffer* extra{};
-        Buffer* auxiliary{};
-        Buffer* camera{};
-        uint32_t compareMask{};
-        uint32_t materialMask{}; // Material maps eligible for filtering, excluding depth and lighting inputs.
-        std::array<Texture*, 6> textures{};
-        Texture* cube{};
-        Texture* output{};
-        uint32_t outputLevel{};
-        std::array<Texture*, 4> table{};
-        Texture* localDepth{}; // glTF receiver, set 0 binding 15
-        std::array<Texture*, 2> groundMaps{}; // Splat and detail, bindings 16 and 17
-        DynamicUniformSlice constants{};
-        // Optional single-level view for the first sampled image (binding 5).
-        uint32_t inputMip = VK_REMAINING_MIP_LEVELS;
-        // Descriptor type alone cannot distinguish readonly from writeonly storage buffers.
-        std::array<PassInspector::Access, 4> storageAccess{};
-        ComputeSync sync = ComputeSync::Global;
-        // Optional per-range inspector metadata for one storage binding. The views
-        // describe shader accesses, not a change to the descriptor itself.
-        uint32_t rangeBinding{};
-        std::span<const StorageRange> storageRanges{};
-
-        // Indices in DescriptorKey::images, starting at set 0 binding 5.
-        Texture* image(uint32_t index) const
-        {
-            if (index < textures.size())
-                return textures[index];
-            if (index == 6)
-                return cube;
-            if (index == 7)
-                return output;
-            if (index == 12)
-                return localDepth;
-            if (index >= 13)
-                return groundMaps[index - 13];
-            return table[index - 8];
-        }
-
-        uint32_t mip(uint32_t index) const
-        {
-            if (index == 0)
-                return inputMip;
-            if (index == 7 && output && output->levels > 1)
-                return outputLevel;
-            return VK_REMAINING_MIP_LEVELS;
-        }
-    };
 
     class Renderer : public VulkanSampleApp
     {
@@ -164,6 +103,12 @@ namespace Eugenix::Vulkan::Tutorial
         VkBufferUsageFlags addressUsage() const
         {
             return heaps ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0;
+        }
+
+        template <class T> Result<DynamicUniformSlice> writeParameters(const T& block)
+        {
+            static_assert(std::is_trivially_copyable_v<T> && !std::is_pointer_v<T>);
+            return writeUniforms(&block, sizeof(block));
         }
 
         Result<DynamicUniformSlice> writeUniforms(const void* data, size_t bytes)

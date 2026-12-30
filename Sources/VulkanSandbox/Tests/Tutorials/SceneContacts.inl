@@ -27,6 +27,6 @@ static Status resolveContacts(RasterLesson& app, const ContactShadows& contacts,
     p.settings = {contacts.length, contacts.strength, phase, 2.f * focalPixels};
     p.material = {0.f, 0.f, contacts.thickness, float(contacts.show)};
     Inputs resolve{.textures = {nullptr, normals, nullptr, depth, sunlight}};
-    EX_ASSIGN(resolve.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(resolve.constants, app.writeParameters(p));
     return blendLighting(app, "BistroGltfContactResolve.frag", resolve, contacts.show);
 }

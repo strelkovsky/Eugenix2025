@@ -160,15 +160,13 @@ Status filterOccluded(RasterLesson& app, InstancedScene& scene, const mat4& rast
 
     const auto count = scene.stats.commands;
     constexpr uint32_t stride = sizeof(VkDrawIndexedIndirectCommand);
-    app.select(scene.mesh);
     EX_TRY(Materials::GltfVariant::depth().apply(cameraDepth.program, Materials::Binding::Bindless));
     EX_TRY(app.begin({}, scene.occlusion.depth));
     cameraDepth.params.vp = rasterVP;
     cameraDepth.params.eye = eye;
     cameraDepth.params.positionStep = scene.windTimes();
-    app.use(cameraDepth);
-    Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream};
-    auto bound = app.bindDraw(cameraDepth.program, inputs);
+    Inputs inputs{.vertices = gpu.materialTable, .instances = scene.stream, .mesh = &scene.mesh};
+    auto bound = app.bindDraw(cameraDepth.program, cameraDepth.params, inputs);
     if (bound)
     {
         // The middle slice contains the current frustum survivors, including empty LOD slots.
@@ -334,7 +332,7 @@ Status scatterGrass(RasterLesson& app, InstancedScene& scene, Buffer* sourceTran
         Inputs scatter{.vertices = sourceTransforms, .instances = gpu.terrainPlanes,
                        .storageAccess = {grass.terrain ? Access::ReadWrite : Access::Target, Access::Input},
                        .sync = ComputeSync::Global};
-        EX_ASSIGN(scatter.constants, app.writeUniforms(&root, sizeof(root)));
+        EX_ASSIGN(scatter.constants, app.writeParameters(root));
         Push args{.color = {HeightField::extent, HeightField::scale, float(HeightField::cells), grass.slopeLimit()},
                   .params = {grass.cellSize(), grass.height, 0},
                   .mode = {int(scatterOffset), int(grass.columns), int(grass.rows), int(grass.seed)}};
@@ -474,7 +472,7 @@ Status cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& 
             params.jobs[viewsToCull++] = {state.shadowView(i, true), 0, i, 1};
     }
     using Access = PassInspector::Access;
-    EX_ASSIGN(gpu.constants, app.writeUniforms(&params, sizeof(params)));
+    EX_ASSIGN(gpu.constants, app.writeParameters(params));
     static_assert(offsetof(Push, mode) == 96); // BistroGltfCommands.glsl
     const Push pass{.mode = {int(temporal), !gpu.historyValid, int(scene.showGroundLod), int(state.split)}};
     auto* sourceTransforms = temporal ? scene.stream : gpu.input;
@@ -696,7 +694,8 @@ Status cullInstances(RasterLesson& app, InstancedScene& scene, const SceneView& 
 }
 
 Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap,
-                      SceneDrawStats& stats, ScenePass stage, uint32_t tile, Materials::GltfVariant variant)
+                    SceneDrawStats& stats, ScenePass stage, uint32_t tile,
+                    Materials::GltfVariant variant, Inputs inputs)
 {
     const bool depthOnly = isShadow(stage);
     const bool reflected = stage == ScenePass::Reflection || stage == ScenePass::Shore;
@@ -712,13 +711,10 @@ Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap
         // Keep the ordinary pipeline and bindings intact for CPU-sorted transparent objects.
         auto program = depthOnly ? shadow.program : surface.program;
         EX_TRY(variant.apply(program, Materials::Binding::Bindless));
-        auto inputs = app.bindings;
-        inputs.vertices = gpu.materialTable;
+        inputs.bindSurfaceTable(gpu.materialTable, depthOnly ? nullptr : shadowMap);
         if (!reflected && scene.stats.hiZ && !scene.stats.temporal && !depthOnly)
             inputs.instances = gpu.filtered;
-        if (!depthOnly)
-            inputs.textures[4] = shadowMap;
-        EX_TRY(app.bindDraw(program, inputs));
+        EX_TRY(app.bindDraw(std::move(program), depthOnly ? shadow.params : surface.params, inputs));
 
         auto* compacted = reflected ? mirror.compacted : gpu.compacted;
         auto* counts = reflected ? mirror.counts : gpu.counts;
@@ -749,7 +745,7 @@ Status drawIndirect(RasterLesson& app, InstancedScene& scene, Texture* shadowMap
                materialAt(end) == material)
             ++end;
 
-        EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly));
+        EX_TRY(bindInstanceMaterial(app, scene.materials[material], shadowMap, depthOnly, inputs));
         const auto offset = (view * count + first) * stride;
         auto* commands = reflected ? mirror.commands : gpu.commands;
         app.issueIndirect(app.cmd, commands->handle(), offset, end - first, uint32_t(stride));

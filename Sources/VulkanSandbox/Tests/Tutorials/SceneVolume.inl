@@ -43,7 +43,7 @@ static Status prepareCloudShadow(RasterLesson& app, CloudLayer& clouds, Params& 
         EX_ASSIGN(clouds.shadow, app.persistentTexture({512, 512}, VK_FORMAT_R16_SFLOAT));
 
     Inputs inputs{.textures = {nullptr, clouds.noise}};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     EX_TRY(app.begin({clouds.shadow}));
     auto projected = app.fullscreen("BistroCloudShadow.frag", inputs);
     app.end();
@@ -86,7 +86,7 @@ static Status resolveVolume(RasterLesson& app, const VolumetricLighting& volume,
             p.localShadow.x = 0.f;
         inputs.localDepth = p.localShadow.x > 0.f ? scene.localShadowAtlas() : shadowMap;
     }
-    EX_ASSIGN(inputs.constants, app.writeUniforms(&p, sizeof(p)));
+    EX_ASSIGN(inputs.constants, app.writeParameters(p));
     if (local)
         EX_TRY(app.begin({visibility, local}));
     else

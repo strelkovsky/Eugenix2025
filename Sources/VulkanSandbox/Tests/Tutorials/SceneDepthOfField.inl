@@ -15,7 +15,7 @@ struct DepthOfField
     bool active() const { return settings.enabled && (settings.visualize || settings.pupil > 0.f); }
 };
 
-static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& display, const Push& sky,
+static Status resolveFocus(RasterLesson& app, DepthOfField& effect, DisplayInputs& display, const Push& sky,
                              float focalPixels, float nearPlane, float farPlane)
 {
     auto& t = effect.targets;
@@ -39,12 +39,12 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& disp
         vec4(1.f / effect.focus, .0005f * s.pupil * focalPixels, s.radius * app.extent.height / 1080.f, s.highlights),
         vec4(1.f / nearPlane, 1.f / farPlane, float(t.motionDepth), float(s.hexagonal)),
         vec4(0, 0, float(s.visualize), 1)};
-    const bool ibl = display.cube && !s.visualize;
-    auto* source = display.textures[0];
+    const bool ibl = display.sky && !s.visualize;
+    auto* source = display.color;
     app.sampleTogether({source, t.camera});
-    Inputs inputs{.textures = {source, t.camera, ibl ? display.textures[2] : nullptr},
-                  .cube = ibl ? display.cube : nullptr};
-    EX_ASSIGN(inputs.constants, app.writeUniforms(params.data(), sizeof(params)));
+    Inputs inputs{.textures = {source, t.camera, ibl ? display.clouds : nullptr},
+                  .cube = ibl ? display.sky : nullptr};
+    EX_ASSIGN(inputs.constants, app.writeParameters(params));
     if (!s.visualize)
     {
         EX_TRY(app.begin({t.packed}));
@@ -74,8 +74,6 @@ static Status resolveFocus(RasterLesson& app, DepthOfField& effect, Inputs& disp
     app.sample(t.resolved);
 
     // The sky is now part of the resolved color. Keep exposure and TAA metadata.
-    display.textures[0] = t.resolved;
-    display.textures[2] = nullptr;
-    display.cube = nullptr;
+    display.resolveSky(t.resolved);
     return {};
 }

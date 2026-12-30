@@ -37,7 +37,7 @@ static Status bakeGrading(RasterLesson& app, Bistro::ColorGrading& grade, Textur
 
 // The six 2D slots can all be occupied by HDR, TAA, clouds and bloom.
 // Binding 13 is a fixed four-element table. Only its first entry is sampled.
-static Status prepareGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture*& lut, Inputs& display)
+static Status prepareGrading(RasterLesson& app, Bistro::ColorGrading& grade, Texture*& lut, DisplayInputs& display)
 {
     if (!lut)
         EX_ASSIGN(lut, createGradeLut(app));
@@ -46,6 +46,6 @@ static Status prepareGrading(RasterLesson& app, Bistro::ColorGrading& grade, Tex
         EX_TRY(bakeGrading(app, grade, lut));
         std::printf("glTF grade %s | LUT builds %u | intensity %.2f\n", grade.name(), grade.builds, grade.strength);
     }
-    display.table.fill(lut);
+    display.gradeLut = lut;
     return {};
 }

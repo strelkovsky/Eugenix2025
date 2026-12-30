@@ -645,7 +645,7 @@ namespace Eugenix::Vulkan::Tutorial
                     list.add("glTF far bokeh", focus.farLayer);
                 }
             }
-            if (_droplets.resolved && _displayInputs.textures[0] == _droplets.resolved)
+            if (_droplets.resolved && _displayInputs.color == _droplets.resolved)
                 list.add("glTF lens droplets", _droplets.resolved);
             if (_gradeLut)
                 list.add("glTF color grading LUT", _gradeLut);
@@ -1605,7 +1605,7 @@ namespace Eugenix::Vulkan::Tutorial
             auto& inputs = _displayInputs;
             push = {};
             push.params.x = _exposure;
-            inputs = {.textures = {result}};
+            inputs = {.color = result};
             const bool automatic = _meter.settings.automatic && sceneView() && !focusView() && !blurView();
             if (_cameraCut || (!automatic && _meter.valid))
                 _meter.reset();
@@ -1618,26 +1618,26 @@ namespace Eugenix::Vulkan::Tutorial
             const auto& taa = _antialiasing.targets;
             if (taa.frames)
             {
-                inputs.textures[1] = taa.depth[(taa.frames - 1) & 1];
+                inputs.taaDepth = taa.depth[(taa.frames - 1) & 1];
                 push.params.w = _taaSharpness;
                 push.mode.x = int(_taaWeights);
             }
             if (_ibl && _showSky)
             {
                 // The shared IBL shader statically uses binding 7 even with the layer disabled.
-                inputs.textures[2] = result;
+                inputs.clouds = result;
                 push.model = _skyRay;
                 push.params.y = _environment.intensity;
                 if (_environment.physicalSky)
                 {
-                    inputs.cube = _environment.source;
+                    inputs.sky = _environment.source;
                     push.color = vec4(_environment.skySun, .00465f); // Apparent solar radius, about 0.266 degrees.
                     push.mode.z = int(_showSun) | (_environment.night ? 2 : 0);
                     if (_environment.night)
                         push.params.z = _environment.rotation();
                     if (_environment.cloudy() && _environment.clouds.visible)
                     {
-                        inputs.textures[2] = _environment.clouds.layer;
+                        inputs.clouds = _environment.clouds.layer;
                         push.mode.w = 1;
                     }
                 }
@@ -1645,7 +1645,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     // Reuse the GGX convolution for a soft studio or panorama background.
                     push.params.z = _skyBlur * float(_environment.specular->levels - 1);
-                    inputs.cube = _skyBlur > 0.f ? _environment.specular : _environment.source;
+                    inputs.sky = _skyBlur > 0.f ? _environment.specular : _environment.source;
                 }
             }
             if (automatic)
@@ -1701,23 +1701,14 @@ namespace Eugenix::Vulkan::Tutorial
             if (bloom.active() || graded)
             {
                 const vec4 effects(bloom.strength, float(bloom.useLens()), float(preview), graded ? _grade.strength : 0.f);
-                EX_ASSIGN(inputs.constants, writeUniforms(&effects, sizeof(effects)));
+                EX_ASSIGN(inputs.effects, writeParameters(effects));
             }
             return {};
         }
 
         Status present() override
         {
-            std::string shader = _displayInputs.cube ? "BistroSceneIBL" : "BistroScenePresent";
-            if (_displayInputs.textures[1])
-                shader += "TAA";
-            if (_displayInputs.instances)
-                shader += "Auto";
-            if (_displayInputs.textures[3])
-                shader += "Glow";
-            if (_displayInputs.table[0])
-                shader += "Graded";
-            return fullscreen(shader + ".frag", _displayInputs, _displayPush);
+            return fullscreen(_displayInputs.shader(), _displayInputs.inputs(), _displayPush);
         }
 
         struct Edit
@@ -3077,7 +3068,7 @@ namespace Eugenix::Vulkan::Tutorial
         Bistro::ColorGrading _grade;
         Texture* _gradeLut{};
         bool _canGrade{};
-        Inputs _displayInputs;
+        DisplayInputs _displayInputs;
         Push _displayPush;
         bool _canMeter{}, _traceExposure{};
         SceneRenderer::ScreenReflections _reflections;

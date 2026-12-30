@@ -459,10 +459,10 @@ namespace Eugenix::Vulkan::Tutorial
             surface.program.vertex = "Bistro.vert";
             surface.program.fragment = "BistroProbe.frag";
             return recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t,
-                                                                           Materials::GltfVariant)
+                                                                           Materials::GltfVariant, const Inputs& inputs)
             {
-                return pass == ScenePass::Shadow ? drawShadows(app, scene.view(), p, p.lightVP)
-                                                 : draw(app, scene.view(), view, shadowMap, stats);
+                return pass == ScenePass::Shadow ? drawShadows(app, scene.view(), scene.mesh, p, p.lightVP)
+                                                 : draw(app, scene.view(), view, shadowMap, stats, inputs);
             });
         }
 
@@ -641,13 +641,15 @@ namespace Eugenix::Vulkan::Tutorial
             if (environment)
                 EX_TRY(updateProbes(app, scene, sun, *environment));
             EX_TRY(updateLocalShadows(app, scene));
-            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, [&](const Params& p, ScenePass pass, uint32_t tile,
-                                                                           Materials::GltfVariant variant)
+            const auto record = [&](const Params& p, ScenePass pass, uint32_t tile,
+                                    Materials::GltfVariant variant, const Inputs& inputs)
             {
                 if (isShadow(pass))
                     shadow.params = p;
-                return drawInstances(app, scene, view, lightingMap, stats, pass, tile, variant);
-            }, &scene, environment, ssr, taa, &rasterVP, ao, contacts, volume, dof, blur, gi));
+                return drawInstances(app, scene, view, lightingMap, stats, pass, tile, variant, inputs);
+            };
+            EX_TRY(recordForward(app, scene.mesh, view, sun, shadowMap, record, &scene, environment, ssr, taa,
+                                 &rasterVP, ao, contacts, volume, dof, blur, gi));
 
             // CPU-sorted transparent objects occupy the disjoint tail after the GPU lists.
             if (!scene.ordered.empty())
@@ -668,19 +670,18 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         static Status bindMaterial(RasterLesson& app, Pass<Params>& pass, const SceneMaterial& m,
-                                   Texture* shadowMap, uint32_t materialMask = Materials::surfaceMask)
+                                   Texture* shadowMap, Inputs inputs, uint32_t materialMask = Materials::surfaceMask)
         {
             const Materials::Surface material(m);
             pass.params.material = material.flags;
-            app.bindings.materialMask = materialMask;
-            material.bind(app.bindings.textures, shadowMap);
-            return app.bindDraw();
+            inputs.materialMask = materialMask;
+            material.bind(inputs.textures, shadowMap);
+            return app.bindDraw(pass.program, pass.params, inputs);
         }
 
         Status draw(RasterLesson& app, const RenderScene& scene, const SceneView& view,
-                      Texture* shadowMap, SceneDrawStats& stats)
+                      Texture* shadowMap, SceneDrawStats& stats, const Inputs& inputs)
         {
-            app.use(surface);
             stats = {};
             const auto parts = view.byMaterial ? scene.groups : scene.primitives;
             auto& queueStats = app._stats.queue;
@@ -705,7 +706,7 @@ namespace Eugenix::Vulkan::Tutorial
             for (auto batch : _queue.Sorted(queueStats) | std::views::chunk_by(sameMaterial))
             {
                 const auto& material = scene.materials[batch.front().material];
-                EX_TRY(bindMaterial(app, surface, material, shadowMap));
+                EX_TRY(bindMaterial(app, surface, material, shadowMap, inputs));
                 uint32_t first = 0, count = 0;
                 for (const auto& item : batch)
                 {
@@ -742,10 +743,9 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Status drawShadows(RasterLesson& app, const RenderScene& scene, const Params& p,
+        Status drawShadows(RasterLesson& app, const RenderScene& scene, const Mesh& mesh, const Params& p,
                              const mat4& projection, Casters casters = Casters::All)
         {
-            app.use(shadow);
             shadow.params = p;
             shadow.params.lightVP = projection;
             // Keep off-camera occluders. Only reject bounds outside the light frustum.
@@ -771,8 +771,9 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         shadow.params.material.x = float(foliage);
                         const auto& material = scene.materials[group.material];
-                        app.bindings.textures[0] = material.albedo;
-                        EX_TRY(app.bindDraw());
+                        Inputs inputs{.mesh = &mesh};
+                        inputs.bindCaster(material.albedo);
+                        EX_TRY(app.bindDraw(shadow.program, shadow.params, inputs));
                         bound = true;
                     }
                     if (count && first + count != part.first)
@@ -923,7 +924,6 @@ namespace Eugenix::Vulkan::Tutorial
             }
             p.specularAA = instances ? float(specularAA) : float(SpecularAA::Classic);
 
-            app.select(mesh);
             const bool split = instances && instances->stats.split;
             auto* lightingMap = split ? instances->combinedShadow() : shadowMap;
             if (!instances || !instances->stats.shadowReused)
@@ -934,7 +934,6 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto depthPass = [&](Texture* target, ScenePass pass, uint32_t mask, bool restore) -> Status
                 {
                     const bool partial = mask != (1u << count) - 1;
-                    app.bindings = {};
                     EX_TRY(app.begin({}, target, restore || partial));
                     Status result{};
                     auto light = p;
@@ -960,7 +959,7 @@ namespace Eugenix::Vulkan::Tutorial
                             vkCmdSetViewport(app.cmd, 0, 1, &viewport);
                             vkCmdSetScissor(app.cmd, 0, 1, &rect);
                         }
-                        result = record(light, pass, i, Materials::GltfVariant::shadow());
+                        result = record(light, pass, i, Materials::GltfVariant::shadow(), Inputs{.mesh = &mesh});
                         if (!result)
                             break;
                     }
@@ -995,19 +994,20 @@ namespace Eugenix::Vulkan::Tutorial
                 p.localShadow = localShadowParams(*instances);
                 p.shafts = materialSampling(cameraMipBias(app.color->extent, app.extent), app.materialAnisotropy);
             }
-            const auto bindLighting = [&]
+            const auto lightingInputs = [&]
             {
-                app.bindings = {.cube = lightingMap};
+                Inputs inputs{.cube = lightingMap, .mesh = &mesh};
                 if (instances)
                 {
-                    app.bindings.groundMaps = instances->groundMaps;
-                    app.bindings.localDepth = (weather.active() || p.localShadow.x > 0.f) ?
+                    inputs.groundMaps = instances->groundMaps;
+                    inputs.localDepth = (weather.active() || p.localShadow.x > 0.f) ?
                                               instances->localShadowAtlas() : lightingMap;
                 }
                 if (environment)
-                    bindEnvironment(app, *environment, environment->mode != ProbeMode::Global);
+                    bindEnvironment(inputs, *environment, environment->mode != ProbeMode::Global);
+                return inputs;
             };
-            bindLighting();
+            auto cameraInputs = lightingInputs();
             surface.program.blend = Blend::Opaque;
             surface.program.depthWrite = true;
             surface.params = p;
@@ -1159,7 +1159,7 @@ namespace Eugenix::Vulkan::Tutorial
                     const bool valid = !app._cameraCut && surface.params.inverseVP != mat4(0.f);
                     blur->advance(view, *instances, *stream, p.vp, taa ? taa->targets.jitter : vec2(0.f), valid);
                 }
-                app.bindings.extra = stream->previousTransforms;
+                cameraInputs.extra = stream->previousTransforms;
             }
             const auto lighting = ssr ? Materials::Lighting::SSR :
                                   environment ? Materials::Lighting::IBL : Materials::Lighting::Analytic;
@@ -1196,7 +1196,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (temporal)
             {
                 EX_TRY(beginCamera(false));
-                auto early = record(p, ScenePass::Early, 0, camera);
+                auto early = record(p, ScenePass::Early, 0, camera, cameraInputs);
                 app.end();
                 if (!early)
                     return early;
@@ -1210,7 +1210,7 @@ namespace Eugenix::Vulkan::Tutorial
             const bool rain = instances && weather.rain > 0.f;
             const bool separate = ssr || taa || ao || contacts || gi || volume || blur || rain || waterOptics || waterScatter ||
                                   waterline > 0.f || splash;
-            auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0, camera);
+            auto rendered = record(p, separate ? ScenePass::Opaque : ScenePass::Camera, 0, camera, cameraInputs);
             app.end();
             if (!rendered || !separate)
                 return rendered;
@@ -1249,13 +1249,12 @@ namespace Eugenix::Vulkan::Tutorial
                     matter = {instances->groundShading.particleDensity, instances->particleSeconds};
                 if (submerged && instances->waterTargets.action == MirrorAction::Capture)
                 {
-                    bindLighting();
-                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, p.vp));
+                    EX_TRY(captureWater(app, *instances, lightingMap, environment, lightingInputs(), p, p.vp));
                 }
                 if (instances->waterTargets.shoreAction == MirrorAction::Capture)
                 {
-                    bindLighting();
-                    EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP, true));
+                    EX_TRY(captureWater(app, *instances, lightingMap, environment,
+                                        lightingInputs(), p, view.stableVP, true));
                 }
                 // Fade the eye-local medium before crossing into the air.
                 if (waterline > 0.f)
@@ -1277,8 +1276,8 @@ namespace Eugenix::Vulkan::Tutorial
                     {
                         if (instances->waterTargets.action == MirrorAction::Capture)
                         {
-                            bindLighting();
-                            EX_TRY(captureWater(app, *instances, lightingMap, environment, p, view.stableVP));
+                            EX_TRY(captureWater(app, *instances, lightingMap, environment,
+                                                lightingInputs(), p, view.stableVP));
                         }
                         else if (instances->waterTargets.action == MirrorAction::Reproject)
                             EX_TRY(reprojectMirror(app, *instances, view.stableVP));
@@ -1290,7 +1289,7 @@ namespace Eugenix::Vulkan::Tutorial
                 // out of the capture keys and the TIR diagnostic.
                 if (waterline > 0.f && !submerged)
                     surface.params.waterLight.w = -waterline;
-                bindLighting();
+                auto transparentInputs = lightingInputs();
                 if (waterOptics)
                 {
                     // Planar lookup follows the stable capture. Keep p.inverseVP
@@ -1300,12 +1299,12 @@ namespace Eugenix::Vulkan::Tutorial
                     // Opaque splat and detail maps are unused by transparent objects.
                     const auto& t = instances->waterTargets;
                     auto* source = waterSnapshot ? t.snapshot : t.reflection();
-                    app.bindings.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
+                    transparentInputs.groundMaps = {source, p.waterOptics.z > 0.f ? t.clouds : source};
                 }
                 EX_TRY(app.begin({app.result}, depth, true));
                 const auto tail = waterOptics ? Materials::GltfVariant::water(bool(environment)) :
                     Materials::GltfVariant::camera(environment ? Materials::Lighting::IBL : Materials::Lighting::Analytic);
-                auto transparent = record(p, ScenePass::Transparent, 0, tail);
+                auto transparent = record(p, ScenePass::Transparent, 0, tail, transparentInputs);
                 app.end();
                 if (!transparent)
                     return transparent;
@@ -1362,19 +1361,18 @@ namespace Eugenix::Vulkan::Tutorial
 #include "SceneVolume.inl"
 
         Status bindInstanceMaterial(RasterLesson& app, const SceneMaterial& material, Texture* shadowMap,
-                                      bool depthOnly, Texture* planar = nullptr)
+                                      bool depthOnly, Inputs inputs, Texture* planar = nullptr)
         {
             app.push(material.factors);
             if (depthOnly)
             {
-                app.bindings.materialMask = 1;
-                app.bindings.textures[0] = material.albedo;
-                EX_TRY(app.bindDraw());
+                inputs.bindCaster(material.albedo, true);
+                EX_TRY(app.bindDraw(shadow.program, shadow.params, inputs));
             }
             else
             {
-                const auto mask = Materials::bindInstance(material, surface.program, app.bindings.textures, planar);
-                EX_TRY(bindMaterial(app, surface, material, shadowMap, mask));
+                const auto mask = Materials::bindInstance(material, surface.program, inputs.textures, planar);
+                EX_TRY(bindMaterial(app, surface, material, shadowMap, inputs, mask));
             }
             return {};
         }
@@ -1382,19 +1380,18 @@ namespace Eugenix::Vulkan::Tutorial
         // Use the same queue and stream for both passes. A shadow draw can see objects outside the camera.
         Status drawInstances(RasterLesson& app, InstancedScene& scene, const SceneView& view,
                                Texture* shadowMap, SceneDrawStats& stats, ScenePass stage, uint32_t tile,
-                               Materials::GltfVariant variant)
+                               Materials::GltfVariant variant, Inputs inputs)
         {
             const bool depthOnly = isShadow(stage);
             auto& pass = depthOnly ? shadow : surface;
             EX_TRY(variant.apply(pass.program, Materials::Binding::Direct));
-            app.use(pass);
-            app.bindings.instances = scene.stream;
+            inputs.instances = scene.stream;
             auto& queueStats = app._stats.queue;
             queueStats.supportsInstancing = true;
             const bool indirect = scene.stats.indirect;
             if (indirect && stage != ScenePass::Transparent)
             {
-                EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage, tile, variant));
+                EX_TRY(drawIndirect(app, scene, shadowMap, stats, stage, tile, variant, inputs));
                 if (stage != ScenePass::Camera || scene.gpu.transparent.empty())
                     return {};
             }
@@ -1457,7 +1454,8 @@ namespace Eugenix::Vulkan::Tutorial
 
                 const bool mirror = stage == ScenePass::Transparent && surface.params.waterOptics.w > 0.f &&
                                     material.factors.has(MaterialFactors::Water);
-                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, mirror ? scene.waterTargets.reflection() : nullptr));
+                EX_TRY(bindInstanceMaterial(app, material, shadowMap, depthOnly, inputs,
+                                            mirror ? scene.waterTargets.reflection() : nullptr));
 
                 const bool query = mirror && scene.waterTargets.query;
                 if (query)

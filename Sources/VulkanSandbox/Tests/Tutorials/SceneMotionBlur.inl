@@ -40,7 +40,7 @@ struct MotionBlur
     }
 };
 
-static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& display, Push sky)
+static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, DisplayInputs& display, Push sky)
 {
     auto& t = blur.targets;
     const auto& s = blur.settings.shutter;
@@ -71,7 +71,7 @@ static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& dis
     const Frame frame{{t.ready ? s.angle / 720.f : 0.f, 1.f, s.radius, float(s.pairs)},
                       {t.correction, 1.f / extent.width, 1.f / extent.height}, t.skyToPrevious};
     DynamicUniformSlice constants;
-    EX_ASSIGN(constants, app.writeUniforms(&frame, sizeof(frame)));
+    EX_ASSIGN(constants, app.writeParameters(frame));
     const auto pass = [&](const char* shader, Texture* target, Inputs inputs) -> Status
     {
         inputs.constants = constants;
@@ -86,7 +86,7 @@ static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& dis
 
     using View = MotionBlur::View;
     const auto view = blur.settings.view;
-    app.sampleTogether({display.textures[0], t.source});
+    app.sampleTogether({display.color, t.source});
     auto* field = t.source;
     if (view != View::Velocity)
     {
@@ -100,12 +100,10 @@ static Status resolveMotionBlur(RasterLesson& app, MotionBlur& blur, Inputs& dis
     }
 
     sky.mode.x = int(view);
-    const bool ibl = display.cube && !debug;
-    Inputs inputs{.textures = {display.textures[0], t.source, ibl ? display.textures[2] : nullptr, field},
-                  .cube = ibl ? display.cube : nullptr};
+    const bool ibl = display.sky && !debug;
+    Inputs inputs{.textures = {display.color, t.source, ibl ? display.clouds : nullptr, field},
+                  .cube = ibl ? display.sky : nullptr};
     EX_TRY(pass(ibl ? "BistroSceneIBLMotionBlur.frag" : "BistroSceneMotionBlur.frag", t.resolved, inputs));
-    display.textures[0] = t.resolved;
-    display.textures[2] = nullptr;
-    display.cube = nullptr;
+    display.resolveSky(t.resolved);
     return {};
 }

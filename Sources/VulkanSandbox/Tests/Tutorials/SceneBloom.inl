@@ -21,7 +21,7 @@ struct Bloom
     Buffer* neutral{};
 };
 
-static Status prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, const Push& sky)
+static Status prepareBloom(RasterLesson& app, Bloom& bloom, DisplayInputs& display, const Push& sky)
 {
     const auto& s = bloom.settings;
     if (!s.active())
@@ -46,20 +46,20 @@ static Status prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, con
         EX_ASSIGN(lens, app.texture(levels[1]->extent));
 
     // The shared shaders statically reference binding 2 even for manual exposure.
-    if (!display.instances && !bloom.neutral)
+    if (!display.exposure && !bloom.neutral)
     {
         const vec4 neutral(1, 0, 0, 0);
         EX_ASSIGN(bloom.neutral, app.storage(sizeof(neutral), &neutral));
     }
-    auto* meter = display.instances ? display.instances : bloom.neutral;
-    const float exposure = display.instances ? 0.f : sky.params.x;
+    auto* meter = display.exposure ? display.exposure : bloom.neutral;
+    const float exposure = display.exposure ? 0.f : sky.params.x;
 
     const auto pass = [&](const char* shader, Texture* target, Inputs inputs, vec4 params,
                           Blend blend = Blend::Opaque) -> Status
     {
         if (inputs.instances)
             inputs.storageAccess[1] = PassInspector::Access::Input;
-        EX_ASSIGN(inputs.constants, app.writeUniforms(&params, sizeof(params)));
+        EX_ASSIGN(inputs.constants, app.writeParameters(params));
         EX_TRY(app.begin({target}, nullptr, blend == Blend::Alpha));
         auto draw = app.fullscreen(shader, inputs, sky, blend);
         app.end();
@@ -69,10 +69,10 @@ static Status prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, con
         return {};
     };
 
-    app.sample(display.textures[0]);
-    Inputs first{.instances = meter, .textures = {display.textures[0], nullptr, display.textures[2]},
-                 .cube = display.cube};
-    EX_TRY(pass(display.cube ? "BistroSceneIBLBloom.frag" : "BistroSceneBloom.frag",
+    app.sample(display.color);
+    Inputs first{.instances = meter, .textures = {display.color, nullptr, display.clouds},
+                 .cube = display.sky};
+    EX_TRY(pass(display.sky ? "BistroSceneIBLBloom.frag" : "BistroSceneBloom.frag",
                 levels[0], first, {s.threshold, s.knee, exposure, 1.f}));
     for (size_t i = 1; i < levels.size(); ++i)
         EX_TRY(pass("BistroBloomDown.frag", levels[i], {.instances = meter, .textures = {levels[i - 1]}},
@@ -90,8 +90,8 @@ static Status prepareBloom(RasterLesson& app, Bloom& bloom, Inputs& display, con
                     {s.streaks, s.ghosts, exposure, aspect}));
     }
 
-    display.textures[3] = levels[0];
-    display.textures[4] = levels[1];
-    display.textures[5] = s.useLens() ? lens : levels[0];
+    display.bloom = levels[0];
+    display.bloomDetail = levels[1];
+    display.lens = s.useLens() ? lens : levels[0];
     return {};
 }

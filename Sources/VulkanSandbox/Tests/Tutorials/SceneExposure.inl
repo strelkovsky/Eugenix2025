@@ -44,7 +44,7 @@ struct Exposure
     }
 };
 
-static Status meterExposure(RasterLesson& app, Exposure& meter, Inputs& display, const Push& sky)
+static Status meterExposure(RasterLesson& app, Exposure& meter, DisplayInputs& display, const Push& sky)
 {
     const auto& settings = meter.settings;
     if (!(settings.compensation >= -3.f && settings.compensation <= 3.f &&
@@ -76,10 +76,11 @@ static Status meterExposure(RasterLesson& app, Exposure& meter, Inputs& display,
     // Meter the resolved scene with the same background as the display pass.
     // The global compute barriers cover histogram -> reduction -> fragment reads.
     using Access = PassInspector::Access;
-    app.sample(display.textures[0]);
-    Inputs input{.vertices = meter.histogram, .textures = display.textures, .cube = display.cube,
+    app.sample(display.color);
+    Inputs input{.vertices = meter.histogram, .textures = {display.color, display.taaDepth, display.clouds},
+                 .cube = display.sky,
                  .storageAccess = {Access::Target}};
-    EX_TRY(app.dispatch(display.cube ? "BistroSceneIBLHistogram.comp" : "BistroSceneHistogram.comp",
+    EX_TRY(app.dispatch(display.sky ? "BistroSceneIBLHistogram.comp" : "BistroSceneHistogram.comp",
                         input, sky, width, height));
 
     auto& slot = meter.slots[app._frameIndex];
@@ -92,8 +93,7 @@ static Status meterExposure(RasterLesson& app, Exposure& meter, Inputs& display,
     app.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                 VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
 
-    display.instances = slot.buffer;
-    display.storageAccess[1] = Access::Input;
+    display.exposure = slot.buffer;
     slot.frame = meter.frames++;
     slot.pending = true;
     meter.valid = true;
