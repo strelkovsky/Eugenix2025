@@ -120,12 +120,7 @@ namespace Eugenix::Vulkan::BufferView
                 }
             }
 
-            struct Copy
-            {
-                VkBuffer source;
-                VkBufferCopy region;
-            };
-            std::vector<Copy> copies;
+            std::vector<TransferEncoder::BufferRead> copies;
             size_t total = 0;
             const auto add = [&](const std::string& name, Role role, uint32_t binding, size_t offset)
             {
@@ -146,7 +141,7 @@ namespace Eugenix::Vulkan::BufferView
                     _error = "Empty buffer or snapshot larger than 128 MiB. Select a smaller source.";
                     return false;
                 }
-                copies.push_back({it->buffer->handle(), {offset, total, length}});
+                copies.push_back({it->buffer, {offset, total, length}});
                 _mesh.streams.push_back({name, role, binding, total, length, {}, it->position});
                 total += length;
                 return true;
@@ -179,8 +174,14 @@ namespace Eugenix::Vulkan::BufferView
             }
             for (auto& s : _mesh.streams)
                 s.bytes = mapped->subspan(s.start, s.length);
-            for (const auto& copy : copies)
-                ResourceSnapshot::copyBuffer(cmd, copy.source, _staging->handle(), copy.region);
+            // Inspector work must not appear as a read by the sample itself.
+            ResourceEvents::Scope quiet(nullptr, cmd);
+            const auto copied = TransferEncoder(cmd).readBuffers(copies, *_staging);
+            if (!copied)
+            {
+                _error = copied.error().message;
+                return;
+            }
             _pending = slot;
         }
 

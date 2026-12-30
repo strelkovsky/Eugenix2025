@@ -71,7 +71,7 @@ find_path(SPIRV_REFLECT_DIR spirv_reflect.c HINTS "$ENV{VULKAN_SDK}/Source/SPIRV
 add_library(SandboxDevice OBJECT
     "${SPIRV_REFLECT_DIR}/spirv_reflect.c" Render/Vulkan/ShaderReflection.cpp Render/Vulkan/ShaderModule.cpp
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
-    Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
+    Render/Vulkan/TransferEncoder.cpp Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
     Render/Vulkan/Material.cpp Render/Vulkan/MaterialVariants.cpp
     Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp Render/Vulkan/RenderPass.cpp)
@@ -147,7 +147,7 @@ if(BUILD_TESTING)
                             App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h Tests/Runtime/CommandEncoder.h Tests/Tutorials/PassBindings.h
                             Tests/Tutorials/ResourceBindingEncoder.h Tests/Tutorials/ResourceStateTracker.h
-                            Render/Vulkan/BarrierEncoder.h
+                            Render/Vulkan/BarrierEncoder.h Render/Vulkan/TransferEncoder.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
         set(probe "${CMAKE_CURRENT_BINARY_DIR}/HeaderChecks/${stem}.cpp")

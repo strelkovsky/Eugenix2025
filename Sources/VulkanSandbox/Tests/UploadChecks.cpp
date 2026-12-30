@@ -1,4 +1,6 @@
 #include "Render/Vulkan/UploadBatch.h"
+#include "ResourceSnapshot.h"
+#include <cstring>
 
 #include "App/Window.h"
 #include "Render/Vulkan/Context.h"
@@ -45,7 +47,7 @@ namespace
         return true;
     }
 
-    void readImage(VkCommandBuffer cmd, Texture& image, Buffer& output, size_t offset, uint32_t mip = 0)
+    void readImage(VkCommandBuffer cmd, Texture& image, Buffer& output, size_t offset, size_t bytes, uint32_t mip = 0)
     {
         if (image.layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
             image.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -53,13 +55,71 @@ namespace
         copy.bufferOffset = offset;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, mip, 0, image.layers};
         copy.imageExtent = {image.extent.width >> mip, image.extent.height >> mip, image.slices()};
-        vkCmdCopyImageToBuffer(cmd, image.handle(), image.layout, output.handle(), 1, &copy);
+        TransferEncoder(cmd).readImage(image.handle(), output.handle(), copy, bytes);
     }
 
     struct Fixture
     {
-        Buffer geometry, output;
-        Texture small, cube, preview, compressed;
+        Buffer geometry, output, work, staging;
+        Texture small, cube, preview, compressed, target;
+        ResourceSnapshot snapshot;
+
+        bool transfers(const VulkanDeviceInfo& vk, VkCommandBuffer cmd, const ResourceEvents& trace)
+        {
+            using Op = ResourceEvents::Op;
+            const TransferEncoder encoder(cmd);
+            CHECK(work.init(vk, 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+            CHECK(staging.init(vk, 16, VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+            CHECK(target.init(vk, {2, 1}, VK_FORMAT_R8G8B8A8_UNORM));
+            const uint32_t word = 0x12345678;
+            const auto data = std::as_bytes(std::span(&word, 1));
+            const auto count = trace.events.size();
+            CHECK(!encoder.update(work, 1, data) && !encoder.update(work, 16, data));
+            CHECK(!encoder.update(work, 0, data.first(3)));
+            CHECK(!encoder.fill(work, 0, 0, 0) && !encoder.fill(work, 4, VK_WHOLE_SIZE, 0));
+            CHECK(!encoder.copyBuffer(work, staging, {0, 0, 4})); // No requested transfer source usage.
+            CHECK(!snapshot.copy(vk.device, vk.memory, cmd, work, 17));
+            CHECK(!snapshot.copy(vk.device, vk.physicalDevice, vk.memory, cmd, cube, 32, 0));
+            CHECK(!snapshot.copy(vk.device, vk.physicalDevice, vk.memory, cmd, cube, 0, 6));
+
+            TransferEncoder::BufferRead reads[]{{&work, {0, 4, 8}}, {&work, {12, 8, 4}}};
+            CHECK(!encoder.readBuffers(reads, staging)); // Overlapping destinations.
+            reads[1].region = {14, 0, 4};
+            CHECK(!encoder.readBuffers(reads, staging));
+            CHECK(trace.events.size() == count);
+            CHECK(encoder.fill(work, 0, 8, 0xabababab));
+            CHECK(encoder.update(work, 12, data));
+            CHECK(trace.events[count].op == Op::Fill && trace.events[count].bytes == 8);
+            CHECK(trace.events.back().op == Op::Update && trace.events.back().offset == 12);
+            reads[1].region = {12, 0, 4};
+            CHECK(encoder.readBuffers(reads, staging));
+            CHECK(snapshot.copy(vk.device, vk.memory, cmd, work, 12));
+
+            target.transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            VkImageCopy regions[2]{};
+            for (uint32_t i = 0; i < 2; ++i)
+            {
+                regions[i].srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 2 + i * 3, 1};
+                regions[i].dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                regions[i].dstOffset.x = int(i);
+                regions[i].extent = {1, 1, 1};
+            }
+            const auto before = trace.events.size();
+            regions[1].srcSubresource.baseArrayLayer = 6;
+            CHECK(!encoder.copyImage(cube, target, regions));
+            regions[1].srcSubresource.baseArrayLayer = 5;
+            regions[1].dstOffset.x = 2;
+            CHECK(!encoder.copyImage(cube, target, regions));
+            CHECK(trace.events.size() == before);
+            regions[1].dstOffset.x = 1;
+            CHECK(encoder.copyImage(cube, target, regions));
+            CHECK(trace.events[before].op == Op::CopyRead && trace.events[before].layer == 2);
+            CHECK(trace.events[before + 1].op == Op::CopyWrite);
+            CHECK(trace.events.back().op == Op::CopyRead && trace.events.back().layer == 5);
+            readImage(cmd, target, output, 144, 8);
+            CHECK(trace.events.back().buffer == output.handle() && trace.events.back().offset == 144);
+            return true;
+        }
 
         bool run(const VulkanDeviceInfo& vk, const Swapchain& chain, FrameSubmission& frames)
         {
@@ -109,13 +169,14 @@ namespace
                 return event.op == ResourceEvents::Op::CopyRead && event.offset == 16 && event.bytes == 8;
             }));
 
-            readImage(cmd, small, output, 0);
-            readImage(cmd, cube, output, 16);
-            readImage(cmd, preview, output, 48);
+            readImage(cmd, small, output, 0, 3);
+            readImage(cmd, cube, output, 16, 24);
+            readImage(cmd, preview, output, 48, 4);
+            CHECK(transfers(vk, cmd, trace));
             if (bc)
             {
-                readImage(cmd, compressed, output, 64);
-                readImage(cmd, compressed, output, 128, 1);
+                readImage(cmd, compressed, output, 64, 64);
+                readImage(cmd, compressed, output, 128, 16, 1);
             }
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -134,6 +195,12 @@ namespace
             CHECK(std::ranges::equal(pixels->first(3), std::span(original).first(3)));
             CHECK(std::ranges::equal(pixels->subspan(16, 24), std::span(original).subspan(11, 24)));
             CHECK(std::ranges::equal(pixels->subspan(48, 4), std::span(original).subspan(35, 4)));
+            CHECK(std::ranges::equal(pixels->subspan(144, 4), std::span(original).subspan(19, 4)));
+            CHECK(std::ranges::equal(pixels->subspan(148, 4), std::span(original).subspan(31, 4)));
+            const auto words = staging.mapped<uint32_t>();
+            CHECK(words && (*words)[0] == 0x12345678 && (*words)[1] == 0xabababab && (*words)[2] == 0xabababab);
+            CHECK(snapshot.resolve() && snapshot.length == 4);
+            CHECK(std::memcmp(snapshot.bytes.data(), words->data(), 4) == 0);
             if (bc)
                 CHECK(std::ranges::equal(pixels->subspan(64, 80), original));
             std::printf("Mixed upload | %llu requests | %llu allocations | BC5 %s\n",

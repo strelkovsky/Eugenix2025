@@ -852,7 +852,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        static void restoreStaticDepth(RasterLesson& app, Texture* source, Texture* target,
+        static Status restoreStaticDepth(RasterLesson& app, Texture* source, Texture* target,
                                        const InstancedScene::Stats& stats)
         {
             if (source->layout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
@@ -870,9 +870,7 @@ namespace Eugenix::Vulkan::Tutorial
                 copy.srcOffset = copy.dstOffset = {rect.offset.x, rect.offset.y, 0};
                 copy.extent = {rect.extent.width, rect.extent.height, 1};
             }
-            ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyRead, .image = source->handle()});
-            ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyWrite, .image = target->handle()});
-            vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, count, copies.data());
+            return TransferEncoder(app.cmd).copyImage(*source, *target, {copies.data(), count});
         }
 
         Status recordForward(RasterLesson& app, const Mesh& mesh, const SceneView& view,
@@ -967,7 +965,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     if (instances->stats.staticMask)
                         EX_TRY(depthPass(shadowMap, ScenePass::StaticShadow, instances->stats.staticMask, false));
-                    restoreStaticDepth(app, shadowMap, lightingMap, instances->stats);
+                    EX_TRY(restoreStaticDepth(app, shadowMap, lightingMap, instances->stats));
                 }
                 EX_TRY(depthPass(lightingMap, ScenePass::Shadow, instances ? instances->stats.shadowMask : 1u, split));
                 app.sample(lightingMap);

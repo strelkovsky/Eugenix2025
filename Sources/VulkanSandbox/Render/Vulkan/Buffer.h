@@ -1,7 +1,7 @@
 #pragma once
 #include "DeviceInfo.h"
 #include "DeviceMemory.h"
-#include "ResourceEvents.h"
+#include "TransferEncoder.h"
 #include <cstring>
 #include <span>
 
@@ -106,15 +106,7 @@ namespace Eugenix::Vulkan
 
         Status copyTo(VkCommandBuffer cmd, Buffer& destination, VkBufferCopy copy) const
         {
-            if (!cmd || !buffer || device != destination.device || &destination == this || !copy.size ||
-                !(usage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
-                !(destination.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
-                copy.srcOffset > bytes || copy.size > bytes - copy.srcOffset ||
-                copy.dstOffset > destination.bytes || copy.size > destination.bytes - copy.dstOffset)
-                return fail(ErrorKind::InvalidState, "Invalid buffer copy");
-            ResourceEvents::copy(cmd, handle(), destination.handle(), copy);
-            vkCmdCopyBuffer(cmd, handle(), destination.handle(), 1, &copy);
-            return {};
+            return TransferEncoder(cmd).copyBuffer(*this, destination, copy);
         }
 
       private:

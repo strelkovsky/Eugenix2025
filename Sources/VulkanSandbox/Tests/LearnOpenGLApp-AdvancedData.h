@@ -94,9 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                  0.95f};
             if (_settings.method == 0)
             {
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Update, .buffer = _source->handle(),
-                                          .offset = positionsBytes, .bytes = colorsBytes});
-                vkCmdUpdateBuffer(cmd, _source->handle(), positionsBytes, colorsBytes, colors.data());
+                EX_TRY(TransferEncoder(cmd).update(*_source, positionsBytes, std::as_bytes(std::span(colors))));
                 barrier(VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_VERTEX_ATTRIBUTE_READ_BIT);

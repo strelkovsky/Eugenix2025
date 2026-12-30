@@ -28,27 +28,22 @@ namespace Eugenix::Vulkan
         Status copy(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, VkCommandBuffer cmd,
                       const Buffer& source, size_t offset)
         {
+            if (offset >= source.size())
+                return fail(ErrorKind::InvalidState, "Snapshot offset outside buffer");
             _bytes = std::min(pageSize, source.size() - offset);
             EX_TRY(reserve(device, memory));
             _source = {};
-            copyBuffer(cmd, source.handle(), _readback->handle(), {offset, 0, _bytes});
-            return {};
-        }
-
-        static void copyBuffer(VkCommandBuffer cmd, VkBuffer source, VkBuffer destination, VkBufferCopy region)
-        {
-            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
-            barrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
-            vkCmdCopyBuffer(cmd, source, destination, 1, &region);
-            finish(cmd);
+            const TransferEncoder::BufferRead read{&source, {offset, 0, _bytes}};
+            return TransferEncoder(cmd).readBuffers({&read, 1}, *_readback);
         }
 
         Status copy(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       VkCommandBuffer cmd, Texture& source, unsigned mip, unsigned layer)
         {
+            if (!cmd || !source.handle() || source.layout == VK_IMAGE_LAYOUT_UNDEFINED ||
+                mip >= source.levels || mip >= 32 ||
+                layer >= (source.slices() > 1 ? std::max(1u, source.slices() >> mip) : source.layers))
+                return fail(ErrorKind::InvalidState, "Invalid image snapshot subresource");
             if (source.samples != VK_SAMPLE_COUNT_1_BIT)
                 return fail(ErrorKind::Unsupported, "Multisampled image. Select the resolved target.");
             _source = {std::max(1u, source.extent.width >> mip), std::max(1u, source.extent.height >> mip)};
@@ -100,17 +95,16 @@ namespace Eugenix::Vulkan
                 blit.srcOffsets[1] = {int(_source.width), int(_source.height), region.imageOffset.z + 1};
                 blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                 blit.dstOffsets[1] = {int(_preview.width), int(_preview.height), 1};
-                vkCmdBlitImage(cmd, source.handle(), source.layout, _scratch->handle(), _scratch->layout, 1,
-                               &blit, VK_FILTER_NEAREST);
+                TransferEncoder(cmd).blit(source.handle(), _scratch->handle(), blit, VK_FILTER_NEAREST);
                 _scratch->transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
                 region.imageSubresource = blit.dstSubresource;
                 region.imageOffset = {};
                 region.imageExtent = {_preview.width, _preview.height, 1};
             }
-            vkCmdCopyImageToBuffer(cmd, _raw ? source.handle() : _scratch->handle(),
-                                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, _readback->handle(), 1, &region);
+            const TransferEncoder encoder(cmd);
+            encoder.readImage(_raw ? source.handle() : _scratch->handle(), _readback->handle(), region, _bytes);
             source.transition(cmd, prior);
-            finish(cmd);
+            encoder.finishReadback();
             return {};
         }
 
@@ -176,16 +170,6 @@ namespace Eugenix::Vulkan
             if (!status)
                 _readback.reset();
             return status;
-        }
-
-        static void finish(VkCommandBuffer cmd)
-        {
-            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT;
-            barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                 VK_PIPELINE_STAGE_HOST_BIT | VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                 0, 1, &barrier, 0, nullptr, 0, nullptr);
         }
     };
 } // namespace Eugenix::Vulkan

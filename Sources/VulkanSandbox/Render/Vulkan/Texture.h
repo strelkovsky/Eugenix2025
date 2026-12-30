@@ -387,10 +387,7 @@ namespace Eugenix::Vulkan
                 size.x = std::max(1, size.x / 2);
                 size.y = std::max(1, size.y / 2);
                 blit.dstOffsets[1] = size;
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitRead, .image = handle(), .mip = level - 1, .layers = layers});
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitWrite, .image = handle(), .mip = level, .layers = layers});
-                vkCmdBlitImage(cmd, handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, handle(), layout, 1, &blit,
-                               VK_FILTER_LINEAR);
+                TransferEncoder(cmd).blit(handle(), handle(), blit, VK_FILTER_LINEAR);
             }
             change(levels - 1, 1, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;

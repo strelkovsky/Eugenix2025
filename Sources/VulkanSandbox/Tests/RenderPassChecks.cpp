@@ -158,7 +158,7 @@ namespace
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             copy.imageExtent = {1, 1, 1};
-            vkCmdCopyImageToBuffer(cmd, a.handle(), a.layout, pixel.handle(), 1, &copy);
+            TransferEncoder(cmd).readImage(a.handle(), pixel.handle(), copy, pixel.size());
             VkMemoryBarrier ready{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
             ready.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
             ready.dstAccessMask = VK_ACCESS_HOST_READ_BIT;

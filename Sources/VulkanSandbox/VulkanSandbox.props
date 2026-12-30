@@ -25,6 +25,8 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Tutorials\ResourceBindingEncoder.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Tutorials\ResourceStateTracker.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\BarrierEncoder.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\TransferEncoder.h" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\TransferEncoder.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.h;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPassScope.h" />

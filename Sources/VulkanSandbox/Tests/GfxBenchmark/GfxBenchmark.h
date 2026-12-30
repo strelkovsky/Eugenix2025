@@ -4913,7 +4913,7 @@ namespace Eugenix::Vulkan::Tutorial
                     }
                     break;
                 case Action::Copy:
-                    copyMeshCounters(slot);
+                    EX_TRY(copyMeshCounters(slot));
                     break;
                 case Action::Host:
                     // The CPU consumes the mapped summaries after the frame slot fence.
@@ -4922,11 +4922,10 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        void copyMeshCounters(const Bistro::IndirectFrame& slot)
+        Status copyMeshCounters(const Bistro::IndirectFrame& slot)
         {
             const VkBufferCopy copy{sizeof(uvec4), 0, slot.meshCounters->size()};
-            ResourceEvents::copy(cmd, slot.gathered->handle(), slot.meshCounters->handle(), copy);
-            vkCmdCopyBuffer(cmd, slot.gathered->handle(), slot.meshCounters->handle(), 1, &copy);
+            return slot.gathered->copyTo(cmd, *slot.meshCounters, copy);
         }
 
         Status cullParents()
@@ -5214,9 +5213,7 @@ namespace Eugenix::Vulkan::Tutorial
                 copy.srcOffset = {save ? int(shadowSize) : 0, int(i * size), 0};
                 copy.dstOffset = {save ? 0 : int(shadowSize), int(i * size), 0};
                 copy.extent = {size, size, 1};
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::CopyRead, .image = src->handle()});
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::CopyWrite, .image = dst->handle()});
-                vkCmdCopyImage(cmd, src->handle(), src->layout, dst->handle(), dst->layout, 1, &copy);
+                EX_TRY(TransferEncoder(cmd).copyImage(*src, *dst, {&copy, 1}));
             }
             _csm.staticTiles = p.cascades;
             return {};
@@ -5317,7 +5314,7 @@ namespace Eugenix::Vulkan::Tutorial
                             VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
                         VK_ACCESS_2_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
                         VK_ACCESS_2_TRANSFER_READ_BIT);
-                copyMeshCounters(slot);
+                EX_TRY(copyMeshCounters(slot));
                 barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                         VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_HOST_READ_BIT);
             }

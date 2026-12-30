@@ -191,8 +191,7 @@ namespace Eugenix::Vulkan
             BlockMipChain chain(extent, levels, layers);
             for (uint32_t mip = 0; mip < levels; ++mip)
                 chain.copies[mip].bufferOffset += offset;
-            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .levels = levels, .layers = layers});
-            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, levels, chain.copies.data());
+            TransferEncoder(cmd).upload(source.handle(), handle(), {chain.copies.data(), levels}, bytes);
             transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
         else
@@ -201,8 +200,7 @@ namespace Eugenix::Vulkan
             copy.bufferOffset = offset;
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
             copy.imageExtent = {extent.width, extent.height, depthSlices};
-            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .layers = layers});
-            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, 1, &copy);
+            TransferEncoder(cmd).upload(source.handle(), handle(), {&copy, 1}, bytes);
             finishColorImage(cmd);
         }
         return {};

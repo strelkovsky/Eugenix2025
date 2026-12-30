@@ -130,7 +130,7 @@ namespace Eugenix::Vulkan::Capture
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             copy.imageExtent = {job.width, job.height, 1};
-            vkCmdCopyImageToBuffer(cmd, barrier.image, barrier.newLayout, slot.buffer->handle(), 1, &copy);
+            TransferEncoder(cmd).readImage(barrier.image, slot.buffer->handle(), copy, bytes);
 
             std::swap(barrier.oldLayout, barrier.newLayout);
             barrier.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;

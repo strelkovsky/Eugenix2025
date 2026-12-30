@@ -65,9 +65,7 @@ Status drawWeather(RasterLesson& app, Texture* depth, Texture* atlas, Texture* l
         VkImageCopy copy{};
         copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.extent = {size.width, size.height, 1};
-        ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyRead, .image = source->handle()});
-        ResourceEvents::add(app.cmd, {.op = ResourceEvents::Op::CopyWrite, .image = target->handle()});
-        vkCmdCopyImage(app.cmd, source->handle(), source->layout, target->handle(), target->layout, 1, &copy);
+        EX_TRY(TransferEncoder(app.cmd).copyImage(*source, *target, {&copy, 1}));
         app.sample(source);
         app.result = target;
     }
