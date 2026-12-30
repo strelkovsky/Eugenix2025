@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeviceInfo.h"
 #include "DescriptorCache.h"
 #include "DescriptorSets.h"
 #include "PipelineCatalog.h"
@@ -8,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <span>
-#include <type_traits>
 
 namespace Eugenix::Vulkan
 {
@@ -69,10 +69,7 @@ namespace Eugenix::Vulkan
 
         VkDevice device{};
         Heap resources, samplers;
-        PFN_vkWriteResourceDescriptorsEXT writeResources{};
-        PFN_vkCmdBindSamplerHeapEXT bindSamplers{};
-        PFN_vkCmdBindResourceHeapEXT bindResources{};
-        PFN_vkCmdPushDataEXT pushData{};
+        DeviceDispatch::Heaps api;
         std::array<VkSampler, samplerCount> handles{};
         uint32_t stride{}, samplerStride{}, pushBytes{}, rows{}, first{}, used{}, peak{};
         std::vector<PersistentDescriptorCache> caches;
@@ -185,11 +182,15 @@ namespace Eugenix::Vulkan
                 slot.invalidate();
         }
 
-        Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(const VulkanDeviceInfo& vk,
                       uint32_t frames, uint32_t maxDraws, uint32_t constants, bool cacheDescriptors,
                       bool preferLocal, const TextureSamplers& filters)
         {
-            device = logical;
+            api = vk.dispatch.heaps;
+            if (!api)
+                return fail(ErrorKind::Unsupported, "Missing descriptor heap entry points");
+            device = vk.device;
+            const auto& memory = vk.memory;
             handles = filters.handles;
             rows = maxDraws;
             pushBytes = constants;
@@ -197,7 +198,7 @@ namespace Eugenix::Vulkan
                 VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_PROPERTIES_EXT};
             VkPhysicalDeviceProperties2 physical{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
             physical.pNext = &props;
-            vkGetPhysicalDeviceProperties2(gpu, &physical);
+            vkGetPhysicalDeviceProperties2(vk.physicalDevice, &physical);
             const auto align = [](VkDeviceSize value, VkDeviceSize unit) {
                 return (value + unit - 1) / unit * unit;
             };
@@ -219,17 +220,6 @@ namespace Eugenix::Vulkan
                 return fail(ErrorKind::Unsupported, "Descriptor heap or push data limits");
             stride = uint32_t(slot);
             samplerStride = uint32_t(filter);
-            const auto load = [&](auto& fn, const char* name) {
-                fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(
-                    vkGetDeviceProcAddr(device, name));
-                return fn != nullptr;
-            };
-            PFN_vkWriteSamplerDescriptorsEXT writeSamplers{};
-            if (!load(writeResources, "vkWriteResourceDescriptorsEXT") ||
-                !load(writeSamplers, "vkWriteSamplerDescriptorsEXT") ||
-                !load(bindSamplers, "vkCmdBindSamplerHeapEXT") ||
-                !load(bindResources, "vkCmdBindResourceHeapEXT") || !load(pushData, "vkCmdPushDataEXT"))
-                return fail(ErrorKind::Unsupported, "Missing descriptor heap entry points");
 
             EX_TRY(resources.init(device, memory, bytes, props.minResourceHeapReservedRange,
                                   props.resourceHeapAlignment, preferLocal));
@@ -238,7 +228,7 @@ namespace Eugenix::Vulkan
             VkHostAddressRangeEXT targets[samplerCount]{};
             for (uint32_t i = 0; i < samplerCount; ++i)
                 targets[i] = {samplers.mapped.data() + i * filter, filter};
-            EX_TRY(checkResult(writeSamplers(device, samplerCount, filters.descriptions.data(), targets),
+            EX_TRY(checkResult(api.writeSamplers(device, samplerCount, filters.descriptions.data(), targets),
                                "vkWriteSamplerDescriptorsEXT"));
             mapBindings(0);
             mapBindings(1);
@@ -266,8 +256,8 @@ namespace Eugenix::Vulkan
                 cache = &caches[frame];
                 cache->begin();
             }
-            bindSamplers(cmd, &samplers.info);
-            bindResources(cmd, &resources.info);
+            api.bindSamplers(cmd, &samplers.info);
+            api.bindResources(cmd, &resources.info);
         }
 
         const VkShaderDescriptorSetAndBindingMappingInfoEXT* mapping(VkPipelineBindPoint point) const
@@ -280,7 +270,7 @@ namespace Eugenix::Vulkan
             VkPushDataInfoEXT info{VK_STRUCTURE_TYPE_PUSH_DATA_INFO_EXT};
             info.offset = offset;
             info.data = {data, size};
-            pushData(cmd, &info);
+            api.pushData(cmd, &info);
         }
 
         Status table(std::span<Texture* const> textures, VkDeviceAddress tlas = 0)
@@ -298,7 +288,7 @@ namespace Eugenix::Vulkan
                 entry.type = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
                 entry.data.pImage = &image;
                 auto dst = destination(index++);
-                EX_TRY(checkResult(writeResources(device, 1, &entry, &dst), "Write heap texture"));
+                EX_TRY(checkResult(api.writeResources(device, 1, &entry, &dst), "Write heap texture"));
             }
             if (tlas)
             {
@@ -306,7 +296,7 @@ namespace Eugenix::Vulkan
                 entry.type = VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
                 entry.data.pAddressRange = &address;
                 auto dst = destination(tlasSlot);
-                EX_TRY(checkResult(writeResources(device, 1, &entry, &dst), "Write heap TLAS"));
+                EX_TRY(checkResult(api.writeResources(device, 1, &entry, &dst), "Write heap TLAS"));
             }
             return {};
         }
@@ -392,7 +382,7 @@ namespace Eugenix::Vulkan
             {
                 ++stats.calls;
                 stats.writes += count;
-                EX_TRY(checkResult(writeResources(device, count, descriptors, targets),
+                EX_TRY(checkResult(api.writeResources(device, count, descriptors, targets),
                                    "vkWriteResourceDescriptorsEXT"));
             }
             if (cache && !match.resources)

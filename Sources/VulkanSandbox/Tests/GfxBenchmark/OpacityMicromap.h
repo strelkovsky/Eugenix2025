@@ -1,6 +1,8 @@
 #pragma once
 
 #include "RayLod.h"
+#include "Render/Vulkan/DeviceInfo.h"
+#include "Render/Vulkan/RayTracingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -24,10 +26,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             uint32_t descriptorWord{};
         };
 
-        VkDevice device{};
+        const VulkanDeviceInfo& vk;
         VkMicromapEXT handle{};
-        PFN_vkDestroyMicromapEXT destroy{};
-        PFN_vkCmdBuildMicromapsEXT build{};
         std::unique_ptr<Temporary> temp;
         std::unique_ptr<Buffer> storage;
         bool discardable{};
@@ -37,7 +37,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         void release()
         {
             if (handle)
-                destroy(device, handle, nullptr);
+                vk.dispatch.micromaps.destroy(vk.device, handle, nullptr);
             handle = {};
             storage.reset();
         }
@@ -46,6 +46,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t opaque{}, transparent{}, unknown{};
         std::optional<double> bakeMs;
         VkDeviceSize temporaryBytes{};
+
+        explicit OpacityMicromap(const VulkanDeviceInfo& info) : vk(info) {}
 
         ~OpacityMicromap()
         {
@@ -62,20 +64,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return &temp->links[range];
         }
 
-        Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                      std::span<const Part> groups, std::span<const Material> materials,
+        Status init(std::span<const Part> groups, std::span<const Material> materials,
                       std::span<const RayRange> ranges)
         {
-            device = logical;
-            const auto create =
-                reinterpret_cast<PFN_vkCreateMicromapEXT>(vkGetDeviceProcAddr(device, "vkCreateMicromapEXT"));
-            destroy = reinterpret_cast<PFN_vkDestroyMicromapEXT>(
-                vkGetDeviceProcAddr(device, "vkDestroyMicromapEXT"));
-            const auto sizesFor = reinterpret_cast<PFN_vkGetMicromapBuildSizesEXT>(
-                vkGetDeviceProcAddr(device, "vkGetMicromapBuildSizesEXT"));
-            build = reinterpret_cast<PFN_vkCmdBuildMicromapsEXT>(
-                vkGetDeviceProcAddr(device, "vkCmdBuildMicromapsEXT"));
-            if (!create || !destroy || !sizesFor || !build)
+            const auto device = vk.device;
+            const auto gpu = vk.physicalDevice;
+            const auto& memory = vk.memory;
+            const auto& api = vk.dispatch.micromaps;
+            if (!api)
                 return fail(ErrorKind::Unsupported, "Missing micromap device commands");
 
             VkPhysicalDeviceOpacityMicromapPropertiesEXT caps{
@@ -121,7 +117,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             info.pUsageCounts = &t.usage;
             info.triangleArrayStride = sizeof(VkMicromapTriangleEXT);
             VkMicromapBuildSizesInfoEXT sizes{VK_STRUCTURE_TYPE_MICROMAP_BUILD_SIZES_INFO_EXT};
-            sizesFor(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &sizes);
+            api.getSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, &sizes);
             discardable = sizes.discardable != 0;
             constexpr auto address = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
             constexpr auto local = BufferMemory::DeviceLocal;
@@ -135,7 +131,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             ci.type = info.type;
             ci.buffer = storage->handle();
             ci.size = sizes.micromapSize;
-            EX_TRY(checkResult(create(device, &ci, nullptr, &handle), "vkCreateMicromapEXT"));
+            EX_TRY(checkResult(api.create(device, &ci, nullptr, &handle), "vkCreateMicromapEXT"));
             info.dstMicromap = handle;
 
             EX_TRY(t.input.init(device, memory, inputBytes,
@@ -212,7 +208,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             EX_TRY(t.coverage.copyTo(cmd, t.counters, {0, 0, t.counters.size()}));
             barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
                     VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT, VK_ACCESS_2_SHADER_READ_BIT);
-            build(cmd, 1, &t.info);
+            EX_TRY(RayTracingEncoder(cmd, vk.dispatch).buildMicromap(t.info));
             barrier(VK_PIPELINE_STAGE_2_MICROMAP_BUILD_BIT_EXT, VK_ACCESS_2_MICROMAP_WRITE_BIT_EXT,
                     VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_MEMORY_READ_BIT);
             return {};

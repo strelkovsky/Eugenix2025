@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DeviceDispatch.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -23,12 +24,7 @@ namespace Eugenix::Vulkan
         using Path = std::filesystem::path;
 
       public:
-        struct Functions
-        {
-            PFN_vkGetDeviceFaultInfoEXT query{};
-            PFN_vkCmdSetCheckpointNV mark{};
-            PFN_vkGetQueueCheckpointDataNV checkpoints{};
-        };
+        using Functions = DeviceDispatch::Diagnostics;
 
         void attach(VkDevice device, VkQueue queue, Functions functions, bool binary)
         {

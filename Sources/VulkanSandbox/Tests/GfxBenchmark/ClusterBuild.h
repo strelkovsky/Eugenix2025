@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Meshlets.h"
+#include "Render/Vulkan/DeviceInfo.h"
+#include "Render/Vulkan/RayTracingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
 {
@@ -23,7 +25,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
         VkClusterAccelerationStructureCommandsInfoNV assemble{
             VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_COMMANDS_INFO_NV};
-        PFN_vkCmdBuildClusterAccelerationStructureIndirectNV execute{};
         Buffer indices, descriptors, addresses, references, destination, sizes;
         VkClusterAccelerationStructureMoveObjectsInputNV move{
             VK_STRUCTURE_TYPE_CLUSTER_ACCELERATION_STRUCTURE_MOVE_OBJECTS_INPUT_NV};
@@ -39,16 +40,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         VkDeviceSize bottomSize{}, scratchSize{}, scratchAlignment{};
         uint32_t count{}, vertexCount{};
 
-        Status init(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
+        Status init(const VulkanDeviceInfo& vk,
                       const ClusterGeometry& data, std::span<const uint8_t> opaque,
                       VkBuildAccelerationStructureFlagsKHR flags, Buffer& clas, Buffer& positions)
         {
             const auto groups = uint32_t(opaque.size());
-            auto getSizes = reinterpret_cast<PFN_vkGetClusterAccelerationStructureBuildSizesNV>(
-                vkGetDeviceProcAddr(device, "vkGetClusterAccelerationStructureBuildSizesNV"));
-            execute = reinterpret_cast<PFN_vkCmdBuildClusterAccelerationStructureIndirectNV>(
-                vkGetDeviceProcAddr(device, "vkCmdBuildClusterAccelerationStructureIndirectNV"));
-            if (!getSizes || !execute)
+            const auto device = vk.device;
+            const auto gpu = vk.physicalDevice;
+            const auto& memory = vk.memory;
+            const auto& api = vk.dispatch.clusters;
+            if (!api)
                 return fail(ErrorKind::Unsupported, "Missing CLAS commands");
 
             VkPhysicalDeviceClusterAccelerationStructurePropertiesNV caps{
@@ -96,8 +97,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
             VkAccelerationStructureBuildSizesInfoKHR b{
                 VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-            getSizes(device, &first, &a);
-            getSizes(device, &second, &b);
+            api.getSizes(device, &first, &a);
+            api.getSizes(device, &second, &b);
             bottomSize = b.accelerationStructureSize;
             bottomAlignment = caps.clusterBottomLevelByteAlignment;
             clusterAlignment = caps.clusterByteAlignment;
@@ -115,7 +116,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 op.opInput.pMoveObjects = &move;
                 VkAccelerationStructureBuildSizesInfoKHR moveSizes{
                     VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-                getSizes(device, &op, &moveSizes);
+                api.getSizes(device, &op, &moveSizes);
                 scratchSize =
                     std::max({scratchSize, moveSizes.buildScratchSize, moveSizes.updateScratchSize});
             }
@@ -238,19 +239,20 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             return {};
         }
 
-        template <class Barrier> void record(VkCommandBuffer cmd, VkDeviceAddress scratch, Barrier barrier)
+        template <class Barrier>
+        Status record(const RayTracingEncoder& encoder, VkDeviceAddress scratch, Barrier barrier)
         {
             constexpr auto stage = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
             constexpr auto access = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR |
                                     VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
             auto& operation = packedBytes ? relocate : clusters;
             operation.scratchData = assemble.scratchData = scratch;
-            execute(cmd, &operation);
+            EX_TRY(encoder.buildClusters(operation));
             // The second operation consumes the list of addresses written by the first
             // and reuses the same scratch range.
             barrier(stage, access, stage,
                     access | VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT);
-            execute(cmd, &assemble);
+            return encoder.buildClusters(assemble);
         }
     };
 } // namespace Eugenix::Vulkan::Tutorial::Bistro

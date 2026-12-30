@@ -4,6 +4,7 @@
 #include <string_view>
 #include <vector>
 #include "VulkanConfig.h"
+#include "DeviceDispatch.h"
 
 namespace Eugenix::Vulkan
 {
@@ -28,6 +29,7 @@ namespace Eugenix::Vulkan
 		std::vector<VkExtensionProperties> extensions;
 		std::vector<std::string_view> enabledExtensions;
 		VulkanConfig enabled{};
+		DeviceDispatch dispatch{};
 		bool debugUtils{}, validation{}, properties2KHR{};
 
 		bool extensionEnabled(std::string_view name) const

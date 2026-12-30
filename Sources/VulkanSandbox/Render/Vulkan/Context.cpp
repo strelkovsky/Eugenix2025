@@ -742,7 +742,7 @@ namespace Eugenix::Vulkan
 				chain(&fault);
 			}
 		}
-		bool checkpoints = diagnostics == DeviceDiagnostics::Checkpoints && canQuery &&
+		const bool checkpoints = diagnostics == DeviceDiagnostics::Checkpoints && canQuery &&
 			supportsExtension(extensions, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
 		if (checkpoints)
 			deviceExtensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
@@ -771,7 +771,6 @@ namespace Eugenix::Vulkan
 				createInfo.pNext = nullptr;
 			createInfo.enabledExtensionCount = uint32_t(baseCount);
 			fault.deviceFault = VK_FALSE;
-			checkpoints = false;
 			result = vkCreateDevice(candidate.physicalDevice, &createInfo, candidate.allocator, &device);
 		}
 		if (result != VK_SUCCESS)
@@ -787,20 +786,8 @@ namespace Eugenix::Vulkan
 		vkGetDeviceQueue(candidate.device, candidate.graphicsFamily, 0, &candidate.graphicsQueue);
 		vkGetDeviceQueue(candidate.device, candidate.presentFamily, 0, &candidate.presentQueue);
 
-		DeviceFault::Functions api;
-		if (fault.deviceFault)
-			api.query = reinterpret_cast<PFN_vkGetDeviceFaultInfoEXT>(vkGetDeviceProcAddr(candidate.device, "vkGetDeviceFaultInfoEXT"));
-		if (checkpoints)
-		{
-			api.mark = reinterpret_cast<PFN_vkCmdSetCheckpointNV>(vkGetDeviceProcAddr(candidate.device, "vkCmdSetCheckpointNV"));
-			api.checkpoints = reinterpret_cast<PFN_vkGetQueueCheckpointDataNV>(
-				vkGetDeviceProcAddr(candidate.device, "vkGetQueueCheckpointDataNV"));
-			if (!api.mark || !api.checkpoints)
-			{
-				api.mark = nullptr;
-				api.checkpoints = nullptr;
-			}
-		}
+		candidate.dispatch = DeviceDispatch::load(device, candidate.enabledExtensions);
+		const auto& api = candidate.dispatch.diagnostics;
 		_fault.attach(candidate.device, candidate.graphicsQueue, api, api.query && fault.deviceFaultVendorBinary);
 
 		return true;

@@ -32,6 +32,9 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPassScope.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.h" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\ProfilingEncoder.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\DeviceDispatch.h" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DeviceDispatch.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RayTracingEncoder.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.cpp" />

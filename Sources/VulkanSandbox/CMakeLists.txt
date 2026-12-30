@@ -70,7 +70,7 @@ find_path(SPIRV_REFLECT_DIR spirv_reflect.c HINTS "$ENV{VULKAN_SDK}/Source/SPIRV
           "${vulkanBin}/../Source/SPIRV-Reflect" REQUIRED)
 add_library(SandboxDevice OBJECT
     "${SPIRV_REFLECT_DIR}/spirv_reflect.c" Render/Vulkan/ShaderReflection.cpp Render/Vulkan/ShaderModule.cpp
-    Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
+    Render/Vulkan/Context.cpp Render/Vulkan/DeviceDispatch.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/TransferEncoder.cpp Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
     Render/Vulkan/Material.cpp Render/Vulkan/MaterialVariants.cpp
@@ -143,6 +143,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
+                            Render/Vulkan/DeviceDispatch.h Render/Vulkan/RayTracingEncoder.h
                             Render/Vulkan/ProfilingEncoder.h Render/Vulkan/GpuTimestamps.h
                             Render/Vulkan/RenderingEncoder.h Render/Vulkan/RenderPassScope.h Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
                             Render/Vulkan/Texture.h Render/Vulkan/Sampler.h Render/Vulkan/Resources.h
@@ -370,6 +371,10 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(RayTracingEncoderChecks Tests/RayTracingEncoderChecks.cpp)
+    target_link_libraries(RayTracingEncoderChecks PRIVATE SandboxDevice)
+    add_test(NAME RayTracingEncoder COMMAND RayTracingEncoderChecks)
 
     add_executable(ProfilingEncoderChecks Tests/ProfilingEncoderChecks.cpp)
     target_link_libraries(ProfilingEncoderChecks PRIVATE SandboxBuildConfig)

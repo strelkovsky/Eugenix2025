@@ -5,8 +5,7 @@ Status createBindings()
     if (_vk.enabled.descriptorHeap)
     {
         heaps = std::make_unique<DescriptorHeaps>();
-        auto status = heaps->init(_vk.device, _vk.physicalDevice, _vk.memory, frameCount(), maxDraws,
-                                  sizeof(Push), cacheHeapDescriptors, preferLocalHeaps, samplers);
+        auto status = heaps->init(_vk, frameCount(), maxDraws, sizeof(Push), cacheHeapDescriptors, preferLocalHeaps, samplers);
         if (!status)
         {
             if (status.error().result == VK_ERROR_DEVICE_LOST)

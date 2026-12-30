@@ -322,8 +322,7 @@ namespace Eugenix::Vulkan::Tutorial
                 mesh.maxMeshOutputPrimitives < _maxTriangles)
                 return {};
 
-            _drawMesh = reinterpret_cast<PFN_vkCmdDrawMeshTasksIndirectEXT>(
-                vkGetDeviceProcAddr(_vk.device, "vkCmdDrawMeshTasksIndirectEXT"));
+            _drawMesh = _vk.dispatch.drawMeshTasksIndirect;
             if (!_drawMesh)
                 return {};
 
@@ -506,14 +505,15 @@ namespace Eugenix::Vulkan::Tutorial
                                  limits.maxComputeWorkGroupSize[1] >= 16 ? 16u : 8u;
             }
             _canTrace = compute && _vk.enabled.rayQuery && _vk.enabled.descriptorIndexing &&
+                        _vk.dispatch.acceleration &&
                         Bistro::RayScene::supported(_vk.physicalDevice, _groups, _rayLod, *_city.streams[0],
                                                     *_city.indices, _city.layout.strides[0], props.limits,
                                                     heaps != nullptr);
-            _canClas = _canTrace && _vk.enabled.clusterAcceleration;
+            _canClas = _canTrace && _vk.enabled.clusterAcceleration && _vk.dispatch.clusters;
             // The sun, all cube faces, camera and post-processing share a frame's descriptor budget.
             const size_t materialPasses = 2 + 6 * (1 + localProbeCount) + (_local.enabled ? localFaces : 0);
             const auto bakeDraws = _groups.size() + _rayLod.ranges.size() + _heightCount;
-            _canOmm = _canTrace && _vk.enabled.opacityMicromap &&
+            _canOmm = _canTrace && _vk.enabled.opacityMicromap && _vk.dispatch.micromaps &&
                       materialPasses * _groups.size() + 256 + bakeDraws <= maxDraws;
             if (_omm && !_canOmm)
             {
@@ -5486,14 +5486,14 @@ namespace Eugenix::Vulkan::Tutorial
             {
                 auto createScene = [&]()
                 {
-                    _rays = std::make_unique<Bistro::RayScene>();
+                    _rays = std::make_unique<Bistro::RayScene>(_vk);
                     const Bistro::RayBuildOptions options{.preference = _buildPreference,
                                                           .alpha = _shadowAlpha,
                                                           .opacity = _omm,
                                                           .compactBlas = _compactBlas,
                                                           .clusters = _clas ? &_clusterGeometry : nullptr,
                                                           .packClusters = _packClas};
-                    return _rays->init(_vk.device, _vk.physicalDevice, _vk.memory, drawBindings.setLayout(),
+                    return _rays->init(drawBindings.setLayout(),
                                        samplers[TextureSamplers::Repeat], _groups, _materials, _rayLod.ranges,
                                        *vertices, *_city.indices, stride, _frameIndex, options, heaps.get());
                 };
