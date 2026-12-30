@@ -181,7 +181,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> geometryBuffer(const std::vector<T>& data, VkBufferUsageFlags usage)
         {
             auto& target = buffers.emplace_back();
-            EX_TRY(target.init(_vk.device, _vk.memory, sizeof(T) * data.size(),
+            EX_TRY(target.init(_vk, sizeof(T) * data.size(),
                                VK_BUFFER_USAGE_TRANSFER_DST_BIT | usage | addressUsage(), nullptr,
                                BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
@@ -196,7 +196,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> commandBuffer(size_t slots, bool readback = false)
         {
             auto& target = buffers.emplace_back();
-            EX_TRY(target.init(_vk.device, _vk.memory, slots * sizeof(VkDrawIndexedIndirectCommand),
+            EX_TRY(target.init(_vk, slots * sizeof(VkDrawIndexedIndirectCommand),
                                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    addressUsage() |
                                    (readback ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
@@ -659,7 +659,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (readback)
                 {
                     auto& counters = buffers.emplace_back();
-                    EX_TRY(counters.init(_vk.device, _vk.memory, sizeof(Bistro::MeshCounters),
+                    EX_TRY(counters.init(_vk, sizeof(Bistro::MeshCounters),
                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT));
                     slot.meshCounters = &counters;
                     EX_ASSIGN(slot.meshResults, counters.mapped<Bistro::MeshCounters>());
@@ -796,7 +796,7 @@ namespace Eugenix::Vulkan::Tutorial
                 if (!m.reliefMetres || !m.opaqueAlbedo || m.emission || m.foliage || m.glass || m.window)
                     continue;
                 m.depthMap = &images.emplace_back();
-                EX_TRY(m.depthMap->init(_vk.device, _vk.memory, {512, 512}, format, 1,
+                EX_TRY(m.depthMap->init(_vk, {512, 512}, format, 1,
                                         VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers,
                                         VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT));
                 m.depthMap->repeat = true;
@@ -4451,7 +4451,7 @@ namespace Eugenix::Vulkan::Tutorial
             const auto levels = std::bit_width(std::max(half.width, half.height));
             const VkExtent2D atlas{half.width + (half.width + 1) / 2, half.height + levels};
             target = &images.emplace_back();
-            EX_TRY(target->init(_vk.device, _vk.memory, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
+            EX_TRY(target->init(_vk, spd ? atlas : half, VK_FORMAT_R32_SFLOAT,
                                 1, VK_SAMPLE_COUNT_1_BIT, spd ? 1u : levels,
                                 imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
@@ -5150,7 +5150,7 @@ namespace Eugenix::Vulkan::Tutorial
 
             constexpr auto transfer = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
             auto& target = images.emplace_back();
-            EX_TRY(target.init(_vk.device, _vk.memory, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
+            EX_TRY(target.init(_vk, {width, shadowSize}, VK_FORMAT_D32_SFLOAT,
                                1, VK_SAMPLE_COUNT_1_BIT, 1, imageBarriers, transfer));
             return &target;
         }
@@ -5456,7 +5456,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Texture*> shadowTarget(VkFormat format)
         {
             auto* target = &images.emplace_back();
-            EX_TRY(target->init(_vk.device, _vk.memory, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
+            EX_TRY(target->init(_vk, _renderExtent, format, 1, VK_SAMPLE_COUNT_1_BIT, 1,
                                 imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
             target->nearest = true;
             _profiler.memory.targets += target->allocationBytes();
@@ -6208,7 +6208,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> meterBuffer(VkDeviceSize bytes)
         {
             auto& buffer = buffers.emplace_back();
-            EX_TRY(buffer.init(_vk.device, _vk.memory, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
+            EX_TRY(buffer.init(_vk, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT | addressUsage(), nullptr, BufferMemory::DeviceLocal));
             VkMemoryRequirements requirements{};
             vkGetBufferMemoryRequirements(_vk.device, buffer.handle(), &requirements);

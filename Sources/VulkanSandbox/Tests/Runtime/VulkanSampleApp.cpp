@@ -39,12 +39,12 @@ namespace Eugenix::Vulkan
 
     Result<> VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
     {
-        return _uploads.add(_vk.device, _vk.memory, *target, data, bytes);
+        return _uploads.add(_vk, *target, data, bytes);
     }
 
     Result<> VulkanSampleApp::queueGeometry(Buffer& target, const void* data)
     {
-        return _uploads.add(_vk.device, _vk.memory, target, data);
+        return _uploads.add(_vk, target, data);
     }
 
     Result<> VulkanSampleApp::onInit()

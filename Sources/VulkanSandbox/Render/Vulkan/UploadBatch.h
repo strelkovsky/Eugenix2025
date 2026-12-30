@@ -9,20 +9,18 @@ namespace Eugenix::Vulkan
     class UploadBatch
     {
       public:
-        Result<> add(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, Texture& target,
-                     const void* data, size_t size)
+        Result<> add(const VulkanDeviceInfo& vk, Texture& target, const void* data, size_t size)
         {
-            auto& item = _items.emplace_back();
-            item.texture = &target;
-            return item.source.init(device, memory, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
+            if (!target.handle())
+                return fail(ErrorKind::InvalidState, "Missing texture upload target");
+            return stage(vk, nullptr, &target, data, size);
         }
 
-        Result<> add(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory, Buffer& target,
-                     const void* data)
+        Result<> add(const VulkanDeviceInfo& vk, Buffer& target, const void* data)
         {
-            auto& item = _items.emplace_back();
-            item.buffer = &target;
-            return item.source.init(device, memory, target.size(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
+            if (!(target.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+                return fail(ErrorKind::InvalidState, "Buffer upload requires transfer destination usage");
+            return stage(vk, &target, nullptr, data, target.size());
         }
 
         Result<> record(VkCommandBuffer cmd)
@@ -72,6 +70,23 @@ namespace Eugenix::Vulkan
             Buffer* buffer{};
             Texture* texture{};
         };
+        Result<> stage(const VulkanDeviceInfo& vk, Buffer* buffer, Texture* texture, const void* data, size_t size)
+        {
+            if (!data || !size)
+                return fail(ErrorKind::InvalidState, "Missing upload data");
+
+            auto& item = _items.emplace_back();
+            auto status = item.source.init(vk, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
+            if (!status)
+            {
+                _items.pop_back();
+                return status;
+            }
+            item.buffer = buffer;
+            item.texture = texture;
+            return {};
+        }
+
         std::deque<Item> _items;
     };
 } // namespace Eugenix::Vulkan

@@ -147,7 +147,7 @@ namespace Eugenix::Vulkan
 		{
 			for (size_t i = 0; i < frameCount(); ++i)
 			{
-				EX_TRY(_uniformBuffers.emplace_back().init(_vk.device, _vk.memory,
+				EX_TRY(_uniformBuffers.emplace_back().init(_vk,
 					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
 			}
 			return {};

@@ -187,7 +187,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Buffer*> targetBuffer(size_t bytes, std::source_location origin = std::source_location::current())
         {
             auto& item = targetBuffers.emplace_back();
-            EX_TRY(item.init(_vk.device, _vk.memory, bytes,
+            EX_TRY(item.init(_vk, bytes,
                              VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | addressUsage(), nullptr,
                              BufferMemory::HostCoherent, origin));
             return &item;
@@ -238,7 +238,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto alignment = props.limits.minUniformBufferOffsetAlignment;
                 const auto stride = (uniformBytesPerDraw + alignment - 1) / alignment * alignment;
                 const auto capacity = std::max<VkDeviceSize>(1024 * 1024, stride * maxDraws);
-                EX_TRY(buffer.init(_vk.device, _vk.memory, props.limits, capacity, heaps != nullptr));
+                EX_TRY(buffer.init(_vk, capacity, heaps != nullptr));
             }
             return buffer.write(data, bytes);
         }
@@ -251,7 +251,7 @@ namespace Eugenix::Vulkan::Tutorial
                                    VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT |
                                    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
             auto& item = buffers.emplace_back();
-            EX_TRY(item.init(_vk.device, _vk.memory, bytes, usage | addressUsage(), initial,
+            EX_TRY(item.init(_vk, bytes, usage | addressUsage(), initial,
                              BufferMemory::HostCoherent, origin));
             return &item;
         }
@@ -277,7 +277,7 @@ namespace Eugenix::Vulkan::Tutorial
                                  std::source_location origin = std::source_location::current())
         {
             auto& item = images.emplace_back();
-            EX_TRY(item.init(_vk.device, _vk.memory, size, format, layers, samples, levels,
+            EX_TRY(item.init(_vk, size, format, layers, samples, levels,
                              imageBarriers, 0, origin));
             return &item;
         }

@@ -842,7 +842,7 @@ namespace Eugenix::Vulkan::Tutorial
                     combined->extent.height != map->extent.height)
                 {
                     combined = &app.images.emplace_back();
-                    EX_TRY(combined->init(app._vk.device, app._vk.memory, map->extent, map->format, 1,
+                    EX_TRY(combined->init(app._vk, map->extent, map->format, 1,
                                           VK_SAMPLE_COUNT_1_BIT, 1, app.imageBarriers, VK_IMAGE_USAGE_TRANSFER_DST_BIT));
                 }
             }

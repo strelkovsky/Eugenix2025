@@ -64,7 +64,9 @@ add_library(SandboxBuildConfig INTERFACE)
 target_compile_features(SandboxBuildConfig INTERFACE cxx_std_23)
 target_link_libraries(SandboxBuildConfig INTERFACE Vulkan::Vulkan glfw assimp::assimp freetype meshoptimizer)
 target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} ${deps}/stb ${deps}/glm ${deps})
-add_library(SandboxDevice OBJECT Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp)
+add_library(SandboxDevice OBJECT
+    Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
+    Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp)
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
 target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
 set(defaultAssets "${CMAKE_CURRENT_SOURCE_DIR}/../../Bin/x64")
@@ -143,7 +145,8 @@ if(BUILD_TESTING)
     add_library(SandboxHeaderChecks OBJECT EXCLUDE_FROM_ALL)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
     foreach(header IN ITEMS Render/Vulkan/DeviceInfo.h Render/Vulkan/Context.h
-                            App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
+                            Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
+                            Render/Vulkan/Texture.h App/SandboxApp.h Tests/VulkanSampleApp.h Tests/LegacySampleApp.h
                             Tests/Runner/TestRunner.h
                             Tests/Tutorials/SceneRenderer.h Tests/GltfViewerApp.h Tests/GfxBenchmark/GfxBenchmark.h)
         get_filename_component(stem "${header}" NAME_WE)
@@ -168,6 +171,12 @@ if(BUILD_TESTING)
         SKIP_REGULAR_EXPRESSION "Vector product .*NV off")
     set_tests_properties(VectorProduct_portable PROPERTIES
         PASS_REGULAR_EXPRESSION "baseline FP32 .*NV off.*Vector verified compute .*1048576 values")
+
+    add_executable(VulkanResourceChecks Tests/VulkanResourceChecks.cpp)
+    target_link_libraries(VulkanResourceChecks PRIVATE SandboxDevice)
+    add_test(NAME VulkanResources COMMAND VulkanResourceChecks)
+    set_tests_properties(VulkanResources PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(DeviceContextChecks Tests/DeviceContextChecks.cpp)
     target_link_libraries(DeviceContextChecks PRIVATE SandboxDevice)

@@ -86,7 +86,7 @@ namespace Eugenix::Vulkan::Tutorial
                                            uint32_t levels = 1, std::source_location origin = std::source_location::current())
         {
             auto& item = images.emplace_front();
-            EX_TRY(item.init(_vk.device, _vk.memory, size, format, layers, VK_SAMPLE_COUNT_1_BIT,
+            EX_TRY(item.init(_vk, size, format, layers, VK_SAMPLE_COUNT_1_BIT,
                              levels, imageBarriers, 0, origin));
             ++permanentImages;
             return &item;
@@ -95,7 +95,7 @@ namespace Eugenix::Vulkan::Tutorial
         Result<Texture*> persistentVolume(VkExtent3D size, VkFormat format)
         {
             auto& item = images.emplace_front();
-            EX_TRY(item.initVolume(_vk.device, _vk.memory, size, format, imageBarriers));
+            EX_TRY(item.initVolume(_vk, size, format, imageBarriers));
             ++permanentImages;
             return &item;
         }

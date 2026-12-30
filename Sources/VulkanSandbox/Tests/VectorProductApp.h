@@ -43,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial
         {
             auto& target = buffers.emplace_back();
             const auto transfer = initial ? VK_BUFFER_USAGE_TRANSFER_DST_BIT : VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-            EX_TRY(target.init(_vk.device, _vk.memory, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | transfer,
+            EX_TRY(target.init(_vk, bytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | transfer,
                                nullptr, BufferMemory::DeviceLocal));
             if (initial)
                 EX_TRY(queueGeometry(target, initial));

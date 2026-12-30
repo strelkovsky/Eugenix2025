@@ -86,11 +86,42 @@ const float limit = _vk.enabled.enableSamplerAnisotropy
 
 Если создание устройства завершилось ошибкой, контекст освобождает частично созданные объекты. При штатном завершении приложение вызывает `waitForShutdown`, освобождает ресурсы сэмпла, кеш и swapchain, затем уничтожает контекст и закрывает окно. Тест [DeviceContext](Tests/DeviceContextChecks.cpp) проверяет отказ при выборе GPU, опциональные возможности и повторное использование контекста.
 
+## Владение ресурсами Vulkan
+
+Для создания ресурса в сэмпле передай `_vk`. Перегрузки с `VulkanDeviceInfo` используют версию API, запрошенную для этого запуска. Начиная с Vulkan 1.1 они запрашивают требования к отдельному выделению памяти. Перегрузки с `VkDevice` и таблицей типов памяти сохраняют базовый путь Vulkan 1.0.
+
+```cpp
+// Members of the sample
+std::optional<Buffer> vertices;
+std::optional<Texture> color;
+
+// During preparation
+EX_TRY(vertices.emplace().init(_vk, bytes,
+    VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+    nullptr, BufferMemory::DeviceLocal));
+EX_TRY(queueGeometry(*vertices, data));
+EX_TRY(color.emplace().init(_vk, extent, hdr));
+```
+
+| Класс | За что отвечает |
+| --- | --- |
+| [DeviceAllocation](Render/Vulkan/DeviceMemory.h) | Выбор типа памяти, выделение и освобождение одного блока, учёт в Memory Tracker и проверка диапазона привязки |
+| [Buffer](Render/Vulkan/Buffer.h) | Буфер, постоянное отображение доступной CPU памяти и копирование |
+| [Image](Render/Vulkan/Image.h) | Создание и привязка изображения либо заимствование изображения swapchain |
+| [Texture](Render/Vulkan/Texture.h) | Представления изображения, включая уровни mip и грани кубической карты, загрузка, layout и барьеры |
+| [UploadBatch](Render/Vulkan/UploadBatch.h) | Хранение промежуточных буферов загрузки до завершения отправленного кадра |
+
+`allocationBytes()` возвращает размер памяти, которой владеет ресурс. `bindingBytes()` показывает требования конкретного буфера или изображения. При совместном использовании памяти блока несколько ресурсов могут иметь ненулевой размер привязки и нулевой размер собственной памяти. Для учёта VRAM используй данные Memory Tracker.
+
+Уничтожай ресурсы после завершения команд, которые их используют, и до уничтожения устройства. Например, в методе очистки сэмпла вызови `color.reset()` и `vertices.reset()`. Деструкторы освобождают принадлежащие объектам ресурсы без ожидания GPU. Пулы [буферов](Render/Vulkan/TransientBufferPool.h) и [изображений](Render/Vulkan/TransientImagePool.h) сначала уничтожают связанные ресурсы, затем общие блоки памяти. Представление и изображение, переданные в `attachSwapchainImage`, освобождает swapchain.
+
+Тест [VulkanResources](Tests/VulkanResourceChecks.cpp) проверяет повторную инициализацию после отказа, привязку к общей памяти, освобождение ресурсов и восстановление пула после ошибки в плане.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

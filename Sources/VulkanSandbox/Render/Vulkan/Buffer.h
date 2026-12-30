@@ -1,4 +1,5 @@
 #pragma once
+#include "DeviceInfo.h"
 #include "DeviceMemory.h"
 #include "ResourceEvents.h"
 #include <cstring>
@@ -16,64 +17,36 @@ namespace Eugenix::Vulkan
     {
       public:
         Buffer() = default;
+        Buffer(const Buffer&) = delete;
+        Buffer& operator=(const Buffer&) = delete;
+        ~Buffer();
+
+        Result<> init(const VulkanDeviceInfo& vk, size_t bytes, VkBufferUsageFlags usage,
+                      const void* initial = nullptr, BufferMemory placement = BufferMemory::HostCoherent,
+                      std::source_location origin = std::source_location::current())
+        {
+            return initialize(vk.device, vk.memory, bytes, usage, initial, placement, origin,
+                              vk.enabled.apiVersion >= VK_API_VERSION_1_1);
+        }
+
         Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, size_t bytes,
                       VkBufferUsageFlags usage, const void* initial = nullptr,
                       BufferMemory placement = BufferMemory::HostCoherent,
                       std::source_location origin = std::source_location::current())
         {
-            if (this->device || !bytes || (initial && placement == BufferMemory::DeviceLocal))
-                return fail(ErrorKind::Initialization, "Invalid buffer initialization");
-            this->device = device;
-            this->bytes = bytes;
-            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            info.size = bytes;
-            // The inspector reads a page even when the original data is device-local.
-            info.usage = usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-            _usage = usage;
-            VkBuffer buffer{};
-            EX_TRY(checkResult(vkCreateBuffer(device, &info, nullptr, &buffer), "vkCreateBuffer"));
-            this->buffer = buffer;
-            VkMemoryRequirements requirements;
-            vkGetBufferMemoryRequirements(device, buffer, &requirements);
-            VkMemoryPropertyFlags flags = 0;
-            if (placement != BufferMemory::HostCoherent)
-                flags |= VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
-            if (placement != BufferMemory::DeviceLocal)
-                flags |= VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
-            const VkMemoryAllocateFlags allocationFlags =
-                usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
-            const Memory::Resource resource{.kind = Memory::classify(usage), .buffer = buffer, .usage = usage, .origin = origin};
-            EX_ASSIGN(memory, allocateMemory(device, properties, requirements, flags, resource, allocationFlags));
-            EX_TRY(checkResult(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory"));
-            if (placement == BufferMemory::DeviceLocal)
-                return {};
-            void* mappedData{};
-            EX_TRY(checkResult(vkMapMemory(device, memory, 0, bytes, 0, &mappedData), "vkMapMemory"));
-            data = mappedData;
-            if (initial)
-                EX_TRY(write(initial, bytes));
-            return {};
+            return initialize(device, properties, bytes, usage, initial, placement, origin, false);
         }
 
-        Buffer(const Buffer&) = delete;
-        Buffer& operator=(const Buffer&) = delete;
-
-        ~Buffer()
-        {
-            if (!device)
-                return;
-            if (data)
-                vkUnmapMemory(device, memory);
-            vkDestroyBuffer(device, buffer, nullptr);
-            freeMemory(device, memory);
-        }
+        VkDeviceSize allocationBytes() const { return _allocation.size(); }
+        VkDeviceSize bindingBytes() const { return _bindingBytes; }
 
         void swap(Buffer& other) noexcept
         {
             std::swap(device, other.device);
             std::swap(bytes, other.bytes);
             std::swap(buffer, other.buffer);
-            std::swap(memory, other.memory);
+            _allocation.swap(other._allocation);
+            std::swap(_bindingBytes, other._bindingBytes);
             std::swap(data, other.data);
             std::swap(_usage, other._usage);
         }
@@ -87,6 +60,8 @@ namespace Eugenix::Vulkan
 
         VkDeviceAddress address() const
         {
+            if (!buffer || !(_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT))
+                return 0;
             VkBufferDeviceAddressInfo info{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
             info.buffer = buffer;
             return vkGetBufferDeviceAddress(device, &info);
@@ -125,7 +100,8 @@ namespace Eugenix::Vulkan
 
         Result<> copyTo(VkCommandBuffer cmd, Buffer& destination) const
         {
-            if (&destination == this || bytes > destination.bytes)
+            if (!buffer || device != destination.device || &destination == this || bytes > destination.bytes ||
+                !(destination.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
                 return fail(ErrorKind::InvalidState, "Invalid buffer copy");
             VkBufferCopy copy{0, 0, bytes};
             ResourceEvents::copy(cmd, handle(), destination.handle(), copy);
@@ -135,11 +111,18 @@ namespace Eugenix::Vulkan
 
       private:
         friend class TransientBufferPool;
+        Result<> initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+                            size_t bytes, VkBufferUsageFlags usage, const void* initial,
+                            BufferMemory placement, std::source_location origin, bool extended);
+        Result<ResourceRequirements> create(VkDevice device, size_t bytes, VkBufferUsageFlags usage, bool extended);
+        Result<> bind(const DeviceAllocation& allocation, const VkMemoryRequirements& requirements, VkDeviceSize offset);
+
         VkDevice device{};
         size_t bytes{};
         VkBufferUsageFlags _usage{};
         VkBuffer buffer{};
-        VkDeviceMemory memory{};
+        DeviceAllocation _allocation;
+        VkDeviceSize _bindingBytes{};
         void* data{};
     };
 } // namespace Eugenix::Vulkan

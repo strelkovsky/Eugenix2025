@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan::Browser
             const auto format = _swapchain.ImageFormat();
             const bool srgb = format == VK_FORMAT_B8G8R8A8_SRGB || format == VK_FORMAT_R8G8B8A8_SRGB;
             _atlas.emplace();
-            EX_TRY(_atlas->init(_vk.device, _vk.memory, {uint32_t(image->width), uint32_t(image->height)},
+            EX_TRY(_atlas->init(_vk, {uint32_t(image->width), uint32_t(image->height)},
                                 srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM,
                                 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
             EX_TRY(queueUpload(&*_atlas, image->pixels.get(), image->size()));

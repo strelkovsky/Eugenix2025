@@ -150,7 +150,7 @@ static Result<> allocatePyramid(RasterLesson& app, Texture*& pyramid, bool refle
     const VkExtent2D half{(size.width + 1) / 2, (size.height + 1) / 2};
     const uint32_t levels = std::bit_width(std::max(half.width, half.height));
     pyramid = &app.images.emplace_back();
-    EX_TRY(pyramid->init(app._vk.device, app._vk.memory, half, VK_FORMAT_R32_SFLOAT,
+    EX_TRY(pyramid->init(app._vk, half, VK_FORMAT_R32_SFLOAT,
                          1, VK_SAMPLE_COUNT_1_BIT, reflections ? std::min(7u, levels) : levels,
                          app.imageBarriers, VK_IMAGE_USAGE_STORAGE_BIT));
     pyramid->nearest = true;

@@ -173,7 +173,7 @@ namespace Eugenix::Vulkan
 		{
 			for (size_t i = 0; i < frameCount(); ++i)
 			{
-				EX_TRY(_uniformBuffers.emplace_back().init(_vk.device, _vk.memory,
+				EX_TRY(_uniformBuffers.emplace_back().init(_vk,
 					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
 			}
 			return {};
@@ -183,7 +183,7 @@ namespace Eugenix::Vulkan
 		{
 			ImageData image;
 			EX_ASSIGN(image, loadRgba("Textures/wood.jpg"));
-			EX_TRY(_texture.emplace().init(_vk.device, _vk.memory,
+			EX_TRY(_texture.emplace().init(_vk,
 				VkExtent2D{uint32_t(image.width), uint32_t(image.height)},
 				VK_FORMAT_R8G8B8A8_SRGB, 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
 			return queueUpload(&*_texture, image.pixels.get(), image.size());

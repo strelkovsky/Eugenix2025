@@ -161,6 +161,28 @@ namespace Eugenix::Vulkan
                                   bool pack, bool reuse, VkDeviceSize limit,
                                   std::source_location origin = std::source_location::current())
         {
+            const auto priorSlots = _slots.size();
+            const auto priorHeap = _nextHeap;
+            auto result = bindRegions(gpu, device, properties, mode, blocks, bindings, pack, reuse, limit, origin);
+            if (!result)
+            {
+                // Earlier submissions may still use the cache. Only discard this attempt's new regions.
+                std::ranges::fill(bindings, nullptr);
+                while (_slots.size() > priorSlots)
+                    _slots.pop_back();
+                for (auto& heap : _heaps)
+                    if (heap && heap->id > priorHeap)
+                        heap.reset();
+            }
+            return result;
+        }
+
+      private:
+        Result<Usage> bindRegions(VkPhysicalDevice gpu, VkDevice device,
+                                  const VkPhysicalDeviceMemoryProperties& properties, BarrierMode mode,
+                                  std::vector<GraphImageLayouts::Allocation>& blocks, std::span<Texture*> bindings,
+                                  bool pack, bool reuse, VkDeviceSize limit, std::source_location origin)
+        {
             Usage usage;
             std::ranges::fill(bindings, nullptr);
             const auto matches = [](const Texture& image, const GraphImageLayouts::Request& request)
@@ -183,12 +205,12 @@ namespace Eugenix::Vulkan
                 {
                     if (slot.heap == SIZE_MAX)
                         return fail(ErrorKind::InvalidState, "Unbound scratch cache entry");
-                    GraphImageCache::Region entry{slot.region.requirements.size, slot.offset, _heaps[slot.heap]->type,
+                    GraphImageCache::Region entry{slot.region.requirements.size, slot.offset, _heaps[slot.heap]->memory.type(),
                                                   slot.region.display, slot.owner._region && !slot.region.dedicated};
                     for (size_t j = 0; j < slot.size(); ++j)
                         entry.views.push_back({slot.image(j).extent, slot.image(j).format});
                     entry.heap = slot.heap;
-                    entry.heapBytes = _heaps[slot.heap]->bytes;
+                    entry.heapBytes = _heaps[slot.heap]->memory.size();
                     cache.push_back(std::move(entry));
                     cachedSlots.push_back(&slot);
                 }
@@ -224,11 +246,22 @@ namespace Eugenix::Vulkan
                         // those referenced by earlier submissions on the same queue.
                         match->views[j] = slot->size();
                         auto& image = slot->aliases.emplace_back();
-                        GraphImageHeap::Region actual{};
-                        EX_ASSIGN(actual, prepareImage(gpu, device, mode, group[j], &slot->state, image));
-                        if (!cache[match->region].accepts(actual))
+                        auto prepared = prepareImage(gpu, device, mode, group[j], &slot->state, image);
+                        if (!prepared || !cache[match->region].accepts(*prepared))
+                        {
+                            slot->aliases.pop_back();
+                            if (!prepared)
+                                return std::unexpected(std::move(prepared.error()));
                             return fail(ErrorKind::InvalidState, "Cached image requirements changed");
+                        }
                         auto& heap = *_heaps[slot->heap];
+                        auto status = image.bindImage(heap.memory, slot->offset);
+                        if (!status)
+                        {
+                            slot->aliases.pop_back();
+                            return std::unexpected(std::move(status.error()));
+                        }
+                        const auto& actual = *prepared;
                         // A new cached view can require stricter alignment at this
                         // already compatible offset. Preserve older frame layouts.
                         if (actual.requirements.alignment > slot->region.requirements.alignment)
@@ -240,9 +273,8 @@ namespace Eugenix::Vulkan
                             heap.layout = std::move(layout);
                             slot->region.requirements.alignment = actual.requirements.alignment;
                         }
-                        const auto memory = heap.memory;
-                        EX_TRY(image.bindImage(memory, slot->offset));
-                        Memory::Tracker::imageBound(device, memory, {image.image, slot->offset, image.bindingBytes()});
+                        Memory::Tracker::imageBound(device, heap.memory.handle(),
+                                                    {image.handle(), slot->offset, image.bindingBytes()});
                         ++usage.extended;
                     }
                     ++usage.reused;
@@ -311,7 +343,7 @@ namespace Eugenix::Vulkan
                 {
                     auto& slot = *pending[index];
                     for (size_t j = 0; j < slot.size(); ++j)
-                        resource.images.push_back({slot.image(j).image, offset, slot.image(j).bindingBytes()});
+                        resource.images.push_back({slot.image(j).handle(), offset, slot.image(j).bindingBytes()});
                 }
                 resource.image = resource.images.front().image;
                 // Recycle vacant indices without renumbering surviving bindings.
@@ -322,8 +354,6 @@ namespace Eugenix::Vulkan
                     _heaps.emplace_back();
                 _heaps[heapIndex] = std::make_unique<Heap>();
                 auto& heap = *_heaps[heapIndex];
-                heap.device = device;
-                heap.bytes = block.requirements.size;
                 heap.id = ++_nextHeap;
                 auto layout = std::make_shared<GraphHeapLayout>();
                 layout->reserve(block.placements.size());
@@ -334,10 +364,9 @@ namespace Eugenix::Vulkan
                 }
                 heap.layout = std::move(layout);
                 heap.padding = block.padding;
-                EX_ASSIGN(heap.memory, allocateMemory(device, properties, block.requirements,
-                                                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, std::move(resource),
-                                                      0, block.dedicated, &heap.type));
-                usage.added += heap.bytes;
+                EX_TRY(heap.memory.allocate(device, properties, block.requirements,
+                                            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, std::move(resource), block.dedicated));
+                usage.added += heap.memory.size();
                 for (auto [index, offset] : block.placements)
                 {
                     auto& slot = *pending[index];
@@ -356,13 +385,14 @@ namespace Eugenix::Vulkan
                 {
                     seen[slot->heap] = true;
                     ++usage.allocations;
-                    usage.bytes += _heaps[slot->heap]->bytes;
+                    usage.bytes += _heaps[slot->heap]->memory.size();
                     usage.padding += _heaps[slot->heap]->padding;
                 }
             }
             return usage;
         }
 
+      public:
         // Mark every recording, including frames that reuse the same compiled plan.
         void touch(const Usage& usage, uint64_t submission)
         {
@@ -374,7 +404,7 @@ namespace Eugenix::Vulkan
         {
             for (size_t i = 0; i < _heaps.size(); ++i)
                 if (const auto& heap = _heaps[i])
-                    visit(heap->id, heap->bytes, heap->lastUse, i, heap->layout);
+                    visit(heap->id, heap->memory.size(), heap->lastUse, i, heap->layout);
         }
 
         std::vector<GraphImageBudget::Entry> idle(const GraphImageBudget& budget) const
@@ -382,7 +412,7 @@ namespace Eugenix::Vulkan
             std::vector<GraphImageBudget::Entry> entries;
             for (size_t i = 0; i < _heaps.size(); ++i)
                 if (const auto& heap = _heaps[i])
-                    entries.push_back({i, heap->bytes, heap->lastUse});
+                    entries.push_back({i, heap->memory.size(), heap->lastUse});
             return budget.victims(entries, UINT64_MAX);
         }
 
@@ -405,13 +435,19 @@ namespace Eugenix::Vulkan
             if (!slot)
                 return nullptr;
             const auto& req = slot->region.requirements;
-            const Memory::Resource resource{.kind = Memory::Kind::Image, .image = slot->owner.image,
-                                            .extent = {extent.width, extent.height, 1}, .origin = origin,
-                                            .alias = slot->image(1).image};
-            EX_ASSIGN(slot->owner.memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
-            slot->owner._allocationBytes = req.size;
-            EX_TRY(slot->owner.bindImage(slot->owner.memory));
-            EX_TRY(slot->image(1).bindImage(slot->owner.memory));
+            const Memory::Resource resource{.kind = Memory::Kind::Image, .extent = {extent.width, extent.height, 1},
+                                            .origin = origin, .alias = slot->image(1).handle()};
+            auto& owner = slot->owner;
+            auto status = owner._storage.allocate(properties, req, resource);
+            if (status)
+                status = owner.createViews();
+            if (status)
+                status = slot->image(1).bindImage(owner._storage.allocation());
+            if (!status)
+            {
+                _slots.pop_back();
+                return std::unexpected(std::move(status.error()));
+            }
             return slot;
         }
 
@@ -449,21 +485,11 @@ namespace Eugenix::Vulkan
                 !(limits.sampleCounts & ci.samples))
                 return GraphImageHeap::Region{};
 
+            ci.extent = {request.extent.width, request.extent.height, 1};
+            EX_TRY(target.prepare(device, ci, mode, true));
             target._region = state;
-            target.device = device;
-            target.extent = request.extent;
-            ci.extent = {target.extent.width, target.extent.height, 1};
-            target.format = ci.format;
-            target.mode = mode;
-            EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &target.image), "vkCreateImage (transient)"));
-
-            VkImageMemoryRequirementsInfo2 info{VK_STRUCTURE_TYPE_IMAGE_MEMORY_REQUIREMENTS_INFO_2};
-            info.image = target.image;
-            VkMemoryDedicatedRequirements dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_REQUIREMENTS};
-            VkMemoryRequirements2 req{VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2, &dedicated};
-            vkGetImageMemoryRequirements2(device, &info, &req);
-            target._bindingBytes = req.memoryRequirements.size;
-            return GraphImageHeap::Region{req.memoryRequirements, request.display, dedicated.requiresDedicatedAllocation != 0};
+            const auto& req = target._storage.requirements();
+            return GraphImageHeap::Region{req.memory, request.display, req.dedicated};
         }
 
         Result<Slot*> prepareSlot(VkPhysicalDevice gpu, VkDevice device,
@@ -480,9 +506,14 @@ namespace Eugenix::Vulkan
             shared.memoryTypeBits = UINT32_MAX;
             for (size_t i = 0; i < group.size(); ++i)
             {
-                GraphImageHeap::Region actual{};
-                EX_ASSIGN(actual, prepareImage(gpu, device, mode, group[i], sharedRegion ? &slot.state : nullptr,
-                                               slot.image(i)));
+                auto prepared = prepareImage(gpu, device, mode, group[i], sharedRegion ? &slot.state : nullptr,
+                                             slot.image(i));
+                if (!prepared)
+                {
+                    _slots.pop_back();
+                    return std::unexpected(std::move(prepared.error()));
+                }
+                const auto& actual = *prepared;
                 if (group[i].format != group.front().format || !actual.requirements.size || (sharedRegion && actual.dedicated))
                 {
                     _slots.pop_back();
@@ -508,16 +539,10 @@ namespace Eugenix::Vulkan
 
         struct Heap
         {
-            VkDevice device{};
-            VkDeviceMemory memory{};
-            VkDeviceSize bytes{}, padding{};
-            uint32_t type{};
+            DeviceAllocation memory;
+            VkDeviceSize padding{};
             uint64_t lastUse{}, id{};
             GraphHeapSnapshot layout;
-            Heap() = default;
-            Heap(const Heap&) = delete;
-            Heap& operator=(const Heap&) = delete;
-            ~Heap() { freeMemory(device, memory); }
         };
 
         struct CachedRequirements

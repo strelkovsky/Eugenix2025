@@ -1,5 +1,6 @@
 #pragma once
 #include "Buffer.h"
+#include "Image.h"
 #include "ImageScope.h"
 #include "BlockCompression.h"
 #include <vector>
@@ -18,7 +19,7 @@ namespace Eugenix::Vulkan
         VkImageViewCreateInfo viewDescription(uint32_t mip = VK_REMAINING_MIP_LEVELS) const
         {
             VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            info.image = image;
+            info.image = handle();
             info.viewType = depthSlices > 1 ? VK_IMAGE_VIEW_TYPE_3D :
                             layers == 6 ? VK_IMAGE_VIEW_TYPE_CUBE : VK_IMAGE_VIEW_TYPE_2D;
             info.format = format;
@@ -27,150 +28,47 @@ namespace Eugenix::Vulkan
             return info;
         }
 
-        // The swapchain owns both handles of the presentation target.
         Texture() = default;
-        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
-                      VkFormat format, uint32_t layers = 1,
+        Texture(const Texture&) = delete;
+        Texture& operator=(const Texture&) = delete;
+        ~Texture();
+
+        Result<> init(const VulkanDeviceInfo& vk, VkExtent2D size, VkFormat format, uint32_t layers = 1,
                       VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT, uint32_t levels = 1,
                       BarrierMode mode = BarrierMode::Synchronization2, VkImageUsageFlags extraUsage = 0,
                       std::source_location origin = std::source_location::current())
         {
-            if (this->device || image)
-                return fail(ErrorKind::InvalidState, "Texture already initialized");
-            if (mode == BarrierMode::Core && levels > 1)
-                return fail(ErrorKind::Unsupported, "Mip generation requires synchronization2");
-            this->mode = mode;
-            this->device = device;
-            this->extent = size;
-            this->format = format;
-            this->layers = layers;
-            this->samples = samples;
-            const bool depth = format == depthFormat;
-            if (depth)
-                aspect = depthBits;
-            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-            ci.imageType = VK_IMAGE_TYPE_2D;
-            ci.format = format;
-            ci.extent = {extent.width, extent.height, 1};
-            this->levels = levels;
-            ci.mipLevels = levels;
-            ci.arrayLayers = layers;
-            ci.samples = samples;
-            ci.flags = layers == 6 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0;
-            ci.usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                             : VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-            if (levels > 1 && !isBC5OrBC7(format))
-                ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            if (format == VK_FORMAT_D32_SFLOAT)
-            {
-                aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-                ci.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
-            }
-            if (format == VK_FORMAT_R32_SFLOAT || format == VK_FORMAT_R16_SFLOAT ||
-                format == VK_FORMAT_R16G16_SFLOAT || format == VK_FORMAT_R8G8B8A8_UNORM)
-                ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            if (format == hdr)
-                ci.usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
-            if (samples != VK_SAMPLE_COUNT_1_BIT && !depth)
-                ci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-            // Allow on-demand snapshots of individual mips, layers and depth planes.
-            if (samples == VK_SAMPLE_COUNT_1_BIT)
-                ci.usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
-            ci.usage |= extraUsage;
-            EX_TRY(createImage(properties, ci, origin));
-            auto viewInfo = viewDescription();
-            if (levels > 1 && (ci.usage & VK_IMAGE_USAGE_STORAGE_BIT))
-            {
-                mipViews.resize(levels);
-                viewInfo.subresourceRange.levelCount = 1;
-                for (uint32_t level = 0; level < levels; level++)
-                {
-                    viewInfo.subresourceRange.baseMipLevel = level;
-                    EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &mipViews[level]),
-                                       "vkCreateImageView"));
-                }
-            }
-            if (layers == 6)
-            {
-                viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-                for (uint32_t i = 0; i < 6; ++i)
-                {
-                    viewInfo.subresourceRange = {aspect, 0, 1, i, 1};
-                    EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &faces[i]),
-                                       "vkCreateImageView"));
-                }
-            }
-            return {};
+            return initialize(vk.device, vk.memory, size, format, layers, samples, levels, mode, extraUsage,
+                              origin, vk.enabled.apiVersion >= VK_API_VERSION_1_1);
         }
 
-        // A storage volume is one image layer. Its depth belongs to the extent, including during upload.
+        Result<> init(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+                      VkFormat format, uint32_t layers = 1, VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT,
+                      uint32_t levels = 1, BarrierMode mode = BarrierMode::Synchronization2,
+                      VkImageUsageFlags extraUsage = 0, std::source_location origin = std::source_location::current())
+        {
+            return initialize(device, properties, size, format, layers, samples, levels, mode, extraUsage, origin, false);
+        }
+
         static constexpr auto volumeUsage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
                                             VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
-        Result<> initVolume(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent3D size,
-                            VkFormat format = hdr, BarrierMode mode = BarrierMode::Synchronization2,
-                            std::source_location origin = std::source_location::current())
-        {
-            if (this->device || image)
-                return fail(ErrorKind::InvalidState, "Texture already initialized");
-            if (!size.width || !size.height || size.depth < 2 || isBC5OrBC7(format) ||
-                format == depthFormat || format == VK_FORMAT_D32_SFLOAT)
-                return fail(ErrorKind::Unsupported, "Invalid storage volume");
-            this->device = device;
-            this->format = format;
-            this->mode = mode;
-            extent = {size.width, size.height};
-            depthSlices = size.depth;
-
-            VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
-            ci.imageType = VK_IMAGE_TYPE_3D;
-            ci.format = format;
-            ci.extent = size;
-            ci.mipLevels = ci.arrayLayers = 1;
-            ci.samples = VK_SAMPLE_COUNT_1_BIT;
-            ci.usage = volumeUsage;
-            return createImage(properties, ci, origin);
-        }
+        Result<> initVolume(const VulkanDeviceInfo& vk, VkExtent3D size, VkFormat format = hdr,
+                            BarrierMode mode = BarrierMode::Synchronization2,
+                            std::source_location origin = std::source_location::current());
 
         uint32_t slices() const { return depthSlices; }
-
-        VkImage handle() const
-        {
-            return image;
-        }
-
-        // Bytes owned by this wrapper, including driver alignment. A borrowing alias owns zero.
-        VkDeviceSize allocationBytes() const
-        {
-            return _allocationBytes;
-        }
-
-        VkDeviceSize bindingBytes() const { return _bindingBytes ? _bindingBytes : _allocationBytes; }
-
-        Texture(const Texture&) = delete;
-        Texture& operator=(const Texture&) = delete;
-
-        ~Texture()
-        {
-            if (!device)
-                return;
-            for (auto v : mipViews)
-                vkDestroyImageView(device, v, nullptr);
-            for (auto face : faces)
-                if (face)
-                    vkDestroyImageView(device, face, nullptr);
-            vkDestroyImageView(device, view, nullptr);
-            vkDestroyImage(device, image, nullptr);
-            freeMemory(device, memory);
-        }
+        VkImage handle() const { return _storage.handle(); }
+        VkDeviceSize allocationBytes() const { return _storage.allocation().size(); }
+        VkDeviceSize bindingBytes() const { return _storage.requirements().memory.size; }
 
         Result<> attachSwapchainImage(VkImage borrowedImage, VkImageView borrowedView,
                                       BarrierMode mode = BarrierMode::Synchronization2)
         {
-            if (device)
-                return fail(ErrorKind::InvalidState, "Cannot replace an owned texture");
+            if (!borrowedView)
+                return fail(ErrorKind::InvalidState, "Missing swapchain image view");
+            EX_TRY(_storage.borrow(borrowedImage));
             this->mode = mode;
-            image = borrowedImage;
             view = borrowedView;
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
             return {};
@@ -187,7 +85,7 @@ namespace Eugenix::Vulkan
             }
             const bool handoff = changesOwner();
             const auto b = imageBarrier(next);
-            submit(cmd, &b, 1, origin, !device, handoff);
+            submit(cmd, &b, 1, origin, !_storage.device(), handoff);
             layout = next;
         }
 
@@ -247,7 +145,7 @@ namespace Eugenix::Vulkan
                     texture->transition(_cmd, next, _origin);
                     return;
                 }
-                if (!_enabled || !texture->device || texture->mode != BarrierMode::FragmentCompute)
+                if (!_enabled || !texture->_storage.device() || texture->mode != BarrierMode::FragmentCompute)
                 {
                     flush();
                     texture->transition(_cmd, next, _origin);
@@ -265,7 +163,7 @@ namespace Eugenix::Vulkan
                 if (_count == _images.size())
                     flush();
                 for (unsigned i = 0; i < _count; ++i)
-                    if (_images[i].image == texture->image)
+                    if (_images[i].image == texture->handle())
                     {
                         flush();
                         break;
@@ -295,8 +193,8 @@ namespace Eugenix::Vulkan
                 if (!chain.bytes || chain.bytes != source.size())
                     return fail(ErrorKind::Asset, "Invalid compressed texture mip chain");
                 transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = image, .levels = levels, .layers = layers});
-                vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, levels, chain.copies.data());
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .levels = levels, .layers = layers});
+                vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, levels, chain.copies.data());
                 transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 return {};
             }
@@ -305,8 +203,8 @@ namespace Eugenix::Vulkan
             VkBufferImageCopy copy{};
             copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
             copy.imageExtent = {extent.width, extent.height, depthSlices};
-            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = image, .layers = layers});
-            vkCmdCopyBufferToImage(cmd, source.handle(), image, layout, 1, &copy);
+            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .layers = layers});
+            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, 1, &copy);
             finishColorImage(cmd);
             return {};
         }
@@ -372,7 +270,7 @@ namespace Eugenix::Vulkan
         {
             VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
             b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.image = image;
+            b.image = handle();
             b.subresourceRange = {aspect, mip, count, layer, layerCount};
             b.oldLayout = previous;
             b.newLayout = next;
@@ -421,33 +319,22 @@ namespace Eugenix::Vulkan
         BarrierMode mode = BarrierMode::Synchronization2;
         uint32_t depthSlices = 1;
 
-        Result<> createImage(const VkPhysicalDeviceMemoryProperties& properties, const VkImageCreateInfo& ci,
-                             std::source_location origin)
-        {
-            EX_TRY(checkResult(vkCreateImage(device, &ci, nullptr, &image), "vkCreateImage"));
-            VkMemoryRequirements req;
-            vkGetImageMemoryRequirements(device, image, &req);
-            const auto kind = aspect & VK_IMAGE_ASPECT_DEPTH_BIT ? Memory::Kind::Depth : Memory::Kind::Image;
-            const Memory::Resource resource{.kind = kind, .image = image, .extent = ci.extent, .origin = origin};
-            EX_ASSIGN(memory, allocateMemory(device, properties, req, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, resource));
-            _allocationBytes = req.size;
-            return bindImage(memory);
-        }
-
-        Result<> bindImage(VkDeviceMemory backing, VkDeviceSize offset = 0)
-        {
-            EX_TRY(checkResult(vkBindImageMemory(device, image, backing, offset), "vkBindImageMemory"));
-            auto viewInfo = viewDescription();
-            EX_TRY(checkResult(vkCreateImageView(device, &viewInfo, nullptr, &view), "vkCreateImageView"));
-            return {};
-        }
+        Result<> initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties, VkExtent2D size,
+                            VkFormat format, uint32_t layers, VkSampleCountFlagBits samples, uint32_t levels,
+                            BarrierMode mode, VkImageUsageFlags extraUsage, std::source_location origin, bool extended);
+        Result<> createImage(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+                             const VkImageCreateInfo& ci, BarrierMode mode, std::source_location origin, bool extended);
+        Result<> prepare(VkDevice device, const VkImageCreateInfo& ci, BarrierMode mode, bool extended);
+        Result<> bindImage(const DeviceAllocation& allocation, VkDeviceSize offset = 0);
+        Result<> createViews(bool storageMips = false);
+        void destroyViews();
 
         // The original samples do not request the synchronization2 device feature.
         void transitionCore(VkCommandBuffer cmd, VkImageLayout next, std::source_location origin)
         {
             VkImageMemoryBarrier barrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             barrier.srcQueueFamilyIndex = barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            barrier.image = image;
+            barrier.image = handle();
             barrier.subresourceRange = {aspect, 0, levels, 0, layers};
             barrier.oldLayout = layout;
             barrier.newLayout = next;
@@ -468,7 +355,7 @@ namespace Eugenix::Vulkan
                 barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
                 barrier.dstAccessMask = 0;
             }
-            ResourceEvents::barrier(cmd, barrier, src, dst, origin, !device);
+            ResourceEvents::barrier(cmd, barrier, src, dst, origin, !_storage.device());
             vkCmdPipelineBarrier(cmd, src, dst, 0, 0, nullptr, 0, nullptr, 1, &barrier);
         }
 
@@ -490,7 +377,7 @@ namespace Eugenix::Vulkan
                     b.srcAccessMask = b.dstAccessMask =
                         VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT;
                 }
-                b.image = image;
+                b.image = handle();
                 b.subresourceRange = {aspect, first, count, 0, layers};
                 submit(cmd, &b, 1, std::source_location::current(), false);
             };
@@ -505,18 +392,15 @@ namespace Eugenix::Vulkan
                 size.x = std::max(1, size.x / 2);
                 size.y = std::max(1, size.y / 2);
                 blit.dstOffsets[1] = size;
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitRead, .image = image, .mip = level - 1, .layers = layers});
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitWrite, .image = image, .mip = level, .layers = layers});
-                vkCmdBlitImage(cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, image, layout, 1, &blit,
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitRead, .image = handle(), .mip = level - 1, .layers = layers});
+                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::BlitWrite, .image = handle(), .mip = level, .layers = layers});
+                vkCmdBlitImage(cmd, handle(), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, handle(), layout, 1, &blit,
                                VK_FILTER_LINEAR);
             }
             change(levels - 1, 1, layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
             layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         }
-        VkDevice device{};
-        VkImage image{};
-        VkDeviceMemory memory{};
-        VkDeviceSize _allocationBytes{}, _bindingBytes{};
+        Image _storage;
         VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     };
 } // namespace Eugenix::Vulkan

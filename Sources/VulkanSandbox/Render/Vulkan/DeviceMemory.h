@@ -67,43 +67,40 @@ namespace Eugenix::Vulkan
         return fail(ErrorKind::Unsupported, "No compatible memory type");
     }
 
-    inline Result<VkDeviceMemory> allocateMemory(VkDevice device,
-                                                 const VkPhysicalDeviceMemoryProperties& properties,
-                                                 VkMemoryRequirements requirements,
-                                                 VkMemoryPropertyFlags flags, Memory::Resource resource,
-                                                 VkMemoryAllocateFlags allocationFlags = 0, bool dedicatedAllocation = false,
-                                                 uint32_t* allocatedType = nullptr)
+    struct ResourceRequirements
     {
-        VkMemoryAllocateFlagsInfo extra{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO};
-        extra.flags = allocationFlags;
-        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-        if (allocationFlags)
-            alloc.pNext = &extra;
-        VkMemoryDedicatedAllocateInfo dedicated{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-        if (dedicatedAllocation)
-        {
-            dedicated.buffer = resource.buffer;
-            dedicated.image = resource.image;
-            dedicated.pNext = alloc.pNext;
-            alloc.pNext = &dedicated;
-        }
-        alloc.allocationSize = requirements.size;
-        EX_ASSIGN(alloc.memoryTypeIndex,
-                  Vulkan::findMemoryType(properties, requirements.memoryTypeBits, flags));
-        VkDeviceMemory memory{};
-        EX_TRY(checkResult(vkAllocateMemory(device, &alloc, nullptr, &memory), "vkAllocateMemory"));
-        Memory::Tracker::allocated(device, memory, properties, alloc, resource);
-        if (allocatedType)
-            *allocatedType = alloc.memoryTypeIndex;
-        return memory;
-    }
+        VkMemoryRequirements memory{};
+        bool dedicated{};
+    };
 
-    inline void freeMemory(VkDevice device, VkDeviceMemory memory)
+    // The core 1.0 samples cannot use vkGet*MemoryRequirements2.
+    ResourceRequirements bufferRequirements(VkDevice device, VkBuffer buffer, bool extended);
+    ResourceRequirements imageRequirements(VkDevice device, VkImage image, bool extended);
+
+    // One owner per allocation, even when many graph resources share its storage.
+    class DeviceAllocation
     {
-        if (memory)
-        {
-            Memory::Tracker::released(device, memory);
-            vkFreeMemory(device, memory, nullptr);
-        }
-    }
+      public:
+        DeviceAllocation() = default;
+        DeviceAllocation(const DeviceAllocation&) = delete;
+        DeviceAllocation& operator=(const DeviceAllocation&) = delete;
+        ~DeviceAllocation() { reset(); }
+
+        Result<> allocate(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
+                          const VkMemoryRequirements& requirements, VkMemoryPropertyFlags flags,
+                          Memory::Resource resource, bool dedicated = false);
+        void reset();
+        void swap(DeviceAllocation& other) noexcept;
+
+        VkDeviceMemory handle() const { return _memory; }
+        VkDeviceSize size() const { return _size; }
+        uint32_t type() const { return _type; }
+        bool fits(VkDevice device, const VkMemoryRequirements& requirements, VkDeviceSize offset) const;
+
+      private:
+        VkDevice _device{};
+        VkDeviceMemory _memory{};
+        VkDeviceSize _size{};
+        uint32_t _type{};
+    };
 } // namespace Eugenix::Vulkan
