@@ -54,7 +54,8 @@ static bool checkBuffers(const VulkanDeviceInfo& vk)
     CHECK(totals(vk.device).live.count == 2);
 
     UploadBatch uploads;
-    CHECK(!uploads.add(vk, local, values));
+    StagingPool pool;
+    CHECK(!uploads.add(vk, pool, local, values));
     CHECK(uploads.record(VK_NULL_HANDLE)); // A rejected upload left no staging item.
     return true;
 }

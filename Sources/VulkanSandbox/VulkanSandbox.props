@@ -22,6 +22,7 @@
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DeviceMemory.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\Buffer.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Image.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\Texture.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\FrameSubmission.cpp" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\UploadBatch.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Pipeline.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />

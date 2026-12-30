@@ -176,15 +176,36 @@ EX_ASSIGN(image, texture.descriptor(sampler));
 
 При двух кадрах в работе и трёх изображениях swapchain слот 0 может отрисовывать изображение 2. Семафор получения изображения и fence принадлежат слоту. Семафор завершения рендеринга принадлежит изображению, поскольку очередь показа может продолжить работу после сигнала fence графической очереди.
 
-1. `waitForSlot` ждёт предыдущую отправку этого слота и освобождает её промежуточные буферы. Приложение читает результаты GPU до повторной записи.
+1. `waitForSlot` ждёт предыдущую отправку этого слота и возвращает его страницы загрузки в пул. Приложение читает результаты GPU до повторной записи.
 2. `acquire` получает изображение. Если swapchain устарел, приложение пересоздаёт его и повторяет тот же слот. При `Suboptimal` полученное изображение проходит обычную отправку и показ до пересоздания.
-3. `begin` возвращает контекст записи. После `recordUploads` новые запросы загрузки попадут в следующий кадр. Приложение записывает сэмпл и захват, затем вызывает `end`.
+3. `begin` возвращает контекст записи. После `recordUploads` новые запросы в очередь попадут в следующий кадр. Приложение записывает сэмпл и захват, затем вызывает `end`.
 4. `submit` сбрасывает fence непосредственно перед отправкой. Только успешная отправка ставит слот на ожидание. При включённой `synchronization2` используется `vkQueueSubmit2`, в остальных случаях `vkQueueSubmit`.
 5. `present` ставит изображение в очередь показа. При изменении размера окна приложение ждёт завершения работы устройства, отключает старый swapchain и подключает новый. Пул команд и ресурсы слотов сохраняются.
 
 Вызов `waitForFrames()` из сэмпла допустим во время записи для изменения общих ресурсов, например при замене пайплайна. Он ждёт только отправленные команды. Перед уничтожением ресурсов показа требуется также дождаться очереди показа.
 
-[FrameSubmissionChecks](Tests/FrameSubmissionChecks.cpp) проверяет оба способа отправки с одним и двумя слотами, порядок вызовов, повторное подключение swapchain и содержимое буфера после двух последовательных загрузок.
+[FrameSubmissionChecks](Tests/FrameSubmissionChecks.cpp) проверяет оба способа отправки с одним и двумя слотами, порядок вызовов, повторное подключение swapchain и переиспользование страниц и содержимое буфера после трёх последовательных загрузок.
+
+## Загрузка данных на GPU
+
+[UploadBatch](Render/Vulkan/UploadBatch.cpp) копирует данные CPU в постоянно отображённые страницы памяти `HostCoherent`. После успешного вызова `queueGeometry()` или `queueUpload()` исходный массив можно освободить. Объект назначения и его ресурс должны оставаться действительными до завершения отправки на GPU.
+
+```cpp
+EX_TRY(vertices.init(_vk, bytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                     nullptr, BufferMemory::DeviceLocal));
+EX_TRY(queueGeometry(vertices, data));
+EX_TRY(queueUpload(&albedo, pixels, pixelBytes));
+```
+
+- `queueGeometry()` загружает весь буфер. Для текстур передавай плотно упакованный базовый уровень всех слоёв. Для BC5 и BC7 передавай всю цепочку mip в порядке от большего уровня к меньшему.
+- Внутри страницы запросы выравниваются по 16 байтам. Для каждого уровня BC к смещению внутри цепочки добавляется начало области текстуры. Для обычных текстур остальные уровни строятся на GPU.
+- `recordUploads()` передаёт накопленные страницы слоту, записывает копирования в основной командный буфер и ставит общий барьер для загруженных буферов. Запросы в очередь после этой точки относятся к следующему кадру.
+- `uploadNow()` используется для превью Resource Inspector после `recordUploads()` вне активного прохода. Копирование записывается сразу в команды текущего кадра, не затрагивая очередь следующего.
+- [StagingPool](Render/Vulkan/UploadBatch.h) получает страницы обратно при повторном использовании слота после ожидания fence. В кеше остаются максимум две страницы по 64 КиБ и две по 2 МиБ. Ограничение относится к свободным страницам. Для запросов свыше 2 МиБ выделяется отдельный буфер, который освобождается при возврате страниц слота.
+
+`Ctrl+M` открывает Memory Inspector. Строка Uploads показывает суммарное число запросов, объём исходных данных без выравнивания, число выделений и повторных выдач страниц, а также текущую ёмкость свободных страниц. При запуске с `--memory` статистику можно проверить по строке `GPU uploads` при выходе с открытым инспектором.
+
+[UploadChecks](Tests/UploadChecks.cpp) проверяет лимит свободных страниц, отказы при неверном размере, загрузку разных ресурсов из одной страницы и побайтное чтение с GPU. Проверка сжатых уровней выполняется при поддержке BC.
 
 ## Жизненный цикл swapchain
 
@@ -254,8 +275,8 @@ EX_ASSIGN(image, texture.descriptor(sampler));
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Samplers|RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks UploadChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Uploads|Samplers|RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

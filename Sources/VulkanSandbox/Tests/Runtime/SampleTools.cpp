@@ -260,10 +260,10 @@ namespace Eugenix::Vulkan
                         resources(list);
                         if (tools.memory.open)
                             tools.memory.draw(_vk.device, _vk.physicalDevice, _vk.memory,
-                                              _vk.enabled.memoryBudget, list, tools.inspector);
+                                              _vk.enabled.memoryBudget, list, tools.inspector, tools.submission.uploadStats());
                         if (tools.inspector.open)
                             tools.inspector.draw(list, _vk.device, _vk.memory, _samplerCache,
-                                                 frame.commands, frame.slot);
+                                                 tools.submission, frame.slot);
                         if (!tools.inspector.viewBuffer.empty())
                             tools.buffers.select(nullptr, std::exchange(tools.inspector.viewBuffer, {}));
                         tools.buffers.draw(list);

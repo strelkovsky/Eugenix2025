@@ -128,6 +128,7 @@ namespace Eugenix::Vulkan
         }
         _slots.clear();
         _pending.clear();
+        _staging.reset();
         _pool = {};
         _vk = nullptr;
         _frame = {};
@@ -163,7 +164,7 @@ namespace Eugenix::Vulkan
         auto& slot = _slots[index];
         EX_TRY(wait(slot));
         slot.inFlight = false;
-        slot.uploads.clear();
+        slot.uploads.retire(_staging);
         _frame = {slot.commands, index, 0};
         _phase = Phase::Available;
         return {};
@@ -206,14 +207,14 @@ namespace Eugenix::Vulkan
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "No device for texture upload");
-        return _pending.add(*_vk, target, data, bytes);
+        return _pending.add(*_vk, _staging, target, data, bytes);
     }
 
     Status FrameSubmission::queueGeometry(Buffer& target, const void* data)
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "No device for geometry upload");
-        return _pending.add(*_vk, target, data);
+        return _pending.add(*_vk, _staging, target, data);
     }
 
     Status FrameSubmission::recordUploads()
@@ -224,6 +225,17 @@ namespace Eugenix::Vulkan
         auto& uploads = _slots[_frame.slot].uploads;
         uploads.swap(_pending);
         _uploadsRecorded = true;
+        return uploads.record(_frame.commands);
+    }
+
+    // Inspector previews are produced during UI recording and sampled later in the same frame.
+    // Append only to this slot. Late queueUpload requests still belong to the next frame.
+    Status FrameSubmission::uploadNow(Texture& target, const void* data, size_t bytes)
+    {
+        if (_phase != Phase::Recording || !_uploadsRecorded)
+            return fail(ErrorKind::InvalidState, "Immediate upload requires an active frame after recordUploads");
+        auto& uploads = _slots[_frame.slot].uploads;
+        EX_TRY(uploads.add(*_vk, _staging, target, data, bytes));
         return uploads.record(_frame.commands);
     }
 

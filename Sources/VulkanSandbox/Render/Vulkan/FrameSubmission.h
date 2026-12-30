@@ -35,6 +35,8 @@ namespace Eugenix::Vulkan
         Result<PresentationStatus> acquire();
         Result<FrameContext> begin();
         Status recordUploads();
+        Status uploadNow(Texture& target, const void* data, size_t bytes);
+        const UploadStats& uploadStats() const { return _staging.stats(); }
         Status end();
         Status submit();
         Result<PresentationStatus> present();
@@ -64,6 +66,7 @@ namespace Eugenix::Vulkan
         std::deque<Slot> _slots;
         // Presentation can outlive a graphics fence. Reuse this semaphore by acquired image.
         std::vector<VkSemaphore> _renderFinished;
+        StagingPool _staging;
         UploadBatch _pending;
         FrameContext _frame;
         Phase _phase = Phase::Idle;

@@ -67,7 +67,7 @@ target_include_directories(SandboxBuildConfig INTERFACE . .. ../Engine ${imgui} 
 add_library(SandboxDevice OBJECT
     Render/Vulkan/Context.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
-    Render/Vulkan/FrameSubmission.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
+    Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
     Render/Vulkan/Pipeline.cpp Render/Vulkan/DescriptorSets.cpp Render/Vulkan/RenderPass.cpp)
 target_link_libraries(SandboxDevice PUBLIC SandboxBuildConfig)
 target_link_libraries(VulkanSandbox PRIVATE SandboxDevice)
@@ -148,7 +148,7 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
     foreach(header IN ITEMS Render/Vulkan/DeviceInfo.h Render/Vulkan/Context.h
                             Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
-                            Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h
+                            Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h Render/Vulkan/UploadBatch.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
@@ -184,6 +184,12 @@ if(BUILD_TESTING)
     target_link_libraries(PresentationChecks PRIVATE SandboxDevice)
     add_test(NAME Presentation COMMAND PresentationChecks)
     set_tests_properties(Presentation PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
+
+    add_executable(UploadChecks Tests/UploadChecks.cpp)
+    target_link_libraries(UploadChecks PRIVATE SandboxDevice)
+    add_test(NAME Uploads COMMAND UploadChecks)
+    set_tests_properties(Uploads PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
         FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(FrameSubmissionChecks Tests/FrameSubmissionChecks.cpp)

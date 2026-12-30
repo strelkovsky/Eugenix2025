@@ -127,6 +127,87 @@ namespace Eugenix::Vulkan
         return status;
     }
 
+    Status Texture::validateUpload(VkDevice device, size_t bytes) const
+    {
+        if (!view() || !device || _storage.device() != device || samples != VK_SAMPLE_COUNT_1_BIT ||
+            aspect != VK_IMAGE_ASPECT_COLOR_BIT)
+            return fail(ErrorKind::InvalidState, "Invalid texture upload target");
+
+        if (isBC5OrBC7(format))
+        {
+            const BlockMipChain chain(extent, levels, layers);
+            if (!chain.bytes || chain.bytes != bytes)
+                return fail(ErrorKind::Asset, "Invalid compressed texture mip chain");
+            return {};
+        }
+
+        size_t texel{};
+        switch (format)
+        {
+        case VK_FORMAT_R8_UNORM:
+            texel = 1;
+            break;
+        case VK_FORMAT_R16_UINT:
+        case VK_FORMAT_R16_SFLOAT:
+            texel = 2;
+            break;
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_R8G8B8A8_SRGB:
+        case VK_FORMAT_R8G8B8A8_SNORM:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_SRGB:
+        case VK_FORMAT_R16G16_SFLOAT:
+        case VK_FORMAT_R32_UINT:
+        case VK_FORMAT_R32_SFLOAT:
+            texel = 4;
+            break;
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+        case VK_FORMAT_R32G32_SFLOAT:
+            texel = 8;
+            break;
+        case VK_FORMAT_R32G32B32A32_UINT:
+        case VK_FORMAT_R32G32B32A32_SFLOAT:
+            texel = 16;
+            break;
+        default:
+            return fail(ErrorKind::Unsupported, "Unsupported texture upload format");
+        }
+
+        // Uncompressed uploads supply only level zero. The remaining levels are generated on the GPU.
+        if (bytes != texel * extent.width * extent.height * depthSlices * layers)
+            return fail(ErrorKind::Asset, "Invalid texture upload byte count");
+        return {};
+    }
+
+    Status Texture::upload(VkCommandBuffer cmd, const Buffer& source, size_t offset, size_t bytes)
+    {
+        if (!cmd || !(source.usage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
+            offset > source.size() || bytes > source.size() - offset || offset % 16)
+            return fail(ErrorKind::InvalidState, "Invalid staging texture region");
+        EX_TRY(validateUpload(source.deviceHandle(), bytes));
+        transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        if (isBC5OrBC7(format))
+        {
+            BlockMipChain chain(extent, levels, layers);
+            for (uint32_t mip = 0; mip < levels; ++mip)
+                chain.copies[mip].bufferOffset += offset;
+            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .levels = levels, .layers = layers});
+            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, levels, chain.copies.data());
+            transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+        }
+        else
+        {
+            VkBufferImageCopy copy{};
+            copy.bufferOffset = offset;
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
+            copy.imageExtent = {extent.width, extent.height, depthSlices};
+            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .layers = layers});
+            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, 1, &copy);
+            finishColorImage(cmd);
+        }
+        return {};
+    }
+
     Status Texture::bindImage(const DeviceAllocation& allocation, VkDeviceSize offset)
     {
         EX_TRY(_storage.bind(allocation, offset));

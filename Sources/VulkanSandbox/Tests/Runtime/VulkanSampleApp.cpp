@@ -34,6 +34,8 @@ namespace Eugenix::Vulkan
 
     Status VulkanSampleApp::queueUpload(Texture* target, const void* data, size_t bytes)
     {
+        if (!target)
+            return fail(ErrorKind::InvalidState, "Missing upload texture");
         return _runtime->submission.queueUpload(*target, data, bytes);
     }
 
@@ -212,6 +214,12 @@ namespace Eugenix::Vulkan
         if (result && !camera)
             result = std::move(camera);
         _presentation.detach();
+        if (tools.memory.open)
+        {
+            const auto& uploads = tools.submission.uploadStats();
+            std::printf("GPU uploads | requests=%llu bytes=%llu allocations=%llu reused=%llu cached=%llu\n",
+                        uploads.requests, uploads.bytes, uploads.allocations, uploads.reused, uploads.cachedBytes);
+        }
         tools.submission.shutdown();
         tools.submitted.clear();
         _ui.shutdown();

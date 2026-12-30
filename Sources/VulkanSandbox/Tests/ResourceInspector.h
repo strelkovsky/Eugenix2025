@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include "ImGuiLayer.h"
 #include "Render/Vulkan/Sampler.h"
+#include "Render/Vulkan/FrameSubmission.h"
 #include "ResourceSnapshot.h"
 #include "ResourceSelection.h"
 #include "BufferDecode.h"
@@ -95,7 +96,6 @@ namespace Eugenix::Vulkan
                 ImGui_ImplVulkan_RemoveTexture(_descriptor);
             _descriptor = {};
             _preview.reset();
-            _uploads.clear();
             _snapshot.reset();
             _lastUse.reset();
             std::vector<uint32_t>().swap(_rgba);
@@ -181,7 +181,7 @@ namespace Eugenix::Vulkan
         }
 
         void draw(const ResourceCatalog& list, VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                  SamplerCache& cache, VkCommandBuffer cmd, unsigned slot)
+                  SamplerCache& cache, FrameSubmission& submission, unsigned slot)
         {
             _request = false;
             _lastUse = slot;
@@ -270,7 +270,7 @@ namespace Eugenix::Vulkan
                         {
                             if (_dirty)
                             {
-                                if (auto result = upload(device, memory, cache, cmd, slot); !result)
+                                if (auto result = upload(device, memory, cache, submission); !result)
                                     _error = result.error().message;
                                 else
                                     _dirty = false;
@@ -292,7 +292,6 @@ namespace Eugenix::Vulkan
         std::optional<unsigned> _lastUse;
         std::optional<Snapshot> _snapshot;
         std::optional<Texture> _preview;
-        std::deque<std::optional<Buffer>> _uploads;
         std::vector<uint32_t> _rgba;
         VkDescriptorSet _descriptor{};
         bool _focus{}, _orient = true, _live = true, _ready{}, _request{}, _discard{}, _dirty{}, _fit = true, _flip{};
@@ -426,7 +425,7 @@ namespace Eugenix::Vulkan
         }
 
         Status upload(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                        SamplerCache& cache, VkCommandBuffer cmd, unsigned slot)
+                        SamplerCache& cache, FrameSubmission& submission)
         {
             constexpr auto side = Snapshot::side;
             if (!_descriptor)
@@ -440,19 +439,6 @@ namespace Eugenix::Vulkan
                 if (!_descriptor)
                     return fail(ErrorKind::Initialization, "Inspector descriptor allocation failed");
             }
-            if (_uploads.size() <= slot)
-                _uploads.resize(slot + 1);
-            auto& stage = _uploads[slot];
-            if (!stage)
-            {
-                auto status = stage.emplace().init(device, memory, side * side * 4, VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-                if (!status)
-                {
-                    stage.reset();
-                    return status;
-                }
-            }
-
             const auto& snap = *_snapshot;
             const float gain = std::exp2(_gain);
             _rgba.resize(side * side);
@@ -474,8 +460,7 @@ namespace Eugenix::Vulkan
                     _rgba[y * side + x] = std::isfinite(rgb.r) && std::isfinite(rgb.g) && std::isfinite(rgb.b) ?
                         IM_COL32(byte(rgb.r), byte(rgb.g), byte(rgb.b), 255) : IM_COL32(255, 0, 255, 255);
                 }
-            EX_TRY(stage->write(_rgba.data(), _rgba.size() * 4));
-            return _preview->upload(cmd, *stage);
+            return submission.uploadNow(*_preview, _rgba.data(), _rgba.size() * sizeof(_rgba[0]));
         }
 
         void showImage() const

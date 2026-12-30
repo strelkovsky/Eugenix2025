@@ -51,6 +51,7 @@ namespace Eugenix::Vulkan
             std::swap(_usage, other._usage);
         }
 
+        VkDevice deviceHandle() const { return device; }
         VkBufferUsageFlags usage() const { return _usage; }
 
         VkBuffer handle() const
@@ -100,10 +101,17 @@ namespace Eugenix::Vulkan
 
         Status copyTo(VkCommandBuffer cmd, Buffer& destination) const
         {
-            if (!buffer || device != destination.device || &destination == this || bytes > destination.bytes ||
-                !(destination.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
+            return copyTo(cmd, destination, {0, 0, bytes});
+        }
+
+        Status copyTo(VkCommandBuffer cmd, Buffer& destination, VkBufferCopy copy) const
+        {
+            if (!cmd || !buffer || device != destination.device || &destination == this || !copy.size ||
+                !(usage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) ||
+                !(destination.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) ||
+                copy.srcOffset > bytes || copy.size > bytes - copy.srcOffset ||
+                copy.dstOffset > destination.bytes || copy.size > destination.bytes - copy.dstOffset)
                 return fail(ErrorKind::InvalidState, "Invalid buffer copy");
-            VkBufferCopy copy{0, 0, bytes};
             ResourceEvents::copy(cmd, handle(), destination.handle(), copy);
             vkCmdCopyBuffer(cmd, handle(), destination.handle(), 1, &copy);
             return {};

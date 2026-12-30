@@ -214,31 +214,6 @@ namespace Eugenix::Vulkan
             unsigned _count{};
         };
 
-        Status upload(VkCommandBuffer cmd, const Buffer& source)
-        {
-            if (isBC5OrBC7(format))
-            {
-                // Compressed mips are encoded offline. Blitting into block formats is not supported.
-                const BlockMipChain chain(extent, levels, layers);
-                if (!chain.bytes || chain.bytes != source.size())
-                    return fail(ErrorKind::Asset, "Invalid compressed texture mip chain");
-                transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .levels = levels, .layers = layers});
-                vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, levels, chain.copies.data());
-                transition(cmd, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
-                return {};
-            }
-
-            transition(cmd, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, layers};
-            copy.imageExtent = {extent.width, extent.height, depthSlices};
-            ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Upload, .image = handle(), .layers = layers});
-            vkCmdCopyBufferToImage(cmd, source.handle(), handle(), layout, 1, &copy);
-            finishColorImage(cmd);
-            return {};
-        }
-
         // Level zero of every layer must be ready. Only for blit-capable uncompressed color images.
         void finishColorImage(VkCommandBuffer cmd, bool separateFaces = false, bool batch = false)
         {
@@ -282,6 +257,10 @@ namespace Eugenix::Vulkan
         VkImageView _view{};
         std::vector<VkImageView> _mipViews;
         std::array<VkImageView, 6> _faces{};
+
+        friend class UploadBatch;
+        Status validateUpload(VkDevice device, size_t bytes) const;
+        Status upload(VkCommandBuffer cmd, const Buffer& source, size_t offset, size_t bytes);
 
         friend class TransientImagePool;
         // Shared by all images of one stable pool region, including across submissions.

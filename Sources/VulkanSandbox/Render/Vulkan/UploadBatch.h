@@ -1,92 +1,73 @@
 #pragma once
 
 #include "Texture.h"
+
+#include <array>
 #include <deque>
+#include <vector>
 
 namespace Eugenix::Vulkan
 {
-    // Targets outlive recording. The submitting frame retains the staging buffers until its fence signals.
+    struct UploadStats
+    {
+        uint64_t requests{}, bytes{}, allocations{}, reused{}, cachedBytes{};
+    };
+
+    // Free mapped pages only. Recording and submitted batches own their pages exclusively.
+    class StagingPool
+    {
+      public:
+        static constexpr size_t small = 64 * 1024;
+        static constexpr size_t large = 2 * 1024 * 1024;
+        static constexpr size_t perSize = 2;
+
+        const UploadStats& stats() const { return _stats; }
+        void reset();
+
+      private:
+        friend class UploadBatch;
+        Status acquire(const VulkanDeviceInfo& vk, Buffer& buffer, size_t capacity);
+        void recycle(Buffer& buffer);
+
+        std::array<Buffer, perSize> _small, _large;
+        UploadStats _stats;
+    };
+
     class UploadBatch
     {
       public:
-        Status add(const VulkanDeviceInfo& vk, Texture& target, const void* data, size_t size)
-        {
-            if (!target.handle())
-                return fail(ErrorKind::InvalidState, "Missing texture upload target");
-            return stage(vk, nullptr, &target, data, size);
-        }
+        UploadBatch() = default;
+        UploadBatch(const UploadBatch&) = delete;
+        UploadBatch& operator=(const UploadBatch&) = delete;
 
-        Status add(const VulkanDeviceInfo& vk, Buffer& target, const void* data)
-        {
-            if (!(target.usage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT))
-                return fail(ErrorKind::InvalidState, "Buffer upload requires transfer destination usage");
-            return stage(vk, &target, nullptr, data, target.size());
-        }
-
-        Status record(VkCommandBuffer cmd)
-        {
-            bool geometry = false;
-            for (auto& item : _items)
-            {
-                if (item.texture)
-                    EX_TRY(item.texture->upload(cmd, item.source));
-                else
-                {
-                    EX_TRY(item.source.copyTo(cmd, *item.buffer));
-                    geometry = true;
-                }
-            }
-            if (geometry)
-            {
-                VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-                barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-                // Uploaded geometry may also be consumed as storage by compute and mesh shaders.
-                barrier.dstAccessMask = VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
-                                        VK_ACCESS_SHADER_READ_BIT;
-                ResourceEvents::add(cmd, {.op = ResourceEvents::Op::Global, .srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT,
-                                          .dstStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                          .srcAccess = barrier.srcAccessMask, .dstAccess = barrier.dstAccessMask,
-                                          .origin = std::source_location::current()});
-                vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                                     0, 1, &barrier, 0, nullptr, 0, nullptr);
-            }
-            return {};
-        }
-
-        void swap(UploadBatch& other)
-        {
-            _items.swap(other._items);
-        }
-
-        void clear()
-        {
-            _items.clear();
-        }
+        // Source bytes are copied immediately. Targets must remain valid until GPU completion.
+        Status add(const VulkanDeviceInfo& vk, StagingPool& pool, Texture& target, const void* data, size_t size);
+        Status add(const VulkanDeviceInfo& vk, StagingPool& pool, Buffer& target, const void* data);
+        Status record(VkCommandBuffer cmd);
+        void swap(UploadBatch& other);
+        // Only after the owning fence has signaled, or for a batch never submitted.
+        void retire(StagingPool& pool);
+        void clear();
 
       private:
-        struct Item
+        struct Page
         {
             Buffer source;
+            size_t used{};
+        };
+        struct Item
+        {
+            const Buffer* source{};
+            size_t offset{}, bytes{};
             Buffer* buffer{};
             Texture* texture{};
         };
-        Status stage(const VulkanDeviceInfo& vk, Buffer* buffer, Texture* texture, const void* data, size_t size)
-        {
-            if (!data || !size)
-                return fail(ErrorKind::InvalidState, "Missing upload data");
 
-            auto& item = _items.emplace_back();
-            auto status = item.source.init(vk, size, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, data);
-            if (!status)
-            {
-                _items.pop_back();
-                return status;
-            }
-            item.buffer = buffer;
-            item.texture = texture;
-            return {};
-        }
+        Status stage(const VulkanDeviceInfo& vk, StagingPool& pool, Buffer* buffer, Texture* texture,
+                     const void* data, size_t size);
 
-        std::deque<Item> _items;
+        std::deque<Page> _pages;
+        Page* _current{};
+        std::vector<Item> _items;
     };
 } // namespace Eugenix::Vulkan

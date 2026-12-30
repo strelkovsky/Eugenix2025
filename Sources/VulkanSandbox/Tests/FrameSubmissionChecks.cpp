@@ -43,7 +43,7 @@ namespace
         CHECK(!submission.acquire() && !submission.begin() && !submission.end());
         CHECK(!submission.submit() && !submission.present());
 
-        const uint32_t first = 41, next = 82;
+        const uint32_t first = 41, next = 82, last = 123;
         CHECK(submission.queueGeometry(target, &first));
         CHECK(live(vk.device) == 2);
         VkCommandBuffer commands[2]{};
@@ -53,9 +53,13 @@ namespace
             CHECK(submission.waitForSlot(slot));
             CHECK(!submission.waitForSlot(slot));
             if (i == count)
-                CHECK(live(vk.device) == 2); // First upload retired, second still pending or in flight.
+                CHECK(submission.uploadStats().cachedBytes == StagingPool::small);
             if (i == count + 1)
-                CHECK(live(vk.device) == 1);
+            {
+                CHECK(submission.uploadStats().cachedBytes == 2 * StagingPool::small);
+                CHECK(submission.queueGeometry(target, &last));
+                CHECK(submission.uploadStats().reused == 1 && live(vk.device) == 3);
+            }
 
             auto acquired = submission.acquire();
             CHECK(acquired && *acquired != PresentationStatus::OutOfDate);
@@ -109,6 +113,9 @@ namespace
             }
         }
         CHECK(submission.waitForFrames());
+        auto data = target.mapped<uint32_t>();
+        CHECK(data && data->front() == last);
+        CHECK(submission.uploadStats().requests == 3 && submission.uploadStats().allocations == 2);
         std::printf("Frame submission | %s | %u slots | %u images | uploads verified\n",
                     vk.enabled.synchronization2 ? "submit2" : "legacy", count, swapchain.ImageCount());
         return true;
