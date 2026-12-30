@@ -1,58 +1,3 @@
-static constexpr VkDescriptorType descriptorType(uint32_t slot)
-{
-    if (slot == 0)
-        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    if (slot == 14)
-        return VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-    if (slot <= 4)
-        return VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    if (slot == 12)
-        return VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    return VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-}
-
-Status createSetBindings()
-{
-    VkDescriptorSetLayoutBinding entries[18]{};
-    for (uint32_t i = 0; i < std::size(entries); i++)
-    {
-        auto& e = entries[i];
-        e.binding = i;
-        e.descriptorCount = i == 13 ? 4 : 1;
-        e.stageFlags = i >= 15 ? VK_SHADER_STAGE_FRAGMENT_BIT : VK_SHADER_STAGE_ALL;
-        e.descriptorType = descriptorType(i);
-    }
-    VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    ci.bindingCount = localShadowBinding ? 18u : 15u;
-    ci.pBindings = entries;
-    EX_TRY(checkResult(vkCreateDescriptorSetLayout(_vk.device, &ci, nullptr, &bindings),
-                       "vkCreateDescriptorSetLayout"));
-    VkPushConstantRange range{VK_SHADER_STAGE_ALL, 0, sizeof(Push)};
-    VkPipelineLayoutCreateInfo pi{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-    pi.setLayoutCount = 1;
-    pi.pSetLayouts = &bindings;
-    pi.pushConstantRangeCount = 1;
-    pi.pPushConstantRanges = &range;
-    _pipelineCache.catalog.base.addSet(0, ci);
-    _pipelineCache.catalog.base.push = range;
-    EX_TRY(checkResult(vkCreatePipelineLayout(_vk.device, &pi, nullptr, &layout), "vkCreatePipelineLayout"));
-    const uint32_t sets = maxDraws;
-    VkDescriptorPoolSize sizes[] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, sets},
-                                    {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, sets},
-                                    {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * sets},
-                                    {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, sets},
-                                    {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, (localShadowBinding ? 14u : 11u) * sets}};
-    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    poolInfo.maxSets = sets;
-    poolInfo.poolSizeCount = uint32_t(std::size(sizes));
-    poolInfo.pPoolSizes = sizes;
-    descriptorPools.resize(frameCount());
-    for (auto& pool : descriptorPools)
-        EX_TRY(checkResult(vkCreateDescriptorPool(_vk.device, &poolInfo, nullptr, &pool),
-                           "vkCreateDescriptorPool"));
-    return {};
-}
-
 Status createBindings()
 {
     std::array<VkSamplerCreateInfo, DescriptorHeaps::samplerCount> filters{};
@@ -112,50 +57,10 @@ Status createBindings()
         }
     }
     if (!heaps)
-        EX_TRY(createSetBindings());
+        EX_TRY(drawBindings.init(_vk, frameCount(), maxDraws, sizeof(Push), localShadowBinding,
+                                 _pipelineCache.catalog.base));
     EX_ASSIGN(uniforms, frameStorage(sizeof(Scene)));
     return {};
-}
-
-Result<VkDescriptorSet> createSet(const DescriptorKey& key)
-{
-    VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    alloc.descriptorPool = descriptorPools[_frameIndex];
-    alloc.descriptorSetCount = 1;
-    alloc.pSetLayouts = &bindings;
-    VkDescriptorSet set{};
-    EX_TRY(checkResult(vkAllocateDescriptorSets(_vk.device, &alloc, &set), "vkAllocateDescriptorSets"));
-    ++_stats.setAllocations;
-
-    VkWriteDescriptorSet writes[18]{};
-    uint32_t count = 0;
-    auto write = [&](uint32_t slot, uint32_t length = 1) -> VkWriteDescriptorSet&
-    {
-        auto& w = writes[count++];
-        w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        w.dstSet = set;
-        w.dstBinding = slot;
-        w.descriptorCount = length;
-        w.descriptorType = descriptorType(slot);
-        return w;
-    };
-    for (uint32_t i = 0; i < 5; ++i)
-        if (key.buffers[i].buffer)
-            write(i).pBufferInfo = &key.buffers[i];
-    for (uint32_t i = 0; i < 8; ++i)
-        if (key.images[i].imageView)
-            write(i + 5).pImageInfo = &key.images[i];
-    if (key.images[8].imageView)
-        write(13, 4).pImageInfo = &key.images[8];
-    if (key.buffers[5].buffer)
-        write(14).pBufferInfo = &key.buffers[5];
-    for (uint32_t i = 12; i < std::size(key.images); ++i)
-        if (key.images[i].imageView)
-            write(i + 3).pImageInfo = &key.images[i];
-
-    vkUpdateDescriptorSets(_vk.device, count, writes, 0, nullptr);
-    ++_stats.setUpdates;
-    return set;
 }
 
 Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS)
@@ -258,26 +163,21 @@ Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT
     }
 
     if (heaps)
-        return heaps->bind(cmd, key, in);
+        return heaps->bind(cmd, key, offset, [&](uint32_t i) { return in.image(i)->viewDescription(in.mip(i)); });
 
-    const bool enabled = _stats.descriptorCacheEnabled;
-    VkDescriptorSet set = enabled ? descriptorCache.find(key) : VK_NULL_HANDLE;
-    if (set)
+    DrawBindings::Update update;
+    EX_ASSIGN(update, drawBindings.bind(cmd, point, key, offset, _stats.descriptorCacheEnabled));
+    if (update.hit)
         ++_stats.setHits;
     else
     {
-        EX_ASSIGN(set, createSet(key));
-        if (enabled)
-            descriptorCache.insert(key, set);
+        ++_stats.setAllocations;
+        ++_stats.setUpdates;
     }
-
-    if (enabled && !descriptorCache.bind(point, set, offset))
-    {
+    if (update.bound)
+        _stats.bindSet(sampledImages, in.camera ? 2 : 1);
+    else
         ++_stats.skippedSetBinds;
-        return {};
-    }
-    vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, &set, 1, &offset);
-    _stats.bindSet(sampledImages, in.camera ? 2 : 1);
     return {};
 }
 
@@ -287,7 +187,7 @@ template <class T = Push> void push(const T& values)
     if (heaps)
         heaps->push(cmd, 0, &values, sizeof(values));
     else
-        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
+        vkCmdPushConstants(cmd, drawBindings.layout(), VK_SHADER_STAGE_ALL, 0, sizeof(values), &values);
 }
 
 Status draw(const Program& program, const Inputs& inputs, const Push& values, uint32_t count,

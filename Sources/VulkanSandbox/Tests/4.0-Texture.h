@@ -1,6 +1,5 @@
 #pragma once
 
-#include <deque>
 #include <fstream>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -10,8 +9,8 @@
 #include "Render/Vulkan/ImageData.h"
 #include "Render/Vulkan/Resources.h"
 
-
 #include "LegacySampleApp.h"
+#include "Render/Vulkan/DescriptorSets.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
@@ -37,26 +36,20 @@ namespace Eugenix::Vulkan
 	protected:
 		Status prepareSample() override
 		{
-			EX_TRY(createDescriptorSetLayout());
-			EX_TRY(createPipelineLayout());
 			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::quad_vertices_uv, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
 			EX_ASSIGN(_indexBuffer, uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
 
 			EX_TRY(createTextureImage());
 			EX_TRY(createTextureSampler());
 
-			EX_TRY(createUniformBuffers());
-			EX_TRY(createDescriptorPool());
-			EX_TRY(createDescriptorSets());
-			return {};
+			EX_TRY(_uniforms.init(_vk, frameCount(), sizeof(UniformBufferObject), _pipelineCache.catalog.base,
+				{ _textureSampler, _texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }));
+			return createPipelineLayout();
 		}
 
 		void destroySample() override
 		{
-			vkDestroyDescriptorPool(_vk.device, _descriptorPool, _vk.allocator);
-
-			_uniformBuffers.clear();
-			vkDestroyDescriptorSetLayout(_vk.device, _descriptorSetLayout, _vk.allocator);
+			_uniforms.reset();
 			_texture.reset();
 			vkDestroySampler(_vk.device, _textureSampler, _vk.allocator);
 		}
@@ -72,7 +65,7 @@ namespace Eugenix::Vulkan
 			ubo.proj = glm::perspective(glm::radians(45.0f), _swapchain.Extent().width / (float)_swapchain.Extent().height, 0.1f, 10.0f);
 			ubo.proj[1][1] *= -1.0f;
 
-			EX_TRY(_uniformBuffers[frameIndex].write(&ubo, sizeof(ubo)));
+			EX_TRY(_uniforms.buffer(frameIndex).write(&ubo, sizeof(ubo)));
 			return {};
 		}
 
@@ -108,8 +101,8 @@ namespace Eugenix::Vulkan
 
 			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
 			bindIndexBuffer(cmdBuffer, _indexBuffer, 0, VK_INDEX_TYPE_UINT16);
-			vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipelineLayout, 0, 1, &m_descriptorSets[_frameIndex], 0, nullptr);
-			_passes.calls.buffer(_uniformBuffers[_frameIndex].handle(), DrawTrace::Access::Input, 0);
+			_uniforms.bind(cmdBuffer, _pipelineLayout, _frameIndex);
+			_passes.calls.buffer(_uniforms.buffer(_frameIndex).handle(), DrawTrace::Access::Input, 0);
 			_passes.calls.image(_texture->handle(), DrawTrace::Access::Input, 0, 0, 1);
 			_stats.bindSet(1, 1);
 
@@ -123,7 +116,7 @@ namespace Eugenix::Vulkan
 
 		Status createPipelineLayout()
 		{
-			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _descriptorSetLayout }));
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _uniforms.layout() }));
 			return {};
 		}
 
@@ -131,35 +124,6 @@ namespace Eugenix::Vulkan
 		{
 			return createVertexPipeline<Render::VertexUV>(
 				"UBO/main_ubo_textured.vert", "UBO/main_ubo_textured.frag", VK_FRONT_FACE_COUNTER_CLOCKWISE);
-		}
-
-		Status createDescriptorSetLayout()
-		{
-			std::vector<VkDescriptorSetLayoutBinding> vkBindings
-			{
-				VkDescriptorSetLayoutBinding{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT },
-				VkDescriptorSetLayoutBinding{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT }
-			};
-
-			VkDescriptorSetLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-			layoutInfo.bindingCount = static_cast<uint32_t>(vkBindings.size());
-			layoutInfo.pBindings = vkBindings.data();
-
-			VkDescriptorSetLayout layout{};
-			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_vk.device, &layoutInfo, _vk.allocator, &layout), "vkCreateDescriptorSetLayout"));
-			_pipelineCache.catalog.base.addSet(0, layoutInfo);
-			_descriptorSetLayout = layout;
-			return {};
-		}
-
-		Status createUniformBuffers()
-		{
-			for (size_t i = 0; i < frameCount(); ++i)
-			{
-				EX_TRY(_uniformBuffers.emplace_back().init(_vk,
-					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
-			}
-			return {};
 		}
 
 		Status createTextureImage()
@@ -186,88 +150,17 @@ namespace Eugenix::Vulkan
 			return {};
 		}
 
-		Status createDescriptorPool()
-		{
-			std::vector<VkDescriptorPoolSize> poolSizes
-			{
-				{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, frameCount() },
-				{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, frameCount() }
-			};
-
-			VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-			poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-			poolInfo.pPoolSizes = poolSizes.data();
-			poolInfo.maxSets = frameCount();
-			poolInfo.flags = 0;
-
-			VkDescriptorPool pool{};
-			EX_TRY(checkResult(vkCreateDescriptorPool(_vk.device, &poolInfo, _vk.allocator, &pool), "vkCreateDescriptorPool"));
-			_descriptorPool = pool;
-			return {};
-		}
-
-		Status createDescriptorSets()
-		{
-			std::vector<VkDescriptorSetLayout> layouts(frameCount(), _descriptorSetLayout);
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = _descriptorPool;
-			allocInfo.descriptorSetCount = frameCount();
-			allocInfo.pSetLayouts = layouts.data();
-
-			m_descriptorSets.resize(frameCount());
-			EX_TRY(checkResult(vkAllocateDescriptorSets(_vk.device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
-
-			for (size_t i = 0; i < frameCount(); i++)
-			{
-				const auto bufferInfo = _uniformBuffers[i].descriptor();
-
-				VkDescriptorImageInfo imageInfo{};
-				imageInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-				imageInfo.imageView = _texture->view;
-				imageInfo.sampler = _textureSampler;
-
-				std::array<VkWriteDescriptorSet, 2> descriptorWrites{};
-				descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				descriptorWrites[0].dstSet = m_descriptorSets[i];
-				descriptorWrites[0].dstBinding = 0;// uniform buffer binding index
-				descriptorWrites[0].dstArrayElement = 0; // first item in array (ubo) to update
-				descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-				descriptorWrites[0].descriptorCount = 1;
-				descriptorWrites[0].pBufferInfo = &bufferInfo;
-				descriptorWrites[0].pImageInfo = nullptr;
-				descriptorWrites[0].pTexelBufferView = nullptr;
-
-				descriptorWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				descriptorWrites[1].dstSet = m_descriptorSets[i];
-				descriptorWrites[1].dstBinding = 1;// uniform buffer binding index
-				descriptorWrites[1].dstArrayElement = 0; // first item in array (ubo) to update
-				descriptorWrites[1].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-				descriptorWrites[1].descriptorCount = 1;
-				descriptorWrites[1].pBufferInfo = nullptr;
-				descriptorWrites[1].pImageInfo = &imageInfo; 
-				descriptorWrites[1].pTexelBufferView = nullptr;
-
-				vkUpdateDescriptorSets(_vk.device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(), 0, nullptr);
-			}
-			return {};
-		}
-
 		void resources(ResourceCatalog& list) override
 		{
 			LegacySampleApp::resources(list);
-			list.add("Frame uniforms", &_uniformBuffers[_frameIndex]);
+			list.add("Frame uniforms", &_uniforms.buffer(_frameIndex));
 			list.add("Wood", &*_texture);
 		}
 
 		VkBuffer _vertexBuffer{};
 		VkBuffer _indexBuffer{};
 
-		VkDescriptorSetLayout _descriptorSetLayout{};
-
-		std::deque<Buffer> _uniformBuffers;
-		VkDescriptorPool _descriptorPool{};
-		std::vector<VkDescriptorSet> m_descriptorSets;
+		UniformBindings _uniforms;
 
 		std::optional<Texture> _texture;
 		VkSampler _textureSampler{};

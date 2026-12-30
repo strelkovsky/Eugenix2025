@@ -241,7 +241,7 @@ namespace Eugenix::Vulkan::Tutorial
                 textureTable.size = uint32_t(textures.size());
             }
             else
-                EX_TRY(textureTable.init(_vk.device, Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
+                EX_TRY(textureTable.init(_vk.device, drawBindings.setLayout(), {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
                                          materialSampler(), textures, capacity));
             _bindless.program.usesTextureTable = true;
             _depthOnly.program.usesTextureTable = true;
@@ -5544,7 +5544,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                           .compactBlas = _compactBlas,
                                                           .clusters = _clas ? &_clusterGeometry : nullptr,
                                                           .packClusters = _packClas};
-                    return _rays->init(_vk.device, _vk.physicalDevice, _vk.memory, Renderer::bindings,
+                    return _rays->init(_vk.device, _vk.physicalDevice, _vk.memory, drawBindings.setLayout(),
                                        repeatSampler, _groups, _materials, _rayLod.ranges,
                                        *vertices, *_city.indices, stride, _frameIndex, options, heaps.get());
                 };

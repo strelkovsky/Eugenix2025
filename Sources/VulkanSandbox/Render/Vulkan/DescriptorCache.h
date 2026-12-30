@@ -8,7 +8,7 @@
 #include <vector>
 #include <vulkan/vulkan.h>
 
-namespace Eugenix::Vulkan::Tutorial
+namespace Eugenix::Vulkan
 {
     // One fixed layout for set 0. Store resolved handles, never pointers to rotating resources.
     struct DescriptorKey
@@ -192,4 +192,4 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<Entry> _entries;
         BoundSet _graphics, _compute;
     };
-} // namespace Eugenix::Vulkan::Tutorial
+} // namespace Eugenix::Vulkan

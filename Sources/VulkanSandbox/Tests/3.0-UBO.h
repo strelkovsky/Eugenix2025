@@ -1,12 +1,11 @@
 #pragma once
 
-#include <deque>
 #include <fstream>
 
 #include <glm/gtc/matrix_transform.hpp>
 
-
 #include "LegacySampleApp.h"
+#include "Render/Vulkan/DescriptorSets.h"
 #include "Render/Vertex.h"
 #include "Render/Vulkan/Pipeline.h"
 
@@ -17,23 +16,16 @@ namespace Eugenix::Vulkan
 	protected:
 		Status prepareSample() override
 		{
-			EX_TRY(createDescriptorSetLayout());
-			EX_TRY(createPipelineLayout());
 			EX_ASSIGN(_vertexBuffer, uploadGeometry(Render::quad_vertices, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT));
 			EX_ASSIGN(_indexBuffer, uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
 
-			EX_TRY(createUniformBuffers());
-			EX_TRY(createDescriptorPool());
-			EX_TRY(createDescriptorSets());
-			return {};
+			EX_TRY(_uniforms.init(_vk, frameCount(), sizeof(UniformBufferObject), _pipelineCache.catalog.base));
+			return createPipelineLayout();
 		}
 
 		void destroySample() override
 		{
-			vkDestroyDescriptorPool(_vk.device, _descriptorPool, _vk.allocator);
-
-			_uniformBuffers.clear();
-			vkDestroyDescriptorSetLayout(_vk.device, _descriptorSetLayout, _vk.allocator);
+			_uniforms.reset();
 		}
 
 	private:
@@ -47,7 +39,7 @@ namespace Eugenix::Vulkan
 			ubo.proj = glm::perspective(glm::radians(45.0f), _swapchain.Extent().width / (float)_swapchain.Extent().height, 0.1f, 10.0f);
 			ubo.proj[1][1] *= -1.0f;
 
-			EX_TRY(_uniformBuffers[frameIndex].write(&ubo, sizeof(ubo)));
+			EX_TRY(_uniforms.buffer(frameIndex).write(&ubo, sizeof(ubo)));
 			return {};
 		}
 
@@ -83,8 +75,8 @@ namespace Eugenix::Vulkan
 
 			bindVertexBuffer(cmdBuffer, 0, _vertexBuffer, 0);
 			bindIndexBuffer(cmdBuffer, _indexBuffer, 0, VK_INDEX_TYPE_UINT16);
-			vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _pipelineLayout, 0, 1, &m_descriptorSets[_frameIndex], 0, nullptr);
-			_passes.calls.buffer(_uniformBuffers[_frameIndex].handle(), DrawTrace::Access::Input, 0);
+			_uniforms.bind(cmdBuffer, _pipelineLayout, _frameIndex);
+			_passes.calls.buffer(_uniforms.buffer(_frameIndex).handle(), DrawTrace::Access::Input, 0);
 			_stats.bindSet(0, 1);
 
 			issueIndexed(cmdBuffer, static_cast<uint32_t>(Render::quad_indices.size()), 1, 0, 0, 0);
@@ -97,7 +89,7 @@ namespace Eugenix::Vulkan
 
 		Status createPipelineLayout()
 		{
-			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _descriptorSetLayout }));
+			EX_ASSIGN(_pipelineLayout, CreatePipelineLayout(_vk.device, _vk.allocator, { _uniforms.layout() }));
 			return {};
 		}
 
@@ -107,98 +99,15 @@ namespace Eugenix::Vulkan
 				"UBO/main_ubo.vert", "UBO/main_ubo.frag", VK_FRONT_FACE_COUNTER_CLOCKWISE);
 		}
 
-		Status createDescriptorSetLayout()
-		{
-			std::vector<VkDescriptorSetLayoutBinding> vkBindings
-			{
-				VkDescriptorSetLayoutBinding{ 0, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 1, VK_SHADER_STAGE_VERTEX_BIT }
-			};
-
-			VkDescriptorSetLayoutCreateInfo layoutInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO };
-			layoutInfo.bindingCount = static_cast<uint32_t>(vkBindings.size());
-			layoutInfo.pBindings = vkBindings.data();
-
-			VkDescriptorSetLayout layout{};
-			EX_TRY(checkResult(vkCreateDescriptorSetLayout(_vk.device, &layoutInfo, _vk.allocator, &layout), "vkCreateDescriptorSetLayout"));
-			_pipelineCache.catalog.base.addSet(0, layoutInfo);
-			_descriptorSetLayout = layout;
-			return {};
-		}
-
-		Status createUniformBuffers()
-		{
-			for (size_t i = 0; i < frameCount(); ++i)
-			{
-				EX_TRY(_uniformBuffers.emplace_back().init(_vk,
-					sizeof(UniformBufferObject), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT));
-			}
-			return {};
-		}
-
-		Status createDescriptorPool()
-		{
-			std::vector<VkDescriptorPoolSize> poolSizes
-			{
-				{ VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, frameCount() }
-			};
-
-			VkDescriptorPoolCreateInfo poolInfo{ VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO };
-			poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
-			poolInfo.pPoolSizes = poolSizes.data();
-			poolInfo.maxSets = frameCount();
-			poolInfo.flags = 0;
-
-			VkDescriptorPool pool{};
-			EX_TRY(checkResult(vkCreateDescriptorPool(_vk.device, &poolInfo, _vk.allocator, &pool), "vkCreateDescriptorPool"));
-			_descriptorPool = pool;
-			return {};
-		}
-
-		Status createDescriptorSets()
-		{
-			std::vector<VkDescriptorSetLayout> layouts(frameCount(), _descriptorSetLayout);
-			VkDescriptorSetAllocateInfo allocInfo{};
-			allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-			allocInfo.descriptorPool = _descriptorPool;
-			allocInfo.descriptorSetCount = frameCount();
-			allocInfo.pSetLayouts = layouts.data();
-
-			m_descriptorSets.resize(frameCount());
-			EX_TRY(checkResult(vkAllocateDescriptorSets(_vk.device, &allocInfo, m_descriptorSets.data()), "vkAllocateDescriptorSets"));
-
-			for (size_t i = 0; i < frameCount(); i++)
-			{
-				const auto bufferInfo = _uniformBuffers[i].descriptor();
-
-				VkWriteDescriptorSet descriptorWrite{};
-				descriptorWrite.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-				descriptorWrite.dstSet = m_descriptorSets[i];
-				descriptorWrite.dstBinding = 0;// uniform buffer binding index
-				descriptorWrite.dstArrayElement = 0; // first item in array (ubo) to update
-				descriptorWrite.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-				descriptorWrite.descriptorCount = 1;
-				descriptorWrite.pBufferInfo = &bufferInfo;
-				descriptorWrite.pImageInfo = nullptr; // optional
-				descriptorWrite.pTexelBufferView = nullptr; // optional
-
-				vkUpdateDescriptorSets(_vk.device, 1, &descriptorWrite, 0, nullptr);
-			}
-			return {};
-		}
-
 		void resources(ResourceCatalog& list) override
 		{
 			LegacySampleApp::resources(list);
-			list.add("Frame uniforms", &_uniformBuffers[_frameIndex]);
+			list.add("Frame uniforms", &_uniforms.buffer(_frameIndex));
 		}
 
 		VkBuffer _vertexBuffer{};
 		VkBuffer _indexBuffer{};
 
-		VkDescriptorSetLayout _descriptorSetLayout{};
-
-		std::deque<Buffer> _uniformBuffers;
-		VkDescriptorPool _descriptorPool{};
-		std::vector<VkDescriptorSet> m_descriptorSets;
+		UniformBindings _uniforms;
 	};
 } // namespace Eugenix::Vulkan

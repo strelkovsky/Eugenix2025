@@ -11,8 +11,9 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include "../VulkanSampleApp.h"
-#include "DescriptorHeaps.h"
-#include "TextureTable.h"
+#include "Render/Vulkan/DescriptorHeaps.h"
+#include "Render/Vulkan/DescriptorSets.h"
+#include "Render/Vulkan/TextureTable.h"
 #include "Render/Debug/DebugDraw.h"
 #include "Render/Vulkan/Texture.h"
 #include "Render/Vulkan/GraphImageLayouts.h"
@@ -134,10 +135,7 @@ namespace Eugenix::Vulkan::Tutorial
                              BufferMemory::HostCoherent, origin));
             return &item;
         }
-        VkPipelineLayout layout{};
-        VkDescriptorSetLayout bindings{};
-        std::vector<VkDescriptorPool> descriptorPools;
-        DescriptorCache descriptorCache;
+        DrawBindings drawBindings;
         std::unique_ptr<DescriptorHeaps> heaps;
         bool cacheHeapDescriptors{}, preferLocalHeaps{};
 
@@ -430,7 +428,7 @@ namespace Eugenix::Vulkan::Tutorial
         Pipelines::Target pipelineTarget(const TextureTable* table, VkPipelineBindPoint point) const
         {
             Pipelines::Target target;
-            target.layout = table ? table->layout : layout;
+            target.layout = table ? table->layout : drawBindings.layout();
             target.extra = table ? &table->description : nullptr;
             target.mapping = heaps ? heaps->mapping(point) : nullptr;
             return target;

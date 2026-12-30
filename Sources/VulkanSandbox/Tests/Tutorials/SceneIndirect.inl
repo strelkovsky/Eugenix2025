@@ -42,7 +42,7 @@ Status prepareBindless(RasterLesson& app, InstancedScene& scene, const VkPhysica
     }
 
     EX_ASSIGN(scene.gpu.materialTable, app.storage(materials.size() * sizeof(Material), materials.data()));
-    EX_TRY(app.textureTable.init(app._vk.device, app.Renderer::bindings, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
+    EX_TRY(app.textureTable.init(app._vk.device, app.drawBindings.setLayout(), {VK_SHADER_STAGE_ALL, 0, sizeof(Push)},
                                  app.materialSampler(), textures, capacity, {}, app.sampler));
     scene.bindless = true;
     return {};

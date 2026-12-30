@@ -7,7 +7,7 @@
 #include <span>
 #include <type_traits>
 
-namespace Eugenix::Vulkan::Tutorial
+namespace Eugenix::Vulkan
 {
     // Alternative binding model for Renderer. The existing SPIR-V still names sets 0 and 1.
     class DescriptorHeaps
@@ -297,7 +297,7 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        Status bind(VkCommandBuffer cmd, const DescriptorKey& key, const auto& in)
+        Status bind(VkCommandBuffer cmd, const DescriptorKey& key, uint32_t offset, const auto& viewDescription)
         {
             if (used == rows)
                 return fail(ErrorKind::InvalidState, "Per-frame descriptor heap exhausted");
@@ -309,7 +309,7 @@ namespace Eugenix::Vulkan::Tutorial
             PersistentDescriptorCache::Match match{};
             if (cache)
             {
-                match = cache->resolve(key, draw, in.constants.dynamicOffset);
+                match = cache->resolve(key, draw, offset);
                 indices.row = first + match.row;
                 stats.resourceHits += match.resources;
                 stats.uniformHits += match.uniform;
@@ -350,7 +350,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto address = vkGetBufferDeviceAddress(device, &info);
                 if (!address)
                     return fail(ErrorKind::InvalidState, "No device address for descriptor heap buffer");
-                addresses[i] = {address + buffer.offset + (i ? 0 : in.constants.dynamicOffset), buffer.range};
+                addresses[i] = {address + buffer.offset + (i ? 0 : offset), buffer.range};
                 const auto type =
                     i == 0 || i == 5 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 add(i == 5 ? 17 : i, type).pAddressRange = &addresses[i];
@@ -361,7 +361,7 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto& image = key.images[i];
                 if (!image.imageView)
                     continue;
-                views[i] = in.image(i)->viewDescription(in.mip(i));
+                views[i] = viewDescription(i);
                 images[i] = {VK_STRUCTURE_TYPE_IMAGE_DESCRIPTOR_INFO_EXT, nullptr, &views[i],
                              image.imageLayout};
                 add(5 + i, i == 7 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE)
@@ -387,4 +387,4 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
     };
-} // namespace Eugenix::Vulkan::Tutorial
+} // namespace Eugenix::Vulkan

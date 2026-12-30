@@ -188,11 +188,26 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 
 [PipelineLibraryChecks](Tests/PipelineLibraryChecks.cpp) создаёт два пайплайна с одинаковыми шейдерами и разными layout, имитирует ошибку загрузки второй замены и проверяет восстановление, повторную загрузку и очистку каталога.
 
+## Дескрипторы и привязка ресурсов
+
+[DescriptorSets](Render/Vulkan/DescriptorSets.h) владеет одной раскладкой и одним или несколькими пулами. Для каждого типа дескрипторов суммируются размеры всех массивов этого типа в раскладке. Результат умножается на число наборов в одном пуле. Освобождение пула освобождает все его наборы.
+
+| Задача | Как управлять ресурсами |
+| --- | --- |
+| Постоянный UBO на слот кадра | `UniformBindings` создаёт буферы и наборы при подготовке сэмпла. Методы `buffer(slot)` и `bind(..., slot)` используют один и тот же индекс. Примеры — [UBO](Tests/3.0-UBO.h) и [Texture](Tests/4.0-Texture.h). |
+| Привязка для draw или dispatch | `DrawBindings::begin(frame.slot)` вызывается после ожидания fence. Он сбрасывает только пул этого слота и очищает кеш записи. `bind()` сообщает о попадании в кеш и фактической отправке команды привязки. |
+| Массив текстур и необязательный TLAS | [TextureTable](Render/Vulkan/TextureTable.h) выделяет постоянный набор 1 для каждого уровня фильтрации. Переключение фильтра не меняет наборы в работе. |
+| Путь с descriptor heaps | [DescriptorHeaps](Render/Vulkan/DescriptorHeaps.h) использует отдельный участок памяти на каждый слот кадра. При недоступности heaps сэмпл может использовать путь с наборами. |
+
+[DescriptorCache](Render/Vulkan/DescriptorCache.h) учитывает дескрипторы буферов и изображений. Динамическое смещение UBO относится к команде привязки. Смена смещения требует новой команды с тем же набором. Состояние привязок графики и compute отслеживается отдельно. Инспекторы получают список ресурсов и при попадании в кеш.
+
+[DescriptorSetChecks](Tests/DescriptorSetChecks.cpp) проверяет исчерпание и независимость пулов, повторное использование слотов, смену смещения и отключение кеша. [DescriptorCacheChecks](Tests/DescriptorCacheChecks.cpp) проверяет ключи и кеширование строк heaps без устройства Vulkan.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks PipelineLibraryChecks PipelineCatalogChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

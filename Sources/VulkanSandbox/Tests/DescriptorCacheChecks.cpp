@@ -1,4 +1,4 @@
-#include "Tutorials/DescriptorCache.h"
+#include "Render/Vulkan/DescriptorCache.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -28,7 +28,7 @@ namespace
 
 int main()
 {
-    using namespace Eugenix::Vulkan::Tutorial;
+    using namespace Eugenix::Vulkan;
     DescriptorCache cache;
     DescriptorKey key;
     key.buffers[0] = {token<VkBuffer>(1), 0, 256};

@@ -60,6 +60,7 @@ if __name__ == "__main__":
         os.environ["EUGENIX_VK_PIPELINE_CACHE_DIR"] = directory
         result = subprocess.run([exe, "5", "--no-ui", "--pipelines", "--frames", "2"], timeout=10)
         check(result.returncode == 2, "--pipelines requires UI")
+        sample(exe, "4", [("GFX", "main_ubo.frag", "2", "1", "1")])
         sample(exe, "5", [("GFX", "main_ubo_textured.frag", "2", "1", "2")], "--frames-in-flight", "1")
         sample(exe, "76", [("CS", "ComputeImage_compute.comp", "1", "1", "15"),
                            ("GFX", "ComputeImage_screen.frag", "2", "1", "15"),

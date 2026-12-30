@@ -36,11 +36,7 @@ Status recordFrame(const FrameContext& frame) final
     if (heaps)
         heaps->begin(cmd, frame.slot);
     else
-    {
-        descriptorCache.reset();
-        EX_TRY(checkResult(vkResetDescriptorPool(_vk.device, descriptorPools[frame.slot], 0),
-                           "vkResetDescriptorPool"));
-    }
+        EX_TRY(drawBindings.begin(frame.slot));
     EX_TRY(updateUi(frame));
     EX_TRY(render());
     if (_maxGpuCheckpoints)
@@ -62,14 +58,11 @@ virtual void releaseSample() {}
 
 void releaseResources() final
 {
-    for (auto pool : descriptorPools)
-        vkDestroyDescriptorPool(_vk.device, pool, nullptr);
     _pipelines.clear();
     releaseSample();
     textureTable.destroy(_vk.device);
     heaps.reset();
-    vkDestroyPipelineLayout(_vk.device, layout, nullptr);
-    vkDestroyDescriptorSetLayout(_vk.device, bindings, nullptr);
+    drawBindings.reset();
     vkDestroySampler(_vk.device, anisotropicSampler, nullptr);
     vkDestroySampler(_vk.device, repeatSampler, nullptr);
     vkDestroySampler(_vk.device, panoramaSampler, nullptr);

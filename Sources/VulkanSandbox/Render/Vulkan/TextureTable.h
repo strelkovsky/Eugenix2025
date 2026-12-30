@@ -1,20 +1,21 @@
 #pragma once
 
-#include "Render/Vulkan/Texture.h"
+#include "DescriptorSets.h"
+#include "Pipeline.h"
+#include "Texture.h"
 #include "Render/Vulkan/PipelineCatalog.h"
 #include <algorithm>
 #include <span>
 #include <vector>
 
-namespace Eugenix::Vulkan::Tutorial
+namespace Eugenix::Vulkan
 {
     // Immutable descriptor arrays at set 1. Switching AF levels never edits an in-flight set.
     struct TextureTable
     {
         VkPipelineLayout layout{};
         Pipelines::Layout description;
-        VkDescriptorSetLayout setLayout{};
-        VkDescriptorPool pool{};
+        DescriptorSets sets;
         uint32_t size{};
 
         struct Filter
@@ -89,40 +90,14 @@ namespace Eugenix::Vulkan::Tutorial
             VkDescriptorSetLayoutBinding entries[] = {
                 array,
                 {1, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}};
-            VkDescriptorSetLayoutCreateInfo ci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-            ci.bindingCount = scene ? 2 : 1;
-            ci.pBindings = entries;
-            description.addSet(1, ci);
-            EX_TRY(checkResult(vkCreateDescriptorSetLayout(device, &ci, nullptr, &setLayout),
-                               "Texture table layout"));
-
-            const VkDescriptorSetLayout layouts[] = {base, setLayout};
-            VkPipelineLayoutCreateInfo pipeline{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
-            pipeline.setLayoutCount = 2;
-            pipeline.pSetLayouts = layouts;
-            pipeline.pushConstantRangeCount = 1;
-            pipeline.pPushConstantRanges = &range;
-            EX_TRY(checkResult(vkCreatePipelineLayout(device, &pipeline, nullptr, &layout),
-                               "Texture pipeline layout"));
-
             if (filters.empty())
                 filters.push_back({sampler, clampSampler});
-            const auto count = uint32_t(filters.size());
-            VkDescriptorPoolSize descriptors[] = {{array.descriptorType, capacity * count},
-                                                  {entries[1].descriptorType, 1}};
-            VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-            poolInfo.maxSets = count;
-            poolInfo.poolSizeCount = ci.bindingCount;
-            poolInfo.pPoolSizes = descriptors;
-            EX_TRY(
-                checkResult(vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool), "Texture table pool"));
-            VkDescriptorSetAllocateInfo alloc{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-            alloc.descriptorPool = pool;
-            alloc.descriptorSetCount = 1;
-            alloc.pSetLayouts = &setLayout;
+            EX_TRY(sets.init(device, nullptr, {entries, scene ? 2u : 1u}, uint32_t(filters.size()), 1, &description, 1));
+            EX_ASSIGN(layout, CreatePipelineLayout(device, nullptr, {base, sets.layout()}, {range}));
+
             for (auto& pair : filters)
             {
-                EX_TRY(checkResult(vkAllocateDescriptorSets(device, &alloc, &pair.set), "Texture table descriptors"));
+                EX_ASSIGN(pair.set, sets.allocate());
 
                 // Fill the tail with a valid image, avoiding partially-bound/runtime array requirements.
                 std::vector<VkDescriptorImageInfo> images;
@@ -159,20 +134,22 @@ namespace Eugenix::Vulkan::Tutorial
 
         void bind(VkCommandBuffer cmd, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT_GRAPHICS) const
         {
-            vkCmdBindDescriptorSets(cmd, point, layout, 1, 1, &filters[level].set, 0, nullptr);
+            DescriptorSets::bind(cmd, point, layout, 1, filters[level].set);
         }
 
         void destroy(VkDevice device)
         {
-            vkDestroyDescriptorPool(device, pool, nullptr);
             vkDestroyPipelineLayout(device, layout, nullptr);
-            vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+            sets.reset();
             for (size_t i = 1; i < filters.size(); ++i)
             {
                 vkDestroySampler(device, filters[i].repeat, nullptr);
                 vkDestroySampler(device, filters[i].clamp, nullptr);
             }
-            *this = {};
+            layout = {};
+            filters.clear();
+            level = size = 0;
+            description = {};
         }
     };
-} // namespace Eugenix::Vulkan::Tutorial
+} // namespace Eugenix::Vulkan
