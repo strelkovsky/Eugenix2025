@@ -212,6 +212,8 @@ namespace Eugenix::Vulkan::Tutorial
                         std::snprintf(caption, sizeof(caption), "WAIT %02d    %.1f S", ticket.rank, ticket.seconds);
                     else if (ticket.rank == 0)
                         std::snprintf(caption, sizeof(caption), "JUNCTION CLEAR");
+                    else if (ticket.departure.active())
+                        std::snprintf(caption, sizeof(caption), "EXIT GUARD");
                     else if (navigation.blocked)
                         std::snprintf(caption, sizeof(caption), "%s",
                                       settings.hybrid && navigation.hybrid.limited ? "SEARCH LIMIT" : "NO PATH");

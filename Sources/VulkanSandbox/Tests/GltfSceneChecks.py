@@ -1613,7 +1613,7 @@ def check_boat_reservations(exe, folder, scenario):
               "--boat-ai-waypoint", "4,1.27,.07")
 
     turn_control = scenario == "--boat-turns"
-    forecasting = scenario in ("--boat-predictive", "--boat-wave")
+    forecasting = scenario in ("--boat-predictive", "--boat-wave", "--boat-current-guard")
 
     def run(name, seconds, *, mode="on", flow="0,0", pilot=".3", rate=20, turns=False, control=()):
         goals = ("1.27,.07", "--boat-ai-waypoint", "2,.07,-1.27", "--boat-ai-waypoint", "3,-1.27,-.07",
@@ -1655,6 +1655,20 @@ def check_boat_reservations(exe, folder, scenario):
         # Identical fleet, steering, route, water and timestep. Queue time
         # includes rolling approaches, so changing the label cannot win.
         controls = ("--boat-turn-radius", ".30", "--boat-pursuit", "on", "--boat-debug", "on", "--no-ui")
+
+        if scenario == "--boat-current-guard":
+            # Run through the return leg. A short run misses both incidents
+            # that originally forced wave mode to fall back in moving water.
+            for tag, flow in (("mild", ".005,0"), ("cross", ".015,0"), ("side", "0,.015")):
+                log, _ = run("guard-" + tag, 25, mode="wave", flow=flow, turns=True, control=controls)
+                check_round_trip(log)
+                wave = re.search(r"glTF wave \| enabled 1 \| paced ([.\d]+)", log)
+                guard = re.search(r"glTF currentGuard \| guards (\d+) \| reentries (\d+) \| flow ([-.\d]+) ([-.\d]+)", log)
+                if (not wave or float(wave[1]) <= 0 or not guard or int(guard[1]) < 4 or int(guard[2]) or
+                        tuple(map(float, guard.groups()[2:])) != tuple(map(float, flow.split(",")))):
+                    raise RuntimeError(f"Missing pacing or unprotected return with current {flow}")
+                print(tag, wave[0], guard[0], flush=True)
+            return
 
         def measure(mode):
             log, _ = run("traffic-" + mode, 60, mode=mode, turns=True, control=controls)
@@ -1699,19 +1713,7 @@ def check_boat_reservations(exe, folder, scenario):
             laps, queued, _, _ = measure(mode)
             if laps <= base or queued >= waited:
                 raise RuntimeError("No throughput or queue improvement on the reference run")
-        if mode == "wave":
-            # A boat can turn back after clearing the gate on its return leg.
-            # Compare the entire fleet with the predictive fallback in current.
-            def traffic_summary(log):
-                return re.findall(r"glTF (?:AI|junctions|predictive|reservation|wave) (.*)", log)
-
-            for tag, flow in (("mild", ".005,0"), ("cross", ".015,0")):
-                current, _ = run("wave-" + tag, 25, mode=mode, flow=flow, turns=True, control=controls)
-                reference, _ = run("predictive-" + tag, 25, mode="predictive", flow=flow, turns=True, control=controls)
-                if (traffic_summary(current) != traffic_summary(reference) or
-                        "glTF wave | enabled 0 | paced 0.000 " not in current):
-                    raise RuntimeError(f"Expected predictive fallback in current {flow}")
-        else:
+        if mode == "predictive":
             run("predictive-flow", 12, mode=mode, flow=".015,0", turns=True, control=controls)
         slow, _ = run(mode + "-slow", 38, mode=mode, pilot=".2", turns=True, control=controls)
         check_round_trip(slow)
@@ -5033,7 +5035,8 @@ if __name__ == "__main__":
             check_water(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] in (["--boat-reservations"], ["--boat-scheduling"], ["--boat-turns"],
-                           ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"]):
+                           ["--boat-radius"], ["--boat-debug"], ["--boat-pursuit"], ["--boat-predictive"], ["--boat-wave"],
+                           ["--boat-current-guard"]):
             check_boat_reservations(exe, folder, sys.argv[2])
             sys.exit(0)
         if sys.argv[2:] == ["--boat-network"]:

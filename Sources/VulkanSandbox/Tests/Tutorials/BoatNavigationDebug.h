@@ -198,6 +198,8 @@ namespace Eugenix::Vulkan::Tutorial
                     std::snprintf(text, sizeof(text), "%02zu  ETA %.1f", id + 1, status.entry);
                 else if (status.waiting())
                     std::snprintf(text, sizeof(text), "%02zu  WAIT %d", id + 1, status.rank);
+                else if (status.rank < 0 && status.departure.active())
+                    std::snprintf(text, sizeof(text), "%02zu  EXIT", id + 1);
                 else
                     std::snprintf(text, sizeof(text), "%02zu%s", id + 1, status.rank == 0 ? "  GO" : "");
                 const float x = pos.x + 9.f, y = pos.y - 26.f;

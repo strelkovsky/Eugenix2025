@@ -39,8 +39,28 @@ namespace Eugenix::Vulkan::Tutorial
                 return std::any_of(grants.begin(), grants.end(), [id](const Grant& grant) { return grant.id == id; });
             }
         };
+        // A departure survives removal of the queue and a route replan.
+        // Keep the entire footprint out until a fresh grant or a clean departure.
+        struct Exit
+        {
+            Point center{};
+            float boundary{};
+            bool active() const { return boundary > 0.f; }
+            bool blocks(Point from, Point to) const
+            {
+                if (!active())
+                    return false;
+                // A boat already in the margin must still be able to leave.
+                if (distance(from, center) <= boundary + .01f)
+                    return dot(to - from, from - center) < 0.f;
+                return BoatNetwork::Junction::segmentDistance(center, from, to) <= boundary + .01f;
+            }
+        };
+
         struct State
         {
+            Exit departure{};
+            bool returned{};
             int rank = -1; // 0 is the owner, positive numbers are queue positions.
             unsigned grants{}, waits{};
             float seconds{}, approachSeconds{};
@@ -74,7 +94,8 @@ namespace Eugenix::Vulkan::Tutorial
         std::vector<State> states;
         unsigned releases{}, expired{}, peak{}, simultaneous{};
         unsigned batches{}, parallel{}, maxBatch{}, uncoordinated{};
-        unsigned joined{}, approaches{};
+        unsigned joined{}, approaches{}, guards{}, reentries{};
+        Point current{};
         bool predictive{}, greenWave{};
 
         State status(size_t hull) const
@@ -89,14 +110,16 @@ namespace Eugenix::Vulkan::Tutorial
             states.clear();
             releases = expired = peak = simultaneous = 0;
             batches = parallel = maxBatch = uncoordinated = 0;
-            joined = approaches = 0;
+            joined = approaches = guards = reentries = 0;
+            current = {};
             predictive = greenWave = false;
         }
 
-        void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false)
+        void resolve(float dt, bool shared = false, bool forecast = false, bool pace = false, Point flow = {})
         {
             predictive = forecast && shared;
             greenWave = predictive && pace;
+            current = flow;
             states.resize(contacts.size());
             // Only the next junction can be requested. Remove cancelled
             // routes and disappearing hulls before assigning any new grants.
@@ -115,6 +138,13 @@ namespace Eugenix::Vulkan::Tutorial
                         if (boat.visible && boat.request && boat.request->sameMovement(grant.movement) &&
                             std::abs(boat.radius - grant.radius) < 1e-5f)
                             return false;
+                        const float edge = zone.radius + boat.radius;
+                        if (greenWave && boat.visible && dot(boat.position - zone.center, grant.movement.outgoing) > edge)
+                        {
+                            states[grant.id].departure = {zone.center, edge};
+                            states[grant.id].returned = false;
+                            ++guards;
+                        }
                     }
                     ++releases;
                     return true;
@@ -151,6 +181,28 @@ namespace Eugenix::Vulkan::Tutorial
 
             for (auto& zone : zones)
                 schedule(zone, dt, shared);
+
+            for (size_t i = 0; i < states.size(); ++i)
+            {
+                auto& state = states[i];
+                auto& exit = state.departure;
+                if (!exit.active())
+                    continue;
+
+                const auto& boat = contacts[i];
+                const float range = distance(boat.position, exit.center);
+                if (!greenWave || !boat.visible || range > 3.f * exit.boundary ||
+                    (state.rank == 0 && boat.request && boat.request->center == exit.center))
+                {
+                    exit = {};
+                    state.returned = false;
+                    continue;
+                }
+                // Count physical returns even if this junction has no active queue.
+                const bool inside = range <= exit.boundary;
+                reentries += inside && !state.returned;
+                state.returned = inside;
+            }
         }
 
         // ETA is advisory. Only the real footprint and the reservation
@@ -349,18 +401,23 @@ namespace Eugenix::Vulkan::Tutorial
                     // Aim just short of the boundary, with the same clearance
                     // as the exit plane and a quarter second for the throttle.
                     // Avoid starting a long crawl on a distant forecast.
-                    const float target = greenWave && freeIn > 0.f ? (gap - .025f) / (freeIn + .25f) : 0.f;
+                    // Ground speed already includes current. Only budget for
+                    // inward drift during the controller's reaction interval.
+                    const Point inward = (zone.center - boat.position) / std::max(range(id), 1e-6f);
+                    const float drift = greenWave ? std::max(0.f, dot(current, inward)) : 0.f;
+                    const float available = gap - drift * .25f;
+                    const float target = greenWave && freeIn > 0.f ? (available - .025f) / (freeIn + .25f) : 0.f;
                     const bool canStart = !state.staged && gap >= 2.f * zone.radius &&
                                           (freeIn + .1f < state.entry || (greenWave && target >= .6f * boat.cruise));
                     if (predictive && state.rank == 1 && !blocked && freeIn > 0.f && state.clear >= 0.f &&
-                        gap > boat.braking && (moving || canStart))
+                        available > boat.braking && (moving || canStart))
                     {
                         state.approaching = state.staged = true;
                         approaches += !moving;
                         state.approachSeconds += dt;
                         if (greenWave)
                         {
-                            state.speedLimit = std::min(boat.cruise, std::max(minimumApproach, target));
+                            state.speedLimit = std::min(boat.cruise, std::max(minimumApproach + drift, target));
                             if (state.speedLimit < boat.cruise)
                                 state.pacedSeconds += dt;
                         }
@@ -405,6 +462,9 @@ namespace Eugenix::Vulkan::Tutorial
                             joined, approaches, queue, rolling, queue - rolling);
                 std::printf("glTF wave | enabled %d | paced %.3f | stops %u | stopped %.3f\n",
                             int(greenWave), paced, stops, stopped);
+                if (greenWave)
+                    std::printf("glTF currentGuard | guards %u | reentries %u | flow %.4f %.4f\n",
+                                guards, reentries, current.x, current.y);
             }
             for (size_t i = 0; i < states.size(); ++i)
             {

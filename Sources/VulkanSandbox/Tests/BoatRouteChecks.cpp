@@ -221,6 +221,14 @@ int main()
     nav.others.clear();
     nav.plan(pilot, route, own, drive, {}, .08f, deep);
     CHECK(!nav.avoiding);
+    BoatAvoidance guarded;
+    const BoatReservations::Exit departure{{0.f, -.55f}, .18f};
+    guarded.plan(pilot, route, own, drive, {.015f, 0.f}, .08f, deep, nullptr, departure);
+    CHECK(guarded.avoiding && !guarded.stopping && !guarded.shoals && !guarded.traffic);
+    CHECK(departure.blocks({0.f, 0.f}, {0.f, -1.f}));
+    CHECK(!departure.blocks({0.f, -.37f}, {0.f, -.31f}));
+    for (int i = 0; i < guarded.path.count; ++i)
+        CHECK(!departure.blocks(i ? guarded.path.points[i - 1] : own.box.center, guarded.path.points[i]));
     nav.plan(pilot, route, own, drive, {}, .08f, [](const Hulls::Box&) { return false; });
     CHECK(nav.stopping && nav.command(own, drive, {}, pilot.cruise).x < 0.f);
     // An oncoming powerboat can cross our course long after a passive
@@ -540,6 +548,12 @@ int main()
     const auto paced = tickets.status(1);
     CHECK(paced.waiting() && !paced.holding() && paced.speedLimit > 0.f && paced.speedLimit < .3f);
     CHECK(!tickets.zones.front().granted(1) && tickets.status(2).holding() && tickets.status(2).speedLimit == 0.f);
+    // Following current consumes part of the reaction margin. Reversing
+    // it must not make the scheduler count ground speed twice.
+    tickets.resolve(.01f, true, true, true, {-.015f, 0.f});
+    CHECK(tickets.status(1).speedLimit > 0.f && tickets.status(1).speedLimit < paced.speedLimit);
+    tickets.resolve(.01f, true, true, true, {.015f, 0.f});
+    CHECK(tickets.status(1).speedLimit == paced.speedLimit);
     tickets.contacts[0].position.y = -.2f;
     tickets.resolve(.01f, true, true, true);
     CHECK(tickets.status(1).speedLimit > paced.speedLimit && tickets.status(1).speedLimit <= .3f);
@@ -554,6 +568,26 @@ int main()
     tickets.resolve(.01f, true, true, true);
     CHECK(tickets.status(1).rank == 0 && tickets.status(1).speedLimit == 0.f);
     tickets.reset();
+
+    // Track a departure even after the last ticket disappears. A later
+    // grant at the same node is a legitimate return, not an intrusion.
+    tickets.contacts = {{true, {.11f, .4f}, .05f, approachNorth, .3f, .3f, .13f}};
+    tickets.resolve(.01f, true, true, true);
+    tickets.contacts[0].request.reset();
+    tickets.contacts[0].position = {.11f, -.31f};
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.zones.empty() && tickets.guards == 1 && tickets.status(0).departure.active());
+    CHECK(tickets.status(0).departure.blocks(tickets.contacts[0].position, {0.f, 0.f}));
+    tickets.contacts[0].position = {.11f, 0.f};
+    tickets.resolve(.01f, true, true, true);
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.reentries == 1);
+    tickets.contacts[0].position = {.11f, -.31f};
+    tickets.contacts[0].request = opposite;
+    tickets.resolve(.01f, true, true, true);
+    CHECK(tickets.status(0).rank == 0 && !tickets.status(0).departure.active());
+    tickets.reset();
+    CHECK(!tickets.guards && !tickets.reentries);
 
     // The full Bezier must fit, including a tight bend between samples.
     CHECK(std::abs(BoatFairwayCurve::radius(.1f, .3f) - 1.f / Hulls::Drive::steering) < 1e-5f);

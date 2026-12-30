@@ -2,6 +2,7 @@
 
 #include "BoatAutopilot.h"
 #include "BoatRules.h"
+#include "BoatReservations.h"
 #include <vector>
 
 namespace Eugenix::Vulkan::Tutorial
@@ -21,7 +22,7 @@ namespace Eugenix::Vulkan::Tutorial
             std::array<vec2, steps> points{};
             float score{};
             int count{};
-            bool traffic{};
+            bool traffic{}, reentry{};
             size_t contact{};
             bool crossedAhead{};
         };
@@ -130,7 +131,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         void plan(const BoatAutopilot& pilot, const BoatRoute& route, Vessel start, Hulls::Drive drive,
                   vec2 flow, float radius, const auto& navigable,
-                  const BoatHybridPath* hybrid = nullptr)
+                  const BoatHybridPath* hybrid = nullptr, BoatReservations::Exit departure = {})
         {
             if (!route.pending())
                 return reset();
@@ -170,6 +171,11 @@ namespace Eugenix::Vulkan::Tutorial
                         box.right = Hulls::turn(box.right, .5f * interval * (self.yaw + yaw));
                     }
                     result.points[i] = box.center;
+                    if (departure.blocks(i ? result.points[i - 1] : start.box.center, box.center))
+                    {
+                        result.reentry = true;
+                        return result;
+                    }
                     if (!navigable(box))
                         return result;
                     auto padded = box;
@@ -251,7 +257,7 @@ namespace Eugenix::Vulkan::Tutorial
             boatRisk = path.traffic;
             if (boatRisk)
                 ++traffic;
-            else
+            else if (!path.reentry)
                 ++shoals;
 
             // Prefer early progress and a short intervention. Penalize

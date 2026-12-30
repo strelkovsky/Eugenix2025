@@ -1070,7 +1070,8 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     return Buoyancy::navigable(_scene, candidate, hull.keel, normal);
                 };
-                _avoid.plan(_pilot, route, own, _buoyancy.drive(), flow, _radar.settings.arrival, safe, path);
+                _avoid.plan(_pilot, route, own, _buoyancy.drive(), flow, _radar.settings.arrival, safe, path,
+                            _traffic.junctions.status(helm.boat).departure);
             }
 
             vec2 command = _pilot.step(route, box.right, hull.speed, flow, hull.yawRate,
@@ -2177,7 +2178,10 @@ namespace Eugenix::Vulkan::Tutorial
                                         if (traffic.predictive)
                                         {
                                             if (_traffic.settings.greenWave && !traffic.greenWave)
-                                                ImGui::TextDisabled("Green wave requires still water. Using predictive scheduling.");
+                                                ImGui::TextDisabled("Current exceeds steering reserve. Using predictive scheduling.");
+                                            if (traffic.greenWave)
+                                                ImGui::TextDisabled("Current %.3f / %.3f U/s   Exit guards %u   Re-entries %u",
+                                                                    traffic.current.x, traffic.current.y, traffic.guards, traffic.reentries);
                                             const auto totals = traffic.totals();
                                             ImGui::TextDisabled("Late grants %u   Rolling approaches %u", traffic.joined, traffic.approaches);
                                             ImGui::TextDisabled("Speed limited %.2f s   Stops %u   Slow %.2f s",

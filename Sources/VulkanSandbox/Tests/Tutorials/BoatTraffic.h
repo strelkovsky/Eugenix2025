@@ -115,10 +115,10 @@ namespace Eugenix::Vulkan::Tutorial
                             apply(agent.navigation, settings.speed);
             }
             const auto prior = junctions.status(motion.settings.boat).rank;
-            // The release forecast assumes a stationary approach corridor.
-            // Drift can carry a turning boat back across a cleared gate.
-            const bool pace = settings.greenWave && flow == vec2(0.f);
-            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace);
+            // Reserve enough through-water speed to steer even into the current.
+            const float reserve = std::max({settings.speed, playerCruise, BoatReservations::minimumApproach});
+            const bool pace = settings.greenWave && (flow == vec2(0.f) || length(flow) + reserve <= motion.fullSpeed());
+            junctions.resolve(dt, settings.sharedPassage, settings.predictive, pace, pace ? flow : vec2(0.f));
             if (prior != junctions.status(motion.settings.boat).rank)
                 avoid.reset();
             for (auto& agent : agents)
@@ -339,7 +339,7 @@ namespace Eugenix::Vulkan::Tutorial
             if (avoid.due(*guide, dt))
             {
                 observe(avoid, motion, agent.index);
-                avoid.plan(pilot, *guide, own, drive, flow, arrival, safe);
+                avoid.plan(pilot, *guide, own, drive, flow, arrival, safe, nullptr, junctions.status(agent.index).departure);
             }
             const auto helm = pilot.step(*guide, box.right, hull.speed, flow, hull.yawRate, drive.drag,
                                          drive.fullSpeed(), arrival, dt);
