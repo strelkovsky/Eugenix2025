@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Meshlets.h"
-#include "Render/Vulkan/DeviceInfo.h"
+#include "Render/Vulkan/AccelerationStructure.h"
 #include "Render/Vulkan/RayTracingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
@@ -34,7 +34,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         uint32_t bottomAlignment{}, clusterAlignment{};
 
       public:
-        Buffer remap, packed;
+        Buffer remap;
+        AccelerationBuffer packed;
         VkDeviceSize packedBytes{};
         bool pack{}, ready{};
         VkDeviceSize bottomSize{}, scratchSize{}, scratchAlignment{};
@@ -42,7 +43,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         Status init(const VulkanDeviceInfo& vk,
                       const ClusterGeometry& data, std::span<const uint8_t> opaque,
-                      VkBuildAccelerationStructureFlagsKHR flags, Buffer& clas, Buffer& positions)
+                      VkBuildAccelerationStructureFlagsKHR flags, AccelerationBuffer& clas, Buffer& positions)
         {
             const auto groups = uint32_t(opaque.size());
             const auto device = vk.device;
@@ -125,10 +126,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return fail(ErrorKind::Unsupported, "Invalid CLAS build sizes");
 
             constexpr auto local = BufferMemory::DeviceLocal;
-            const VkDeviceSize mask = caps.clusterByteAlignment - 1;
-            EX_TRY(clas.init(device, memory, a.accelerationStructureSize + mask,
-                             address | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, nullptr,
-                             local));
+            EX_TRY(clas.init(vk, a.accelerationStructureSize, clusterAlignment, AccelerationBuffer::Usage::Clusters));
             EX_TRY(positions.init(device, memory, VkDeviceSize(vertexCount) * 12, input | storage, nullptr,
                                   local));
             EX_TRY(remap.init(device, memory, data.remap.size() * sizeof(uint32_t), address | storage,
@@ -164,7 +162,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             EX_TRY(addresses.init(device, memory, sizeof(VkDeviceAddress) * count, input | storage, nullptr,
                                   local));
             EX_TRY(sizes.init(device, memory, sizeof(uint32_t) * count, address | storage));
-            clusters.dstImplicitData = (clas.address() + mask) & ~mask;
+            clusters.dstImplicitData = clas.address();
             clusters.dstAddressesArray = {addresses.address(), sizeof(VkDeviceAddress), addresses.size()};
             clusters.dstSizesArray = {sizes.address(), sizeof(uint32_t), sizes.size()};
             clusters.srcInfosArray = {descriptors.address(), sizeof(Triangle), descriptors.size()};
@@ -177,7 +175,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         Status bindBottom(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
                             VkDeviceAddress target)
         {
-            if (target % bottomAlignment)
+            if (!target || target % bottomAlignment)
                 return fail(ErrorKind::Unsupported, "Unaligned cluster BLAS");
             EX_TRY(destination.init(device, memory, sizeof(target), input | storage, &target));
             assemble.dstAddressesArray = {destination.address(), sizeof(target), sizeof(target)};
@@ -202,8 +200,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         // The build fence makes the per-cluster sizes available on the host. A move
         // needs only their aligned sum, not the conservative initial build bound.
-        Status prepareMove(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                             VkDeviceSize original)
+        Status prepareMove(const VulkanDeviceInfo& vk, VkDeviceSize original)
         {
             const VkDeviceSize mask = clusterAlignment - 1;
             auto values = sizes.mapped<uint32_t>();
@@ -214,26 +211,24 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             {
                 if (!size)
                     return fail(ErrorKind::InvalidState, "Empty CLAS");
-                total += (size + mask) & ~mask;
+                const auto aligned = (size + mask) & ~mask;
+                if (aligned >= original - total)
+                    return fail(ErrorKind::Unsupported, "No CLAS size reduction");
+                total += aligned;
             }
-            if (total + mask >= original)
+            if (mask >= original - total)
                 return fail(ErrorKind::Unsupported, "No CLAS size reduction");
 
-            EX_TRY(packed.init(device, memory, total + mask,
-                               address | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR, nullptr,
-                               BufferMemory::DeviceLocal));
-            VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(device, packed.handle(), &requirements);
-            if (requirements.size >= original)
+            EX_TRY(packed.init(vk, total, clusterAlignment, AccelerationBuffer::Usage::Clusters));
+            if (packed.allocationBytes() >= original)
                 return fail(ErrorKind::Unsupported, "No CLAS allocation reduction");
-            packedBytes = requirements.size;
-            EX_TRY(relocatedAddresses.init(device, memory, addresses.size(), input | storage, nullptr,
-                                           BufferMemory::DeviceLocal));
+            packedBytes = packed.allocationBytes();
+            EX_TRY(relocatedAddresses.init(vk, addresses.size(), input | storage, nullptr, BufferMemory::DeviceLocal));
             const Bottom list{count, sizeof(VkDeviceAddress), relocatedAddresses.address()};
             EX_TRY(references.write(&list, sizeof(list)));
             static_assert(sizeof(VkClusterAccelerationStructureMoveObjectsInfoNV) == sizeof(VkDeviceAddress));
             relocate.srcInfosArray = clusters.dstAddressesArray;
-            relocate.dstImplicitData = (packed.address() + mask) & ~mask;
+            relocate.dstImplicitData = packed.address();
             relocate.dstAddressesArray = {list.clusterReferences, sizeof(VkDeviceAddress), addresses.size()};
             relocate.dstSizesArray.stride = sizeof(uint32_t);
             return {};

@@ -70,6 +70,7 @@ find_path(SPIRV_REFLECT_DIR spirv_reflect.c HINTS "$ENV{VULKAN_SDK}/Source/SPIRV
           "${vulkanBin}/../Source/SPIRV-Reflect" REQUIRED)
 add_library(SandboxDevice OBJECT
     "${SPIRV_REFLECT_DIR}/spirv_reflect.c" Render/Vulkan/ShaderReflection.cpp Render/Vulkan/ShaderModule.cpp
+    Render/Vulkan/AccelerationStructure.cpp
     Render/Vulkan/Context.cpp Render/Vulkan/DeviceDispatch.cpp Render/Vulkan/Debug.cpp Render/Vulkan/DeviceMemory.cpp
     Render/Vulkan/TransferEncoder.cpp Render/Vulkan/Buffer.cpp Render/Vulkan/Image.cpp Render/Vulkan/Texture.cpp Render/Vulkan/Sampler.cpp
     Render/Vulkan/FrameSubmission.cpp Render/Vulkan/UploadBatch.cpp Render/Vulkan/Swapchain.cpp Render/Vulkan/Presentation.cpp
@@ -143,6 +144,7 @@ if(BUILD_TESTING)
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h
                             Render/Vulkan/DescriptorSets.h Render/Vulkan/DescriptorCache.h Render/Vulkan/RenderPass.h
+                            Render/Vulkan/AccelerationStructure.h
                             Render/Vulkan/DeviceDispatch.h Render/Vulkan/RayTracingEncoder.h
                             Render/Vulkan/ProfilingEncoder.h Render/Vulkan/GpuTimestamps.h
                             Render/Vulkan/RenderingEncoder.h Render/Vulkan/RenderPassScope.h Render/Vulkan/DescriptorHeaps.h Render/Vulkan/TextureTable.h
@@ -371,6 +373,12 @@ if(BUILD_TESTING)
     target_include_directories(DrawTraceChecks PRIVATE .)
     target_link_libraries(DrawTraceChecks PRIVATE Vulkan::Headers)
     add_test(NAME DrawTrace COMMAND DrawTraceChecks)
+
+    add_executable(AccelerationStructureChecks Tests/AccelerationStructureChecks.cpp)
+    target_link_libraries(AccelerationStructureChecks PRIVATE SandboxDevice)
+    add_test(NAME AccelerationStructure COMMAND AccelerationStructureChecks)
+    set_tests_properties(AccelerationStructure PROPERTIES ENVIRONMENT "VK_LAYER_VALIDATE_SYNC=1"
+        FAIL_REGULAR_EXPRESSION "ERROR VALIDATION;SYNC-HAZARD;VUID-" SKIP_RETURN_CODE 77 TIMEOUT 45 RUN_SERIAL TRUE)
 
     add_executable(RayTracingEncoderChecks Tests/RayTracingEncoderChecks.cpp)
     target_link_libraries(RayTracingEncoderChecks PRIVATE SandboxDevice)

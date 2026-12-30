@@ -1,7 +1,7 @@
 #pragma once
 
 #include "RayLod.h"
-#include "Render/Vulkan/DeviceInfo.h"
+#include "Render/Vulkan/AccelerationStructure.h"
 #include "Render/Vulkan/RayTracingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
@@ -18,7 +18,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         struct Temporary
         {
-            Buffer input, scratch, coverage, counters;
+            Buffer input, coverage, counters;
+            AccelerationBuffer scratch;
             VkMicromapBuildInfoEXT info{VK_STRUCTURE_TYPE_MICROMAP_BUILD_INFO_EXT};
             VkMicromapUsageEXT usage{};
             std::vector<VkMicromapUsageEXT> usages;
@@ -124,14 +125,14 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             storage = std::make_unique<Buffer>();
             EX_TRY(storage->init(device, memory, sizes.micromapSize,
                                  VK_BUFFER_USAGE_MICROMAP_STORAGE_BIT_EXT | address, nullptr, local));
-            VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(device, storage->handle(), &requirements);
-            allocation = requirements.size;
+            allocation = storage->allocationBytes();
             VkMicromapCreateInfoEXT ci{VK_STRUCTURE_TYPE_MICROMAP_CREATE_INFO_EXT};
             ci.type = info.type;
             ci.buffer = storage->handle();
             ci.size = sizes.micromapSize;
-            EX_TRY(checkResult(api.create(device, &ci, nullptr, &handle), "vkCreateMicromapEXT"));
+            VkMicromapEXT candidate{};
+            EX_TRY(checkResult(api.create(device, &ci, nullptr, &candidate), "vkCreateMicromapEXT"));
+            handle = candidate;
             info.dstMicromap = handle;
 
             EX_TRY(t.input.init(device, memory, inputBytes,
@@ -144,10 +145,8 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 return fail(ErrorKind::Unsupported, "Unaligned micromap input");
             if (sizes.buildScratchSize)
             {
-                const VkDeviceSize mask = acceleration.minAccelerationStructureScratchOffsetAlignment - 1;
-                EX_TRY(t.scratch.init(device, memory, sizes.buildScratchSize + mask,
-                                      address | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr, local));
-                info.scratchData.deviceAddress = (t.scratch.address() + mask) & ~mask;
+                EX_TRY(t.scratch.init(vk, sizes.buildScratchSize, acceleration.minAccelerationStructureScratchOffsetAlignment));
+                info.scratchData.deviceAddress = t.scratch.address();
             }
             EX_TRY(t.coverage.init(device, memory, coverageBytes,
                                    address | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |

@@ -3,7 +3,7 @@
 #include "OpacityMicromap.h"
 #include "ClusterBuild.h"
 #include "RayBuild.h"
-#include "Render/Vulkan/DeviceInfo.h"
+#include "Render/Vulkan/AccelerationStructure.h"
 #include "Render/Vulkan/RayTracingEncoder.h"
 
 namespace Eugenix::Vulkan::Tutorial::Bistro
@@ -13,88 +13,32 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
     {
         static constexpr uint32_t capacity = 256; // BistroRay.comp
         static constexpr VkBufferUsageFlags addressable = VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-        struct Structure
-        {
-            Buffer storage;
-            VkAccelerationStructureKHR handle{};
-            VkDeviceSize allocation{};
-        };
-        struct Build
-        {
-            VkAccelerationStructureBuildGeometryInfoKHR info{
-                VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
-            std::vector<VkAccelerationStructureGeometryKHR> geometry;
-            std::vector<VkAccelerationStructureBuildRangeInfoKHR> ranges;
-            VkDeviceSize scratchSize{};
-
-            void append(const VkAccelerationStructureGeometryKHR& entry, uint32_t primitives)
-            {
-                geometry.push_back(entry);
-                ranges.push_back({primitives, 0, 0, 0});
-            }
-        };
         struct Temporary
         {
-            Buffer positions, instance, scratch;
+            Buffer positions, instance;
+            AccelerationBuffer scratch;
             std::unique_ptr<ClusterBuild> clusters;
-            Build bottom, top;
-            Structure destination; // Only populated during the compact copy.
-            uint32_t frame{};
+            AccelerationBuild bottom, top;
+            AccelerationStructure destination; // Only populated during the compact copy.
+            std::optional<uint32_t> frame;
         };
 
         const VulkanDeviceInfo& vk;
         VkDevice device{};
-        Structure bottom, top;
-        Buffer clas;
+      public:
+        std::unique_ptr<OpacityMicromap> opacity;
+
+      private:
+        // Reverse destruction order keeps the BLAS inputs alive until the TLAS is gone.
+        AccelerationBuffer clas;
         std::unique_ptr<Temporary> temp;
+        AccelerationStructure bottom, top;
         GpuQueryPool sizeQuery;
 
         static constexpr auto stage = VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR;
         static constexpr auto read = VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR;
         static constexpr auto write = VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
         static constexpr auto compactSize = VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR;
-
-        Status allocate(Build& plan, Structure& target, VkAccelerationStructureTypeKHR type,
-                          const VkPhysicalDeviceMemoryProperties& memory)
-        {
-            auto& info = plan.info;
-            info.type = type;
-            // The one-instance TLAS keeps its original hint, including after a compact copy.
-            if (type == VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR)
-                info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-            info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-            info.geometryCount = uint32_t(plan.geometry.size());
-            info.pGeometries = plan.geometry.data();
-            std::vector<uint32_t> counts;
-            for (const auto& range : plan.ranges)
-                counts.push_back(range.primitiveCount);
-            VkAccelerationStructureBuildSizesInfoKHR sizes{
-                VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
-            vk.dispatch.acceleration.getSizes(device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &info, counts.data(), &sizes);
-            plan.scratchSize = sizes.buildScratchSize;
-            if (!target.handle)
-                EX_TRY(createStorage(target, type, sizes.accelerationStructureSize, memory));
-            info.dstAccelerationStructure = target.handle;
-            return {};
-        }
-
-        Status createStorage(Structure& target, VkAccelerationStructureTypeKHR type, VkDeviceSize size,
-                               const VkPhysicalDeviceMemoryProperties& memory)
-        {
-            EX_TRY(target.storage.init(device, memory, size,
-                                       addressable | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-                                       nullptr, BufferMemory::DeviceLocal));
-            VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(device, target.storage.handle(), &requirements);
-            target.allocation = requirements.size;
-            VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
-            ci.type = type;
-            ci.buffer = target.storage.handle();
-            ci.size = size;
-            EX_TRY(checkResult(vk.dispatch.acceleration.create(device, &ci, nullptr, &target.handle),
-                               "vkCreateAccelerationStructureKHR"));
-            return {};
-        }
 
         static auto limits(VkPhysicalDevice gpu)
         {
@@ -108,19 +52,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         // A compact copy has a new device address. Rebuild the same one-instance TLAS
         // in place, keeping the descriptor table and pipeline layout intact.
-        Status prepareTop(VkAccelerationStructureKHR blas, VkPhysicalDevice gpu,
-                            const VkPhysicalDeviceMemoryProperties& memory)
+        Status prepareTop(const AccelerationStructure& blas)
         {
-            VkAccelerationStructureDeviceAddressInfoKHR address{
-                VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
-            address.accelerationStructure = blas;
             VkAccelerationStructureInstanceKHR instance{};
             for (int i = 0; i < 3; ++i)
                 instance.transform.matrix[i][i] = 1.f;
             instance.mask = 0xff;
             instance.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-            instance.accelerationStructureReference = vk.dispatch.acceleration.getAddress(device, &address);
-            EX_TRY(temp->instance.init(device, memory, sizeof(instance), input, &instance));
+            instance.accelerationStructureReference = blas.address();
+            EX_TRY(temp->instance.init(vk, sizeof(instance), input, &instance));
             VkAccelerationStructureGeometryKHR instances{
                 VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
             instances.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
@@ -128,44 +68,36 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
             instances.geometry.instances.data.deviceAddress = temp->instance.address();
             temp->top.append(instances, 1);
-            EX_TRY(allocate(temp->top, top, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR, memory));
+            EX_TRY(temp->top.prepare(vk, top, VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR,
+                                     VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR));
 
-            VkDeviceSize align = limits(gpu).minAccelerationStructureScratchOffsetAlignment;
+            VkDeviceSize alignment = limits(vk.physicalDevice).minAccelerationStructureScratchOffsetAlignment;
             if (temp->clusters)
-                align = std::max(align, temp->clusters->scratchAlignment);
+                alignment = std::max(alignment, temp->clusters->scratchAlignment);
             const auto size = std::max(temp->bottom.scratchSize, temp->top.scratchSize);
-            EX_TRY(temp->scratch.init(device, memory, size + align - 1,
-                                      addressable | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, nullptr,
-                                      BufferMemory::DeviceLocal));
-            const auto scratch = (temp->scratch.address() + align - 1) & ~(align - 1);
-            temp->bottom.info.scratchData.deviceAddress = temp->top.info.scratchData.deviceAddress = scratch;
+            if (size)
+                EX_TRY(temp->scratch.init(vk, size, alignment));
+            temp->bottom.info.scratchData.deviceAddress = temp->top.info.scratchData.deviceAddress =
+                temp->scratch.address();
             return {};
         }
 
-        Status prepareCopy(VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
-                             uint32_t frame)
+        Status prepareCopy(uint32_t frame)
         {
             VkDeviceSize size{};
             bool ready{};
             EX_ASSIGN(ready, sizeQuery.read(0, {&size, 1}));
             if (!ready)
                 return fail(ErrorKind::Unsupported, "BLAS compact size not ready", VK_NOT_READY);
-            if (!size || size >= bottom.storage.size())
-                return fail(ErrorKind::Unsupported, "no size reduction");
-
             temp = std::make_unique<Temporary>();
             temp->frame = frame;
-            EX_TRY(createStorage(temp->destination, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, size,
-                                 memory));
-            if (temp->destination.allocation >= bottom.allocation)
-                return fail(ErrorKind::Unsupported, "no allocation reduction");
-            return prepareTop(temp->destination.handle, gpu, memory);
+            EX_ASSIGN(temp->destination, bottom.compactDestination(vk, size));
+            return prepareTop(temp->destination);
         }
 
       public:
         static constexpr VkBufferUsageFlags input =
             addressable | VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-        std::unique_ptr<OpacityMicromap> opacity;
         TextureTable table;
         Buffer offsets;
         enum class Completion
@@ -205,15 +137,7 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
         ~RayScene()
         {
-            if (!device)
-                return;
             table.destroy(device);
-            if (top.handle)
-                vk.dispatch.acceleration.destroy(device, top.handle, nullptr);
-            if (bottom.handle)
-                vk.dispatch.acceleration.destroy(device, bottom.handle, nullptr);
-            if (temp && temp->destination.handle)
-                vk.dispatch.acceleration.destroy(device, temp->destination.handle, nullptr);
         }
 
         Status init(VkDescriptorSetLayout base, VkSampler sampler, std::span<const Part> groups,
@@ -221,7 +145,6 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                       const Buffer& vertices, const Buffer& indices,
                       uint32_t stride, uint32_t frame, const RayBuildOptions& options, DescriptorHeaps* heaps)
         {
-            const auto gpu = vk.physicalDevice;
             const auto& memory = vk.memory;
             if (!vk.dispatch.acceleration)
                 return fail(ErrorKind::Initialization, "Bistro acceleration structure functions unavailable");
@@ -269,14 +192,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 plan.pack = options.packClusters;
                 EX_TRY(plan.init(vk, *options.clusters, opaque, flags,
                                  clas, temp->positions));
-                EX_TRY(createStorage(bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.bottomSize,
-                                     memory));
-                EX_TRY(plan.bindBottom(device, memory, bottom.storage.address()));
+                EX_TRY(bottom.init(vk, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, plan.bottomSize));
+                EX_TRY(plan.bindBottom(device, memory, bottom.storageAddress()));
                 temp->bottom.scratchSize = plan.scratchSize;
                 clusterCount = plan.count;
-                VkMemoryRequirements requirements{};
-                vkGetBufferMemoryRequirements(device, clas.handle(), &requirements);
-                clusterBytes = requirements.size;
+                clusterBytes = clas.allocationBytes();
             }
             else
             {
@@ -308,13 +228,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 }
                 EX_TRY(offsets.init(device, memory, starts.size() * sizeof(glm::uvec2),
                                     addressable | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, starts.data()));
-                temp->bottom.info.flags = flags;
-                EX_TRY(
-                    allocate(temp->bottom, bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, memory));
+                EX_TRY(temp->bottom.prepare(vk, bottom, VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, flags));
             }
-            EX_TRY(prepareTop(bottom.handle, gpu, memory));
+            EX_TRY(prepareTop(bottom));
             scratchBytes = std::max(temp->bottom.scratchSize, temp->top.scratchSize);
-            bytes = bottom.allocation + top.allocation + clusterBytes;
+            bytes = bottom.allocationBytes() + top.allocationBytes() + clusterBytes;
             std::printf("Bistro ray scene | %zu geometries | %s %.2f MiB | temporary %.2f MiB\n",
                         clusterCount ? groups.size() : ranges.size(),
                         clusterCount ? "CLAS + CBLAS + TLAS" : "BLAS + TLAS",
@@ -323,17 +241,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                                (temp->clusters ? temp->clusters->temporaryBytes() : 0)) /
                             1048576.);
             if (heaps)
-            {
-                VkAccelerationStructureDeviceAddressInfoKHR address{
-                    VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
-                address.accelerationStructure = top.handle;
-                const auto tlas = vk.dispatch.acceleration.getAddress(device, &address);
-                if (!tlas)
-                    return fail(ErrorKind::InvalidState, "No TLAS address for descriptor heap");
-                return heaps->table(textures, tlas);
-            }
+                return heaps->table(textures, top.address());
             return table.init(device, base, {VK_SHADER_STAGE_ALL, 0, sizeof(Push)}, sampler, textures,
-                              capacity, top.handle);
+                              capacity, top.handle());
         }
 
         // Never report a partial startup time when a timestamp was unavailable.
@@ -367,12 +277,12 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
             if (temp->clusters)
                 EX_TRY(temp->clusters->record(encoder, temp->bottom.info.scratchData.deviceAddress, barrier));
             else
-                EX_TRY(encoder.build(temp->bottom.info, temp->bottom.ranges));
+                EX_TRY(encoder.build(temp->bottom.info, temp->bottom.ranges()));
             // The TLAS and the size query both read the BLAS. The TLAS also reuses scratch.
             barrier(stage, read | write, stage, read | write);
             if (sizeQuery)
-                EX_TRY(encoder.compactSize(sizeQuery, bottom.handle));
-            EX_TRY(encoder.build(temp->top.info, temp->top.ranges));
+                EX_TRY(encoder.compactSize(sizeQuery, bottom.handle()));
+            EX_TRY(encoder.build(temp->top.info, temp->top.ranges()));
             barrier(stage, write, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read);
             return {};
         }
@@ -380,14 +290,13 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         // Called during warmup after the original build fence. Cluster moves reuse the build
         // scratch, while triangle copies only keep the compact size query from the first build.
         template <class Barrier>
-        Result<bool> compact(VkCommandBuffer cmd, VkPhysicalDevice gpu,
-                             const VkPhysicalDeviceMemoryProperties& memory, uint32_t frame, Barrier barrier)
+        Result<bool> compact(VkCommandBuffer cmd, uint32_t frame, Barrier barrier)
         {
             const RayTracingEncoder encoder(cmd, vk.dispatch);
             if (temp && temp->clusters && temp->clusters->ready)
             {
                 auto& plan = *temp->clusters;
-                auto prepared = plan.prepareMove(device, memory, clusterBytes);
+                auto prepared = plan.prepareMove(vk, clusterBytes);
                 if (!prepared)
                 {
                     temp.reset();
@@ -403,18 +312,16 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                         read | write | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT);
                 EX_TRY(plan.record(encoder, temp->top.info.scratchData.deviceAddress, barrier));
                 barrier(stage, read | write, stage, read | write);
-                EX_TRY(encoder.build(temp->top.info, temp->top.ranges));
+                EX_TRY(encoder.build(temp->top.info, temp->top.ranges()));
                 barrier(stage, write, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read);
                 return true;
             }
             if (!sizeQuery || temp)
                 return false;
-            auto ready = prepareCopy(gpu, memory, frame);
+            auto ready = prepareCopy(frame);
             sizeQuery.shutdown();
             if (!ready)
             {
-                if (temp && temp->destination.handle)
-                    vk.dispatch.acceleration.destroy(device, temp->destination.handle, nullptr);
                 temp.reset();
                 if (ready.error().result == VK_ERROR_DEVICE_LOST)
                     return std::unexpected(ready.error());
@@ -425,9 +332,9 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
 
             // Prior frames on this queue can still trace the original TLAS.
             barrier(stage | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read | write, stage, read | write);
-            EX_TRY(encoder.compact(bottom.handle, temp->destination.handle));
+            EX_TRY(encoder.compact(bottom.handle(), temp->destination.handle()));
             barrier(stage, write, stage, read | write);
-            EX_TRY(encoder.build(temp->top.info, temp->top.ranges));
+            EX_TRY(encoder.build(temp->top.info, temp->top.ranges()));
             barrier(stage, write, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, read);
             return true;
         }
@@ -436,18 +343,15 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
         {
             if (!temp || frame != temp->frame)
                 return Completion::None;
-            if (auto& next = temp->destination; next.handle)
+            if (auto& next = temp->destination; next)
             {
                 // All earlier users of the old address have finished by this fence.
-                savedBytes = bottom.allocation - next.allocation;
+                savedBytes = bottom.allocationBytes() - next.allocationBytes();
                 bytes -= savedBytes;
                 std::printf("Bistro BLAS compacted | %.2f -> %.2f MiB | saved %.2f MiB\n",
-                            double(bottom.allocation) / 1048576., double(next.allocation) / 1048576.,
+                            double(bottom.allocationBytes()) / 1048576., double(next.allocationBytes()) / 1048576.,
                             double(savedBytes) / 1048576.);
-                vk.dispatch.acceleration.destroy(device, bottom.handle, nullptr);
-                bottom.handle = next.handle;
-                bottom.storage.swap(next.storage);
-                bottom.allocation = next.allocation;
+                bottom = std::move(next);
                 temp.reset();
                 return Completion::Compact;
             }
@@ -471,11 +375,11 @@ namespace Eugenix::Vulkan::Tutorial::Bistro
                 std::printf("Bistro CLAS built | %u clusters | payload %.2f MiB | allocated %.2f MiB | CBLAS "
                             "%.2f MiB\n",
                             clusterCount, double(clusterPayload) / 1048576., double(clusterBytes) / 1048576.,
-                            double(bottom.allocation) / 1048576.);
+                            double(bottom.allocationBytes()) / 1048576.);
                 if (plan.pack)
                 {
                     plan.ready = true;
-                    temp->frame = UINT32_MAX;
+                    temp->frame.reset();
                     return Completion::Build;
                 }
             }

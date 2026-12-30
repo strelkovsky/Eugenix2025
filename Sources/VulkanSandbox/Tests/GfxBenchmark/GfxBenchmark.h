@@ -5544,7 +5544,7 @@ namespace Eugenix::Vulkan::Tutorial
             else if (_clas ? _packClas : _compactBlas)
             {
                 bool copied{};
-                EX_ASSIGN(copied, _rays->compact(cmd, _vk.physicalDevice, _vk.memory, _frameIndex,
+                EX_ASSIGN(copied, _rays->compact(cmd, _frameIndex,
                                                 [this](auto... args) { barrier(args...); }));
                 if (copied)
                     EX_TRY(gpuCheckpoint(cmd));
