@@ -1,5 +1,6 @@
 #include "Render/Vulkan/FrameSubmission.h"
 
+#include "App/Window.h"
 #include "Render/Vulkan/Context.h"
 #include "Render/Vulkan/DebugUtils.h"
 #include "Render/Vulkan/Swapchain.h"
@@ -122,7 +123,7 @@ namespace
         CHECK(context.initialize(window, request, DeviceDiagnostics::Off));
         const auto& vk = context.info();
         Swapchain swapchain;
-        const auto created = swapchain.Create(vk, window);
+        const auto created = swapchain.replace(vk, {window.GetWidth(), window.GetHeight()});
         bool success = created.has_value();
         Memory::Tracker::attach(vk.device);
         if (success)
@@ -143,7 +144,7 @@ namespace
             }
         }
         const auto totals = Memory::Tracker::detach(vk.device);
-        swapchain.Destroy(vk.device, vk.allocator);
+        swapchain.reset();
         CHECK(success && totals.created == totals.released && !totals.live.count);
         return true;
     }

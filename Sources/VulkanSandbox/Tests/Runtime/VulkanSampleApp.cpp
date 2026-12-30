@@ -60,16 +60,16 @@ namespace Eugenix::Vulkan
         if (_visualTest)
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoKeyboard;
         EX_TRY(initializeResources());
-        return initPresentation(true);
+        return _presentation.attach(*this);
     }
 
-    Result<> VulkanSampleApp::initPresentation(bool formatChanged)
+    Result<> VulkanSampleApp::attachPresentation(bool formatChanged)
     {
         EX_TRY(_runtime->submission.attach(_swapchain, _debug));
         return createPresentation(formatChanged);
     }
 
-    void VulkanSampleApp::destroyPresentation()
+    void VulkanSampleApp::detachPresentation()
     {
         auto& tools = *_runtime;
         tools.history.reset();
@@ -80,34 +80,6 @@ namespace Eugenix::Vulkan
         _ui.detach();
         releasePresentation();
         tools.submission.detach();
-    }
-
-    Result<> VulkanSampleApp::recreateSwapchain()
-    {
-        if (_config.window.automated)
-            return fail(ErrorKind::InvalidState, "Swapchain changed during automated capture");
-        while (!_window.ShouldClose())
-        {
-            int width{}, height{};
-            glfwGetFramebufferSize(_window.GetGLFWWindow(), &width, &height);
-            if (width > 0 && height > 0)
-                break;
-
-            glfwWaitEvents();
-        }
-        if (_window.ShouldClose())
-            return {};
-
-        EX_TRY(_runtime->submission.waitIdle());
-        const auto oldFormat = _swapchain.ImageFormat();
-        destroyPresentation();
-        _swapchain.Destroy(_vk.device, _vk.allocator);
-
-        EX_TRY(_swapchain.Create(_vk, _window));
-
-        EX_TRY(initPresentation(_swapchain.ImageFormat() != oldFormat));
-        _window.ResetResizeFlag();
-        return {};
     }
 
     Result<> VulkanSampleApp::resolveFrame()
@@ -147,12 +119,6 @@ namespace Eugenix::Vulkan
     Result<> VulkanSampleApp::onRender()
     {
         auto& tools = *_runtime;
-        if (_window.ShouldClose())
-            return {};
-
-        if (_window.WasResized())
-            return recreateSwapchain();
-
         deviceFault().beginFrame(_frameIndex);
         auto& submission = tools.submission;
         EX_TRY(submission.waitForSlot(_frameIndex));
@@ -168,7 +134,7 @@ namespace Eugenix::Vulkan
         if (acquired == PresentationStatus::OutOfDate)
         {
             tools.renderDoc.discard();
-            return recreateSwapchain();
+            return _presentation.requestRebuild();
         }
 
         _stats = {};
@@ -223,7 +189,7 @@ namespace Eugenix::Vulkan
             std::printf("Startup first present %.3f ms\n", std::chrono::duration<double, std::milli>(elapsed).count());
         }
         if (presented != PresentationStatus::Ready || acquired == PresentationStatus::Suboptimal)
-            EX_TRY(recreateSwapchain());
+            EX_TRY(_presentation.requestRebuild());
 
         _frameIndex = (_frameIndex + 1) % frameCount();
         EX_TRY(cameraStatus(_cameraRecorder.submitted()));
@@ -244,7 +210,7 @@ namespace Eugenix::Vulkan
         auto camera = _cameraRecorder.stop();
         if (result && !camera)
             result = std::move(camera);
-        destroyPresentation();
+        _presentation.detach();
         tools.submission.shutdown();
         tools.submitted.clear();
         _ui.shutdown();

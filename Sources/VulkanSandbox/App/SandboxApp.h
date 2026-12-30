@@ -6,7 +6,7 @@
 #include "Render/Vulkan/PipelineCache.h"
 #include "Render/Vulkan/Context.h"
 #include "Render/Vulkan/VulkanConfig.h"
-#include "Render/Vulkan/Swapchain.h"
+#include "Render/Vulkan/Presentation.h"
 #include "Render/Vulkan/Vulkan.h"
 
 #include "Engine/CompileConfig.h"
@@ -57,7 +57,8 @@ namespace Eugenix::Vulkan
 		Window _window{};
 
 		PipelineCache _pipelineCache;
-		Vulkan::Swapchain _swapchain;
+		Presentation _presentation;
+		const Swapchain& _swapchain{ _presentation.swapchain() };
 
 	private:
 		Result<> initRuntime();

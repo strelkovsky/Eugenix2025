@@ -28,7 +28,7 @@
 
 namespace Eugenix::Vulkan
 {
-    class VulkanSampleApp : public SandboxApp
+    class VulkanSampleApp : public SandboxApp, private Presentation::Client
     {
       public:
         ~VulkanSampleApp() override;
@@ -220,9 +220,8 @@ namespace Eugenix::Vulkan
         Result<> onRender() final;
         Result<> onCleanup(bool idle) final;
 
-        Result<> initPresentation(bool formatChanged);
-        void destroyPresentation();
-        Result<> recreateSwapchain();
+        Result<> attachPresentation(bool formatChanged) final;
+        void detachPresentation() final;
 
         Result<> resolveFrame();
         Result<> finishBenchmark();

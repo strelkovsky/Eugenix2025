@@ -15,7 +15,7 @@ namespace Eugenix::Vulkan
 		_runStart = std::chrono::steady_clock::now();
 		auto status = initRuntime();
 		bool cleanup = false;
-		if (status)
+		if (status && !_window.ShouldClose())
 		{
 			status = onInit();
 			cleanup = status || _config.vulkan.cleanupPartialInit;
@@ -45,7 +45,7 @@ namespace Eugenix::Vulkan
 
 		EX_TRY(_context.initialize(_window, _config.vulkan, diagnostics));
 		EX_TRY(_pipelineCache.init(_vk.device, _vk.properties, _vk.enabled.pipelineFeedback, _vk.allocator));
-		return _swapchain.Create(_vk, _window);
+		return _presentation.initialize(_vk, _window, _config.window.automated);
 	}
 
 	Result<> SandboxApp::runLoop()
@@ -54,6 +54,14 @@ namespace Eugenix::Vulkan
 		while (!_window.ShouldClose())
 		{
 			_window.Update();
+			bool ready{};
+			EX_ASSIGN(ready, _presentation.prepare());
+			if (!ready)
+			{
+				// Exclude time spent minimized or rebuilding from the next simulation step.
+				previousTime = std::chrono::steady_clock::now();
+				continue;
+			}
 
 			const auto currentTime = std::chrono::steady_clock::now();
 			auto deltaTime = std::chrono::duration<float>(currentTime - previousTime).count();
@@ -80,7 +88,7 @@ namespace Eugenix::Vulkan
 					status = std::move(cleanup);
 			}
 			_pipelineCache.destroy(idle && clientStarted);
-			_swapchain.Destroy(_vk.device, _vk.allocator);
+			_presentation.shutdown();
 		}
 		_context.destroy();
 		if (_window.GetGLFWWindow())

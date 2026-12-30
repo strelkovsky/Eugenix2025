@@ -56,7 +56,9 @@ sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
 | [SandboxApp.cpp](App/SandboxApp.cpp) | Запуск, обработка событий, основной цикл, завершение приложения |
 | [Context.cpp](Render/Vulkan/Context.cpp) | Выбор GPU и очередей, расширения, создание экземпляра, поверхности и логического устройства, диагностика потери устройства |
 | [FrameSubmission.cpp](Render/Vulkan/FrameSubmission.cpp) | Командные буферы, синхронизация, загрузки, отправка команд и показ изображения |
-| [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Цикл кадра, пересоздание swapchain, вызовы сэмпла и сбор результатов |
+| [Presentation.cpp](Render/Vulkan/Presentation.cpp) | Создание и замена swapchain, ожидание восстановления окна, подключение зависимых ресурсов |
+| [Swapchain.cpp](Render/Vulkan/Swapchain.cpp) | Выбор параметров поверхности, создание и освобождение представлений, показ изображения |
+| [VulkanSampleApp.cpp](Tests/Runtime/VulkanSampleApp.cpp) | Цикл кадра, вызовы сэмпла и сбор результатов |
 | [SampleTools.cpp](Tests/Runtime/SampleTools.cpp) | Настройка инструментов, ImGui, инспекторы, перезагрузка шейдеров, запись и воспроизведение камеры |
 | [LegacySampleApp.cpp](Tests/Runtime/LegacySampleApp.cpp) | Подготовка старых примеров, render pass, framebuffer и замена графического пайплайна |
 
@@ -142,11 +144,28 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 
 [FrameSubmissionChecks](Tests/FrameSubmissionChecks.cpp) проверяет оба способа отправки с одним и двумя слотами, порядок вызовов, повторное подключение swapchain и содержимое буфера после двух последовательных загрузок.
 
+## Жизненный цикл swapchain
+
+[Presentation](Render/Vulkan/Presentation.h) принадлежит `SandboxApp`. Первый swapchain доступен до вызова `initializeResources()`. Сэмпл читает его параметры через константную ссылку `_swapchain`. [Swapchain](Render/Vulkan/Swapchain.cpp) владеет дескриптором и представлениями изображений. Сами изображения предоставляет Vulkan.
+
+Перед обновлением сцены `prepare()` проверяет окно и отложенные запросы. Изменения размера, `OutOfDate` и `Suboptimal` могут прийти в одном кадре. Для них достаточно одной замены. В режиме автоматического захвата запрос замены завершает тест с ошибкой, чтобы все кадры серии имели одинаковый размер.
+
+При замене выполняются следующие шаги.
+
+1. `Presentation` ждёт завершения работы устройства, включая очередь показа. `detachPresentation()` отключает инспекторы, ImGui, ресурсы сэмпла и семафоры показа до уничтожения старых представлений.
+2. Если окно свёрнуто или размер framebuffer равен нулю, приложение ждёт событий до восстановления или закрытия. Оно пропускает обновление сцены и запись команд. Время ожидания исключается из следующего `deltaTime`.
+3. `Swapchain::replace()` заново запрашивает параметры поверхности и передаёт предыдущий дескриптор в `oldSwapchain`. После вызова `vkCreateSwapchainKHR` предыдущий swapchain выбывает из использования даже при ошибке. Если поверхность успела измениться, приложение обрабатывает события и повторяет попытку.
+4. `attachPresentation()` подключает семафоры для нового набора изображений и вызывает `createPresentation(formatChanged)`. При первом подключении и смене формата флаг равен `true`. Старые примеры сохраняют совместимый render pass и пайплайн при обычном изменении размера. Уроки обновляют `screen` и вызывают `resize()`.
+
+В `releasePresentation()` освобождай то, что зависит от конкретных представлений swapchain. Этот метод вызывается и при частично выполненном подключении. Постоянные ресурсы сэмпла освобождай в `releaseResources()`.
+
+[PresentationChecks](Tests/PresentationChecks.cpp) проверяет замену по нескольким событиям, повторное подключение после ошибки, ограничения захвата и порядок освобождения ресурсов. В Windows тест также сворачивает, восстанавливает и закрывает окно во время ожидания.
+
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

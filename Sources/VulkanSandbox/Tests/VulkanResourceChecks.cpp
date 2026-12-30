@@ -80,6 +80,11 @@ static bool checkImages(const VulkanDeviceInfo& vk)
         CHECK(borrowed.attachSwapchainImage(volume.handle(), volume.view));
         CHECK(!borrowed.allocationBytes() && !borrowed.bindingBytes());
         CHECK(!borrowed.init(vk, {8, 8}, hdr));
+        borrowed.detachSwapchainImage();
+        CHECK(!borrowed.handle() && !borrowed.view);
+        CHECK(borrowed.attachSwapchainImage(cube.handle(), cube.view));
+        volume.detachSwapchainImage();
+        CHECK(volume.handle() && volume.view);
     }
     CHECK(totals(vk.device).live.count == 2);
     return true;

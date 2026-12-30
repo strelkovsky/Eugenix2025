@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include "Render/Vulkan/ImageData.h"
+#include "Render/Vulkan/Resources.h"
 
 
 #include "LegacySampleApp.h"

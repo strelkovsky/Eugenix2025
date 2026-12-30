@@ -74,6 +74,15 @@ namespace Eugenix::Vulkan
             return {};
         }
 
+        void detachSwapchainImage()
+        {
+            if (_storage.device())
+                return;
+            _storage.reset();
+            view = {};
+            layout = VK_IMAGE_LAYOUT_UNDEFINED;
+        }
+
         void transition(VkCommandBuffer cmd, VkImageLayout next,
                         std::source_location origin = std::source_location::current())
         {

@@ -11,6 +11,11 @@ Result<> createPresentation(bool) final
     return resize();
 }
 
+void releasePresentation() final
+{
+    screen.detachSwapchainImage();
+}
+
 Result<> initializeResources() final
 {
     extent = _swapchain.Extent();
