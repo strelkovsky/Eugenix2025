@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DescriptorCache.h"
+#include "Sampler.h"
 #include "Render/Vulkan/Texture.h"
 #include <algorithm>
 #include <array>
@@ -15,7 +16,7 @@ namespace Eugenix::Vulkan
         static constexpr uint32_t rayBase = 512, tlasSlot = rayBase + 256, firstRow = tlasSlot + 1;
         static constexpr uint32_t rowSize = 18; // 15 bindings, binding 13 has four images.
       public:
-        static constexpr uint32_t materialSlot = 6, samplerCount = materialSlot + 1;
+        static constexpr uint32_t materialSlot = TextureSamplers::Material, samplerCount = TextureSamplers::Count;
 
       private:
         struct Indices
@@ -115,7 +116,7 @@ namespace Eugenix::Vulkan
             maps.sourceData.constantOffset.heapOffset = compute ? rayBase * stride : 0;
             maps.sourceData.constantOffset.heapArrayStride = stride;
             // Ray alpha tests keep their original repeat sampler and explicit LOD.
-            maps.sourceData.constantOffset.samplerHeapOffset = (compute ? 1u : materialSlot) * samplerStride;
+            maps.sourceData.constantOffset.samplerHeapOffset = (compute ? uint32_t(TextureSamplers::Repeat) : materialSlot) * samplerStride;
             if (compute)
             {
                 auto& scene = add(1, 1);
@@ -172,11 +173,10 @@ namespace Eugenix::Vulkan
 
         Status init(VkDevice logical, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& memory,
                       uint32_t frames, uint32_t maxDraws, uint32_t constants, bool cacheDescriptors,
-                      bool preferLocal, const std::array<VkSampler, samplerCount>& filters,
-                      const std::array<VkSamplerCreateInfo, samplerCount>& descriptions)
+                      bool preferLocal, const TextureSamplers& filters)
         {
             device = logical;
-            handles = filters;
+            handles = filters.handles;
             rows = maxDraws;
             pushBytes = constants;
             VkPhysicalDeviceDescriptorHeapPropertiesEXT props{
@@ -224,7 +224,7 @@ namespace Eugenix::Vulkan
             VkHostAddressRangeEXT targets[samplerCount]{};
             for (uint32_t i = 0; i < samplerCount; ++i)
                 targets[i] = {samplers.mapped.data() + i * filter, filter};
-            EX_TRY(checkResult(writeSamplers(device, samplerCount, descriptions.data(), targets),
+            EX_TRY(checkResult(writeSamplers(device, samplerCount, filters.descriptions.data(), targets),
                                "vkWriteSamplerDescriptorsEXT"));
             mapBindings(0);
             mapBindings(1);

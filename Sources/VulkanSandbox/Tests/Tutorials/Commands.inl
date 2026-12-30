@@ -1,53 +1,12 @@
 Status createBindings()
 {
-    std::array<VkSamplerCreateInfo, DescriptorHeaps::samplerCount> filters{};
-    VkSamplerCreateInfo si{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-    si.magFilter = si.minFilter = VK_FILTER_LINEAR;
-    si.maxLod = VK_LOD_CLAMP_NONE;
-    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    filters[0] = si;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &sampler), "vkCreateSampler"));
-    si.addressModeU = si.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    filters[1] = si;
-    auto& material = filters[DescriptorHeaps::materialSlot];
-    material = si;
-    if (_vk.enabled.enableSamplerAnisotropy && materialAnisotropy > 1.f)
-    {
-        const auto& props = _vk.properties;
-        materialAnisotropy = std::min(materialAnisotropy, props.limits.maxSamplerAnisotropy);
-        material.anisotropyEnable = VK_TRUE;
-        material.maxAnisotropy = materialAnisotropy;
-        EX_TRY(checkResult(vkCreateSampler(_vk.device, &material, nullptr, &anisotropicSampler),
-                           "vkCreateSampler (material)"));
-    }
-    else
-        materialAnisotropy = 1.f;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &repeatSampler), "vkCreateSampler"));
-    si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    filters[2] = si;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &panoramaSampler), "vkCreateSampler"));
-    si.magFilter = si.minFilter = VK_FILTER_NEAREST;
-    si.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    filters[3] = si;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &nearestSampler), "vkCreateSampler"));
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    filters[4] = si;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &nearestRepeatSampler), "vkCreateSampler"));
-    si.compareEnable = true;
-    si.compareOp = VK_COMPARE_OP_LESS_OR_EQUAL;
-    si.addressModeU = si.addressModeV = si.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
-    si.borderColor = VK_BORDER_COLOR_FLOAT_OPAQUE_WHITE;
-    filters[5] = si;
-    EX_TRY(checkResult(vkCreateSampler(_vk.device, &si, nullptr, &compareSampler), "vkCreateSampler"));
+    EX_TRY(samplers.init(_samplerCache, materialAnisotropy));
+    materialAnisotropy = samplers.descriptions[TextureSamplers::Material].maxAnisotropy;
     if (_vk.enabled.descriptorHeap)
     {
         heaps = std::make_unique<DescriptorHeaps>();
         auto status = heaps->init(_vk.device, _vk.physicalDevice, _vk.memory, frameCount(), maxDraws,
-                                  sizeof(Push), cacheHeapDescriptors, preferLocalHeaps,
-                                  {sampler, repeatSampler, panoramaSampler, nearestSampler,
-                                   nearestRepeatSampler, compareSampler, materialSampler()}, filters);
+                                  sizeof(Push), cacheHeapDescriptors, preferLocalHeaps, samplers);
         if (!status)
         {
             if (status.error().result == VK_ERROR_DEVICE_LOST)
@@ -105,27 +64,22 @@ Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT
         auto t = in.image(i - 5);
         if (!t)
             continue;
+        VkSampler filter{};
         if (i != 12)
-            ++sampledImages;
-        auto filter = t->repeat ? repeatSampler : sampler;
-        if (in.materialMask & (1u << (i - 5)))
         {
-            if (textureTable.level > 0)
-                filter = textureTable.materialFilter(t->repeat);
-            else if (t->repeat)
-                filter = materialSampler();
+            ++sampledImages;
+            const auto mask = 1u << (i - 5);
+            VkSampler material{};
+            if (in.materialMask & mask)
+            {
+                if (textureTable.level > 0)
+                    material = textureTable.materialFilter(t->repeat);
+                else if (t->repeat)
+                    material = materialSampler();
+            }
+            filter = samplers.select(*t, (in.compareMask & mask) != 0, material);
         }
-        if (t->panorama)
-            filter = panoramaSampler;
-        if (t->nearest)
-            filter = t->repeat ? nearestRepeatSampler : nearestSampler;
-        if (t->format == VK_FORMAT_D32_SFLOAT)
-            filter = (in.compareMask & (1u << (i - 5))) ? compareSampler : nearestSampler;
-        const uint32_t mip = in.mip(i - 5);
-        if (mip != VK_REMAINING_MIP_LEVELS && mip >= t->mipViews.size())
-            return fail(ErrorKind::InvalidState, "Invalid descriptor mip level");
-        const auto view = mip == VK_REMAINING_MIP_LEVELS ? t->view : t->mipViews[mip];
-        key.images[i - 5] = {i == 12 ? VK_NULL_HANDLE : filter, view, t->layout};
+        EX_ASSIGN(key.images[i - 5], t->descriptor(filter, in.mip(i - 5)));
     }
     if (in.table[0])
     {
@@ -133,7 +87,7 @@ Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT
         {
             if (!in.table[i])
                 return fail(ErrorKind::InvalidState, "Incomplete descriptor image table");
-            key.images[8 + i] = {sampler, in.table[i]->view, in.table[i]->layout};
+            EX_ASSIGN(key.images[8 + i], in.table[i]->descriptor(samplers[TextureSamplers::Clamp]));
         }
         sampledImages += 4;
     }
@@ -144,7 +98,7 @@ Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT
             return fail(ErrorKind::InvalidState, "glTF local shadow atlas requires descriptor set binding 15");
         if (_passes.active())
             _passes.image(in.localDepth, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, 15);
-        key.images[12] = {nearestSampler, in.localDepth->view, in.localDepth->layout};
+        EX_ASSIGN(key.images[12], in.localDepth->descriptor(samplers[TextureSamplers::Nearest]));
         ++sampledImages;
     }
 
@@ -157,7 +111,7 @@ Status bind(const Inputs& in, VkPipelineBindPoint point = VK_PIPELINE_BIND_POINT
             auto* map = in.groundMaps[i];
             if (_passes.active())
                 _passes.image(map, PassInspector::Access::Input, VK_REMAINING_MIP_LEVELS, 0, int(16 + i));
-            key.images[13 + i] = {i == 0 ? sampler : materialSampler(), map->view, map->layout};
+            EX_ASSIGN(key.images[13 + i], map->descriptor(i == 0 ? samplers[TextureSamplers::Clamp] : materialSampler()));
             ++sampledImages;
         }
     }

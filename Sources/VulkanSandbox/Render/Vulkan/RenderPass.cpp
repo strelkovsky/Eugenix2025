@@ -27,14 +27,14 @@ namespace Eugenix::Vulkan
 
             auto compatible = [&](const Texture* image, VkSampleCountFlagBits samples)
             {
-                return image && image->view && image->format && image->slices() == 1 && image->samples == samples &&
+                return image && image->view() && image->format && image->slices() == 1 && image->samples == samples &&
                        image->extent.width >= first->extent.width && image->extent.height >= first->extent.height;
             };
             for (auto* color : colors)
             {
                 if (!compatible(color, first->samples) || isDepth(color->format) ||
                     (targets.singleFace && color->layers != 6) ||
-                    (color->layers == 6 && (targets.face >= color->faces.size() || !color->faces[targets.face])) ||
+                    (color->layers == 6 && !color->faceView(targets.face)) ||
                     (prepared && color->layout != VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
                     return fail(ErrorKind::InvalidState, "Invalid color attachment, face or layout");
             }
@@ -61,7 +61,7 @@ namespace Eugenix::Vulkan
             return fail(ErrorKind::InvalidState, "Invalid rendering commands or prepared inputs");
         EX_TRY(validate(targets, first, prepared));
         for (auto* input : inputs)
-            if (!input || !input->view)
+            if (!input || !input->view())
                 return fail(ErrorKind::InvalidState, "Invalid sampled input");
 
         if (!prepared)
@@ -95,7 +95,7 @@ namespace Eugenix::Vulkan
             formats.formats[slot] = color->format;
             auto& out = attachments[slot];
             out.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
-            out.imageView = color->layers == 6 ? color->faces[face] : color->view;
+            out.imageView = color->layers == 6 ? color->faceView(face) : color->view();
             out.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
             out.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
             out.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -104,7 +104,7 @@ namespace Eugenix::Vulkan
             if (slot == 0 && resolve)
             {
                 out.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-                out.resolveImageView = resolve->view;
+                out.resolveImageView = resolve->view();
                 out.resolveImageLayout = resolve->layout;
             }
             ResourceEvents::attachment(commands, slot, color->handle(), load, color->layers == 6 ? face : 0u, 1,
@@ -115,7 +115,7 @@ namespace Eugenix::Vulkan
         if (depth)
         {
             formats.depth = depth->format;
-            z.imageView = depth->view;
+            z.imageView = depth->view();
             z.imageLayout = depth->layout;
             z.loadOp = (load || preserveDepth) ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
             z.storeOp = VK_ATTACHMENT_STORE_OP_STORE;

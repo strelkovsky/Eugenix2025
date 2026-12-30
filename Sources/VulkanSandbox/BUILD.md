@@ -128,6 +128,7 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 | [Buffer](Render/Vulkan/Buffer.h) | Буфер, постоянное отображение доступной CPU памяти и копирование |
 | [Image](Render/Vulkan/Image.h) | Создание и привязка изображения либо заимствование изображения swapchain |
 | [Texture](Render/Vulkan/Texture.h) | Представления изображения, включая уровни mip и грани кубической карты, загрузка, layout и барьеры |
+| [SamplerCache](Render/Vulkan/Sampler.h) | Переиспользование сэмплеров в пределах одного устройства и освобождение при завершении работы |
 | [UploadBatch](Render/Vulkan/UploadBatch.h) | Хранение промежуточных буферов загрузки до завершения отправленного кадра |
 
 `allocationBytes()` возвращает размер памяти, которой владеет ресурс. `bindingBytes()` показывает требования конкретного буфера или изображения. При совместном использовании памяти блока несколько ресурсов могут иметь ненулевой размер привязки и нулевой размер собственной памяти. Для учёта VRAM используй данные Memory Tracker.
@@ -135,6 +136,31 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 Уничтожай ресурсы после завершения команд, которые их используют, и до уничтожения устройства. Например, в методе очистки сэмпла вызови `color.reset()` и `vertices.reset()`. Деструкторы освобождают принадлежащие объектам ресурсы без ожидания GPU. Пулы [буферов](Render/Vulkan/TransientBufferPool.h) и [изображений](Render/Vulkan/TransientImagePool.h) сначала уничтожают связанные ресурсы, затем общие блоки памяти. Представление и изображение, переданные в `attachSwapchainImage`, освобождает swapchain.
 
 Тест [VulkanResources](Tests/VulkanResourceChecks.cpp) проверяет повторную инициализацию после отказа, привязку к общей памяти, освобождение ресурсов и восстановление пула после ошибки в плане.
+
+## Текстуры и сэмплеры
+
+[SamplerCache](Render/Vulkan/Sampler.h) принадлежит `VulkanSampleApp` и работает с одним логическим устройством. Он сохраняется при изменении размера окна. Сэмплы, инспектор и таблицы дескрипторов получают заимствованные `VkSampler`. Освобождать их вручную нельзя. После завершения работы GPU приложение отключает ImGui, освобождает дескрипторы и затем очищает кеш.
+
+```cpp
+auto desc = SamplerDesc::linear(true, 4.f);
+desc.minLod = 0.f;
+desc.maxLod = 3.f;
+
+VkSampler sampler{};
+EX_ASSIGN(sampler, _samplerCache.get(desc));
+VkDescriptorImageInfo image{};
+EX_ASSIGN(image, texture.descriptor(sampler));
+```
+
+`get()` ограничивает анизотропию доступным диапазоном до поиска в кеше. Когда функция отключена на устройстве, все запросы дают 1×. При одинаковых остальных параметрах они используют один объект. Фильтр, способ выбора mip, адресация по трём осям, диапазон LOD и сравнение глубины входят в ключ. Некорректный диапазон LOD и нечисловые параметры отклоняются до вызова Vulkan.
+
+[TextureSamplers](Render/Vulkan/Sampler.cpp) готовит семь слотов для уроков и Bistro. Для записи обычных наборов используются готовые `VkSampler`, а [DescriptorHeaps](Render/Vulkan/DescriptorHeaps.h) получает те же параметры создания в том же порядке. Вызов отрисовки выбирает заранее подготовленный сэмплер без поиска в кеше. Для карт глубины D32 используется ближайшая выборка либо сравнение с белой границей. Для панорамы повторение включено только по U. Флаг `nearest` имеет приоритет над панорамой и настройками материала.
+
+[TextureTable](Render/Vulkan/TextureTable.h) запрашивает пары Repeat и Clamp для уровней анизотропии от 1× до 16× в пределах возможностей устройства. При переключении в glTF Viewer меняется индекс готовой пары. Наборы дескрипторов, используемые предыдущими кадрами, остаются неизменными.
+
+[Texture](Render/Vulkan/Texture.h) владеет созданными представлениями. Для swapchain она только заимствует изображение и представление. `view()` возвращает основное представление, `view(mip)` выбирает подготовленный уровень для storage image, `faceView(face)` выбирает грань кубической карты. Если представления нет, возвращается нулевой дескриптор. `descriptor()` проверяет наличие представления и использует текущий layout. Переходы по-прежнему выполняет код прохода или Render Graph.
+
+[SamplerChecks](Tests/SamplerChecks.cpp) проверяет переиспользование, границы LOD, выбор фильтра и работу с анизотропией и без неё. [VulkanResourceChecks](Tests/VulkanResourceChecks.cpp) проверяет представления mip-уровней, граней и отсоединение заимствованного изображения.
 
 ## Запись и отправка кадра
 
@@ -228,8 +254,8 @@ EX_TRY(color.emplace().init(_vk, extent, hdr));
 ## Проверки сборки и реестра
 
 ```powershell
-cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks RenderPassChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
+cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks VulkanSandbox DeviceContextChecks VulkanResourceChecks FrameSubmissionChecks PresentationChecks RenderPassChecks SamplerChecks PipelineLibraryChecks PipelineCatalogChecks DescriptorSetChecks DescriptorCacheChecks --parallel 3
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(Samplers|RenderPass|DescriptorSets|DescriptorCache|PipelineLibrary|PipelineCatalog|Presentation|LegacyWindow[1-5]|TutorialWindow37|TutorialWindow80|SampleBrowserResize|FrameSubmission|VulkanResources|DeviceContext|RuntimeInitFailure|TestRunnerMenu|SingleFrame5|SingleFrame66|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
 При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.

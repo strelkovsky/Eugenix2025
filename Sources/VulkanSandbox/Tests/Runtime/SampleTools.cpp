@@ -262,7 +262,7 @@ namespace Eugenix::Vulkan
                             tools.memory.draw(_vk.device, _vk.physicalDevice, _vk.memory,
                                               _vk.enabled.memoryBudget, list, tools.inspector);
                         if (tools.inspector.open)
-                            tools.inspector.draw(list, _vk.device, _vk.memory,
+                            tools.inspector.draw(list, _vk.device, _vk.memory, _samplerCache,
                                                  frame.commands, frame.slot);
                         if (!tools.inspector.viewBuffer.empty())
                             tools.buffers.select(nullptr, std::exchange(tools.inspector.viewBuffer, {}));

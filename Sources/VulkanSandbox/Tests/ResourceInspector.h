@@ -5,6 +5,7 @@
 #include <format>
 #include <unordered_set>
 #include "ImGuiLayer.h"
+#include "Render/Vulkan/Sampler.h"
 #include "ResourceSnapshot.h"
 #include "ResourceSelection.h"
 #include "BufferDecode.h"
@@ -88,14 +89,11 @@ namespace Eugenix::Vulkan
             invalidate();
         }
 
-        void detach(VkDevice device)
+        void detach()
         {
             if (_descriptor)
                 ImGui_ImplVulkan_RemoveTexture(_descriptor);
-            if (_sampler)
-                vkDestroySampler(device, _sampler, nullptr);
             _descriptor = {};
-            _sampler = {};
             _preview.reset();
             _uploads.clear();
             _snapshot.reset();
@@ -106,12 +104,12 @@ namespace Eugenix::Vulkan
 
         bool requested() const { return _request; }
 
-        void complete(VkDevice device, unsigned slot)
+        void complete(unsigned slot)
         {
             // The last UI submission also follows any outstanding snapshot on this graphics queue.
             if (!open && _lastUse == slot)
             {
-                detach(device);
+                detach();
                 return;
             }
             if (!_snapshot || _snapshot->pending != slot)
@@ -183,7 +181,7 @@ namespace Eugenix::Vulkan
         }
 
         void draw(const ResourceCatalog& list, VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                  VkCommandBuffer cmd, unsigned slot)
+                  SamplerCache& cache, VkCommandBuffer cmd, unsigned slot)
         {
             _request = false;
             _lastUse = slot;
@@ -272,7 +270,7 @@ namespace Eugenix::Vulkan
                         {
                             if (_dirty)
                             {
-                                if (auto result = upload(device, memory, cmd, slot); !result)
+                                if (auto result = upload(device, memory, cache, cmd, slot); !result)
                                     _error = result.error().message;
                                 else
                                     _dirty = false;
@@ -296,7 +294,6 @@ namespace Eugenix::Vulkan
         std::optional<Texture> _preview;
         std::deque<std::optional<Buffer>> _uploads;
         std::vector<uint32_t> _rgba;
-        VkSampler _sampler{};
         VkDescriptorSet _descriptor{};
         bool _focus{}, _orient = true, _live = true, _ready{}, _request{}, _discard{}, _dirty{}, _fit = true, _flip{};
         int _channel{}, _mode{};
@@ -429,20 +426,16 @@ namespace Eugenix::Vulkan
         }
 
         Status upload(VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                        VkCommandBuffer cmd, unsigned slot)
+                        SamplerCache& cache, VkCommandBuffer cmd, unsigned slot)
         {
             constexpr auto side = Snapshot::side;
             if (!_descriptor)
             {
-                if (!_sampler)
-                {
-                    VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-                    info.addressModeU = info.addressModeV = info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-                    EX_TRY(checkResult(vkCreateSampler(device, &info, nullptr, &_sampler), "Inspector sampler"));
-                }
+                VkSampler sampler{};
+                EX_ASSIGN(sampler, cache.get(SamplerDesc::preview(VK_FILTER_NEAREST)));
                 EX_TRY(_preview.emplace().init(device, memory, {side, side}, VK_FORMAT_R8G8B8A8_UNORM, 1,
                                               VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
-                _descriptor = ImGui_ImplVulkan_AddTexture(_sampler, _preview->view,
+                _descriptor = ImGui_ImplVulkan_AddTexture(sampler, _preview->view(),
                                                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 if (!_descriptor)
                     return fail(ErrorKind::Initialization, "Inspector descriptor allocation failed");

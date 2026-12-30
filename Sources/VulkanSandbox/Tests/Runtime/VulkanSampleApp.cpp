@@ -59,6 +59,7 @@ namespace Eugenix::Vulkan
         EX_TRY(_ui.initialize(_window.GetGLFWWindow()));
         if (_visualTest)
             ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NoMouse | ImGuiConfigFlags_NoKeyboard;
+        EX_TRY(_samplerCache.init(_vk));
         EX_TRY(initializeResources());
         return _presentation.attach(*this);
     }
@@ -76,7 +77,7 @@ namespace Eugenix::Vulkan
         tools.buffers.detach();
         tools.draws.reset(_passes.calls);
         _passes.detach(_vk.device);
-        tools.inspector.detach(_vk.device);
+        tools.inspector.detach();
         _ui.detach();
         releasePresentation();
         tools.submission.detach();
@@ -124,7 +125,7 @@ namespace Eugenix::Vulkan
         EX_TRY(submission.waitForSlot(_frameIndex));
 
         tools.buffers.complete(_frameIndex);
-        tools.inspector.complete(_vk.device, _frameIndex);
+        tools.inspector.complete(_frameIndex);
         EX_TRY(checkCapture(tools.capture.complete(_frameIndex)));
         EX_TRY(resolveFrame());
 
@@ -216,6 +217,7 @@ namespace Eugenix::Vulkan
         _ui.shutdown();
         _timestamps.shutdown(_vk.device);
         releaseResources();
+        _samplerCache.reset();
         tools.memory.shutdown(_vk.device);
         if (tools.pipelines.open)
             std::printf("GPU pipelines shutdown: live=%zu\n", _pipelineCache.catalog.live().size());

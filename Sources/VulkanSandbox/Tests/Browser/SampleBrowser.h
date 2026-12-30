@@ -66,10 +66,7 @@ namespace Eugenix::Vulkan::Browser
                                 1, VK_SAMPLE_COUNT_1_BIT, 1, BarrierMode::Core));
             EX_TRY(queueUpload(&*_atlas, image->pixels.get(), image->size()));
 
-            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-            info.magFilter = info.minFilter = VK_FILTER_LINEAR;
-            info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            EX_TRY(checkResult(vkCreateSampler(_vk.device, &info, nullptr, &_sampler), "Browser sampler"));
+            EX_ASSIGN(_sampler, _samplerCache.get(SamplerDesc::preview(VK_FILTER_LINEAR)));
             return {};
         }
 
@@ -77,12 +74,11 @@ namespace Eugenix::Vulkan::Browser
         {
             // ImGui owns the pool. Re-register after each swapchain recreation.
             if (_atlas)
-                _previews = ImGui_ImplVulkan_AddTexture(_sampler, _atlas->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                _previews = ImGui_ImplVulkan_AddTexture(_sampler, _atlas->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         }
 
         void destroySample() override
         {
-            vkDestroySampler(_vk.device, _sampler, nullptr);
             _atlas.reset();
         }
 

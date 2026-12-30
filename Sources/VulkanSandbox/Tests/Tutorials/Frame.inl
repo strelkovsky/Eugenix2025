@@ -64,13 +64,7 @@ void releaseResources() final
     textureTable.destroy(_vk.device);
     heaps.reset();
     drawBindings.reset();
-    vkDestroySampler(_vk.device, anisotropicSampler, nullptr);
-    vkDestroySampler(_vk.device, repeatSampler, nullptr);
-    vkDestroySampler(_vk.device, panoramaSampler, nullptr);
-    vkDestroySampler(_vk.device, sampler, nullptr);
-    vkDestroySampler(_vk.device, nearestSampler, nullptr);
-    vkDestroySampler(_vk.device, nearestRepeatSampler, nullptr);
-    vkDestroySampler(_vk.device, compareSampler, nullptr);
+    samplers = {};
     images.clear();
     targetBuffers.clear();
     drawUniforms.clear();

@@ -7,7 +7,6 @@
 #include <memory>
 #include <optional>
 #include "Render/Vulkan/ImageData.h"
-#include "Render/Vulkan/Resources.h"
 
 #include "LegacySampleApp.h"
 #include "Render/Vulkan/DescriptorSets.h"
@@ -40,10 +39,14 @@ namespace Eugenix::Vulkan
 			EX_ASSIGN(_indexBuffer, uploadGeometry(Render::quad_indices, VK_BUFFER_USAGE_INDEX_BUFFER_BIT));
 
 			EX_TRY(createTextureImage());
-			EX_TRY(createTextureSampler());
+			auto filter = SamplerDesc::linear(true, _samplerCache.maxAnisotropy());
+			filter.w = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+			filter.maxLod = 0.f;
+			VkSampler sampler{};
+			EX_ASSIGN(sampler, _samplerCache.get(filter));
 
 			EX_TRY(_uniforms.init(_vk, frameCount(), sizeof(UniformBufferObject), _pipelineCache.catalog.base,
-				{ _textureSampler, _texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }));
+				{ sampler, _texture->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL }));
 			return createPipelineLayout();
 		}
 
@@ -51,7 +54,6 @@ namespace Eugenix::Vulkan
 		{
 			_uniforms.reset();
 			_texture.reset();
-			vkDestroySampler(_vk.device, _textureSampler, _vk.allocator);
 		}
 
 	private:
@@ -105,20 +107,6 @@ namespace Eugenix::Vulkan
 			return queueUpload(&*_texture, image.pixels.get(), image.size());
 		}
 
-		Status createTextureSampler()
-		{
-			EX_ASSIGN(_textureSampler, CreateSampler(
-				_vk.device,
-				_vk.allocator,
-				Render::Filter::Linear,
-				Render::Filter::Linear,
-				Render::AddressMode::Repeat,
-				_vk.properties.limits.maxSamplerAnisotropy,
-				0.0f,
-				0.0f));
-			return {};
-		}
-
 		void resources(ResourceCatalog& list) override
 		{
 			LegacySampleApp::resources(list);
@@ -132,6 +120,5 @@ namespace Eugenix::Vulkan
 		UniformBindings _uniforms;
 
 		std::optional<Texture> _texture;
-		VkSampler _textureSampler{};
 	};
 } // namespace Eugenix::Vulkan

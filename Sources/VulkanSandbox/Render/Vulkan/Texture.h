@@ -28,6 +28,27 @@ namespace Eugenix::Vulkan
             return info;
         }
 
+        VkImageView view(uint32_t mip = VK_REMAINING_MIP_LEVELS) const
+        {
+            if (mip == VK_REMAINING_MIP_LEVELS)
+                return _view;
+            return mip < _mipViews.size() ? _mipViews[mip] : VK_NULL_HANDLE;
+        }
+
+        VkImageView faceView(uint32_t face) const
+        {
+            return face < _faces.size() ? _faces[face] : VK_NULL_HANDLE;
+        }
+
+        [[nodiscard]] Result<VkDescriptorImageInfo> descriptor(VkSampler sampler,
+                                                               uint32_t mip = VK_REMAINING_MIP_LEVELS) const
+        {
+            const auto selected = view(mip);
+            if (!selected)
+                return fail(ErrorKind::InvalidState, "Missing texture view or invalid descriptor mip level");
+            return VkDescriptorImageInfo{sampler, selected, layout};
+        }
+
         Texture() = default;
         Texture(const Texture&) = delete;
         Texture& operator=(const Texture&) = delete;
@@ -69,7 +90,7 @@ namespace Eugenix::Vulkan
                 return fail(ErrorKind::InvalidState, "Missing swapchain image view");
             EX_TRY(_storage.borrow(borrowedImage));
             this->mode = mode;
-            view = borrowedView;
+            _view = borrowedView;
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
             return {};
         }
@@ -79,7 +100,7 @@ namespace Eugenix::Vulkan
             if (_storage.device())
                 return;
             _storage.reset();
-            view = {};
+            _view = {};
             layout = VK_IMAGE_LAYOUT_UNDEFINED;
         }
 
@@ -251,16 +272,17 @@ namespace Eugenix::Vulkan
         }
 
         bool panorama{}, repeat{}, nearest{};
-        VkImageView view{};
         VkFormat format{};
         VkExtent2D extent{};
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
         uint32_t layers = 1, levels = 1;
-        std::vector<VkImageView> mipViews;
         VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
-        std::array<VkImageView, 6> faces{};
 
       private:
+        VkImageView _view{};
+        std::vector<VkImageView> _mipViews;
+        std::array<VkImageView, 6> _faces{};
+
         friend class TransientImagePool;
         // Shared by all images of one stable pool region, including across submissions.
         struct AliasState

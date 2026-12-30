@@ -149,13 +149,12 @@ namespace Eugenix::Vulkan::Tutorial
         bool localShadowBinding{};
         uint32_t maxDraws = 512;
         VkDeviceSize uniformBytesPerDraw = 256;
-        VkSampler sampler{}, repeatSampler{}, panoramaSampler{}, compareSampler{}, nearestSampler{},
-            nearestRepeatSampler{}, anisotropicSampler{};
+        TextureSamplers samplers;
         float materialAnisotropy = 1.f;
 
         VkSampler materialSampler() const
         {
-            return anisotropicSampler ? anisotropicSampler : repeatSampler;
+            return samplers[TextureSamplers::Material];
         }
 
         Buffer* uniforms{};

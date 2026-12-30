@@ -142,8 +142,15 @@ namespace Eugenix::Vulkan
 
         _images.resize(count);
         _imageViews.resize(count);
+        VkImageViewCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        info.format = _imageFormat;
+        info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
         for (uint32_t i = 0; i < count; ++i)
-            EX_ASSIGN(_imageViews[i], CreateImageView(_device, _allocator, _images[i], _imageFormat, Render::ImageAspect::Color));
+        {
+            info.image = _images[i];
+            EX_ASSIGN(_imageViews[i], CreateImageView(_device, _allocator, info));
+        }
         return {};
     }
 

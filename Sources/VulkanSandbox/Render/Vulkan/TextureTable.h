@@ -3,6 +3,7 @@
 #include "DescriptorSets.h"
 #include "Pipeline.h"
 #include "Texture.h"
+#include "Sampler.h"
 #include "Render/Vulkan/PipelineCatalog.h"
 #include <algorithm>
 #include <span>
@@ -26,26 +27,20 @@ namespace Eugenix::Vulkan
         std::vector<Filter> filters;
         uint32_t level{};
 
-        // Viewer only. Level zero borrows the renderer's trilinear samplers.
-        // Ordinary bindings use the same pairs even if bindless is unavailable.
-        Status prepareFilters(VkDevice device, VkSampler repeat, VkSampler clamp, float limit)
+        // Each level borrows its pair from the same cache as ordinary draw bindings.
+        Status prepareFilters(SamplerCache& cache)
         {
-            filters.push_back({repeat, clamp});
-            VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
-            info.minFilter = info.magFilter = VK_FILTER_LINEAR;
-            info.mipmapMode = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            info.maxLod = VK_LOD_CLAMP_NONE;
-            info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-            info.anisotropyEnable = VK_TRUE;
-            for (unsigned af = 2; af <= 16 && float(af) <= limit; af *= 2)
+            if (!filters.empty() || layout)
+                return fail(ErrorKind::InvalidState, "Material filters already initialized");
+
+            std::vector<Filter> pairs;
+            for (unsigned af = 1; af <= 16 && float(af) <= cache.maxAnisotropy(); af *= 2)
             {
-                auto& pair = filters.emplace_back();
-                info.maxAnisotropy = float(af);
-                info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-                EX_TRY(checkResult(vkCreateSampler(device, &info, nullptr, &pair.repeat), "Material repeat sampler"));
-                info.addressModeU = info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-                EX_TRY(checkResult(vkCreateSampler(device, &info, nullptr, &pair.clamp), "Material clamp sampler"));
+                auto& pair = pairs.emplace_back();
+                EX_ASSIGN(pair.repeat, cache.get(SamplerDesc::linear(true, float(af))));
+                EX_ASSIGN(pair.clamp, cache.get(SamplerDesc::linear(false, float(af))));
             }
+            filters = std::move(pairs);
             return {};
         }
 
@@ -81,8 +76,12 @@ namespace Eugenix::Vulkan
                       VkSampler sampler, std::span<Texture* const> textures, uint32_t capacity,
                       VkAccelerationStructureKHR scene = {}, VkSampler clampSampler = {})
         {
-            if (textures.empty() || textures.size() > capacity || layout)
+            if (textures.empty() || textures.size() > capacity || layout || (filters.empty() && !sampler))
                 return fail(ErrorKind::Initialization, "Invalid static texture table");
+
+            for (const auto* texture : textures)
+                if (!texture || !texture->view())
+                    return fail(ErrorKind::InvalidState, "Missing texture table image view");
 
             VkDescriptorSetLayoutBinding array{
                 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, capacity,
@@ -105,7 +104,7 @@ namespace Eugenix::Vulkan
                 for (const auto* texture : textures)
                 {
                     const auto filter = pair.clamp && !texture->repeat ? pair.clamp : pair.repeat;
-                    images.push_back({filter, texture->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+                    images.push_back({filter, texture->view(), VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
                 }
                 images.resize(capacity, images.front());
                 VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -141,11 +140,6 @@ namespace Eugenix::Vulkan
         {
             vkDestroyPipelineLayout(device, layout, nullptr);
             sets.reset();
-            for (size_t i = 1; i < filters.size(); ++i)
-            {
-                vkDestroySampler(device, filters[i].repeat, nullptr);
-                vkDestroySampler(device, filters[i].clamp, nullptr);
-            }
             layout = {};
             filters.clear();
             level = size = 0;

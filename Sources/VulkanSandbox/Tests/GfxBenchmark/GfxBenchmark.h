@@ -5545,7 +5545,7 @@ namespace Eugenix::Vulkan::Tutorial
                                                           .clusters = _clas ? &_clusterGeometry : nullptr,
                                                           .packClusters = _packClas};
                     return _rays->init(_vk.device, _vk.physicalDevice, _vk.memory, drawBindings.setLayout(),
-                                       repeatSampler, _groups, _materials, _rayLod.ranges,
+                                       samplers[TextureSamplers::Repeat], _groups, _materials, _rayLod.ranges,
                                        *vertices, *_city.indices, stride, _frameIndex, options, heaps.get());
                 };
                 auto initialized = createScene();

@@ -202,9 +202,7 @@ namespace Eugenix::Vulkan::Tutorial
 
         Status prepareSample() override
         {
-            const auto& props = _vk.properties;
-            const float limit = _vk.enabled.enableSamplerAnisotropy ? props.limits.maxSamplerAnisotropy : 1.f;
-            EX_TRY(textureTable.prepareFilters(_vk.device, repeatSampler, sampler, limit));
+            EX_TRY(textureTable.prepareFilters(_samplerCache));
             textureTable.level = std::min(uint32_t(std::bit_width(_requestedAF) - 1), uint32_t(textureTable.filters.size() - 1));
             materialAnisotropy = float(1u << textureTable.level);
 

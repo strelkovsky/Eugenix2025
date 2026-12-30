@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Render/Vulkan/FrameContext.h"
+#include "Render/Vulkan/Sampler.h"
 #include "Render/Vulkan/CommandState.h"
 #include "App/SandboxApp.h"
 #include "Render/Vulkan/GpuTimestamps.h"
@@ -176,6 +177,7 @@ namespace Eugenix::Vulkan
         Status attachUi(VkRenderPass pass);
 
         ShaderReload _reload;
+        SamplerCache _samplerCache;
         PipelineLibrary _pipelines{_vk, _pipelineCache, _debug, _reload};
         virtual void shadersReloaded(const std::set<std::string>&, const PipelineStats&) {}
         bool reloadEnabled() const;

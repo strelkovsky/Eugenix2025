@@ -1,4 +1,5 @@
 #include "Texture.h"
+#include "Resources.h"
 #include <bit>
 
 namespace Eugenix::Vulkan
@@ -14,16 +15,16 @@ namespace Eugenix::Vulkan
         if (!device)
             return; // The swapchain owns both the image and its view.
 
-        for (auto v : mipViews)
+        for (auto v : _mipViews)
             vkDestroyImageView(device, v, nullptr);
-        for (auto face : faces)
+        for (auto face : _faces)
             if (face)
                 vkDestroyImageView(device, face, nullptr);
-        if (view)
-            vkDestroyImageView(device, view, nullptr);
-        mipViews.clear();
-        faces = {};
-        view = {};
+        if (_view)
+            vkDestroyImageView(device, _view, nullptr);
+        _mipViews.clear();
+        _faces = {};
+        _view = {};
     }
 
     Status Texture::initialize(VkDevice device, const VkPhysicalDeviceMemoryProperties& properties,
@@ -135,31 +136,25 @@ namespace Eugenix::Vulkan
     Status Texture::createViews(bool storageMips)
     {
         auto info = viewDescription();
-        auto create = [&]() -> Result<VkImageView>
-        {
-            VkImageView result{};
-            EX_TRY(checkResult(vkCreateImageView(_storage.device(), &info, nullptr, &result), "vkCreateImageView"));
-            return result;
-        };
-
-        EX_ASSIGN(view, create());
+        auto create = [&]() { return CreateImageView(_storage.device(), nullptr, info); };
+        EX_ASSIGN(_view, create());
         if (storageMips)
         {
-            mipViews.resize(levels);
+            _mipViews.resize(levels);
             info.subresourceRange.levelCount = 1;
             for (uint32_t level = 0; level < levels; ++level)
             {
                 info.subresourceRange.baseMipLevel = level;
-                EX_ASSIGN(mipViews[level], create());
+                EX_ASSIGN(_mipViews[level], create());
             }
         }
         if (layers == 6)
         {
             info.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            for (uint32_t i = 0; i < faces.size(); ++i)
+            for (uint32_t i = 0; i < _faces.size(); ++i)
             {
                 info.subresourceRange = {aspect, 0, 1, i, 1};
-                EX_ASSIGN(faces[i], create());
+                EX_ASSIGN(_faces[i], create());
             }
         }
         return {};
