@@ -30,14 +30,31 @@ cmake --build Build/Vulkan --config Release --target VulkanSandbox --parallel 4
 
 Для обычных стадий CMake читает зависимости из файлов `.d`, которые пишет `glslc`. Генератор [CompileShaders.cmake](Tests/Original/CompileShaders.cmake) сравнивает развёрнутые варианты с предыдущей сборкой. Для [горячей перезагрузки](Tests/ShaderReload.h) редактируй файлы в `Sources/VulkanSandbox/Shaders`. Старые копии GLSL в `Bin` могут оставаться для других веток. Результаты сборки и локальные ресурсы в Git не добавляются.
 
-## Проверки перед разделением кода
+## Регистрация и запуск сэмплов
+
+[main.cpp](Tests/main.cpp) обрабатывает запросы списка, сравнение PNG и запуск. [TestRunner](Tests/Runner/TestRunner.cpp) управляет меню, браузером и временем жизни приложения. Параметры одного запуска хранятся в экземпляре раннера. [CommandLine.cpp](Tests/Runner/CommandLine.cpp) разбирает общие аргументы, [ViewerArguments.cpp](Tests/Runner/ViewerArguments.cpp) отвечает за параметры сцены и проверяет их совместимость.
+
+[Registry.cpp](Tests/Runner/Registry.cpp) собирает каталог в порядке меню. Каждая группа возвращает представление массива со статическим временем жизни. После сборки каталога его элементы сохраняют адреса на протяжении всей работы программы. Это важно для выбора в браузере и повторного запуска из консоли.
+
+Чтобы добавить сэмпл в существующую группу, подключи его заголовок в соответствующем [файле группы](Tests/Runner/Groups) и добавь запись в массив. Например, в [LearnOpenGL.cpp](Tests/Runner/Groups/LearnOpenGL.cpp) для compute-шейдера задан размер рабочей группы.
+
+```cpp
+sample<LearnOpenGLComputeImageApp>("76", "LearnOpenGL - compute image",
+    Browser::LearnOpenGL, Topic::Compute, "Compute image", {8, 8}),
+```
+
+[RegisterSample.h](Tests/Runner/RegisterSample.h) выбирает способ создания по базовому классу. Для дополнительных настроек передай собственную фабрику вторым параметром шаблона, как в [GltfViewer.cpp](Tests/Runner/Groups/GltfViewer.cpp). GPU Inspector вызывает те же фабрики с настройками по умолчанию.
+
+Для новой группы добавь файл в `Tests/Runner/Groups`, объяви функцию в [Registry.h](Tests/Runner/Registry.h) и укажи её место в `samples()`. CMake и локальный проект VS2022 включают исходники по маске. После добавления файла в открытый проект Visual Studio может потребоваться перезагрузка проекта. При переносе урока из OpenGL сохрани номер и порядок в меню.
+
+## Проверки сборки и реестра
 
 ```powershell
 cmake --build Build/Vulkan --config Release --target SandboxHeaderChecks --parallel 3
-ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(TestRunnerMenu|Originalgl1|Original11|SampleShaderReload|PipelineInspector)$'
+ctest --test-dir Build/Vulkan -C Release --output-on-failure -R '^(TestRunnerMenu|SampleBrowser|GpuInspector|Originalgl1|Original11|GameShadows|SampleShaderReload|PipelineInspector)$'
 ```
 
-При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она выявляет зависимости от порядка включений в `Tests/main.cpp`. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.
+При включённом `BUILD_TESTING` цель `SandboxHeaderChecks` компилирует каждый выбранный заголовок первым в отдельном файле. Она помогает обнаружить скрытые зависимости от порядка подключения заголовков. Цель запускается явно. Для проверки линковки собирай приложение отдельно. Графические тесты запускают окна.
 
 Для сравнения производительности запусти три раза одну и ту же Release-сборку с одинаковыми настройками, каждый раз меняя имя CSV.
 

@@ -16,6 +16,8 @@
     </CustomBuild>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="$(MSBuildThisFileDirectory)Tests\Runner\**\*.cpp" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Tests\Runner\**\*.h;$(MSBuildThisFileDirectory)Tests\GltfViewerOptions.h" />
     <!-- Remove old project items only. Bin stays untouched when changing branches. -->
     <CustomBuild Remove="..\..\Bin\x64\Shaders\Vulkan\**\*" />
     <None Remove="..\..\Bin\x64\Shaders\Vulkan\**\*" />

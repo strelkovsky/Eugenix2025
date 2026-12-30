@@ -48,7 +48,9 @@ add_subdirectory("${deps}/freetype" freetype)
 set(imgui "${deps}/imgui")
 file(GLOB_RECURSE headers CONFIGURE_DEPENDS App/*.h Render/*.h Tests/*.h Tests/*.inl)
 source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${headers})
-add_executable(VulkanSandbox Tests/main.cpp Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
+file(GLOB runnerSources CONFIGURE_DEPENDS Tests/Runner/*.cpp Tests/Runner/Groups/*.cpp)
+source_group(TREE "${CMAKE_CURRENT_SOURCE_DIR}" FILES ${runnerSources})
+add_executable(VulkanSandbox Tests/main.cpp ${runnerSources} Render/Vulkan/Debug.cpp Render/Capture/Writer.cpp ${headers}
     ${deps}/vendors.cpp ${deps}/json11/json11.cpp ${imgui}/imgui.cpp ${imgui}/imgui_widgets.cpp
     ${imgui}/imgui_tables.cpp ${imgui}/imgui_draw.cpp
     ${imgui}/backends/imgui_impl_glfw.cpp ${imgui}/backends/imgui_impl_vulkan.cpp)

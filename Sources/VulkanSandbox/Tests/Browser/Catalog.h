@@ -15,6 +15,7 @@
 namespace Eugenix::Vulkan
 {
     class VulkanSampleApp;
+    struct SampleOptions;
 
     namespace Browser
     {
@@ -36,7 +37,7 @@ namespace Eugenix::Vulkan
         {
             std::string_view key;
             const char* title;
-            std::shared_ptr<VulkanSampleApp> (*make)(const char*, int);
+            std::shared_ptr<VulkanSampleApp> (*make)(const char*, int, const SampleOptions&);
             bool tutorial;
             Collection collection;
             Topic topic;

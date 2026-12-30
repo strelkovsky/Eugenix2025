@@ -4,6 +4,7 @@
 #include <imgui.h>
 #include "Compatibility.h"
 #include "../VulkanSampleApp.h"
+#include "../Runner/SampleOptions.h"
 
 namespace Eugenix::Vulkan::Browser
 {
@@ -289,7 +290,7 @@ namespace Eugenix::Vulkan::Browser
             for (const auto& test : catalog.tests)
             {
                 // Constructors set up VulkanConfig only. They never call Run() or create another device.
-                const auto& report = _reports.emplace_back(assess(test, test.make(test.title, 0)->requestedVulkan(), _gpu));
+                const auto& report = _reports.emplace_back(assess(test, test.make(test.title, 0, {})->requestedVulkan(), _gpu));
                 ++_counts[int(report.status)];
             }
             std::printf("GPU inspector | %zu extensions | %zu samples | ready %d | fallback %d | missing %d | unknown %d\n",
