@@ -67,7 +67,7 @@ void barrier(VkPipelineStageFlags2 srcStage, VkAccessFlags2 src, VkPipelineStage
 Status dispatch(const std::string& name, const Inputs& inputs, const Push& values, uint32_t x,
                   uint32_t y = 1, uint32_t z = 1, const TextureTable* table = nullptr)
 {
-    if (_rendering)
+    if (rendering.active())
         return fail(ErrorKind::InvalidState, "Compute dispatch inside dynamic rendering");
 
     VkPipeline pipeline{};

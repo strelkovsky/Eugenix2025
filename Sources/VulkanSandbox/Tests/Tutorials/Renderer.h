@@ -94,8 +94,7 @@ namespace Eugenix::Vulkan::Tutorial
         }
 
         Buffer* uniforms{};
-        bool _rendering{};
-        RenderTargetFormats pass;
+        RenderingEncoder rendering;
         VkClearColorValue background{{.025f, .04f, .075f, 1}};
 
         VkBufferUsageFlags addressUsage() const
@@ -202,19 +201,17 @@ namespace Eugenix::Vulkan::Tutorial
         Status beginRendering(const RenderTargets& targets, AttachmentTransitions transitions,
                               std::span<Texture* const> inputs, std::string_view label = {})
         {
-            if (_rendering)
+            if (rendering.active())
                 return fail(ErrorKind::InvalidState, "Nested dynamic rendering");
 
             if (_passes.recording())
                 _passes.begin(cmd, _stats.drawCalls, label);
-            auto formats = Vulkan::beginRendering(cmd, targets, transitions, inputs);
-            if (!formats)
+            auto status = rendering.begin(cmd, targets, transitions, inputs);
+            if (!status)
             {
                 _passes.end(cmd, _stats.drawCalls);
-                return std::unexpected(std::move(formats.error()));
+                return status;
             }
-            _rendering = true;
-            pass = *formats;
             const auto& [colors, depth, resolve, clear, load, preserveDepth, face, singleFace] = targets;
             if (_passes.recording())
             {
@@ -240,16 +237,14 @@ namespace Eugenix::Vulkan::Tutorial
 
         void end()
         {
-            if (!std::exchange(_rendering, false))
-                return;
-            Vulkan::endRendering(cmd);
-            _passes.end(cmd, _stats.drawCalls);
+            if (rendering.end())
+                _passes.end(cmd, _stats.drawCalls);
         }
 
         // A legacy EX_TRY may bypass its manual end(). Never sample an open attachment.
         Status finishSample(Status result)
         {
-            if (!_rendering)
+            if (!rendering.active())
                 return result;
             end();
             if (!result)
@@ -276,6 +271,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _passes.shader(p.patch);
                 _passes.shader(p.task);
             }
+            const auto& pass = rendering.formats();
             p.formats = pass.formats;
             p.depth = pass.depth;
             p.samples = pass.samples;

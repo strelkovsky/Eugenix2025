@@ -18,7 +18,7 @@ namespace Eugenix::Vulkan::Tutorial
             EX_TRY(SampleApp::present());
             // The second quad occupies [-.3,.3] by [.7,1] in the original NDC.
             VkViewport inset{.35f * extent.width, 0, .3f * extent.width, .15f * extent.height, 0, 1};
-            vkCmdSetViewport(cmd, 0, 1, &inset);
+            EX_TRY(rendering.setViewport(inset));
             EX_TRY(SampleApp::present());
             return {};
         }

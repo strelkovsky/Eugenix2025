@@ -165,9 +165,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
     if (shelter)
     {
         const VkRect2D rect{{0, int32_t(rows)}, {shelterTile, shelterTile}};
-        const VkViewport viewport{0, float(rows), float(shelterTile), float(shelterTile), 0, 1};
-        vkCmdSetViewport(app.cmd, 0, 1, &viewport);
-        vkCmdSetScissor(app.cmd, 0, 1, &rect);
+        EX_TRY(app.rendering.setRegion(rect));
         Params p{};
         p.positionStep = scene.windTimes();
         p.lightVP = rainProjection();
@@ -196,9 +194,7 @@ Status updateLocalShadows(RasterLesson& app, InstancedScene& scene, const Captur
             p.positionStep = scene.windTimes();
             p.lightVP = projection * lookAtRH(origin, origin + direction, up);
             const VkRect2D rect{{int32_t(face * localTile), int32_t(i * localTile)}, {localTile, localTile}};
-            const VkViewport viewport{float(rect.offset.x), float(rect.offset.y), float(localTile), float(localTile), 0, 1};
-            vkCmdSetViewport(app.cmd, 0, 1, &viewport);
-            vkCmdSetScissor(app.cmd, 0, 1, &rect);
+            EX_TRY(app.rendering.setRegion(rect));
             shadow.params = p;
             EX_TRY(drawCaptureList(app, scene, list, p, true, nullptr, inputs,
                                    probe ? nullptr : &scene.stats.localDraws));

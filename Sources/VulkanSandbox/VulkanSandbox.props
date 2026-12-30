@@ -30,6 +30,8 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\Material.h;$(MSBuildThisFileDirectory)Render\Vulkan\MaterialVariants.h" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\DescriptorSets.cpp" />
     <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPassScope.h" />
+    <ClInclude Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.h" />
+    <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderingEncoder.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\RenderPass.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\Sampler.cpp" />
     <ClCompile Include="$(MSBuildThisFileDirectory)Render\Vulkan\ShaderModule.cpp;$(MSBuildThisFileDirectory)Render\Vulkan\ShaderReflection.cpp" />

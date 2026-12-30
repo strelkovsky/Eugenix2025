@@ -64,7 +64,7 @@ namespace Eugenix::Vulkan::Tutorial
             const bool weighted = _settings.mode != 0;
             end();
             EX_TRY(begin({_accumulation, _revealage}, _depth, false, nullptr, 0, true));
-            clearAttachment(1, {{1, 1, 1, 1}}, {targetWidth, targetHeight});
+            EX_TRY(rendering.clearColor(1, {{1, 1, 1, 1}}, rendering.area()));
             if (!weighted)
             {
                 end();

@@ -177,17 +177,6 @@ namespace Eugenix::Vulkan::Tutorial
         {
             background = {{r, g, b, a}};
         }
-        void clearAttachment(uint32_t index, VkClearColorValue value, VkExtent2D size,
-                             VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT)
-        {
-            VkClearAttachment attachment{};
-            attachment.aspectMask = aspect;
-            attachment.colorAttachment = index;
-            attachment.clearValue.color = value;
-            VkClearRect area{{{0, 0}, size}, 0, 1};
-            ResourceEvents::clear(cmd, aspect == VK_IMAGE_ASPECT_COLOR_BIT ? index : ResourceEvents::depthSlot);
-            vkCmdClearAttachments(cmd, 1, &attachment, 1, &area);
-        }
         Status start(bool withDepth = true)
         {
             return begin({color}, withDepth ? depth : nullptr);

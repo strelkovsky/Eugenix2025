@@ -945,17 +945,8 @@ namespace Eugenix::Vulkan::Tutorial
                             light.lightVP = tile.projection;
                             const auto rect = tile.rect;
                             if (partial && !restore)
-                            {
-                                VkClearAttachment depth{};
-                                depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-                                depth.clearValue.depthStencil.depth = 1.f;
-                                const VkClearRect clear{rect, 0, 1};
-                                vkCmdClearAttachments(app.cmd, 1, &depth, 1, &clear);
-                            }
-                            const VkViewport viewport{float(rect.offset.x), float(rect.offset.y),
-                                                      float(rect.extent.width), float(rect.extent.height), 0.f, 1.f};
-                            vkCmdSetViewport(app.cmd, 0, 1, &viewport);
-                            vkCmdSetScissor(app.cmd, 0, 1, &rect);
+                                EX_TRY(app.rendering.clearDepth(rect));
+                            EX_TRY(app.rendering.setRegion(rect));
                         }
                         EX_TRY(record(light, pass, i, Materials::GltfVariant::shadow(), Inputs{.mesh = &mesh}));
                     }

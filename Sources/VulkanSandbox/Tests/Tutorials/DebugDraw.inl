@@ -8,6 +8,7 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
     if (!lines.LineCount())
         return {};
 
+    const auto previous = rendering.viewport();
     using Point = DebugDraw::Vertex;
     constexpr size_t pageVertices = 16384;
     Program program{"DebugDraw.vert", "DebugDraw.frag"};
@@ -47,9 +48,10 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
             {
                 if (fourViews)
                 {
-                    const float w = extent.width * .5f, h = extent.height * .5f;
-                    const VkViewport tile{(i % 2) * w, (i / 2) * h, w, h, 0, 1};
-                    vkCmdSetViewport(cmd, 0, 1, &tile);
+                    const float w = previous.width * .5f, h = previous.height * .5f;
+                    const VkViewport tile{previous.x + (i % 2) * w, previous.y + (i / 2) * h, w, h,
+                                          previous.minDepth, previous.maxDepth};
+                    EX_TRY(rendering.setViewport(tile));
                 }
                 _encoder.draw(uint32_t(count));
             }
@@ -58,10 +60,7 @@ Status drawDebug(DebugDraw& lines, const mat4& viewProjection, bool fourViews = 
         }
     }
     if (fourViews)
-    {
-        const VkViewport full{0, 0, float(extent.width), float(extent.height), 0, 1};
-        vkCmdSetViewport(cmd, 0, 1, &full);
-    }
+        EX_TRY(rendering.setViewport(previous));
     lines.Clear();
     return {};
 }

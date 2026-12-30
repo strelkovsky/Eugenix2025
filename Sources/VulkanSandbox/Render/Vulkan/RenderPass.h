@@ -1,42 +1,11 @@
 #pragma once
 
-#include "ResourceEvents.h"
-#include "Result.h"
-#include "Texture.h"
-
-#include <array>
-#include <span>
+#include "RenderingEncoder.h"
 #include <vector>
 
 namespace Eugenix::Vulkan
 {
     struct Swapchain;
-
-    // Borrowed for the duration of beginRendering(). Resolve applies to color slot zero.
-    struct RenderTargets
-    {
-        std::span<Texture* const> colors{};
-        Texture* depth{};
-        Texture* resolve{};
-        VkClearColorValue clear{};
-        bool load{};
-        bool preserveDepth{};
-        uint32_t face{};
-        bool singleFace{};
-    };
-
-    struct RenderTargetFormats
-    {
-        std::array<VkFormat, ResourceEvents::maxColors> formats{};
-        VkFormat depth{};
-        VkSampleCountFlagBits samples{VK_SAMPLE_COUNT_1_BIT};
-    };
-
-    enum class AttachmentTransitions { Immediate, Batched, Prepared };
-
-    [[nodiscard]] Result<RenderTargetFormats> beginRendering(VkCommandBuffer commands, const RenderTargets& targets,
-        AttachmentTransitions transitions = AttachmentTransitions::Immediate, std::span<Texture* const> inputs = {});
-    void endRendering(VkCommandBuffer commands);
 
     [[nodiscard]] Result<VkRenderPass> DefaultRenderPass(VkDevice device, const VkAllocationCallbacks* allocator,
                                                        VkFormat imageFormat);
@@ -66,6 +35,6 @@ namespace Eugenix::Vulkan
         std::vector<VkFramebuffer> _framebuffers;
         const Swapchain* _swapchain{};
         Texture _screen;
-        VkCommandBuffer _commands{};
+        RenderingEncoder _rendering;
     };
 } // namespace Eugenix::Vulkan

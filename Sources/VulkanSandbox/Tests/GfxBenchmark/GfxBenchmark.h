@@ -5100,14 +5100,6 @@ namespace Eugenix::Vulkan::Tutorial
             return {};
         }
 
-        void shadowViewport(VkRect2D rect)
-        {
-            const VkViewport viewport{float(rect.offset.x), float(rect.offset.y), float(rect.extent.width),
-                                      float(rect.extent.height), 0.f, 1.f};
-            vkCmdSetViewport(cmd, 0, 1, &viewport);
-            vkCmdSetScissor(cmd, 0, 1, &rect);
-        }
-
         Result<Texture*> shadowAtlas(uint32_t width)
         {
             if (width == shadowSize)
@@ -5125,15 +5117,8 @@ namespace Eugenix::Vulkan::Tutorial
             constexpr auto size = Bistro::CascadedShadows::tileSize;
             const VkRect2D rect{{int(shadowSize), int(index * size)}, {size, size}};
             if (casters != Casters::Dynamic)
-            {
-                const VkClearRect clear{rect, 0, 1};
-                VkClearAttachment depth{};
-                depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-                depth.clearValue.depthStencil.depth = 1.f;
-                ResourceEvents::clear(cmd, ResourceEvents::depthSlot);
-                vkCmdClearAttachments(cmd, 1, &depth, 1, &clear);
-            }
-            shadowViewport(rect);
+                EX_TRY(rendering.clearDepth(rect));
+            EX_TRY(rendering.setRegion(rect));
             const auto projection = Bistro::CascadedShadows::projection(p.lightVP, p.cascades[index]);
             return _renderer.drawShadows(*this, sceneData(), _city, p, projection, casters);
         }
@@ -5151,14 +5136,14 @@ namespace Eugenix::Vulkan::Tutorial
                 const auto faces = LocalShadows::projections(p.lamps[i]);
                 for (size_t face = 0; face < faces.size(); ++face)
                 {
-                    shadowViewport({{int(face * size), int(i * size)}, {size, size}});
+                    EX_TRY(rendering.setRegion({{int(face * size), int(i * size)}, {size, size}}));
                     EX_TRY(_renderer.drawShadows(*this, sceneData(), _city, p, faces[face]));
                 }
             }
             if (_hasShelter)
             {
                 constexpr auto side = Bistro::Weather::tile;
-                shadowViewport({{0, int(lampHeight)}, {side, side}});
+                EX_TRY(rendering.setRegion({{0, int(lampHeight)}, {side, side}}));
                 EX_TRY(_renderer.drawShadows(*this, sceneData(), _city, p, p.rainVP));
             }
             scope.finish();
@@ -5259,7 +5244,7 @@ namespace Eugenix::Vulkan::Tutorial
                 _csm.invalidate();
                 auto scope = scopedPass();
                 EX_TRY(scope.begin({}, _shadow));
-                shadowViewport({{0, 0}, {shadowSize, shadowSize}});
+                EX_TRY(rendering.setRegion({{0, 0}, {shadowSize, shadowSize}}));
                 for (const auto& part : _groups)
                 {
                     Inputs resources{.mesh = &_city};

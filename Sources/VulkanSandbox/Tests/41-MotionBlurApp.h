@@ -78,7 +78,7 @@ namespace Eugenix::Vulkan::Tutorial
             }
             EX_TRY(begin({_sceneColor, _velocity}, depth));
 
-            clearAttachment(0, {{0.025f, 0.035f, 0.055f, 1.f}}, extent);
+            EX_TRY(rendering.clearColor(0, {{0.025f, 0.035f, 0.055f, 1.f}}, rendering.area()));
             use(_scene);
             select(_vao);
 

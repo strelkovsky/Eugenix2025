@@ -52,6 +52,7 @@ namespace Eugenix::Vulkan
                     log->barriers = {};
                     log->omitted = log->before = log->pass = log->completed = 0;
                     log->command = cmd;
+                    log->resetAttachments();
                 }
             }
             ~Scope() { current = previous; }
@@ -66,7 +67,7 @@ namespace Eugenix::Vulkan
         {
             if (!current || current->command != cmd || slot > depthSlot)
                 return;
-            current->attachments[slot] = image;
+            current->attachments[slot] = {image, layer, layers};
             if (resolve)
                 current->resolve = resolve;
             add(cmd, {.op = load ? Op::Load : Op::Clear, .image = image, .layer = layer, .layers = layers, .depth = slot == depthSlot});
@@ -74,14 +75,21 @@ namespace Eugenix::Vulkan
 
         static void clear(VkCommandBuffer cmd, unsigned slot)
         {
-            if (current && slot <= depthSlot && current->attachments[slot])
-                add(cmd, {.op = Op::Clear, .image = current->attachments[slot], .depth = slot == depthSlot});
+            if (!current || slot > depthSlot)
+                return;
+            const auto& target = current->attachments[slot];
+            if (target.image)
+                add(cmd, {.op = Op::Clear, .image = target.image, .layer = target.layer, .layers = target.layers,
+                          .depth = slot == depthSlot});
         }
 
         static void endRendering(VkCommandBuffer cmd)
         {
-            if (current && current->resolve)
+            if (!current || current->command != cmd)
+                return;
+            if (current->resolve)
                 add(cmd, {.op = Op::Resolve, .image = current->resolve});
+            current->resetAttachments();
         }
 
         static void inPass(size_t number)
@@ -91,9 +99,7 @@ namespace Eugenix::Vulkan
                 if (!number && current->pass)
                     current->completed = current->pass;
                 current->pass = number;
-                current->resolve = {};
-                for (auto& image : current->attachments)
-                    image = {};
+                current->resetAttachments();
             }
         }
 
@@ -176,7 +182,21 @@ namespace Eugenix::Vulkan
 
       private:
         inline static thread_local ResourceEvents* current{};
-        VkImage attachments[depthSlot + 1]{}, resolve{};
+        struct Attachment
+        {
+            VkImage image{};
+            unsigned layer{}, layers{};
+        };
+
+        void resetAttachments()
+        {
+            resolve = {};
+            for (auto& target : attachments)
+                target = {};
+        }
+
+        Attachment attachments[depthSlot + 1]{};
+        VkImage resolve{};
         VkCommandBuffer command{};
         size_t before{}, pass{}, completed{};
     };

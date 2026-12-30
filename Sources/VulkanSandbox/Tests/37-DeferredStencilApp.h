@@ -144,7 +144,7 @@ namespace Eugenix::Vulkan::Tutorial
                 {
                     const auto transform = viewProjection * light.volume;
 
-                    clearAttachment(0, {}, extent, VK_IMAGE_ASPECT_STENCIL_BIT);
+                    EX_TRY(rendering.clearStencil(rendering.area()));
 
                     use(_stencilProgram);
                     _stencilProgram.params.transform = transform;
