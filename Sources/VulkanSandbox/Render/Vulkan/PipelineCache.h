@@ -10,6 +10,7 @@
 #include <process.h>
 #include <vector>
 #include "Result.h"
+#include "GpuLifetime.h"
 #include "PipelineCatalog.h"
 #include "Environment.h"
 #include "Render/CacheDigest.h"
@@ -136,12 +137,19 @@ namespace Eugenix::Vulkan
 
         Pipelines::Catalog catalog;
 
-        void release(VkPipeline pipeline)
+        void release(VkPipeline pipeline, GpuLifetime* lifetime = nullptr)
         {
             if (!pipeline)
                 return;
             catalog.retired(pipeline);
-            vkDestroyPipeline(_device, pipeline, _allocator);
+            auto destroy = [device = _device, allocator = _allocator, pipeline]() noexcept
+            {
+                vkDestroyPipeline(device, pipeline, allocator);
+            };
+            if (lifetime)
+                lifetime->defer(destroy);
+            else
+                destroy();
         }
 
         Result<VkPipeline> create(VkGraphicsPipelineCreateInfo info, std::span<const std::string> names,

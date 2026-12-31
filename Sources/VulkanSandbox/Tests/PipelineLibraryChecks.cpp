@@ -87,27 +87,27 @@ namespace
         const auto oldA = **a, oldB = **b;
         CHECK(cache.stats().graphics.count == 2);
 
-        auto skipped = library.reload(source.directory(), {"unrelated.vert"}, submission);
+        auto skipped = library.reload(source.directory(), {"unrelated.vert"}, submission.lifetime());
         CHECK(skipped && *skipped == 0 && source.fragments == 2);
         // The first candidate has been created when the second module fails to load.
         source.reject = 4;
-        auto failed = library.reload(source.directory(), {program.fragment}, submission);
+        auto failed = library.reload(source.directory(), {program.fragment}, submission.lifetime());
         CHECK(!failed && failed.error().kind == ErrorKind::Asset);
         CHECK(cache.stats().graphics.count == 3 && cache.catalog.live().size() == 2);
         CHECK(**a == oldA && **b == oldB);
         CHECK(cache.catalog.live().contains(oldA) && cache.catalog.live().contains(oldB));
 
-        auto applied = library.reload(source.directory(), {program.vertex}, submission);
+        auto applied = library.reload(source.directory(), {program.vertex}, submission.lifetime());
         CHECK(applied && *applied == 2 && **a != oldA && **b != oldB);
         CHECK(cache.catalog.live().size() == 2 && !cache.catalog.live().contains(oldA));
         CHECK(!cache.catalog.live().contains(oldB) && cache.stats().graphics.count == 5);
         const auto liveA = **a, liveB = **b;
         source.replacement = "UBO/main_ubo_textured.frag.spv";
-        auto mismatch = library.reload(source.directory(), {program.fragment}, submission);
+        auto mismatch = library.reload(source.directory(), {program.fragment}, submission.lifetime());
         CHECK(!mismatch && mismatch.error().kind == ErrorKind::InvalidState);
         CHECK(mismatch.error().message.contains("set 0 binding 1"));
         source.replacement = "TriangleApp/main.vert.spv";
-        auto wrongStage = library.reload(source.directory(), {program.fragment}, submission);
+        auto wrongStage = library.reload(source.directory(), {program.fragment}, submission.lifetime());
         CHECK(!wrongStage && wrongStage.error().kind == ErrorKind::Asset);
         CHECK(**a == liveA && **b == liveB && library.shaderCount() == 2);
         CHECK(cache.stats().graphics.count == 5 && cache.catalog.live().size() == 2);

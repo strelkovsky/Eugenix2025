@@ -29,6 +29,66 @@ namespace
         return snapshot.totals.live.count;
     }
 
+    bool checkLifetime(const VulkanDeviceInfo& vk, const Swapchain& swapchain, FrameSubmission& submission)
+    {
+        auto& lifetime = submission.lifetime();
+        const auto& stats = lifetime.stats();
+        auto order = std::make_shared<unsigned>(0);
+        lifetime.defer([order]() noexcept { *order = 1; });
+        CHECK(*order == 1 && !lifetime.pending() && stats.submitted == stats.completed);
+
+        const auto start = stats.submitted;
+        const auto before = live(vk.device);
+        for (unsigned slot : {0u, 1u})
+        {
+            CHECK(submission.waitForSlot(slot));
+            auto acquired = submission.acquire();
+            CHECK(acquired && *acquired != PresentationStatus::OutOfDate);
+            auto frame = submission.begin();
+            CHECK(frame && frame->serial == start + slot + 1);
+            auto buffer = std::make_unique<Buffer>();
+            CHECK(buffer->init(vk, 256, VK_BUFFER_USAGE_TRANSFER_DST_BIT, nullptr, BufferMemory::DeviceLocal));
+            CHECK(TransferEncoder(frame->commands).fill(*buffer, 0, 256, 42));
+            lifetime.retire(std::move(buffer));
+            lifetime.defer([order, slot]() noexcept { *order = 10 * *order + slot + 2; });
+            if (!slot)
+            {
+                CHECK(submission.waitForFrames());
+                CHECK(stats.completed == start && lifetime.pending() == 2 && live(vk.device) == before + 1);
+            }
+            Texture screen;
+            CHECK(screen.attachSwapchainImage(swapchain.Images()[frame->imageIndex],
+                                              swapchain.ImageViews()[frame->imageIndex],
+                                              vk.enabled.synchronization2 ? BarrierMode::Synchronization2 : BarrierMode::Core));
+            screen.transition(frame->commands, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+            CHECK(submission.end() && submission.submit() && submission.present());
+            CHECK(stats.submitted == frame->serial && stats.completed == start);
+        }
+
+        // Reuse the newer slot first. Its fence covers both fills on the graphics queue.
+        CHECK(lifetime.pending() == 4 && *order == 1 && live(vk.device) == before + 2);
+        CHECK(submission.waitForSlot(1));
+        CHECK(stats.completed == start + 2 && *order == 123 && !lifetime.pending());
+        CHECK(stats.deferred == stats.released && stats.peakPending == 4 && live(vk.device) == before);
+        CHECK(submission.waitForFrames() && stats.completed == start + 2);
+
+        // A recording abandoned before submit has no signaled fence of its own.
+        auto acquired = submission.acquire();
+        CHECK(acquired && *acquired != PresentationStatus::OutOfDate);
+        auto abandoned = submission.begin();
+        CHECK(abandoned && abandoned->serial == start + 3);
+        auto buffer = std::make_unique<Buffer>();
+        CHECK(buffer->init(vk, 256, VK_BUFFER_USAGE_TRANSFER_DST_BIT));
+        CHECK(TransferEncoder(abandoned->commands).fill(*buffer, 0, 256, 24));
+        lifetime.retire(std::move(buffer));
+        CHECK(submission.end() && submission.waitIdle());
+        CHECK(stats.submitted == start + 2 && stats.completed == start + 2);
+        CHECK(lifetime.pending() == 1 && live(vk.device) == before + 1);
+        submission.shutdown();
+        CHECK(!lifetime.pending() && !stats.submitted && !stats.completed && live(vk.device) == 1);
+        return true;
+    }
+
     bool exercise(const VulkanDeviceInfo& vk, const Swapchain& swapchain, uint32_t count,
                   FrameSubmission& submission, Buffer& target)
     {
@@ -66,6 +126,7 @@ namespace
             CHECK(!submission.acquire());
             auto frame = submission.begin();
             CHECK(frame && frame->commands && frame->slot == slot && frame->imageIndex < swapchain.ImageCount());
+            CHECK(frame->serial == uint64_t(i) + 1);
             CHECK(!submission.begin() && !submission.submit());
             if (commands[slot])
                 CHECK(commands[slot] == frame->commands);
@@ -142,6 +203,8 @@ namespace
             {
                 if (success)
                     success = exercise(vk, swapchain, count, submission, target);
+                if (success && count == 2)
+                    success = checkLifetime(vk, swapchain, submission);
                 if (submission.initialized() && !submission.waitIdle())
                     success = false;
                 submission.shutdown();

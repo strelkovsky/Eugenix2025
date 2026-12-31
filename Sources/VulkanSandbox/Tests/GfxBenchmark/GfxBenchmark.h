@@ -3145,16 +3145,30 @@ namespace Eugenix::Vulkan::Tutorial
                 selectSubmission(mode);
         }
 
+        static bool changesRayInputs(const std::set<std::string>& changed)
+        {
+            for (const auto& name : changed)
+                if (name.starts_with("BistroRayPositions") || name.starts_with("BistroOpacity"))
+                    return true;
+            return false;
+        }
+
+        bool reloadNeedsWait(const std::set<std::string>& changed) const override
+        {
+            // The descriptor heap has one shared TLAS slot. The set path owns a table per scene.
+            return heaps && _rays && changesRayInputs(changed);
+        }
+
         void discardRayScene()
         {
             if (!_rays)
                 return;
             // The cached ray pipeline uses the layout owned by this scene's table.
-            _pipelines.discardCompute(rayKernel());
+            _pipelines.discardCompute(rayKernel(), gpuLifetime());
             _profiler.memory.lighting -= _rays->residentBytes();
             if (heaps)
                 heaps->invalidate();
-            _rays.reset();
+            gpuLifetime().retire(std::move(_rays));
         }
 
         void shadersReloaded(const std::set<std::string>& changed, const PipelineStats& before) override
@@ -3177,14 +3191,8 @@ namespace Eugenix::Vulkan::Tutorial
                 affected(_renderer.shadow.program, changed) || changed.contains("BistroIBL.comp") ||
                 changed.contains("BistroBRDF.comp"))
                 _lightingReady = false;
-            for (const auto& name : changed)
-            {
-                if (name.starts_with("BistroRayPositions") || name.starts_with("BistroOpacity"))
-                {
-                    discardRayScene();
-                    break;
-                }
-            }
+            if (changesRayInputs(changed))
+                discardRayScene();
             const auto& after = _pipelineCache.stats();
             _lastReload = PipelineStats{after.graphics - before.graphics, after.compute - before.compute};
             _lastReload->print("reload");
@@ -3479,7 +3487,8 @@ namespace Eugenix::Vulkan::Tutorial
                         {
                             // These options change the initial BLAS build. The panel is shown
                             // after measurement, before recording this frame or resetting its fence.
-                            EX_TRY(waitForFrames());
+                            if (heaps && _rays)
+                                EX_TRY(waitForFrames());
                             discardRayScene();
                             restart();
                         }

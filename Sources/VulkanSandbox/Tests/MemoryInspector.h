@@ -13,7 +13,7 @@ namespace Eugenix::Vulkan
         bool open{};
 
         void draw(VkDevice device, VkPhysicalDevice gpu, const VkPhysicalDeviceMemoryProperties& properties,
-                  bool hasBudget, const ResourceCatalog& list, ResourceInspector& inspector, const UploadStats& uploads)
+                  bool hasBudget, const ResourceCatalog& list, ResourceInspector& inspector, const FrameSubmission& submission)
         {
             Memory::Tracker::read(device, _snapshot);
             const auto& totals = _snapshot.totals;
@@ -41,6 +41,13 @@ namespace Eugenix::Vulkan
             if (ImGui::Begin("GPU Memory Inspector    [Ctrl+M]", &open, ImGuiWindowFlags_NoSavedSettings))
             {
                 overview(local);
+                const auto& lifetime = submission.lifetime();
+                const auto& progress = lifetime.stats();
+                ImGui::Text("Graphics queue   submitted %llu   completed %llu   in flight %llu",
+                            progress.submitted, progress.completed, progress.submitted - progress.completed);
+                ImGui::Text("Deferred destruction   %zu pending   %llu peak   %llu released",
+                            lifetime.pending(), progress.peakPending, progress.released);
+                const auto& uploads = submission.uploadStats();
                 ImGui::Text("Uploads   %llu requests   %.2f MiB   %llu allocations   %llu page reuses   %.2f MiB cached",
                             uploads.requests, double(uploads.bytes) / 1048576.0, uploads.allocations, uploads.reused,
                             double(uploads.cachedBytes) / 1048576.0);

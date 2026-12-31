@@ -1,7 +1,7 @@
 #include "Pipeline.h"
 
 #include "DebugUtils.h"
-#include "FrameSubmission.h"
+#include "GpuLifetime.h"
 #include "PipelineCache.h"
 #include "ShaderModule.h"
 #include "Texture.h"
@@ -113,12 +113,12 @@ namespace Eugenix::Vulkan
         _shaders.clear();
     }
 
-    void PipelineLibrary::discardCompute(const std::string& name)
+    void PipelineLibrary::discardCompute(const std::string& name, GpuLifetime& lifetime)
     {
         std::erase_if(_compute, [&](const auto& entry) {
             if (entry.first.first != name)
                 return false;
-            _cache.release(entry.second);
+            _cache.release(entry.second, &lifetime);
             return true;
         });
     }
@@ -147,12 +147,12 @@ namespace Eugenix::Vulkan
     }
 
     Result<size_t> PipelineLibrary::reload(const std::filesystem::path& directory,
-                                           const std::set<std::string>& changed, const FrameSubmission& submission)
+                                           const std::set<std::string>& changed, GpuLifetime& lifetime)
     {
         if (changed.empty())
             return 0;
 
-        // Before the swap this owns candidates. After the swap it owns the retired handles.
+        // Only unpublished candidates can be destroyed immediately if any stage fails.
         struct Replacements
         {
             PipelineCache& cache;
@@ -183,10 +183,11 @@ namespace Eugenix::Vulkan
             EX_ASSIGN(item.second, createCompute(key, directory, candidates));
         }
 
-        // Reload callbacks may also invalidate resources for stages that have no live pipeline.
-        EX_TRY(submission.waitForFrames());
         for (auto& [live, replacement] : pending.items)
+        {
             std::swap(*live, replacement);
+            _cache.release(std::exchange(replacement, VK_NULL_HANDLE), &lifetime);
+        }
         _shaders = std::move(candidates);
         return pending.items.size();
     }

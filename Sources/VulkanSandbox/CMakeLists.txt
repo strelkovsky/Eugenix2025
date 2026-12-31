@@ -139,7 +139,7 @@ if(BUILD_TESTING)
     target_link_libraries(SandboxHeaderChecks PRIVATE SandboxBuildConfig)
     foreach(header IN ITEMS Render/Vulkan/DeviceInfo.h Render/Vulkan/Context.h
                             Render/Vulkan/DeviceMemory.h Render/Vulkan/Buffer.h Render/Vulkan/Image.h
-                            Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h Render/Vulkan/UploadBatch.h
+                            Render/Vulkan/GpuLifetime.h Render/Vulkan/FrameContext.h Render/Vulkan/FrameSubmission.h Render/Vulkan/UploadBatch.h
                             Render/Vulkan/Material.h Render/Vulkan/MaterialVariants.h
                             Render/Vulkan/Swapchain.h Render/Vulkan/Presentation.h
                             Render/Vulkan/Pipeline.h Render/Vulkan/ShaderModule.h Render/Vulkan/ShaderReflection.h Tests/ShaderReload.h

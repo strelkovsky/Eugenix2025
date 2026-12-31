@@ -14,7 +14,7 @@
 namespace Eugenix::Vulkan
 {
     class DebugUtils;
-    class FrameSubmission;
+    class GpuLifetime;
     class PipelineCache;
     struct VulkanDeviceInfo;
 
@@ -121,9 +121,9 @@ namespace Eugenix::Vulkan
         Result<const VkPipeline*> graphics(Pipelines::Program program, Pipelines::Target target);
         Result<VkPipeline> compute(const std::string& name, Pipelines::Target target);
         Result<size_t> reload(const std::filesystem::path& directory, const std::set<std::string>& changed,
-                              const FrameSubmission& submission);
+                              GpuLifetime& lifetime);
         size_t shaderCount() const { return _shaders.size(); }
-        void discardCompute(const std::string& name);
+        void discardCompute(const std::string& name, GpuLifetime& lifetime);
         void clear();
 
       private:

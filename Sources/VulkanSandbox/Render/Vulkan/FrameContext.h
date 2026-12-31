@@ -10,5 +10,6 @@ namespace Eugenix::Vulkan
         VkCommandBuffer commands{};
         uint32_t slot{};
         uint32_t imageIndex{};
+        uint64_t serial{}; // Reserved at begin, committed only by a successful graphics submit.
     };
 } // namespace Eugenix::Vulkan

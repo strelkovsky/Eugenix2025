@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FrameContext.h"
+#include "GpuLifetime.h"
 #include "UploadBatch.h"
 #include <deque>
 #include <vector>
@@ -24,14 +25,16 @@ namespace Eugenix::Vulkan
         Status initialize(const VulkanDeviceInfo& vk, uint32_t count, const DebugUtils& debug);
         bool initialized() const { return _pool != VK_NULL_HANDLE; }
         Status attach(const Swapchain& swapchain, const DebugUtils& debug);
-        Status waitIdle() const;
+        Status waitIdle();
+        GpuLifetime& lifetime() { return _lifetime; }
+        const GpuLifetime& lifetime() const { return _lifetime; }
 
         // The caller drains presentation before detach or shutdown (unless the device was lost).
         void detach();
         void shutdown();
 
         Status waitForSlot(uint32_t slot);
-        Status waitForFrames() const;
+        Status waitForFrames();
         Result<PresentationStatus> acquire();
         Result<FrameContext> begin();
         Status recordUploads();
@@ -52,12 +55,12 @@ namespace Eugenix::Vulkan
             VkCommandBuffer commands{};
             VkSemaphore imageAvailable{};
             VkFence completed{};
-            bool inFlight{};
+            uint64_t serial{};
             UploadBatch uploads;
         };
 
         Status createSlots(uint32_t count, const DebugUtils& debug);
-        Status wait(const Slot& slot) const;
+        Status wait(const Slot& slot);
         Status submitCommands(const Slot& slot, VkSemaphore finished) const;
 
         const VulkanDeviceInfo* _vk{};
@@ -66,6 +69,7 @@ namespace Eugenix::Vulkan
         std::deque<Slot> _slots;
         // Presentation can outlive a graphics fence. Reuse this semaphore by acquired image.
         std::vector<VkSemaphore> _renderFinished;
+        GpuLifetime _lifetime;
         StagingPool _staging;
         UploadBatch _pending;
         FrameContext _frame;

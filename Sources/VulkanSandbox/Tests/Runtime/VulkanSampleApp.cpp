@@ -27,6 +27,11 @@ namespace Eugenix::Vulkan
         _frameLimit = count;
     }
 
+    GpuLifetime& VulkanSampleApp::gpuLifetime()
+    {
+        return _runtime->submission.lifetime();
+    }
+
     Status VulkanSampleApp::waitForFrames() const
     {
         return _runtime->submission.waitForFrames();
@@ -127,7 +132,7 @@ namespace Eugenix::Vulkan
         EX_TRY(submission.waitForSlot(_frameIndex));
 
         tools.buffers.complete(_frameIndex);
-        tools.inspector.complete(_frameIndex);
+        tools.inspector.complete(_frameIndex, submission.lifetime().stats().completed);
         EX_TRY(checkCapture(tools.capture.complete(_frameIndex)));
         EX_TRY(resolveFrame());
 
@@ -214,6 +219,10 @@ namespace Eugenix::Vulkan
         _presentation.detach();
         if (tools.memory.open)
         {
+            const auto& lifetime = tools.submission.lifetime();
+            const auto& stats = lifetime.stats();
+            std::printf("GPU lifetime | submitted=%llu completed=%llu pending=%zu peak=%llu deferred=%llu released=%llu\n",
+                        stats.submitted, stats.completed, lifetime.pending(), stats.peakPending, stats.deferred, stats.released);
             const auto& uploads = tools.submission.uploadStats();
             std::printf("GPU uploads | requests=%llu bytes=%llu allocations=%llu reused=%llu cached=%llu\n",
                         uploads.requests, uploads.bytes, uploads.allocations, uploads.reused, uploads.cachedBytes);

@@ -22,7 +22,7 @@ def exercise(exe, folder, source, sample, action, *, ui=False):
     log = folder / f"{sample}.log"
     env = dict(os.environ, EUGENIX_VK_SHADER_DIR=str(source), EUGENIX_VK_HOT_RELOAD="off")
     with log.open("wb") as stream:
-        options = [] if ui else ["--no-ui"]
+        options = ["--memory", "--frames-in-flight", "2"] if ui else ["--no-ui"]
         app = subprocess.Popen([exe, sample, *options, "--capture-dir", folder],
                                env=env, stdout=stream, stderr=stream)
 
@@ -83,6 +83,14 @@ def exercise(exe, folder, source, sample, action, *, ui=False):
     text = log.read_text(errors="replace")
     check(app.returncode == 0 and not any(token in text for token in
           ("[Error]", "VUID-", "SYNC-HAZARD", "ERROR VALIDATION")), text[-3500:])
+    if ui:
+        lifetime = re.search(r"GPU lifetime \| submitted=(\d+) completed=(\d+) pending=(\d+) "
+                             r"peak=(\d+) deferred=(\d+) released=(\d+)", text)
+        check(lifetime, text[-3500:])
+        submitted, completed, pending, peak, deferred, released = map(int, lifetime.groups())
+        check(submitted == completed and submitted > 1 and pending == 0, lifetime[0])
+        check(peak > 0 and deferred == released and released > 0, lifetime[0])
+        print(sample, lifetime[0], flush=True)
 
 
 def run(exe, shaders, root):
@@ -154,7 +162,7 @@ def run(exe, shaders, root):
         wait("applied 0 stages | 0 pipelines", 2)
 
     exercise(exe, root, source, "3", triangle)
-    exercise(exe, root, source, "40", tessellation)
+    exercise(exe, root, source, "40", tessellation, ui=True)
     exercise(exe, root, source, "36", pbr)
 
 

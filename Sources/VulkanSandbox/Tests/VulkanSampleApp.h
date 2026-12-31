@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "Render/Vulkan/FrameContext.h"
+#include "Render/Vulkan/GpuLifetime.h"
 #include "Render/Vulkan/Sampler.h"
 #include "Runtime/CommandEncoder.h"
 #include "App/SandboxApp.h"
@@ -70,6 +71,7 @@ namespace Eugenix::Vulkan
 
         // Called before resetting the current fence, only for edits to shared GPU state.
         Status waitForFrames() const;
+        GpuLifetime& gpuLifetime();
 
         // Timings belong to this completed submission, including its optional GPU query.
         virtual void onFrameComplete(RenderStats&, std::span<const double>) {}
@@ -107,6 +109,8 @@ namespace Eugenix::Vulkan
         ShaderReload _reload;
         SamplerCache _samplerCache;
         PipelineLibrary _pipelines{_vk, _pipelineCache, _debug, _reload};
+        // A callback that overwrites shared resources may still need a host wait.
+        virtual bool reloadNeedsWait(const std::set<std::string>&) const { return false; }
         virtual void shadersReloaded(const std::set<std::string>&, const PipelineStats&) {}
         bool reloadEnabled() const;
 

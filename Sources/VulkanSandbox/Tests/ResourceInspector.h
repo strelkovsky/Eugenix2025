@@ -104,10 +104,10 @@ namespace Eugenix::Vulkan
 
         bool requested() const { return _request; }
 
-        void complete(unsigned slot)
+        void complete(unsigned slot, uint64_t completed)
         {
             // The last UI submission also follows any outstanding snapshot on this graphics queue.
-            if (!open && _lastUse == slot)
+            if (!open && _lastUse && *_lastUse <= completed)
             {
                 detach();
                 return;
@@ -181,10 +181,10 @@ namespace Eugenix::Vulkan
         }
 
         void draw(const ResourceCatalog& list, VkDevice device, const VkPhysicalDeviceMemoryProperties& memory,
-                  SamplerCache& cache, FrameSubmission& submission, unsigned slot)
+                  SamplerCache& cache, FrameSubmission& submission, uint64_t serial)
         {
             _request = false;
-            _lastUse = slot;
+            _lastUse = serial;
             if (_focus)
                 ImGui::SetNextWindowFocus();
             _focus = false;
@@ -289,7 +289,7 @@ namespace Eugenix::Vulkan
       private:
         using Snapshot = ResourceSnapshot;
         ImGuiTextFilter _filter;
-        std::optional<unsigned> _lastUse;
+        std::optional<uint64_t> _lastUse;
         std::optional<Snapshot> _snapshot;
         std::optional<Texture> _preview;
         std::vector<uint32_t> _rgba;

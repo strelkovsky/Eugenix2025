@@ -107,6 +107,8 @@ namespace Eugenix::Vulkan
 
     void FrameSubmission::detach()
     {
+        // Presentation has already drained the device before replacing the swapchain.
+        _lifetime.complete(_lifetime.stats().submitted);
         for (auto semaphore : _renderFinished)
             if (semaphore)
                 vkDestroySemaphore(_vk->device, semaphore, _vk->allocator);
@@ -126,6 +128,7 @@ namespace Eugenix::Vulkan
             if (slot.completed)
                 vkDestroyFence(_vk->device, slot.completed, _vk->allocator);
         }
+        _lifetime.shutdown();
         _slots.clear();
         _pending.clear();
         _staging.reset();
@@ -135,21 +138,25 @@ namespace Eugenix::Vulkan
         _phase = Phase::Idle;
     }
 
-    Status FrameSubmission::waitIdle() const
+    Status FrameSubmission::waitIdle()
     {
         if (!_vk)
             return fail(ErrorKind::InvalidState, "Missing frame submission device");
-        return checkResult(vkDeviceWaitIdle(_vk->device), "vkDeviceWaitIdle");
+        EX_TRY(checkResult(vkDeviceWaitIdle(_vk->device), "vkDeviceWaitIdle"));
+        _lifetime.complete(_lifetime.stats().submitted);
+        return {};
     }
 
-    Status FrameSubmission::wait(const Slot& slot) const
+    Status FrameSubmission::wait(const Slot& slot)
     {
-        if (!slot.inFlight)
+        if (slot.serial <= _lifetime.stats().completed)
             return {};
-        return checkResult(vkWaitForFences(_vk->device, 1, &slot.completed, VK_TRUE, UINT64_MAX), "vkWaitForFences");
+        EX_TRY(checkResult(vkWaitForFences(_vk->device, 1, &slot.completed, VK_TRUE, UINT64_MAX), "vkWaitForFences"));
+        _lifetime.complete(slot.serial);
+        return {};
     }
 
-    Status FrameSubmission::waitForFrames() const
+    Status FrameSubmission::waitForFrames()
     {
         for (const auto& slot : _slots)
             EX_TRY(wait(slot));
@@ -163,7 +170,6 @@ namespace Eugenix::Vulkan
 
         auto& slot = _slots[index];
         EX_TRY(wait(slot));
-        slot.inFlight = false;
         slot.uploads.retire(_staging);
         _frame = {slot.commands, index, 0};
         _phase = Phase::Available;
@@ -198,6 +204,7 @@ namespace Eugenix::Vulkan
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         EX_TRY(checkResult(vkBeginCommandBuffer(_frame.commands, &begin), "vkBeginCommandBuffer"));
+        _frame.serial = _lifetime.begin();
         _uploadsRecorded = false;
         _phase = Phase::Recording;
         return _frame;
@@ -258,7 +265,7 @@ namespace Eugenix::Vulkan
         _phase = Phase::Failed;
         EX_TRY(checkResult(vkResetFences(_vk->device, 1, &slot.completed), "vkResetFences"));
         EX_TRY(submitCommands(slot, _renderFinished[_frame.imageIndex]));
-        slot.inFlight = true;
+        slot.serial = _lifetime.submitted();
         _phase = Phase::Submitted;
         return {};
     }

@@ -126,10 +126,12 @@ namespace Eugenix::Vulkan
             _reload.watch = !_reload.watch;
 
         const bool failed = _reload.failed;
-        EX_TRY(_reload.update(glfwGetTime(), [this](const auto& path, const auto& changed)
+        EX_TRY(_reload.update(glfwGetTime(), [this](const auto& path, const auto& changed) -> Result<size_t>
         {
+            if (reloadNeedsWait(changed))
+                EX_TRY(waitForFrames());
             const auto before = _pipelineCache.stats();
-            auto result = _pipelines.reload(path, changed, _runtime->submission);
+            auto result = _pipelines.reload(path, changed, gpuLifetime());
             if (result && !changed.empty())
                 shadersReloaded(changed, before);
             return result;
@@ -261,10 +263,10 @@ namespace Eugenix::Vulkan
                         resources(list);
                         if (tools.memory.open)
                             tools.memory.draw(_vk.device, _vk.physicalDevice, _vk.memory,
-                                              _vk.enabled.memoryBudget, list, tools.inspector, tools.submission.uploadStats());
+                                              _vk.enabled.memoryBudget, list, tools.inspector, tools.submission);
                         if (tools.inspector.open)
                             tools.inspector.draw(list, _vk.device, _vk.memory, _samplerCache,
-                                                 tools.submission, frame.slot);
+                                                 tools.submission, frame.serial);
                         if (!tools.inspector.viewBuffer.empty())
                             tools.buffers.select(nullptr, std::exchange(tools.inspector.viewBuffer, {}));
                         tools.buffers.draw(list);
